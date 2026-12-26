@@ -12,4 +12,29 @@
   <ItemGroup>
     <ProjectReference Include="..\CredRemediation.Core\CredRemediation.Core.csproj" />
   </ItemGroup>
+
+  <!-- Analyzer packs: those that come with it, then what a build adds or leaves out (the file in AnalyzerPacks). Each becomes an
+       assembly attribute, and credgather composes exactly those. -->
+  <ItemGroup>
+    <AnalyzerPack Include="CredRemediation.Analyzers.AppSettings" />
+    <AnalyzerPack Include="CredRemediation.Analyzers.UserSecrets" />
+    <AnalyzerPack Include="CredRemediation.Analyzers.WebConfig" />
+    <ProjectReference Include="..\CredRemediation.Analyzers.AppSettings\CredRemediation.Analyzers.AppSettings.csproj" />
+    <ProjectReference Include="..\CredRemediation.Analyzers.UserSecrets\CredRemediation.Analyzers.UserSecrets.csproj" />
+    <ProjectReference Include="..\CredRemediation.Analyzers.WebConfig\CredRemediation.Analyzers.WebConfig.csproj" />
+  </ItemGroup>
+  <Import Project="$(AnalyzerPacks)" Condition="'$(AnalyzerPacks)' != ''" />
+  <Target Name="NameAnalyzerPacks" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="ResolvePackageAssets">
+    <PropertyGroup>
+      <_AnalyzerPackages>;@(AnalyzerPackage);</_AnalyzerPackages>
+    </PropertyGroup>
+    <ItemGroup>
+      <_FromPackage Include="@(RuntimeCopyLocalItems)" />
+      <AnalyzerPack Include="@(_FromPackage->'%(Filename)')" Condition="'@(AnalyzerPackage)' != '' and $(_AnalyzerPackages.ToLowerInvariant().Contains(';$([System.String]::new('%(_FromPackage.NuGetPackageId)').ToLowerInvariant());'))" />
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>AnalyzerPack</_Parameter1>
+        <_Parameter2>%(AnalyzerPack.Identity)</_Parameter2>
+      </AssemblyAttribute>
+    </ItemGroup>
+  </Target>
 </Project>

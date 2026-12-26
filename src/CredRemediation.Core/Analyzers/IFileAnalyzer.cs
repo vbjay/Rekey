@@ -47,9 +47,8 @@ public sealed class FileAnalysisContext
 
 /// <summary>
 /// A file analyzer finds credentials in one kind of file.
-/// To add one: create a public class with a parameterless constructor that implements this interface
-/// anywhere in CredRemediation.Core (for example under Analyzers/). <see cref="AnalyzerRegistry.CreateDefault"/>
-/// picks it up automatically; or register it yourself with <see cref="AnalyzerRegistry.Register"/>.
+/// To add one: implement this in a public class in a class library of your own, then 'credrem analyzers add' that DLL or NuGet package. The next
+/// gatherer that is built has it. The ones credgather comes with (the CredRemediation.Analyzers.* projects) are found the same way.
 /// </summary>
 public interface IFileAnalyzer
 {

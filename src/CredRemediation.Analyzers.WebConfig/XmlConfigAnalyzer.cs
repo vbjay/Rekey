@@ -1,9 +1,10 @@
+using CredRemediation.Core.Analyzers;
 using System.Xml;
 using System.Xml.Linq;
 using CredRemediation.Core.Detection;
 using CredRemediation.Core.Models;
 
-namespace CredRemediation.Core.Analyzers;
+namespace CredRemediation.Analyzers;
 
 /// <summary>
 /// .NET Framework / IIS XML config: web.config (and web.*.config transforms), machine.config, app.config,
@@ -145,6 +146,7 @@ public sealed class XmlConfigAnalyzer : IFileAnalyzer
 
                 var relative = target.Trim().Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
                 var full = Path.GetFullPath(Path.IsPathRooted(relative) ? relative : Path.Combine(baseDir, relative));
+                if (CredRemediation.Core.Transport.PrivateNetwork.IsNetworkPath(full)) continue; // opening it would send this account's login to a server the file names
                 if (!ctx.VisitedLinks.Add(full)) continue;
 
                 var content = ctx.ReadLinkedFile(full);

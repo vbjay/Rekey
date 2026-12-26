@@ -12,7 +12,7 @@ public class StoreTests
     private static async Task<GatherBundle> ScanSamples(string machine = "WEB01", DateTimeOffset? at = null, List<DnsResolution>? dns = null,
         List<string>? suffixes = null)
     {
-        var b = await new ConfigScanner(AnalyzerRegistry.CreateDefault()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false });
+        var b = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false });
         return b with
         {
             BundleId = Guid.NewGuid(),
@@ -116,7 +116,7 @@ public class LinkingTests
     private static async Task<CredentialStore> Seed(TestDb db, List<DnsResolution>? dns = null, List<string>? suffixes = null)
     {
         var s = db.Open();
-        var b = await new ConfigScanner(AnalyzerRegistry.CreateDefault()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false });
+        var b = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false });
         s.Ingest(b with
         {
             Host = new HostInfo { MachineName = "WEB01", IpAddresses = ["10.9.9.9"], DnsSuffixes = suffixes ?? [] },
@@ -271,7 +271,7 @@ public class ServerProviderTests
     {
         using var db = new TestDb(provider);
         using (var s = db.Open())
-            s.Ingest(await new ConfigScanner(AnalyzerRegistry.CreateDefault()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false }));
+            s.Ingest(await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false }));
 
         // Read the raw column with plain ADO.NET: values must be ciphertext, never the secret.
         using var conn = Dialect.For(provider).Open(db.Target, TestDb.Key, false);

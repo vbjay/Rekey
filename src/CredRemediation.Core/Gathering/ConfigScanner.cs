@@ -154,6 +154,11 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
             {
                 errors.Add(new GatherError(path, $"{analyzer.Name}: {ex.Message}"));
             }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // One analyzer's bug doesn't stop the others. Its message may quote the file, so only the kind of error is kept.
+                errors.Add(new GatherError(path, $"{analyzer.Name}: failed with {ex.GetType().Name}"));
+            }
         }
     }
 

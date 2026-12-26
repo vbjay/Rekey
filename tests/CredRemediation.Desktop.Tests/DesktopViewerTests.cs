@@ -31,7 +31,7 @@ public class DesktopViewerTests
         Directory.CreateDirectory(dir);
         var store = CredentialStore.Open(Path.Combine(dir, "viewer.db"), "test-db-key-not-real");
         var samples = Path.Combine(AppContext.BaseDirectory, "Samples");
-        store.Ingest(await new ConfigScanner(AnalyzerRegistry.CreateDefault()).ScanAsync(new ScanOptions { Roots = [samples], ResolveDns = false, MachineNameOverride = "WEB01" }));
+        store.Ingest(await new ConfigScanner(AnalyzerRegistry.BuiltInto(System.Reflection.Assembly.Load("credgather"))).ScanAsync(new ScanOptions { Roots = [samples], ResolveDns = false, MachineNameOverride = "WEB01" }));
         store.LinkBySecret(dryRun: false);
         var viewer = new FindingsViewer(store);
         var window = new MainWindow(viewer) { Width = 1500, Height = 900 };

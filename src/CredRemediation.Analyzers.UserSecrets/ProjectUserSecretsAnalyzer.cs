@@ -1,10 +1,11 @@
-using CredRemediation.Core.Gathering;
+using CredRemediation.Core.Analyzers;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
+using CredRemediation.Core.Gathering;
 using CredRemediation.Core.Models;
 
-namespace CredRemediation.Core.Analyzers;
+namespace CredRemediation.Analyzers;
 
 /// <summary>
 /// .NET project files (.csproj, .vbproj, .fsproj, Directory.Build.props) that declare &lt;UserSecretsId&gt;.

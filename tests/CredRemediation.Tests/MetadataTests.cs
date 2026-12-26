@@ -22,7 +22,7 @@ public class MetadataTests
     public async Task Bundle_carries_metadata_and_arguments_through_encryption_and_ingest()
     {
         string[] args = ["--root", "/scan", "--config", "gatherer.json"];
-        var bundle = await new ConfigScanner(AnalyzerRegistry.CreateDefault())
+        var bundle = await new ConfigScanner(TestHelpers.Analyzers())
             .ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false, CommandLine = args, MachineNameOverride = "WEB09" });
 
         var meta = bundle.Metadata!;

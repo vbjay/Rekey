@@ -30,7 +30,7 @@ public class KeyVaultTests
         });
     }
 
-    private static Task<GatherBundle> Scan(ScanOptions o) => new ConfigScanner(AnalyzerRegistry.CreateDefault()).ScanAsync(o);
+    private static Task<GatherBundle> Scan(ScanOptions o) => new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(o);
 
     [Fact]
     public async Task Reads_every_enabled_secret_and_records_what_it_could_not_read()

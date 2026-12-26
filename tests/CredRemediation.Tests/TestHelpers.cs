@@ -9,6 +9,9 @@ internal static class TestHelpers
 
     public static string Sample(params string[] parts) => Path.Combine([SamplesDir, .. parts]);
 
+    /// <summary>The analyzers credgather comes with, found the way it finds them.</summary>
+    public static AnalyzerRegistry Analyzers() => AnalyzerRegistry.BuiltInto(System.Reflection.Assembly.Load("credgather"));
+
     public static List<Finding> Analyze(IFileAnalyzer analyzer, string path, string machine = "WEB01", bool followLinks = true) =>
         analyzer.Analyze(new FileAnalysisContext
         {

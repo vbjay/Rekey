@@ -1,8 +1,9 @@
+using CredRemediation.Core.Analyzers;
 using System.Text.Json;
 using CredRemediation.Core.Detection;
 using CredRemediation.Core.Models;
 
-namespace CredRemediation.Core.Analyzers;
+namespace CredRemediation.Analyzers;
 
 /// <summary>
 /// ASP.NET Core JSON configuration: appsettings.json, appsettings.{Environment}.json and user-secrets secrets.json.

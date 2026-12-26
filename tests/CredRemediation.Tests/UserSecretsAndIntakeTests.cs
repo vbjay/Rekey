@@ -36,7 +36,7 @@ public class UserSecretsTests
         var (home, project, oldHome) = Arrange();
         try
         {
-            var bundle = await new ConfigScanner(AnalyzerRegistry.CreateDefault())
+            var bundle = await new ConfigScanner(TestHelpers.Analyzers())
                 .ScanAsync(new ScanOptions { Roots = [project.Path], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off });
             var stripe = bundle.Findings.Single(f => f.Location == "Stripe:SecretKey");
             Assert.Equal(Id, stripe.Metadata["userSecretsId"]);
@@ -59,14 +59,14 @@ public class UserSecretsTests
         try
         {
             if (UserSecretsLocator.ReadViaCli(Id, TimeSpan.FromSeconds(60)) is null) return; // no SDK on this machine
-            var bundle = await new ConfigScanner(AnalyzerRegistry.CreateDefault())
+            var bundle = await new ConfigScanner(TestHelpers.Analyzers())
                 .ScanAsync(new ScanOptions { Roots = [project.Path], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.On });
             var stripe = bundle.Findings.Single(f => f.Location == "Stripe:SecretKey");
             Assert.Equal("dotnet user-secrets CLI", stripe.Metadata["source"]);
             Assert.NotEmpty(bundle.Host.DotnetSdks);
 
             // Auto: the probe finds this machine's SDK and turns the CLI on.
-            var auto = await new ConfigScanner(AnalyzerRegistry.CreateDefault()).ScanAsync(new ScanOptions { Roots = [project.Path], ResolveDns = false });
+            var auto = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [project.Path], ResolveDns = false });
             Assert.Equal("dotnet user-secrets CLI", auto.Findings.Single(f => f.Location == "Stripe:SecretKey").Metadata["source"]);
         }
         finally
@@ -120,7 +120,7 @@ public class IntakeEndToEndTests
         var server = IntakeServer.RunAsync(IntakeConfig.Load(deploy.IntakeConfig), f => File.ReadAllText(f).Trim(), cts.Token);
         await WaitForPort(port, cts.Token);
 
-        var bundle = await new ConfigScanner(AnalyzerRegistry.CreateDefault()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false });
+        var bundle = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false });
         using var pub = BundleKeys.LoadPublic(config.PublicKeyPem);
         var bytes = BundleSerializer.Write(bundle, pub);
 

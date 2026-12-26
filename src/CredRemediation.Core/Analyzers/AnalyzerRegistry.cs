@@ -1,3 +1,5 @@
+using System.Composition.Convention;
+using System.Composition.Hosting;
 using System.Reflection;
 
 namespace CredRemediation.Core.Analyzers;
@@ -5,34 +7,43 @@ namespace CredRemediation.Core.Analyzers;
 /// <summary>Holds the analyzers a gatherer run uses and picks the ones that apply to a file.</summary>
 public sealed class AnalyzerRegistry
 {
+    /// <summary>The key of the assembly attributes that name the packs built into a program. The gatherer's project file writes them.</summary>
+    public const string PackAttribute = "AnalyzerPack";
+
     private readonly List<IFileAnalyzer> _analyzers = [];
 
     public IReadOnlyList<IFileAnalyzer> Analyzers => _analyzers;
 
     public AnalyzerRegistry Register(IFileAnalyzer analyzer)
     {
-        if (_analyzers.Any(a => string.Equals(a.Name, analyzer.Name, StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidOperationException($"An analyzer named '{analyzer.Name}' is already registered.");
+        if (_analyzers.FirstOrDefault(a => string.Equals(a.Name, analyzer.Name, StringComparison.OrdinalIgnoreCase)) is { } same)
+            throw new InvalidOperationException($"Two analyzers are named '{analyzer.Name}': {Describe(same)} and {Describe(analyzer)}.");
         _analyzers.Add(analyzer);
         return this;
     }
 
-    /// <summary>Registers every concrete <see cref="IFileAnalyzer"/> with a public parameterless constructor in the given assemblies (default: this one).</summary>
-    public AnalyzerRegistry RegisterFromAssemblies(params Assembly[] assemblies)
+    private static string Describe(IFileAnalyzer a) => $"{a.GetType().FullName} in {a.GetType().Assembly.GetName().Name}";
+
+    /// <summary>
+    /// Composes (with MEF) every public <see cref="IFileAnalyzer"/> in the given packs. They need no attributes, and a constructor may ask for anything
+    /// else the packs export.
+    /// </summary>
+    public static AnalyzerRegistry Compose(params IReadOnlyCollection<Assembly> packs)
     {
-        if (assemblies.Length == 0) assemblies = [typeof(AnalyzerRegistry).Assembly];
-        var types = assemblies
-            .SelectMany(a => a.GetTypes())
-            .Where(t => t is { IsClass: true, IsAbstract: false, IsPublic: true } && typeof(IFileAnalyzer).IsAssignableFrom(t)
-                        && t.GetConstructor(Type.EmptyTypes) is not null)
-            .OrderBy(t => t.FullName, StringComparer.Ordinal);
-        foreach (var t in types)
-            Register((IFileAnalyzer)Activator.CreateInstance(t)!);
-        return this;
+        var conventions = new ConventionBuilder();
+        conventions.ForTypesDerivedFrom<IFileAnalyzer>().Export<IFileAnalyzer>().Shared();
+        var types = packs.Distinct().SelectMany(p => p.GetExportedTypes()).Where(t => t is { IsClass: true, IsAbstract: false, ContainsGenericParameters: false }).ToList();
+        if (packs.FirstOrDefault(p => !types.Any(t => t.Assembly == p && typeof(IFileAnalyzer).IsAssignableFrom(t))) is { } empty)
+            throw new InvalidOperationException($"{empty.GetName().Name} has no analyzers: no public class in it implements {nameof(IFileAnalyzer)}.");
+        var container = new ContainerConfiguration().WithParts(types, conventions).CreateContainer(); // lives as long as the analyzers do
+        var registry = new AnalyzerRegistry();
+        foreach (var a in container.GetExports<IFileAnalyzer>().OrderBy(a => a.GetType().FullName, StringComparer.Ordinal)) registry.Register(a);
+        return registry;
     }
 
-    /// <summary>The built-in analyzers (web/app/machine .config XML and appsettings*.json) plus any others added to this assembly.</summary>
-    public static AnalyzerRegistry CreateDefault() => new AnalyzerRegistry().RegisterFromAssemblies();
+    /// <summary>The packs built into a program. Only those: a DLL put beside it is never looked at.</summary>
+    public static AnalyzerRegistry BuiltInto(Assembly program) =>
+        Compose(program.GetCustomAttributes<AssemblyMetadataAttribute>().Where(m => m is { Key: PackAttribute, Value: not null }).Select(m => Assembly.Load(m.Value!)).ToList());
 
     public IEnumerable<IFileAnalyzer> For(string filePath) => _analyzers.Where(a => a.CanAnalyze(filePath));
 

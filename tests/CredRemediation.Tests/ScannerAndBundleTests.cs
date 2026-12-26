@@ -11,7 +11,7 @@ public class RegistryTests
     [Fact]
     public void Default_registry_discovers_built_in_analyzers()
     {
-        var names = AnalyzerRegistry.CreateDefault().Analyzers.Select(a => a.Name).ToList();
+        var names = TestHelpers.Analyzers().Analyzers.Select(a => a.Name).ToList();
         Assert.Contains("web.config", names);
         Assert.Contains("appsettings.json", names);
     }
@@ -44,7 +44,7 @@ public class ScannerTests
     [Fact]
     public async Task Scans_samples_follows_links_and_skips_excluded_folders()
     {
-        var bundle = await new ConfigScanner(AnalyzerRegistry.CreateDefault())
+        var bundle = await new ConfigScanner(TestHelpers.Analyzers())
             .ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false });
 
         Assert.DoesNotContain(bundle.Findings, f => f.FilePath.Contains("node_modules"));
@@ -61,7 +61,7 @@ public class ScannerTests
     {
         using var dir = new TempDir();
         File.WriteAllText(dir.File("web.config"), "<not xml");
-        var bundle = await new ConfigScanner(AnalyzerRegistry.CreateDefault())
+        var bundle = await new ConfigScanner(TestHelpers.Analyzers())
             .ScanAsync(new ScanOptions { Roots = [dir.Path, dir.File("missing")], ResolveDns = false });
         Assert.Equal(2, bundle.Errors.Count);
     }
@@ -71,7 +71,7 @@ public class ScannerTests
     {
         using var dir = new TempDir();
         File.WriteAllText(dir.File("appsettings.json"), "{\"ApiKey\":\"" + new string('a', 2000) + "\"}");
-        var bundle = await new ConfigScanner(AnalyzerRegistry.CreateDefault())
+        var bundle = await new ConfigScanner(TestHelpers.Analyzers())
             .ScanAsync(new ScanOptions { Roots = [dir.Path], ResolveDns = false, MaxFileBytes = 100 });
         Assert.Empty(bundle.Findings);
         Assert.Contains("limit", Assert.Single(bundle.Errors).Message);
@@ -82,7 +82,7 @@ public class ScannerTests
     {
         using var dir = new TempDir();
         File.WriteAllText(dir.File("appsettings.json"), "{\"ConnectionStrings\":{\"A\":\"Server=localhost;Database=d;User Id=u;Password=FakePw1\",\"B\":\"Server=shortname;Database=d;User Id=u;Password=FakePw2\"}}");
-        var bundle = await new ConfigScanner(AnalyzerRegistry.CreateDefault())
+        var bundle = await new ConfigScanner(TestHelpers.Analyzers())
             .ScanAsync(new ScanOptions { Roots = [dir.Path], ExtraDnsSuffixes = ["invalid"], DnsTimeout = TimeSpan.FromSeconds(2) });
         // localhost is local (not looked up); the short name is tried as-is and with the suffix.
         Assert.Contains(bundle.DnsResolutions, d => d.Name == "shortname");

@@ -48,10 +48,10 @@ var cmd = new RootCommand("credgather: collects credentials from config files on
 
 cmd.SetAction(async (parse, ct) =>
 {
-    var registry = AnalyzerRegistry.CreateDefault();
+    var registry = AnalyzerRegistry.BuiltInto(typeof(DefaultRoots).Assembly);
     if (parse.GetValue(listOpt))
     {
-        foreach (var a in registry.Analyzers) Console.WriteLine($"{a.Name,-20} {a.GetType().FullName}");
+        foreach (var a in registry.Analyzers) Console.WriteLine($"{a.Name,-20} {a.GetType().FullName} ({a.GetType().Assembly.GetName().Name} {a.GetType().Assembly.GetName().Version?.ToString(3)})");
         return 0;
     }
 

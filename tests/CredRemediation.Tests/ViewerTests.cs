@@ -13,7 +13,7 @@ internal static class ViewerFixture
     {
         var dir = new TempDir();
         var store = CredentialStore.Open(dir.File("viewer.db"), TestDb.Key);
-        var bundle = await new ConfigScanner(AnalyzerRegistry.CreateDefault()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false, MachineNameOverride = "WEB01" });
+        var bundle = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false, MachineNameOverride = "WEB01" });
         store.Ingest(bundle);
         store.LinkBySecret(dryRun: false);
         var audit = new List<string>();
@@ -29,7 +29,7 @@ public class FindingsViewerTests
         using var dir = new TempDir();
         var audit = new List<string>();
         using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
-        store.Ingest(await new ConfigScanner(AnalyzerRegistry.CreateDefault()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false }));
+        store.Ingest(await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false }));
         store.LinkBySecret(dryRun: false);
         using var viewer = new FindingsViewer(store, audit.Add);
 
@@ -158,7 +158,7 @@ public class LinkManagementTests
     {
         using var dir = new TempDir();
         using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
-        store.Ingest(await new ConfigScanner(AnalyzerRegistry.CreateDefault()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false }));
+        store.Ingest(await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false }));
         using var viewer = new FindingsViewer(store);
         var ids = (await viewer.CredentialsAsync()).Select(c => c.Id).ToList();
         var g = await viewer.LinkAsync(ids[..3], null);
