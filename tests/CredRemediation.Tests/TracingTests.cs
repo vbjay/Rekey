@@ -67,6 +67,8 @@ public class TracingTests(MemoryIntakeFixture intake) : IClassFixture<MemoryInta
         app.MapGet("/", () => "ok");
         await app.StartAsync();
         await app.GetTestClient().GetStringAsync("/?token=fake-viewer-token");
+        // The answer can arrive just before the server finishes the span.
+        for (var i = 0; i < 250 && !log.Lines.Any(l => l.StartsWith("GET / (")); i++) await Task.Delay(20);
         Assert.Contains(log.Lines, l => l.StartsWith("GET / ("));
         Assert.DoesNotContain("fake-viewer-token", string.Join("\n", log.Lines));
     }
