@@ -14,6 +14,16 @@ public static partial class KeyVaultCollector
     /// <summary>True for the paths this collector gives its findings: one vault secret is the same place whichever machine read it.</summary>
     public static bool IsVaultPath(string path) => path.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// The name a setting has in a vault, or null when it can't have one. Vault names allow letters, digits and dashes only, so .NET's
+    /// ':' between sections (and '__' in environment variables) is written '--' there; its Key Vault configuration provider reads that back as ':'.
+    /// </summary>
+    public static string? SecretNameFor(string key)
+    {
+        var name = key.Replace(":", "--").Replace("__", "--");
+        return SecretName().IsMatch(name) ? name : null;
+    }
+
     public static bool IsVaultName(string name) => VaultName().IsMatch(name);
 
     public static async Task<(List<Finding> Findings, List<GatherError> Errors)> CollectAsync(AzureCliRunner az, IEnumerable<string> vaults, bool allVaults,

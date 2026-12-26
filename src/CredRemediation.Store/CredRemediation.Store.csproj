@@ -16,6 +16,9 @@
     <ProjectReference Include="..\CredRemediation.Core\CredRemediation.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Remediation\remediate.*" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="CredRemediation.Tests" />
   </ItemGroup>
 </Project>

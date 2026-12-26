@@ -98,6 +98,19 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         return changed;
     });
 
+    public Task<RemediationPlan> PlanRemediationAsync(IReadOnlyCollection<long> ids, bool wholeGroup) => Run(() => store.PlanRemediation(ids, wholeGroup));
+
+    public Task CheckRemediationAsync(IReadOnlyList<RemediationEntry> entries) => Run(() => { CheckProject(); store.CheckRemediation(entries); return 0; });
+
+    /// <summary>One script for each host (see <see cref="CredentialStore.MakeRemediation"/>). The new values are not kept.</summary>
+    public Task<IReadOnlyList<RemediationScript>> MakeRemediationAsync(IReadOnlyList<RemediationEntry> entries) => Run(() =>
+    {
+        CheckProject();
+        var scripts = store.MakeRemediation(entries);
+        audit?.Information("remediation scripts made for {CredentialIds} on {Hosts}", entries.SelectMany(e => e.CredentialIds).ToList(), scripts.Select(s => s.Host).ToList());
+        return scripts;
+    });
+
     // ---------------------------------------------------------------- linking, with undo
 
     private const int MaxUndo = 20;
