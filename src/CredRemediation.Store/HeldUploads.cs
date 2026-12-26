@@ -1,3 +1,4 @@
+using CredRemediation.Core;
 using CredRemediation.Core.Bundles;
 using CredRemediation.Core.Transport;
 
@@ -65,7 +66,7 @@ public static class HeldUploads
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException) { return null; }
     }
 
-    private static string? Clean(string? host) => string.IsNullOrWhiteSpace(host) ? null : string.Concat(host.Trim().Take(100).Select(c => char.IsControl(c) ? ' ' : c));
+    private static string? Clean(string? host) => string.IsNullOrWhiteSpace(host) ? null : PlainText.OneLine(host.Trim() is { Length: > 100 } h ? h[..100] : host.Trim());
 
     /// <summary>What became of an uploaded bundle; null when it isn't in this inbox or wasn't signed with <paramref name="token"/>, so nobody can ask about another sender's.</summary>
     public static (string State, string? Reason)? StateOf(string inbox, Guid bundleId, UploadToken token)
@@ -94,7 +95,7 @@ public static class HeldUploads
             using var r = new StreamReader(file);
             var buffer = new char[1000];
             var text = new string(buffer, 0, r.ReadBlock(buffer));
-            return string.Concat(text.Select(c => char.IsControl(c) ? ' ' : c)).Trim();
+            return PlainText.OneLine(text).Trim();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return "The reason wasn't saved. See the intake's log."; }
     }

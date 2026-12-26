@@ -60,7 +60,7 @@ public static class Logs
             Message.Format(e, text);
             if (Spans.Took(e) is { } took) text.Write($" ({string.Join(", ", Tags(e).Prepend($"{took.TotalMilliseconds:0.0} ms"))})");
             if (e.Exception is not null) text.Write($" {e.Exception}");
-            output.WriteLine(string.Concat(text.ToString().Select(c => char.IsControl(c) ? ' ' : c)));
+            output.WriteLine(PlainText.OneLine(text.ToString()));
         }
 
         private static IEnumerable<string> Tags(LogEvent e) => e.Properties

@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
+using CredRemediation.Core;
 using CredRemediation.Core.Bundles;
 using CredRemediation.Core.Transport;
 using CredRemediation.Core.Gathering;
@@ -463,7 +464,7 @@ internal static class Setup
         var stamp = await BundleTimestamp.ProbeAsync(BundleTimestamp.CheckUrl(url), ct);
         Console.WriteLine($"{url} answered.");
         Console.WriteLine($"  Its clock:           {stamp.Time:u} (this computer: {DateTimeOffset.UtcNow:u})");
-        Console.WriteLine($"  Certificate:         {IntakeServer.OneLine(stamp.CertificateName)}, expires {stamp.CertificateExpires:yyyy-MM-dd}");
+        Console.WriteLine($"  Certificate:         {PlainText.OneLine(stamp.CertificateName)}, expires {stamp.CertificateExpires:yyyy-MM-dd}");
         Console.WriteLine($"  Certificate SHA-256: {stamp.CertificateSha256}");
         if (expectedCertificate is not null && !expectedCertificate.Replace(":", "").Trim().Equals(stamp.CertificateSha256, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("That is not the certificate you gave. Nothing was changed.");

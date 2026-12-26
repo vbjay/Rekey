@@ -28,7 +28,7 @@ public static class BundleUploader
     /// <summary>The intake signs its own certificate. One from another issuer means something in between opens the traffic, often antivirus on this computer.</summary>
     internal static string WrongCertificate(string? subject, string? issuer) =>
         "the certificate does not match the intake's fingerprint in the config, so nothing was sent." + (issuer is null || issuer == subject ? ""
-            : $" It was issued by \"{string.Concat(issuer.Take(200).Select(c => char.IsControl(c) ? ' ' : c))}\", not by the intake: something on the way, such as antivirus that scans HTTPS, is opening the connection. Exclude the intake's address there.");
+            : $" It was issued by \"{PlainText.OneLine(issuer.Length > 200 ? issuer[..200] : issuer)}\", not by the intake: something on the way, such as antivirus that scans HTTPS, is opening the connection. Exclude the intake's address there.");
 
     public static HttpClient CreateClient(string pinnedSha256, TimeSpan timeout)
     {

@@ -35,8 +35,6 @@ internal static class IntakeServer
             : $"The bundle is dated {env.GatheredAtUtc:u}, but the intake's clock says {now:u}, and it has no trusted timestamp. Check both clocks, or gather again.";
     }
 
-    internal static string OneLine(string s) => string.Concat(s.Select(c => char.IsControl(c) ? ' ' : c));
-
     /// <summary>Text from an uploader, safe for one line of a log or terminal.</summary>
     internal static string Printable(string? s) =>
         string.Concat((s ?? "").Take(64).Select(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' ? c : '?'));

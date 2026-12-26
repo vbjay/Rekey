@@ -1,4 +1,5 @@
 using System.CommandLine;
+using CredRemediation.Core;
 using CredRemediation.Core.Analyzers;
 using CredRemediation.Core.Bundles;
 using CredRemediation.Core.Gathering;
@@ -236,7 +237,7 @@ cmd.SetAction(async (parse, ct) =>
     var (state, reason) = await BundleUploader.WaitForResultAsync(config, bundle.BundleId, TimeSpan.FromSeconds(30), ct);
     if (state == BundleState.Held)
     {
-        Console.Error.WriteLine($"HELD:      the intake received it but did not load it. {string.Concat((reason ?? "").Replace("NOT LOADED: ", "").Select(c => char.IsControl(c) ? ' ' : c))}");
+        Console.Error.WriteLine($"HELD:      the intake received it but did not load it. {PlainText.OneLine((reason ?? "").Replace("NOT LOADED: ", ""))}");
         return 9; // the local copy stays, even with --delete-after-upload
     }
     Console.WriteLine(state == BundleState.Loaded ? "Loaded:    the findings are in the intake's database."

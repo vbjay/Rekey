@@ -1,3 +1,5 @@
+using CredRemediation.Core;
+
 namespace CredRemediation.Tool;
 
 /// <summary>What can be typed in the window of a running 'credrem serve'.</summary>
@@ -25,7 +27,7 @@ internal sealed class ServeCommands(Func<Task<string>> openWeb, Func<string> ope
                 ["?"] or ["help"] => Help,
                 ["gui"] or ["gui", "web"] => await openWeb(),
                 ["gui", "desktop"] => openDesktop(),
-                _ => $"Unknown command: {IntakeServer.OneLine(line.Trim())}. Type ? for the list.",
+                _ => $"Unknown command: {PlainText.OneLine(line.Trim())}. Type ? for the list.",
             };
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { return $"That viewer couldn't be opened: {ex.Message}"; }
