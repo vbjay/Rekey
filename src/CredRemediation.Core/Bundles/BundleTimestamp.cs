@@ -11,11 +11,15 @@ namespace CredRemediation.Core.Bundles;
 /// is carried by hand. It shows that the bundle existed at that time, so it can't be backdated or dated ahead. It doesn't show when the files
 /// inside were read, so a second one is taken for the bundle's id before reading starts and kept inside the bundle. The bundle was then made
 /// between the two times. A changed gatherer could still put in files it read earlier.
-/// The server sees only hashes, and like everything else it must be on a private network.
+/// The server sees only hashes, and like everything else it must be on a private network, except <see cref="PublicTimeServers"/> when they were chosen.
 /// </summary>
 public static class BundleTimestamp
 {
-    public sealed record Stamp(DateTimeOffset Time, string CertificateSha256, string CertificateName, DateTimeOffset CertificateExpires);
+    public sealed record Stamp(DateTimeOffset Time, string CertificateSha256, string CertificateName, DateTimeOffset CertificateExpires)
+    {
+        /// <summary>An authority this computer trusts vouches for the certificate: enough for one of the <see cref="PublicTimeServers"/>.</summary>
+        public bool PubliclyTrusted { get; init; }
+    }
 
     /// <summary>Returns the bundle with a timestamp added. Sign first: the timestamp covers the signature too.</summary>
     public static async Task<(byte[] Bundle, Stamp Stamp)> AddAsync(byte[] bundle, string url, CancellationToken ct = default)
@@ -61,7 +65,8 @@ public static class BundleTimestamp
         Stamp s;
         try { s = Read(Convert.FromBase64String(timestamp), hash); }
         catch (Exception ex) when (ex is CryptographicException or FormatException) { return (null, "its timestamp is not valid for this bundle"); }
-        return trustedCertificates.Contains(s.CertificateSha256, StringComparer.OrdinalIgnoreCase) ? (s, null)
+        return trustedCertificates.Contains(s.CertificateSha256, StringComparer.OrdinalIgnoreCase)
+            || s.PubliclyTrusted && trustedCertificates.Contains(PublicTimeServers.Setting) ? (s, null)
             : (null, "its timestamp comes from a time server this intake doesn't trust");
     }
 
@@ -72,17 +77,54 @@ public static class BundleTimestamp
     {
         if (!Rfc3161TimestampToken.TryDecode(token, out var t, out var used) || used != token.Length) throw new CryptographicException("Not a timestamp.");
         if (!t.VerifySignatureForHash(hash, HashAlgorithmName.SHA256, out var cert) || cert is null) throw new CryptographicException("The timestamp does not match.");
-        return new Stamp(t.TokenInfo.Timestamp, cert.GetCertHashString(HashAlgorithmName.SHA256).ToLowerInvariant(), cert.Subject, cert.NotAfter.ToUniversalTime());
+        return new Stamp(t.TokenInfo.Timestamp, cert.GetCertHashString(HashAlgorithmName.SHA256).ToLowerInvariant(), cert.Subject, cert.NotAfter.ToUniversalTime())
+        {
+            PubliclyTrusted = PublicTimeServers.Trusts(cert, t.AsSignedCms().Certificates, t.TokenInfo.Timestamp),
+        };
     }
 
-    private static async Task<byte[]> RequestAsync(string url, byte[] hash, CancellationToken ct)
+    /// <summary>Which of the public servers answer, and whether this computer trusts them.</summary>
+    public static async Task<List<(string Name, Stamp? Stamp, string? Problem)>> ProbePublicAsync(CancellationToken ct = default)
+    {
+        var result = new List<(string, Stamp?, string?)>();
+        foreach (var (name, url) in PublicTimeServers.Servers)
+        {
+            var hash = RandomNumberGenerator.GetBytes(32);
+            try { result.Add((name, Read(await AskAsync(url, hash, isPublic: true, ct), hash), null)); }
+            catch (Exception ex) when (ex is IOException or HttpRequestException or CryptographicException) { result.Add((name, null, ex.GetBaseException().Message)); }
+        }
+        return result;
+    }
+
+    private static async Task<byte[]> RequestAsync(string url, byte[] hash, CancellationToken ct) =>
+        url == PublicTimeServers.Setting ? await FirstAsync(PublicTimeServers.Servers, u => AskAsync(u, hash, isPublic: true, ct)) : await AskAsync(url, hash, isPublic: false, ct);
+
+    /// <summary>The first answer, or why none of them gave one.</summary>
+    internal static async Task<byte[]> FirstAsync(IReadOnlyList<(string Name, string Url)> servers, Func<string, Task<byte[]>> ask)
+    {
+        var problems = new List<string>();
+        foreach (var (name, url) in servers)
+        {
+            try { return await ask(url); }
+            catch (Exception ex) when (ex is IOException or HttpRequestException or CryptographicException) { problems.Add($"{name}: {ex.GetBaseException().Message}"); }
+        }
+        throw new IOException(string.Join(" ", problems));
+    }
+
+    private static async Task<byte[]> AskAsync(string url, byte[] hash, bool isPublic, CancellationToken ct)
     {
         using var span = Spans.Start("ask time server", System.Diagnostics.ActivityKind.Client);
         var request = Rfc3161TimestampRequest.CreateFromHash(hash, HashAlgorithmName.SHA256, nonce: RandomNumberGenerator.GetBytes(16), requestSignerCertificates: true);
         // Plain http is normal here: the answer is signed, and the intake checks by whom.
-        using var client = new HttpClient(PrivateNetwork.CreateHandler())
+        var handler = PrivateNetwork.CreateHandler();
+        if (isPublic)
         {
-            Timeout = TimeSpan.FromSeconds(20), MaxResponseContentBufferSize = 1 << 20,
+            handler.ConnectCallback = null; // still without redirects or a proxy
+            handler.ActivityHeadersPropagator = null; // an outsider gets no trace ids
+        }
+        using var client = new HttpClient(handler)
+        {
+            Timeout = TimeSpan.FromSeconds(isPublic ? 8 : 20), // there are others to try MaxResponseContentBufferSize = 1 << 20,
         };
         using var content = new ByteArrayContent(request.Encode());
         content.Headers.ContentType = new MediaTypeHeaderValue("application/timestamp-query");

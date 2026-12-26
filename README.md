@@ -125,14 +125,19 @@ Revoking a token blocks both routes: uploads with it are refused, bundles it sig
 `credrem ingest` and `credrem watch` check signatures when given `--upload-tokens <setup folder>/config/upload-tokens.json`.
 
 The intake also checks each bundle's date. Without a timestamp, an upload must be dated within 15 minutes of the intake's own clock; bundles dated in the future are never loaded.
-To know the date for certain, also for bundles carried by hand, set a time server on your own network (any RFC 3161 timestamp server; public ones are refused like every internet address):
+To know the date for certain, also for bundles carried by hand, set a time server: any RFC 3161 timestamp server on your own network, or free ones on the internet:
 
 ```sh
 credrem timestamp --dir . --url http://time.corp.example.com/tsa     # shows and trusts its certificate; --certificate-sha256 to insist on one, --off to stop
+credrem timestamp --dir . --public                                   # or DigiCert, GlobalSign, Sectigo; in Docker: docker compose exec intake dotnet /app/credrem.dll timestamp --dir / --public
 credrem gatherer-config --dir . --name site-b                        # new configs include the time server; restart the intake too
 ```
 
 `credgather` then gets two timestamps: one for the bundle's id before it reads the first file, and one over the finished bundle. The intake uses the second as the bundle's date, whatever the scanned machine's clock said and however late the bundle arrives. A hand-carried bundle without both, valid and from that server, is held. The `dates` section of the host metadata shows both times, whether they were confirmed, the name and certificate of the time server that did, and otherwise the reason (`notConfirmedBecause`).
+`--public` is the one exception to the private-network rule, works the same on Windows, Linux and WSL, and is off unless you choose it. `credgather` asks DigiCert first, then GlobalSign, then Sectigo, until one answers.
+They get two hashes per scan and see your network's public address; bundles, logs and uploads never go there. The intake accepts a timestamp when an authority its own system trusts vouches for the signer, as browsers do, so their yearly new certificates need no care.
+Scanned computers must be able to reach one of them on port 80 without a proxy. Those that can't still gather and upload, but their hand-carried bundles are held. All other internet addresses stay refused.
+(Ubuntu's own time service, like Windows', only sets the clock. Its answers aren't signed proof that the intake could check later.)
 The time server sees only hashes. The two times show that the bundle was made between them; someone who changes `credgather` could still put in files read earlier. Without a time server, the dates of hand-carried bundles are not confirmed.
 
 On a target: `credgather --config site-a.json` scans, encrypts, uploads, and keeps the local copy unless
@@ -395,7 +400,7 @@ With several rows selected (desktop) or checked (web), Details shows one credent
 
 ## Security
 
-* Private networks only, with no option to turn it off. For a remote site, use a VPN or carry the encrypted bundle by hand.
+* Private networks only, with no option to turn it off. (Hashes can go to public time servers, if you choose that.) For a remote site, use a VPN or carry the encrypted bundle by hand.
 * Bundles are always encrypted to the analyst's public key; the gatherer can't open its own output.
 * Secrets are encrypted in the database, masked on screen and never logged.
 * Keep a firewall in front of the intake, and never publish its port.

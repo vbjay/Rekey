@@ -175,7 +175,7 @@ cmd.SetAction(async (parse, ct) =>
         }
         catch (Exception ex) when (ex is IOException or HttpRequestException or System.Security.Cryptography.CryptographicException)
         {
-            Console.Error.WriteLine($"WARNING: no timestamp for the start from {startServer}: {ex.Message}");
+            Console.Error.WriteLine($"WARNING: no timestamp for the start from {(startServer == PublicTimeServers.Setting ? "the public time servers" : startServer)}: {ex.Message}");
         }
     }
 
@@ -196,7 +196,7 @@ cmd.SetAction(async (parse, ct) =>
         catch (Exception ex) when (ex is IOException or HttpRequestException or System.Security.Cryptography.CryptographicException)
         {
             dated = "not confirmed; the intake holds the bundle if you carry it by hand";
-            Console.Error.WriteLine($"WARNING: no timestamp from {timeServer}: {ex.Message}");
+            Console.Error.WriteLine($"WARNING: no timestamp from {(timeServer == PublicTimeServers.Setting ? "the public time servers" : timeServer)}: {ex.Message}");
         }
     }
     var outPath = parse.GetValue(outOpt)

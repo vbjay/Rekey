@@ -5,8 +5,8 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using CredRemediation.Core;
 using CredRemediation.Core.Bundles;
-using CredRemediation.Core.Transport;
 using CredRemediation.Core.Gathering;
+using CredRemediation.Core.Transport;
 using CredRemediation.Store;
 
 namespace CredRemediation.Tool;
@@ -444,7 +444,7 @@ internal static class Setup
     }
 
     /// <summary>'credrem timestamp': sets the time server that confirms the date of bundles carried by hand, or shows or removes it.</summary>
-    public static async Task<int> Timestamp(string dir, string? url, string? expectedCertificate, bool off, CancellationToken ct)
+    public static async Task<int> Timestamp(string dir, string? url, string? expectedCertificate, bool off, CancellationToken ct, bool usePublic = false)
     {
         var d = Existing(dir);
         var cfg = IntakeConfig.Load(d.IntakeConfig);
@@ -454,10 +454,16 @@ internal static class Setup
             Console.WriteLine("Time server removed. Bundles carried by hand no longer need a timestamp. Restart the intake.");
             return 0;
         }
+        if (usePublic)
+        {
+            if (url is not null || expectedCertificate is not null) throw new ArgumentException("--public can't be used with --url or --certificate-sha256.");
+            return await PublicTimestamp(d, cfg, ct);
+        }
         if (url is null)
         {
-            Console.WriteLine(cfg.TimestampUrl is null ? "No time server is set. The dates of bundles carried by hand are not confirmed." : $"Time server: {cfg.TimestampUrl}");
-            foreach (var c in cfg.TimestampCertificates) Console.WriteLine($"  Trusted certificate SHA-256: {c}");
+            Console.WriteLine(cfg.TimestampUrl is null ? "No time server is set. The dates of bundles carried by hand are not confirmed. Without one of your own, --public uses free ones on the internet." : cfg.TimestampUrl == PublicTimeServers.Setting ? $"Time server: the first of {string.Join(", ", PublicTimeServers.Servers.Select(x => x.Name))} that answers"
+                : $"Time server: {cfg.TimestampUrl}");
+            foreach (var c in cfg.TimestampCertificates) Console.WriteLine(c == PublicTimeServers.Setting ? "  Trusted: servers vouched for by an authority this computer trusts" : $"  Trusted certificate SHA-256: {c}");
             return 0;
         }
 
@@ -472,6 +478,19 @@ internal static class Setup
         Console.WriteLine("Saved. Bundles carried by hand now need a timestamp from it, or 'credrem accept'.");
         if (expectedCertificate is null) Console.WriteLine("  Check with whoever runs the time server that this is its certificate.");
         Console.WriteLine("  Restart the intake, and make new gatherer configs: existing ones don't know the time server.");
+        return 0;
+    }
+
+    private static async Task<int> PublicTimestamp(Deployment d, IntakeConfig cfg, CancellationToken ct)
+    {
+        var found = await BundleTimestamp.ProbePublicAsync(ct);
+        foreach (var (name, stamp, problem) in found)
+            Console.WriteLine($"  {name + ":",-12} " + (stamp is null ? $"no answer ({PlainText.OneLine(problem!)})" : stamp.PubliclyTrusted ? $"works, its clock says {stamp.Time:u}" : "answers, but this computer doesn't trust its certificate"));
+        if (!found.Any(f => f.Stamp?.PubliclyTrusted == true)) throw new InvalidOperationException("None of the public time servers can be used from here. Nothing was changed.");
+        (cfg with { TimestampUrl = PublicTimeServers.Setting, TimestampCertificates = cfg.TimestampCertificates.Append(PublicTimeServers.Setting).Distinct().ToList() }).Save(d.IntakeConfig);
+        Console.WriteLine("Saved. Bundles carried by hand now need a timestamp from one of them, or 'credrem accept'.");
+        Console.WriteLine("  Each gatherer now asks the first that answers, on the internet, twice per scan. It gets two hashes and sees your network's public address and the time; nothing else leaves your network.");
+        Console.WriteLine("  Restart the intake, and make new gatherer configs: existing ones don't know the time servers.");
         return 0;
     }
 

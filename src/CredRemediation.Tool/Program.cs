@@ -707,12 +707,13 @@ accept.Arguments.Add(acceptArg);
 accept.SetAction(p => Setup.Accept(p.GetValue(dirOpt)!, p.GetValue(acceptArg)!));
 root.Subcommands.Add(accept);
 
-var timestamp = new Command("timestamp", "Show or set the time server (RFC 3161) that confirms the date of bundles carried by hand. It must be on a private network.") { dirOpt };
+var timestamp = new Command("timestamp", "Show or set the time server (RFC 3161) that confirms the date of bundles carried by hand. Yours must be on a private network; --public uses free ones on the internet.") { dirOpt };
 var tsUrl = new Option<string?>("--url") { Description = "Address of the time server, e.g. http://time.corp.example.com/tsa. Asks it for a timestamp and trusts the certificate it signs with." };
 var tsCert = new Option<string?>("--certificate-sha256") { Description = "The certificate you expect. Nothing is changed if the server uses another." };
 var tsOff = new Option<bool>("--off") { Description = "Stop using a time server." };
-foreach (var o in new Option[] { tsUrl, tsCert, tsOff }) timestamp.Options.Add(o);
-timestamp.SetAction((p, ct) => Setup.Timestamp(p.GetValue(dirOpt)!, p.GetValue(tsUrl), p.GetValue(tsCert), p.GetValue(tsOff), ct));
+var tsPublic = new Option<bool>("--public") { Description = $"Use free time servers on the internet: {string.Join(", ", PublicTimeServers.Servers.Select(x => x.Name))}, the first that answers. Scanned computers send two hashes per scan, nothing else." };
+foreach (var o in new Option[] { tsUrl, tsPublic, tsCert, tsOff }) timestamp.Options.Add(o);
+timestamp.SetAction((p, ct) => Setup.Timestamp(p.GetValue(dirOpt)!, p.GetValue(tsUrl), p.GetValue(tsCert), p.GetValue(tsOff), ct, p.GetValue(tsPublic)));
 root.Subcommands.Add(timestamp);
 
 var token = new Command("token", "List or revoke gatherer upload tokens.");

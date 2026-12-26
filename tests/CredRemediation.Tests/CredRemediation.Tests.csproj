@@ -25,4 +25,7 @@
   <ItemGroup>
     <None Include="Samples\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Recorded\digicert-timestamp.txt" LogicalName="digicert-timestamp.txt" />
+  </ItemGroup>
 </Project>

@@ -18,7 +18,7 @@ The gatherer runs on machines that may still have an attacker on them, so nothin
 | Findings database | Analyst side | Disk theft, backups, shared drives | SQLite: the whole file is encrypted with SQLCipher. Every engine: secret values are encrypted by credrem under a data key that only the database key unlocks. |
 | Secrets on screen, in exports and logs | Analyst session | Shoulder-surfing, tickets, log servers | Masked by default. Values are never logged, at any level. CSV export is masked unless asked and guards against formula injection. |
 | Gatherer config | Inside `credgather` | Someone redirects the bundles | The config is signed with the deployment's key and checked at every start. |
-| The tool itself | Anywhere | Used to harvest secrets over the internet | Private networks only, with no option to turn that off. |
+| The tool itself | Anywhere | Used to harvest secrets over the internet | Private networks only, with no option to turn that off. The one exception carries only hashes: public time servers, if you choose them. |
 | Attacker-made config files | Target machine | Hostile XML or JSON aimed at the tools | No DTDs or external entities, size limits, no opening of files on other computers, errors recorded and never fatal. |
 
 An attacker who controls a target can still make it report anything about *itself*. Treat a bundle as evidence of what that machine said, not of what is true.
@@ -48,6 +48,8 @@ Only the inbox watcher decrypts. The upload endpoint, the transfer and the targe
 * **No plaintext mode.** The bundle format has no unencrypted variant, and the intake refuses bundles for any other key.
 * **Read-only.** Files are opened for reading only. Size is limited (10 MB by default), and junctions, symlinks and links to other computers are not followed.
 * **Private addresses only.** The intake's address is checked before the scan starts, and again when connecting. Proxies are not used. Allowed: 10/8, 172.16/12, 192.168/16, 100.64/10 (VPN overlays), loopback, link-local and IPv6 fc00::/7. The intake and the web viewer drop connections from any other address.
+* **One optional exception.** After `credrem timestamp --public`, `credgather` asks DigiCert, GlobalSign or Sectigo for two timestamps, whichever answers first. It sends hashes only, but they see your network's public address and when you scan. The list is built in; no other internet address can be set.
+  The intake then trusts any timestamp signer that an authority in its system's list vouches for, so whoever can add an authority to the intake's computer could fake a date. With `--url`, only that server's own certificate is trusted.
 * **Output stays on the machine.** `--out` must be a local folder. Each bundle's SHA-256 is printed and written beside it, and checked when it is loaded.
 * **Trusted programs.** `dotnet` and `az` run by full path from a system folder, never from the current folder or from beside `credgather`. `dotnet user-secrets` is used by id only, so no project code runs.
 * **Chosen analyzers only.** Analyzer packs are fixed when `credgather` is built. A DLL put beside it is not loaded. An added pack's code sees every file it reads: add only what you trust.
