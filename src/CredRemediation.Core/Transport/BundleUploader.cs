@@ -1,11 +1,18 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using CredRemediation.Core.Bundles;
 
 namespace CredRemediation.Core.Transport;
+
+/// <summary>What the intake says became of an uploaded bundle.</summary>
+public static class BundleState
+{
+    public const string Pending = "pending", Loaded = "loaded", Held = "held";
+}
 
 /// <summary>
 /// Sends a bundle to the intake over HTTPS. The intake's certificate is pinned by SHA-256, so the upload goes only to
@@ -17,6 +24,11 @@ public static class BundleUploader
 
     public sealed record UploadResult(bool Ok, int StatusCode, string Message);
 
+    /// <summary>The intake signs its own certificate. One from another issuer means something in between opens the traffic, often antivirus on this computer.</summary>
+    internal static string WrongCertificate(string? subject, string? issuer) =>
+        "the certificate does not match the intake's fingerprint in the config, so nothing was sent." + (issuer is null || issuer == subject ? ""
+            : $" It was issued by \"{string.Concat(issuer.Take(200).Select(c => char.IsControl(c) ? ' ' : c))}\", not by the intake: something on the way, such as antivirus that scans HTTPS, is opening the connection. Exclude the intake's address there.");
+
     public static HttpClient CreateClient(string pinnedSha256, TimeSpan timeout)
     {
         var pin = pinnedSha256.Replace(":", "").Trim();
@@ -25,19 +37,22 @@ public static class BundleUploader
             SslOptions =
             {
                 RemoteCertificateValidationCallback = (_, cert, _, _) =>
-                    cert is not null && CryptographicOperations.FixedTimeEquals(
-                        Convert.FromHexString(pin), cert.GetCertHash(HashAlgorithmName.SHA256)),
+                    cert is not null && CryptographicOperations.FixedTimeEquals(Convert.FromHexString(pin), cert.GetCertHash(HashAlgorithmName.SHA256))
+                        ? true : throw new AuthenticationException(WrongCertificate(cert?.Subject, cert?.Issuer)),
             },
             AllowAutoRedirect = false,
+            UseProxy = false, // a proxy could carry the upload out to the internet, where the address can't be checked
+            ConnectCallback = (c, ct) => PrivateNetwork.ConnectAsync(c.DnsEndPoint, ct),
         };
         return new HttpClient(handler) { Timeout = timeout };
     }
 
     public static async Task<UploadResult> UploadAsync(GathererConfig config, byte[] bundleBytes, string fileName, Serilog.ILogger? log,
-        int attempts = 3, CancellationToken ct = default)
+        int attempts = 3, CancellationToken ct = default, HttpClient? http = null, TimeSpan? retryAfter = null)
     {
         if (config.IntakeUrl is null) throw new InvalidOperationException("The config has no intake URL.");
-        using var client = CreateClient(config.ServerCertificateSha256!, TimeSpan.FromMinutes(5));
+        using var own = http is null ? CreateClient(config.ServerCertificateSha256!, TimeSpan.FromMinutes(5)) : null;
+        var client = http ?? own!; // tests pass one that answers without a network
         var url = new Uri(new Uri(config.IntakeUrl.TrimEnd('/') + "/"), UploadPath);
         var hash = BundleSerializer.FileHash(bundleBytes);
 
@@ -57,12 +72,15 @@ public static class BundleUploader
                 // 4xx means the intake refused it (bad token, wrong key...): retrying will not help.
                 if (resp.IsSuccessStatusCode || (int)resp.StatusCode is >= 400 and < 500) return last;
             }
+            catch (HttpRequestException ex) when (ex.InnerException is InternetAddressException refused)
+            {
+                return new UploadResult(false, 0, refused.Message);
+            }
             catch (HttpRequestException ex)
             {
-                last = new UploadResult(false, 0, ex.InnerException is System.Security.Authentication.AuthenticationException
-                    ? "TLS failed: the intake's certificate does not match the pinned fingerprint in the config."
-                    : ex.Message);
-                if (ex.InnerException is System.Security.Authentication.AuthenticationException) return last;
+                last = new UploadResult(false, 0, ex.InnerException is AuthenticationException tls
+                    ? "TLS failed: " + (tls.InnerException as AuthenticationException ?? tls).Message : ex.Message);
+                if (ex.InnerException is AuthenticationException) return last;
             }
             catch (TaskCanceledException) when (!ct.IsCancellationRequested)
             {
@@ -71,10 +89,35 @@ public static class BundleUploader
             if (attempt < attempts)
             {
                 log?.Warning("Upload attempt {Attempt} failed ({Error}); retrying.", attempt, last.Message);
-                await Task.Delay(TimeSpan.FromSeconds(5 * attempt), ct);
+                await Task.Delay((retryAfter ?? TimeSpan.FromSeconds(5)) * attempt, ct);
             }
         }
         return last;
+    }
+
+    /// <summary>Asks the intake until it has checked the bundle. State is null when it can't say (an older intake, or no connection), and still pending when the time is up.</summary>
+    public static async Task<(string? State, string? Reason)> WaitForResultAsync(GathererConfig config, Guid bundleId, TimeSpan wait, CancellationToken ct = default)
+    {
+        using var client = CreateClient(config.ServerCertificateSha256!, TimeSpan.FromSeconds(10));
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", config.UploadToken);
+        var url = new Uri(new Uri(config.IntakeUrl!.TrimEnd('/') + "/"), $"{UploadPath}/{bundleId}");
+        string? state = null;
+        for (var until = DateTime.UtcNow + wait; ; await Task.Delay(TimeSpan.FromSeconds(2), ct))
+        {
+            try
+            {
+                using var resp = await client.GetAsync(url, ct);
+                if (resp.IsSuccessStatusCode)
+                {
+                    using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+                    state = doc.RootElement.GetProperty("state").GetString();
+                    if (state != BundleState.Pending) return (state, doc.RootElement.TryGetProperty("reason", out var r) ? r.GetString() : null);
+                }
+                else if (resp.StatusCode != HttpStatusCode.TooManyRequests && (int)resp.StatusCode < 500) return (null, null);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException || ex is TaskCanceledException && !ct.IsCancellationRequested) { }
+            if (DateTime.UtcNow >= until) return (state, null);
+        }
     }
 
     private static string Summarize(string body)

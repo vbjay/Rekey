@@ -1,0 +1,101 @@
+using CredRemediation.Core.Bundles;
+using CredRemediation.Core.Transport;
+
+namespace CredRemediation.Store;
+
+/// <summary>A bundle that arrived but was not loaded.</summary>
+/// <param name="Host">The computer the bundle says it is from; null when it can't be read. That may be the very thing in doubt.</param>
+/// <param name="AcceptCommand">Loads it anyway, when a person may decide that.</param>
+public sealed record HeldUpload(string File, DateTime ArrivedUtc, string? Host, string Reason, string? AcceptCommand);
+
+/// <summary>What the intake put in inbox/failed, so the viewers can say why an upload isn't among the findings.</summary>
+public static class HeldUploads
+{
+    public const int Most = 50;
+
+    /// <summary>Newest first, at most <see cref="Most"/>; Total counts all of them.</summary>
+    public static (int Total, IReadOnlyList<HeldUpload> Newest) Read(string inbox)
+    {
+        var folder = Path.Combine(inbox, "failed");
+        try
+        {
+            if (!Directory.Exists(folder)) return (0, []);
+            var files = new DirectoryInfo(folder).GetFiles("*.credbundle").OrderByDescending(f => f.LastWriteTimeUtc).ToList();
+            return (files.Count, files.Take(Most).Select(Describe).ToList());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return (1, [new HeldUpload(folder, DateTime.UtcNow, null, $"Can't check for uploads that weren't loaded: {ex.Message}", null)]);
+        }
+    }
+
+    internal static bool IsBundle(string name) => name.EndsWith(".credbundle", StringComparison.OrdinalIgnoreCase) && name == Path.GetFileName(name) && name.IndexOfAny(['/', '\\', ':']) < 0;
+
+    /// <summary>Deletes a bundle that wasn't loaded, with its checksum and reason. Only the one that was shown: not another that took its name since.</summary>
+    internal static void Delete(string inbox, HeldUpload shown)
+    {
+        if (!IsBundle(shown.File)) throw new ArgumentException("That is not a bundle in inbox/failed.");
+        var file = Path.Combine(inbox, "failed", shown.File);
+        try
+        {
+            if (File.Exists(file) && File.GetLastWriteTimeUtc(file) != shown.ArrivedUtc) throw new InvalidOperationException($"{shown.File} has changed since it was shown, so it was not deleted. Look at it again.");
+            foreach (var f in new[] { file, file + ".sha256", file + ".error.txt" }) File.Delete(f); // no error when it is already gone
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new InvalidOperationException($"{shown.File} can't be deleted: {ex.Message}", ex); }
+    }
+
+    private const string NotLoaded = "NOT LOADED: ", Accept = "If you know where it came from, accept it: ";
+
+    private static HeldUpload Describe(FileInfo f)
+    {
+        var reason = Reason(f.FullName + ".error.txt");
+        if (reason.StartsWith(NotLoaded, StringComparison.Ordinal)) reason = reason[NotLoaded.Length..];
+        if (reason.Length > 0) reason = char.ToUpperInvariant(reason[0]) + reason[1..];
+        var at = reason.IndexOf(Accept, StringComparison.Ordinal);
+        return new HeldUpload(f.Name, f.LastWriteTimeUtc, Host(f), at < 0 ? reason : reason[..at].TrimEnd(), at < 0 ? null : reason[(at + Accept.Length)..].Trim());
+    }
+
+    // The viewers ask every few seconds, and a bundle can be large.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string, DateTime), string?> Hosts = new();
+
+    private static string? Host(FileInfo f)
+    {
+        if (Hosts.Count > 1000) Hosts.Clear();
+        try { return Hosts.GetOrAdd((f.FullName, f.LastWriteTimeUtc), _ => Clean(BundleSerializer.ReadEnvelope(File.ReadAllBytes(f.FullName)).Host)); }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static string? Clean(string? host) => string.IsNullOrWhiteSpace(host) ? null : string.Concat(host.Trim().Take(100).Select(c => char.IsControl(c) ? ' ' : c));
+
+    /// <summary>What became of an uploaded bundle; null when it isn't in this inbox or wasn't signed with <paramref name="token"/>, so nobody can ask about another sender's.</summary>
+    public static (string State, string? Reason)? StateOf(string inbox, Guid bundleId, UploadToken token)
+    {
+        var name = $"{bundleId}.credbundle";
+        foreach (var (folder, state) in new[] { ("", BundleState.Pending), ("processed", BundleState.Loaded), ("failed", BundleState.Held) })
+        {
+            var file = Path.Combine(inbox, folder, name);
+            try
+            {
+                if (!File.Exists(file)) continue;
+                if (!BundleSignature.Verify(BundleSerializer.ReadEnvelope(File.ReadAllBytes(file)), token.Sha256)) return null;
+                if (state != BundleState.Held) return (state, null);
+                return File.Exists(file + ".error.txt") ? (state, Reason(file + ".error.txt")) : (BundleState.Pending, null); // the reason is written just after the move
+            }
+            catch (InvalidDataException) { return null; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return (BundleState.Pending, null); } // being moved right now
+        }
+        return null;
+    }
+
+    private static string Reason(string file)
+    {
+        try
+        {
+            using var r = new StreamReader(file);
+            var buffer = new char[1000];
+            var text = new string(buffer, 0, r.ReadBlock(buffer));
+            return string.Concat(text.Select(c => char.IsControl(c) ? ' ' : c)).Trim();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return "The reason wasn't saved. See the intake's log."; }
+    }
+}

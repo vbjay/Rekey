@@ -39,7 +39,7 @@ public sealed record SummaryView(int Credentials, int NeedsRotation, int Rotated
 /// What the Blazor and Avalonia viewers do with the findings database, in one place. Thread-safe (one call at a time),
 /// so a UI and the intake's watcher can share the process. Secret values leave only through <see cref="Reveal"/>.
 /// </summary>
-public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit = null) : IDisposable
+public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit = null, string? inbox = null) : IDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -53,6 +53,28 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     }
 
     private Task<T> Run<T>(Func<T> f) => Run(() => Task.FromResult(f()));
+
+    /// <summary>What a person should look at. Held uploads are missing when the viewer doesn't know the inbox.</summary>
+    public async Task<WarningList> WarningsAsync()
+    {
+        var (total, held) = inbox is null ? (0, []) : await Task.Run(() => HeldUploads.Read(inbox));
+        var stored = await Run(() => store.Warnings());
+        return WarningList.From([.. held.Select(h => new HeldUploadWarning(h)), .. stored], total - held.Count);
+    }
+
+    /// <summary>Closes a warning. For an upload that wasn't loaded this deletes the bundle; ask <see cref="ViewerWarning.AskBeforeClosing"/> first.</summary>
+    public async Task CloseWarningAsync(ViewerWarning w)
+    {
+        if (!w.CanClose) throw new ArgumentException("This warning can't be closed.");
+        if (w is HeldUploadWarning { Upload: var u })
+        {
+            await Task.Run(() => HeldUploads.Delete(inbox ?? throw new InvalidOperationException("This viewer doesn't know the inbox."), u));
+            audit?.Warning("deleted {File}, which was not loaded (from {Host}; {Reason})", u.File, u.Host ?? "unknown host", u.Reason);
+            return;
+        }
+        await Run(() => { store.CloseWarning(w); return true; });
+        audit?.Information("warning {Warning} closed", w.Key);
+    }
 
     public Task<SummaryView> SummaryAsync() => Run(() =>
     {
