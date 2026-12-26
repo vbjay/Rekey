@@ -20,3 +20,12 @@ gatherers/
 
 /dist
 /credential-report*.md
+
+# Windows ignores case, so the folder names above also match these source folders.
+!/src/**/Bundles/
+!/tests/**/Samples/**/config/
+
+# Made by remediation scripts and their backups: these hold real secrets.
+credrem-backup-*/
+remediate-*.ps1
+remediate-*.sh
