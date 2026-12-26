@@ -191,4 +191,18 @@ public class RotationTests
         // The same reader seeing its own value change is enough.
         Assert.Equal(1, s.Ingest(B(3, "PC2", F("newer-value", path))).Rotated);
     }
+
+    [Theory]
+    [MemberData(nameof(TestDb.Providers), MemberType = typeof(TestDb))]
+    public void A_credential_stored_under_a_short_name_gets_the_full_key_when_seen_again(StoreProvider provider)
+    {
+        using var db = new TestDb(provider);
+        using var s = db.Open();
+        s.Ingest(B(1, "WEB01", F("v", location: "Smtp:Password") with { Name = "Password" }));
+        Assert.Equal("Password", Assert.Single(s.ListCredentials()).DisplayName);
+        s.Ingest(B(2, "WEB01", F("v", location: "Smtp:Password")));
+        s.Ingest(B(3, "WEB01", F("v", location: "Smtp:Password") with { Name = "Password" })); // from an older gatherer
+        var c = Assert.Single(s.ListCredentials());
+        Assert.Equal(("Smtp:Password", "Smtp:Password"), (c.Name, c.DisplayName));
+    }
 }

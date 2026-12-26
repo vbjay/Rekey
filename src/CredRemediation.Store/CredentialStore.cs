@@ -216,6 +216,9 @@ public sealed partial class CredentialStore : IDisposable
                         first_seen = CASE WHEN first_seen > @gatheredAt THEN @gatheredAt ELSE first_seen END
                     WHERE id = @credId
                     """, new { gatheredAt, credId });
+                // Named by the last part of its key only, before the full key was recorded.
+                if (f.Name.Contains(':') && Scalar<string>("SELECT name FROM credentials WHERE id = @credId", new { credId }) is { } shortName && f.Name.EndsWith(":" + shortName, StringComparison.Ordinal))
+                    Exec("UPDATE credentials SET name = @name, display_name = @display WHERE id = @credId", new { name = f.Name, display = DisplayName(f), credId });
                 if (storeSecretValues && value is not null)
                 {
                     // Values are encrypted against the row's own fingerprint, which for older rows is not the one computed above.
@@ -272,8 +275,8 @@ public sealed partial class CredentialStore : IDisposable
 
     private static string DisplayName(Finding f)
     {
-        if (f.Endpoint is { } e && e.Host != "(unspecified)") return $"{f.Name}: {e}";
-        if (f.Endpoint?.Login is { } login) return $"{f.Name}: {login}";
+        if (f.Endpoint is { } e && e.Host != "(unspecified)") return $"{f.Name} ({e})";
+        if (f.Endpoint?.Login is { } login) return $"{f.Name} ({login})";
         if (f.Metadata.TryGetValue("detector", out var d)) return $"{f.Name} ({d})";
         return f.Name;
     }

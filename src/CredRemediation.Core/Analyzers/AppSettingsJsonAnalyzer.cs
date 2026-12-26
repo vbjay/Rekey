@@ -6,7 +6,7 @@ namespace CredRemediation.Core.Analyzers;
 
 /// <summary>
 /// ASP.NET Core JSON configuration: appsettings.json, appsettings.{Environment}.json and user-secrets secrets.json.
-/// Keys are reported in configuration form (Section:Sub:Key).
+/// Every finding is named by its full key in configuration form (Section:Sub:Key), as "dotnet user-secrets" writes it.
 /// </summary>
 public sealed class AppSettingsJsonAnalyzer : IFileAnalyzer
 {
@@ -45,7 +45,8 @@ public sealed class AppSettingsJsonAnalyzer : IFileAnalyzer
         {
             var findings = new List<Finding>();
             Walk(ctx, doc.RootElement, [], findings);
-            return findings;
+            // A connection string's extra secrets have "#part" after the key.
+            return findings.Select(f => f with { Name = f.Metadata.ContainsKey("component") ? f.Location[..f.Location.LastIndexOf('#')] : f.Location }).ToList();
         }
     }
 
@@ -56,12 +57,14 @@ public sealed class AppSettingsJsonAnalyzer : IFileAnalyzer
             case JsonValueKind.Object:
                 foreach (var prop in element.EnumerateObject())
                 {
-                    path.Add(prop.Name);
+                    // secrets.json usually has flat keys: "Smtp:Password" means the same as { "Smtp": { "Password": ... } }.
+                    var segments = prop.Name.Split(':');
+                    path.AddRange(segments);
                     if (prop.Value.ValueKind == JsonValueKind.String)
                         Leaf(ctx, element, prop.Name, prop.Value.GetString(), path, findings);
                     else
                         Walk(ctx, prop.Value, path, findings);
-                    path.RemoveAt(path.Count - 1);
+                    path.RemoveRange(path.Count - segments.Length, segments.Length);
                 }
                 break;
             case JsonValueKind.Array:
@@ -92,18 +95,20 @@ public sealed class AppSettingsJsonAnalyzer : IFileAnalyzer
 
         CredentialEndpoint? sibling = null;
         if (parent is { } p && SecretHeuristics.ClassifyName(name) is not null)
-            sibling = SiblingEndpoint(ctx, p, path);
+            sibling = SiblingEndpoint(ctx, p, path, name[..(name.LastIndexOf(':') + 1)]);
         findings.AddRange(FindingFactory.FromSetting(Name, ctx, location, name, value, sibling));
     }
 
+    /// <param name="prefix">What the key starts with when it is flat ("Smtp:"); only keys right beside it count.</param>
     /// <summary>For { "Host": "smtp.x", "Port": 587, "User": "app", "Password": "..." } builds the endpoint from the siblings.</summary>
-    private static CredentialEndpoint? SiblingEndpoint(FileAnalysisContext ctx, JsonElement parent, List<string> path)
+    private static CredentialEndpoint? SiblingEndpoint(FileAnalysisContext ctx, JsonElement parent, List<string> path, string prefix)
     {
         string? user = null, host = null;
         int? port = null;
         foreach (var prop in parent.EnumerateObject())
         {
-            var n = SecretHeuristics.NormalizeName(prop.Name);
+            if (!prop.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || prop.Name.IndexOf(':', prefix.Length) >= 0) continue;
+            var n = SecretHeuristics.NormalizeName(prop.Name[prefix.Length..]);
             if (prop.Value.ValueKind == JsonValueKind.String)
             {
                 var s = prop.Value.GetString();
