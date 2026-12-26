@@ -33,11 +33,14 @@ public sealed record GathererConfig
 
     public string ToJson() => JsonSerializer.Serialize(this, Json);
 
-    public static GathererConfig Load(string path)
+    public static GathererConfig Load(string path) => Parse(File.ReadAllText(path), path);
+
+    /// <param name="source">What to call it in messages.</param>
+    public static GathererConfig Parse(string json, string source)
     {
-        var cfg = JsonSerializer.Deserialize<GathererConfig>(File.ReadAllText(path), Json)
+        var cfg = JsonSerializer.Deserialize<GathererConfig>(json, Json)
                   ?? throw new InvalidDataException("Empty gatherer config.");
-        if (cfg.Format != FormatName) throw new InvalidDataException($"{path} is not a credgather config.");
+        if (cfg.Format != FormatName) throw new InvalidDataException($"{source} is not a credgather config.");
         if (cfg.IntakeUrl is not null)
         {
             if (!Uri.TryCreate(cfg.IntakeUrl, UriKind.Absolute, out var u) || u.Scheme != Uri.UriSchemeHttps)
