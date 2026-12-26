@@ -42,7 +42,10 @@ public static class Program
         return rc != 0 ? rc : exit;
     }
 
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont().LogToTrace();
+#pragma warning disable AVALONIA_X11_CSD // Marked experimental: try the title bar's buttons in WSL after updating Avalonia.
+    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont().LogToTrace()
+        .With(new X11PlatformOptions { EnableDrawnDecorations = TitleBar.Own });
+#pragma warning restore AVALONIA_X11_CSD
 
     public static FindingsViewer OpenViewer(string? config, StoreProvider provider, string? db, string? keyFile, out string title, out Serilog.Core.Logger log)
     {

@@ -104,6 +104,7 @@ public sealed class MainWindow : Window
         Icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri("avares://credrem-desktop/credrem-desktop.ico")));
         Background = Look.Page;
         Foreground = Look.Ink;
+        TitleBar.Apply(this);
 
         _space = new Workspace([("Credentials", CredentialsTab()), ("Groups", GroupsTab()), ("Hosts", HostsTab())], 
             [
