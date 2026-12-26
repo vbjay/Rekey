@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using CredRemediation.Core.Gathering;
 
 namespace CredRemediation.Tests;
@@ -42,7 +43,12 @@ public class ToolFinderTests
     {
         Assert.Contains("[", ToolFinder.Run(ToolFinder.Dotnet("--list-sdks")!, TimeSpan.FromSeconds(60)));
         Assert.Null(ToolFinder.Run(ToolFinder.Dotnet("no-such-command-here")!, TimeSpan.FromSeconds(60)));
-        Assert.Null(ToolFinder.Run(ToolFinder.Dotnet("--list-sdks")!, TimeSpan.Zero));
+        // Takes 30 seconds, so it can't be done in time however busy this computer is.
+        var slow = OperatingSystem.IsWindows() ? new ProcessStartInfo(Path.Combine(ToolFinder.SystemFolder, "ping.exe"), "-n 30 127.0.0.1") : new ProcessStartInfo("/bin/sleep", "30");
+        slow.RedirectStandardOutput = true;
+        var clock = Stopwatch.StartNew();
+        Assert.Null(ToolFinder.Run(slow, TimeSpan.FromMilliseconds(200)));
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20), $"stopped after {clock.Elapsed}");
         Assert.Null(ToolFinder.Run(new(Path.Combine(ToolFinder.SystemFolder, "no-such-program")) { RedirectStandardOutput = true }, TimeSpan.FromSeconds(60)));
     }
 }
