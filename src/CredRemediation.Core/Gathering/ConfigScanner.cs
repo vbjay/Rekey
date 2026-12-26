@@ -346,10 +346,7 @@ public static class EnvironmentProbe
     {
         try
         {
-            var psi = new System.Diagnostics.ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-            psi.ArgumentList.Add("--list-sdks");
-            psi.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
-            psi.Environment["DOTNET_NOLOGO"] = "1";
+            if (ToolFinder.Dotnet("--list-sdks") is not { } psi) return [];
             using var p = System.Diagnostics.Process.Start(psi);
             if (p is null) return [];
             var output = p.StandardOutput.ReadToEndAsync();

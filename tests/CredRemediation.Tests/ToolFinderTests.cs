@@ -1,0 +1,39 @@
+using CredRemediation.Core.Gathering;
+
+namespace CredRemediation.Tests;
+
+public class ToolFinderTests
+{
+    [Fact]
+    public void Planted_programs_are_never_chosen()
+    {
+        using var planted = new TempDir();
+        using var real = new TempDir();
+        const string name = "credrem-test-tool.exe";
+        File.WriteAllText(planted.File(name), "");
+        var beside = Path.Combine(AppContext.BaseDirectory, name);
+        File.WriteAllText(beside, "");
+        try
+        {
+            string Join(params string[] p) => string.Join(Path.PathSeparator, p);
+            // Current folder and the program's own folder are skipped even when PATH lists them, as are relative entries.
+            Assert.Null(ToolFinder.Find(name, Join(planted.Path, planted.Path + Path.DirectorySeparatorChar, AppContext.BaseDirectory, ".", ""), planted.Path));
+            File.WriteAllText(real.File(name), "");
+            Assert.Equal(real.File(name), ToolFinder.Find(name, Join(".", planted.Path, "\"" + real.Path + "\""), planted.Path));
+            Assert.Null(ToolFinder.Find(name, null, planted.Path));
+        }
+        finally { File.Delete(beside); }
+    }
+
+    [Fact]
+    public void Dotnet_runs_by_full_path_from_a_system_folder()
+    {
+        var psi = ToolFinder.Dotnet("--list-sdks")!;
+        Assert.True(Path.IsPathFullyQualified(psi.FileName));
+        Assert.Equal(ToolFinder.SystemFolder, psi.WorkingDirectory);
+    }
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    public void Dotnet_sdks_of_this_computer_are_found() => Assert.NotEmpty(EnvironmentProbe.DotnetSdks(TimeSpan.FromSeconds(20)));
+}

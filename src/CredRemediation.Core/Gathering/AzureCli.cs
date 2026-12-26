@@ -16,17 +16,12 @@ public static class AzureCli
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromMinutes(2);
 
-    /// <summary>Full path of az from PATH, or null. Relative PATH entries are ignored, so a planted az in the current folder is never run.</summary>
-    public static string? Find()
-    {
-        var name = OperatingSystem.IsWindows() ? "az.cmd" : "az";
-        return (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(d => d.Trim('"')).Where(Path.IsPathFullyQualified).Select(d => Path.Combine(d, name)).FirstOrDefault(File.Exists);
-    }
+    /// <summary>Full path of az from PATH, or null.</summary>
+    public static string? Find() => ToolFinder.Find(OperatingSystem.IsWindows() ? "az.cmd" : "az");
 
     public static AzureCliRunner Runner(string azPath) => async (arguments, ct) =>
     {
-        var psi = new ProcessStartInfo(azPath) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        var psi = new ProcessStartInfo(azPath) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = ToolFinder.SystemFolder };
         foreach (var a in arguments)
         {
             // az is a batch file on Windows, where cmd.exe would interpret these even inside quotes. Nothing we pass needs them.

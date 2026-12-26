@@ -30,7 +30,7 @@ internal static class DefaultRoots
 
         roots.AddRange(IisSitePaths(Path.Combine(inetsrvConfig, "applicationHost.config"), log));
         // dotnet user-secrets of every profile, including projects no longer on disk.
-        roots.AddRange(CredRemediation.Core.Analyzers.UserSecretsLocator.SecretRoots());
+        roots.AddRange(CredRemediation.Core.Gathering.UserSecretsLocator.SecretRoots());
         return roots.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
