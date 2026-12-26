@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Media;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Templates;
@@ -47,7 +48,7 @@ public sealed class Workspace : Decorator
             _panels.Add(t);
             if (p.Left) _left.Add(t);
         }
-        IHostWindow Host() => new HostWindow { Icon = icon, MinWidth = 420, MinHeight = 300, Background = Look.Page, Foreground = Look.Ink };
+        IHostWindow Host() => new HostWindow { Icon = icon, MinWidth = 420, MinHeight = 300, Background = Look.Page, Foreground = Look.Ink, FontFamily = FontFamily.Parse("fonts:Inter#Inter, $Default") };
         _factory.HostWindowLocator = new Dictionary<string, Func<IHostWindow?>> { [nameof(IDockWindow)] = Host };
         _factory.DefaultHostWindowLocator = Host;
         _dock = new DockControl { Factory = _factory, InitializeLayout = true, InitializeFactory = false };
