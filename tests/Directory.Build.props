@@ -1,0 +1,16 @@
+<Project>
+  <Import Project="..\Directory.Build.props" />
+  <!--
+    Integration tests ([Trait("Category", "Integration")]) start a real intake or viewer, use the network, or run other programs.
+      dotnet test                                    everything else
+      dotnet test -p:Integration=true                everything
+      dotnet test (dash dash)filter Category=Integration   only the integration tests
+  -->
+  <PropertyGroup Condition="'$(VSTestTestCaseFilter)' == '' and '$(Integration)' != 'true'">
+    <VSTestTestCaseFilter>Category!=Integration</VSTestTestCaseFilter>
+    <IntegrationSkipped>true</IntegrationSkipped>
+  </PropertyGroup>
+  <Target Name="SayIntegrationSkipped" BeforeTargets="VSTest" Condition="'$(IntegrationSkipped)' == 'true'">
+    <Message Importance="high" Text="$(MSBuildProjectName): leaving out integration tests. To run them too: dotnet test -p:Integration=true" />
+  </Target>
+</Project>
