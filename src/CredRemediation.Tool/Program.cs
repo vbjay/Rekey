@@ -267,12 +267,13 @@ watch.SetAction(async (p, ct) =>
     RequireDb(p);
     using var s = OpenStore(p, create: true);
     var intake = new Intake(s, PrivateKeyLoader(p), !p.GetValue(noValuesOpt));
+    await using var log = SeqLogs.Create("credrem", new CredRemediation.Core.Logging.KnownSecrets(), null, () => null);
     try
     {
         // Unlock the private key up front so a bad key or password fails at start-up, not on the first bundle.
         PrivateKeyLoader(p)().Dispose();
         await intake.WatchAsync(p.GetValue(inboxOpt)!, TimeSpan.FromSeconds(Math.Max(1, p.GetValue(intervalOpt))), p.GetValue(onceOpt),
-            p.GetValue(autoLinkOpt) && !p.GetValue(noAutoLinkOpt), m => Console.WriteLine($"{DateTime.UtcNow:O} {m}"), ct);
+            p.GetValue(autoLinkOpt) && !p.GetValue(noAutoLinkOpt), log, ct);
         return 0;
     }
     finally

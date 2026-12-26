@@ -33,7 +33,7 @@ public static class BundleUploader
         return new HttpClient(handler) { Timeout = timeout };
     }
 
-    public static async Task<UploadResult> UploadAsync(GathererConfig config, byte[] bundleBytes, string fileName, Action<string>? log,
+    public static async Task<UploadResult> UploadAsync(GathererConfig config, byte[] bundleBytes, string fileName, Serilog.ILogger? log,
         int attempts = 3, CancellationToken ct = default)
     {
         if (config.IntakeUrl is null) throw new InvalidOperationException("The config has no intake URL.");
@@ -70,7 +70,7 @@ public static class BundleUploader
             }
             if (attempt < attempts)
             {
-                log?.Invoke($"Upload attempt {attempt} failed ({last.Message}); retrying.");
+                log?.Warning("Upload attempt {Attempt} failed ({Error}); retrying.", attempt, last.Message);
                 await Task.Delay(TimeSpan.FromSeconds(5 * attempt), ct);
             }
         }

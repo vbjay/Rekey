@@ -150,8 +150,8 @@ public class ProjectTests
         using var s = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
         using var s2 = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
         s.Ingest(Bundle());
-        var log = new List<string>();
-        using var viewer = new FindingsViewer(s, log.Add);
+        var log = new TestLog();
+        using var viewer = new FindingsViewer(s, log.Logger);
         using var other = new FindingsViewer(s2);
         await viewer.LinkAsync([1, 2], null);
         await Assert.ThrowsAsync<ArgumentException>(() => viewer.NewProjectAsync("n", Discard, "discard"));
@@ -160,7 +160,7 @@ public class ProjectTests
         await viewer.NewProjectAsync("n", Discard, "DISCARD");
         Assert.NotEqual(generation, viewer.Generation);
         Assert.Null(viewer.NextUndo);
-        Assert.Contains(log, l => l.Contains("NOT saved"));
+        Assert.Contains(log.Lines, l => l.Contains("NOT saved"));
 
         // Same numbers, different project: the other window must refresh first.
         s.Ingest(Bundle("NEW", "fake-value-2"));

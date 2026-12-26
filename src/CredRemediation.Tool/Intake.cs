@@ -60,11 +60,11 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
     /// Watches a folder: each *.credbundle that has stopped changing is ingested, then moved to processed/ (or failed/ with
     /// a .error.txt beside it). Senders should copy under another name and rename to .credbundle when complete.
     /// </summary>
-    public async Task WatchAsync(string inbox, TimeSpan interval, bool once, bool autoLink, Action<string> log, CancellationToken ct)
+    public async Task WatchAsync(string inbox, TimeSpan interval, bool once, bool autoLink, Serilog.ILogger log, CancellationToken ct)
     {
         var processed = Directory.CreateDirectory(Path.Combine(inbox, "processed")).FullName;
         var failed = Directory.CreateDirectory(Path.Combine(inbox, "failed")).FullName;
-        log($"Watching {Path.GetFullPath(inbox)} every {interval.TotalSeconds:0}s for *.credbundle");
+        log.Information("Watching {Inbox} every {Seconds:0}s for *.credbundle", Path.GetFullPath(inbox), interval.TotalSeconds);
         while (!ct.IsCancellationRequested)
         {
             var ingested = 0;
@@ -74,22 +74,23 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
                 if (!once && DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < TimeSpan.FromSeconds(5)) continue;
                 try
                 {
-                    log(IngestFile(file));
+                    log.Information("{Summary}", IngestFile(file));
                     Move(file, processed);
                     ingested++;
                 }
                 catch (Exception ex) when (ex is InvalidDataException or CryptographicException or IOException or FormatException or System.Text.Json.JsonException)
                 {
-                    log($"{Path.GetFileName(file)}: FAILED - {ex.Message}");
+                    log.Warning("{File}: FAILED - {Reason}", Path.GetFileName(file), ex.Message);
                     Move(file, failed);
                     await File.WriteAllTextAsync(Path.Combine(failed, Path.GetFileName(file) + ".error.txt"), ex.Message + Environment.NewLine, ct);
                 }
             }
-            if (ingested > 0 && await MatchAsync(autoLink, ct) is { } matches) log(matches);
+            if (ingested > 0 && await MatchAsync(autoLink, ct) is { } matches) log.Information("{Matches}", matches);
             if (ingested > 0)
             {
                 var sum = store.Summary();
-                log($"Database: {sum.Credentials} credential(s), {sum.NeedsRotation} to rotate, {sum.Rotated} rotated, {sum.Hosts} host(s), {sum.Groups} linked group(s).");
+                log.Information("Database: {Credentials} credential(s), {NeedsRotation} to rotate, {Rotated} rotated, {Hosts} host(s), {Groups} linked group(s).",
+                    sum.Credentials, sum.NeedsRotation, sum.Rotated, sum.Hosts, sum.Groups);
             }
             if (once) return;
             try { await Task.Delay(interval, ct); } catch (OperationCanceledException) { return; }

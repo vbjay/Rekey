@@ -1,5 +1,6 @@
 using System.CommandLine;
 using Avalonia;
+using CredRemediation.Core.Logging;
 using CredRemediation.Store;
 
 namespace CredRemediation.Desktop;
@@ -17,11 +18,12 @@ public static class Program
         var root = new RootCommand("credrem-desktop: inspect credential findings and track rotation.") { configOpt, providerOpt, dbOpt, keyOpt };
 
         var exit = 0;
+        Serilog.Core.Logger? log = null;
         root.SetAction(p =>
         {
             try
             {
-                App.Viewer = OpenViewer(p.GetValue(configOpt), p.GetValue(providerOpt), p.GetValue(dbOpt), p.GetValue(keyOpt), out var title);
+                App.Viewer = OpenViewer(p.GetValue(configOpt), p.GetValue(providerOpt), p.GetValue(dbOpt), p.GetValue(keyOpt), out var title, out log);
                 App.Title = title;
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or UnauthorizedAccessException or System.Data.Common.DbException)
@@ -30,7 +32,7 @@ public static class Program
                 exit = 2;
                 return;
             }
-            exit = BuildAvaloniaApp().StartWithClassicDesktopLifetime([]);
+            using (log) exit = BuildAvaloniaApp().StartWithClassicDesktopLifetime([]); // sends the last events on the way out
         });
         var rc = root.Parse(args).Invoke();
         return rc != 0 ? rc : exit;
@@ -38,14 +40,18 @@ public static class Program
 
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont().LogToTrace();
 
-    public static FindingsViewer OpenViewer(string? config, StoreProvider provider, string? db, string? keyFile, out string title)
+    public static FindingsViewer OpenViewer(string? config, StoreProvider provider, string? db, string? keyFile, out string title, out Serilog.Core.Logger log)
     {
         config ??= Environment.GetEnvironmentVariable("CREDREM_CONFIG");
         CredentialStore store;
+        var secrets = new KnownSecrets();
         if (!string.IsNullOrEmpty(config))
         {
             var (prov, target, key) = IntakeConfigHost.Resolve(Path.GetFullPath(config));
             store = CredentialStore.Open(prov, target, key, createIfMissing: false);
+            secrets.Add(key);
+            if (prov != StoreProvider.Sqlite) secrets.AddConnectionString(target);
+            log = SeqLogs.ForDeployment("credrem-desktop", secrets, config);
             title = $"Credential Remediation - {Path.GetFileName(Path.GetDirectoryName(Path.GetFullPath(config)) ?? "")}";
         }
         else
@@ -56,8 +62,11 @@ public static class Program
             var key = keyFile is not null ? File.ReadAllText(keyFile).Trim()
                 : Environment.GetEnvironmentVariable("CREDREM_DB_KEY") ?? throw new ArgumentException("Pass --db-key-file or set CREDREM_DB_KEY.");
             store = CredentialStore.Open(provider, db, key, createIfMissing: false);
+            secrets.Add(key);
+            if (provider != StoreProvider.Sqlite) secrets.AddConnectionString(db);
+            log = SeqLogs.Create("credrem-desktop", secrets, null, () => null);
             title = "Credential Remediation";
         }
-        return new FindingsViewer(store, m => Console.WriteLine($"{DateTime.UtcNow:O} viewer: {m}"));
+        return new FindingsViewer(store, log.ForContext(Logs.Area, "viewer"));
     }
 }

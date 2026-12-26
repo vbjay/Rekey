@@ -82,12 +82,12 @@ cmd.SetAction(async (parse, ct) =>
     if (only.Length > 0) registry = registry.Only(only);
 
     var quiet = parse.GetValue(quietOpt);
-    void Log(string m) { if (!quiet) Console.Error.WriteLine(m); }
+    using var log = CredRemediation.Core.Logging.Logs.ForGatherer(quiet);
 
     var roots = (parse.GetValue(rootsOpt) ?? []).ToList();
     var vaults = (parse.GetValue(vaultOpt) ?? []).ToList();
     var readVaults = vaults.Count > 0 || parse.GetValue(allVaultsOpt);
-    if (roots.Count == 0 && !readVaults) roots = DefaultRoots.Get(Log);
+    if (roots.Count == 0 && !readVaults) roots = DefaultRoots.Get(log);
     var az = readVaults ? AzureCli.Find() : null;
     if (readVaults && az is null)
     {
@@ -114,7 +114,7 @@ cmd.SetAction(async (parse, ct) =>
         AllKeyVaults = parse.GetValue(allVaultsOpt),
         AzureSubscription = parse.GetValue(subscriptionOpt),
         AzureCli = az is null ? null : AzureCli.Runner(az),
-        Log = Log,
+        Log = log,
     };
 
     var bundle = await new ConfigScanner(registry).ScanAsync(options, ct);
@@ -145,7 +145,7 @@ cmd.SetAction(async (parse, ct) =>
 
     if (config?.IntakeUrl is null || parse.GetValue(noUploadOpt)) return done;
     Console.WriteLine($"Uploading to {config.IntakeUrl} ...");
-    var result = await BundleUploader.UploadAsync(config, bytes, Path.GetFileName(outPath), Log, ct: ct);
+    var result = await BundleUploader.UploadAsync(config, bytes, Path.GetFileName(outPath), log, ct: ct);
     if (!result.Ok)
     {
         Console.Error.WriteLine($"Upload FAILED ({(result.StatusCode == 0 ? "no response" : result.StatusCode.ToString())}): {result.Message}");

@@ -32,6 +32,13 @@ public sealed record IntakeConfig
     /// <summary>Address the web viewer listens on. Keep 127.0.0.1 unless in a container that publishes the port to 127.0.0.1 only.</summary>
     public string GuiBind { get; init; } = "127.0.0.1";
 
+    /// <summary>Where logs also go: Seq's address as the intake sees it. Null for the console only.</summary>
+    public string? SeqUrl { get; init; }
+    /// <summary>The same Seq as seen from outside Docker, for the desktop viewer. Null when it is <see cref="SeqUrl"/>.</summary>
+    public string? SeqLocalUrl { get; init; }
+    /// <summary>File holding the Seq API key, which can only add events. Never the key itself.</summary>
+    public string? SeqApiKeyFile { get; init; }
+
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
@@ -88,15 +95,7 @@ public static class IntakeConfigHost
     public static (StoreProvider Provider, string Target, string Key) Resolve(string configPath)
     {
         var cfg = IntakeConfig.Load(configPath);
-        var deploy = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(configPath))) ?? ".";
-        string Map(string p)
-        {
-            if (File.Exists(p)) return p;
-            if (p.StartsWith("/run/secrets/", StringComparison.Ordinal)) return Path.Combine(deploy, "secrets", p["/run/secrets/".Length..] + ".txt");
-            foreach (var dir in new[] { "data", "keys", "tls", "config", "inbox" })
-                if (p.StartsWith($"/{dir}/", StringComparison.Ordinal)) return Path.Combine(deploy, dir, p[(dir.Length + 2)..]);
-            return p;
-        }
+        string Map(string p) => MapPath(configPath, p);
 
         var target = cfg.Database;
         if (target.StartsWith("file:", StringComparison.Ordinal)) target = File.ReadAllText(Map(target[5..])).Trim();
@@ -104,5 +103,17 @@ public static class IntakeConfigHost
         if (cfg.Provider == StoreProvider.Sqlite) target = Map(target);
         var key = File.ReadAllText(Map(cfg.DatabaseKeyFile)).Trim();
         return (cfg.Provider, target, key);
+    }
+
+    /// <summary>The host-side path of a file named in an intake.json that may have been written for Docker.</summary>
+    public static string MapPath(string configPath, string p)
+    {
+        var deploy = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(configPath))) ?? ".";
+        if (File.Exists(p) || Directory.Exists(p)) return p;
+        if (p.StartsWith("/run/secrets/", StringComparison.Ordinal)) return Path.Combine(deploy, "secrets", Path.ChangeExtension(p["/run/secrets/".Length..], ".txt"));
+        foreach (var dir in new[] { "data", "keys", "tls", "config", "inbox" })
+            if (p == $"/{dir}") return Path.Combine(deploy, dir);
+            else if (p.StartsWith($"/{dir}/", StringComparison.Ordinal)) return Path.Combine(deploy, dir, p[(dir.Length + 2)..]);
+        return p;
     }
 }

@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading.RateLimiting;
 using CredRemediation.Core.Bundles;
+using CredRemediation.Core.Logging;
 using CredRemediation.Store;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -11,6 +12,7 @@ using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Serilog;
 
 namespace CredRemediation.Tool;
 
@@ -41,9 +43,12 @@ internal static class IntakeServer
         BundleKeys.LoadPrivate(pem, keyPassword).Dispose();
         var intake = new Intake(store, () => BundleKeys.LoadPrivate(pem, keyPassword), cfg.StoreSecretValues);
 
+        var secrets = new KnownSecrets().Add(dbKey, keyPassword, tlsPassword);
+        if (cfg.Provider != StoreProvider.Sqlite) secrets.AddConnectionString(dbTarget);
+        await using var log = SeqLogs.Create("credrem", secrets, cfg.SeqUrl, () => cfg.SeqApiKeyFile is { } f ? readSecretFile(f) : null);
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
-        builder.Logging.AddSimpleConsole(o => { o.SingleLine = true; o.TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss.fffffff'Z' "; o.UseUtcTimestamp = true; });
+        builder.Logging.AddSerilog(log);
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
         builder.WebHost.ConfigureKestrel(k =>
         {
@@ -65,7 +70,6 @@ internal static class IntakeServer
 
         var app = builder.Build();
         app.UseRateLimiter();
-        void Log(string m) => Console.WriteLine($"{DateTime.UtcNow:O} {m}");
 
         app.MapGet("/api/v1/health", () => Results.Text("ok"));
 
@@ -77,7 +81,7 @@ internal static class IntakeServer
             var tokenName = token.Length == 0 ? null : UploadToken.Match(UploadToken.Load(cfg.UploadTokensFile), token);
             if (tokenName is null)
             {
-                Log($"upload refused from {remote}: missing, unknown or revoked token");
+                log.Warning("upload refused from {Remote}: missing, unknown or revoked token", remote);
                 return Results.Json(new { message = "Unknown or revoked upload token." }, statusCode: 401);
             }
 
@@ -106,7 +110,8 @@ internal static class IntakeServer
             await File.WriteAllTextAsync(dest + ".sha256", $"{hash}  {name}\n", http.RequestAborted);
             File.Move(tmp, dest);
             File.SetLastWriteTimeUtc(dest, DateTime.UtcNow.AddMinutes(-1)); // complete: let the watcher take it at once
-            Log($"received bundle {env.BundleId} from {remote} (host {env.Host}, token '{tokenName}', {bytes.Length} bytes, sha256 {hash[..16]}…)");
+            log.Information("received bundle {BundleId} from {Remote} (host {Host}, token '{TokenName}', {Bytes} bytes, sha256 {Sha256Start}…)",
+                env.BundleId, remote, env.Host, tokenName, bytes.Length, hash[..16]);
             return Results.Json(new { message = "Accepted.", bundleId = env.BundleId, sha256 = hash }, statusCode: 202);
         }).RequireRateLimiting("upload");
 
@@ -119,7 +124,7 @@ internal static class IntakeServer
         {
             // The viewer gets its own connection so it never waits on an ingest in progress.
             viewerStore = CredentialStore.Open(cfg.Provider, dbTarget, dbKey, createIfMissing: false);
-            viewer = new FindingsViewer(viewerStore, m => Log("viewer: " + m));
+            viewer = new FindingsViewer(viewerStore, log.ForContext(Logs.Area, "viewer"));
             var bind = IPAddress.Parse(cfg.GuiBind);
             var inContainer = Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true";
             // Plain HTTP only on loopback (or in a container whose port compose publishes to 127.0.0.1); HTTPS otherwise.
@@ -132,7 +137,7 @@ internal static class IntakeServer
         }
         onDatabaseReady?.Invoke();
         var web = app.RunAsync(cts.Token);
-        var watcher = intake.WatchAsync(inbox, TimeSpan.FromSeconds(Math.Max(1, cfg.WatchIntervalSeconds)), once: false, autoLink: cfg.AutoLink, Log, cts.Token);
+        var watcher = intake.WatchAsync(inbox, TimeSpan.FromSeconds(Math.Max(1, cfg.WatchIntervalSeconds)), once: false, autoLink: cfg.AutoLink, log, cts.Token);
         await Task.WhenAny(web, watcher);
         await cts.CancelAsync();
         try { await Task.WhenAll(web, watcher); } catch (OperationCanceledException) { }

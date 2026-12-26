@@ -16,8 +16,8 @@ internal static class ViewerFixture
         var bundle = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false, MachineNameOverride = "WEB01" });
         store.Ingest(bundle);
         store.LinkBySecret(dryRun: false);
-        var audit = new List<string>();
-        return (dir, new FindingsViewer(store, audit.Add));
+        var audit = new TestLog();
+        return (dir, new FindingsViewer(store, audit.Logger));
     }
 }
 
@@ -27,11 +27,11 @@ public class FindingsViewerTests
     public async Task Lists_details_reveals_with_audit_and_sets_status_for_group()
     {
         using var dir = new TempDir();
-        var audit = new List<string>();
+        var audit = new TestLog();
         using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
         store.Ingest(await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false }));
         store.LinkBySecret(dryRun: false);
-        using var viewer = new FindingsViewer(store, audit.Add);
+        using var viewer = new FindingsViewer(store, audit.Logger);
 
         var summary = await viewer.SummaryAsync();
         Assert.True(summary.Credentials > 5);
@@ -45,8 +45,8 @@ public class FindingsViewerTests
 
         var secret = await viewer.Reveal(linked.Id, "test");
         Assert.False(string.IsNullOrEmpty(secret));
-        Assert.Contains(audit, a => a.Contains($"#{linked.Id}", StringComparison.Ordinal) || a.Contains(linked.Id.ToString(), StringComparison.Ordinal));
-        Assert.DoesNotContain(audit, a => a.Contains(secret!, StringComparison.Ordinal)); // the audit line never holds the value
+        Assert.Contains(audit.Lines, a => a.Contains($"#{linked.Id}", StringComparison.Ordinal) || a.Contains(linked.Id.ToString(), StringComparison.Ordinal));
+        Assert.DoesNotContain(audit.Lines, a => a.Contains(secret!, StringComparison.Ordinal)); // the audit line never holds the value
 
         var changed = await viewer.SetStatusAsync([linked.Id], CredentialStatus.Rotated, "ticket 1", wholeGroup: true);
         Assert.True(changed.Count >= 2);

@@ -17,7 +17,7 @@ public static partial class KeyVaultCollector
     public static bool IsVaultName(string name) => VaultName().IsMatch(name);
 
     public static async Task<(List<Finding> Findings, List<GatherError> Errors)> CollectAsync(AzureCliRunner az, IEnumerable<string> vaults, bool allVaults,
-        string? subscription, string machineName, Action<string>? log, CancellationToken ct)
+        string? subscription, string machineName, Serilog.ILogger? log, CancellationToken ct)
     {
         var findings = new List<Finding>();
         var errors = new List<GatherError>();
@@ -40,7 +40,7 @@ public static partial class KeyVaultCollector
             var vaultPath = $"keyvault:{vault}";
             if (!IsVaultName(vault)) { errors.Add(new GatherError(vaultPath, "Not a valid Key Vault name.")); continue; }
 
-            log?.Invoke($"Reading Key Vault {vault}");
+            log?.Information("Reading Key Vault {Vault}", vault);
             var (list, listError) = await RunAsync(az, ["keyvault", "secret", "list", "--vault-name", vault, "--include-managed", "true", .. sub], ct);
             if (list is null) { errors.Add(new GatherError(vaultPath, $"Could not list secrets: {listError}")); continue; }
 
@@ -53,7 +53,7 @@ public static partial class KeyVaultCollector
                     if (name is null || !SecretName().IsMatch(name)) { errors.Add(new GatherError(vaultPath, "Skipped a secret with an unexpected id.")); continue; }
                     // The vault refuses to return a disabled secret's value.
                     if (s.TryGetProperty("attributes", out var a) && a.TryGetProperty("enabled", out var on) && on.ValueKind == JsonValueKind.False)
-                        log?.Invoke($"  skipped {name} (disabled)");
+                        log?.Information("  skipped {SecretName} (disabled)", name);
                     else secrets.Add(name);
                 }
             }
@@ -75,7 +75,7 @@ public static partial class KeyVaultCollector
                     else findings.AddRange(FromSecret(vault, name, json.RootElement, machineName));
                 }
             }
-            log?.Invoke($"  {findings.Count - before,3} finding(s)  {vault} ({secrets.Count} secrets)");
+            log?.Information("  {Findings,3} finding(s)  {Vault} ({SecretCount} secrets)", findings.Count - before, vault, secrets.Count);
         }
         return (findings, errors);
     }

@@ -6,11 +6,11 @@ namespace CredRemediation.Gatherer;
 /// <summary>Where to look when no --root is given: IIS, the .NET Framework config folders and every IIS site's physical path.</summary>
 internal static class DefaultRoots
 {
-    public static List<string> Get(Action<string> log)
+    public static List<string> Get(Serilog.ILogger log)
     {
         if (!OperatingSystem.IsWindows())
         {
-            log("No --root given; scanning the current directory (default IIS/.NET locations only exist on Windows).");
+            log.Information("No --root given; scanning the current directory (default IIS/.NET locations only exist on Windows).");
             return [Environment.CurrentDirectory];
         }
 
@@ -35,7 +35,7 @@ internal static class DefaultRoots
     }
 
     /// <summary>Physical paths of every virtual directory in applicationHost.config (sites often live outside inetpub).</summary>
-    internal static IEnumerable<string> IisSitePaths(string applicationHostConfig, Action<string> log)
+    internal static IEnumerable<string> IisSitePaths(string applicationHostConfig, Serilog.ILogger log)
     {
         if (!File.Exists(applicationHostConfig)) return [];
         try
@@ -51,7 +51,7 @@ internal static class DefaultRoots
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or XmlException)
         {
-            log($"Could not read IIS site list from {applicationHostConfig}: {ex.Message}");
+            log.Warning("Could not read IIS site list from {File}: {Error}", applicationHostConfig, ex.Message);
             return [];
         }
     }

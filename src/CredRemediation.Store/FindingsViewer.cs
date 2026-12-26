@@ -39,7 +39,7 @@ public sealed record SummaryView(int Credentials, int NeedsRotation, int Rotated
 /// What the Blazor and Avalonia viewers do with the findings database, in one place. Thread-safe (one call at a time),
 /// so a UI and the intake's watcher can share the process. Secret values leave only through <see cref="Reveal"/>.
 /// </summary>
-public sealed class FindingsViewer(CredentialStore store, Action<string>? audit = null) : IDisposable
+public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit = null) : IDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -86,7 +86,7 @@ public sealed class FindingsViewer(CredentialStore store, Action<string>? audit 
     {
         CheckProject();
         var value = store.GetCredential(id).SecretValue;
-        audit?.Invoke($"secret of credential #{id} revealed in {who}");
+        audit?.Information("secret of credential #{CredentialId} revealed in {Viewer}", id, who);
         return value;
     });
 
@@ -94,7 +94,7 @@ public sealed class FindingsViewer(CredentialStore store, Action<string>? audit 
     {
         CheckProject();
         var changed = store.SetStatus(ids, status, string.IsNullOrWhiteSpace(note) ? null : note.Trim(), wholeGroup);
-        audit?.Invoke($"status {CredentialStatus.Normalize(status)} set on {string.Join(", ", changed)}");
+        audit?.Information("status {Status} set on {CredentialIds}", CredentialStatus.Normalize(status), changed);
         return changed;
     });
 
@@ -132,7 +132,7 @@ public sealed class FindingsViewer(CredentialStore store, Action<string>? audit 
         _undo.RemoveAt(_undo.Count - 1); // also when refused: it can't succeed later, and it would block the older ones
         NextUndo = _undo.Count > 0 ? _undo[^1].What : null;
         store.UndoLinkChange(before, after);
-        audit?.Invoke($"undone: {what}");
+        audit?.Information("undone: {Change}", what);
         return what;
     });
 
@@ -143,7 +143,7 @@ public sealed class FindingsViewer(CredentialStore store, Action<string>? audit 
     public Task<bool> RenameGroupAsync(long groupId, string? name) => Run(() => Undoable(() =>
     {
         store.RenameGroup(groupId, name);
-        audit?.Invoke($"group {groupId} renamed");
+        audit?.Information("group {GroupId} renamed", groupId);
         return true;
     }, _ => $"rename group {groupId}"));
 
@@ -153,14 +153,14 @@ public sealed class FindingsViewer(CredentialStore store, Action<string>? audit 
         if (groupIds.Count < 2) throw new ArgumentException("Pick at least two groups to merge.");
         var from = string.Join(", ", groupIds.Order());
         var g = store.Link(groupIds.Select(id => store.GroupMembers(id)[0]).ToList(), "manual", $"merged groups {from}");
-        audit?.Invoke($"merged groups {from} into {g}");
+        audit?.Information("merged groups {GroupIds} into {GroupId}", groupIds.Order().ToList(), g);
         return g;
     }, _ => $"merge groups {string.Join(", ", groupIds.Order())}"));
 
     public Task<IReadOnlyList<long>> DissolveGroupAsync(long groupId) => Run(() => Undoable(() =>
     {
         var ids = store.DissolveGroup(groupId);
-        audit?.Invoke($"group {groupId} dissolved ({string.Join(", ", ids)})");
+        audit?.Information("group {GroupId} dissolved ({CredentialIds})", groupId, ids);
         return ids;
     }, _ => $"dissolve group {groupId}"));
 
@@ -169,21 +169,21 @@ public sealed class FindingsViewer(CredentialStore store, Action<string>? audit 
     {
         CheckProject();
         var changed = store.SetGroupStatus(groupId, status, string.IsNullOrWhiteSpace(note) ? null : note.Trim());
-        audit?.Invoke($"status {CredentialStatus.Normalize(status)} set on group {groupId} ({string.Join(", ", changed)})");
+        audit?.Information("status {Status} set on group {GroupId} ({CredentialIds})", CredentialStatus.Normalize(status), groupId, changed);
         return changed;
     });
 
     public Task<long> LinkAsync(IReadOnlyCollection<long> ids, string? note) => Run(() => Undoable(() =>
     {
         var g = store.Link(ids, "manual", string.IsNullOrWhiteSpace(note) ? "linked in the viewer" : note.Trim());
-        audit?.Invoke($"linked {string.Join(", ", ids)} into group {g}");
+        audit?.Information("linked {CredentialIds} into group {GroupId}", ids, g);
         return g;
     }, g => $"link {ids.Count} credentials (group {g})"));
 
     public Task<bool> UnlinkAsync(IReadOnlyCollection<long> ids) => Run(() => Undoable(() =>
     {
         store.Unlink(ids);
-        audit?.Invoke($"unlinked {string.Join(", ", ids)}");
+        audit?.Information("unlinked {CredentialIds}", ids);
         return true;
     }, _ => ids.Count == 1 ? $"unlink #{ids.First()}" : $"unlink {ids.Count} credentials"));
 
@@ -222,7 +222,7 @@ public sealed class FindingsViewer(CredentialStore store, Action<string>? audit 
             foreach (var (name, addresses) in _liveLookups) store.SaveLiveLookup(name, addresses);
             _liveLookups.Clear();
         }
-        audit?.Invoke($"applied {chosen.Count} proposed link(s): {string.Join("; ", chosen.Select(p => string.Join(", ", p.CredentialIds)))}");
+        audit?.Information("applied {LinkCount} proposed link(s): {CredentialIds}", chosen.Count, chosen.Select(p => p.CredentialIds).ToList());
         return chosen.Count;
     }, n => $"apply {n} proposed link(s)"));
 
@@ -243,14 +243,14 @@ public sealed class FindingsViewer(CredentialStore store, Action<string>? audit 
                 }
                 : null,
         });
-        if (apply) audit?.Invoke("link by DNS applied");
+        if (apply) audit?.Information("link by DNS applied");
         return Describe(proposals, apply);
     }, _ => "link by DNS"));
 
     public Task<IReadOnlyList<ProposalView>> LinkBySecretAsync(bool apply) => Run(() => Undoable(() =>
     {
         var proposals = store.LinkBySecret(!apply);
-        if (apply) audit?.Invoke("link by same secret applied");
+        if (apply) audit?.Information("link by same secret applied");
         return Describe(proposals, apply);
     }, _ => "link by same secret"));
 
@@ -297,7 +297,7 @@ public sealed class FindingsViewer(CredentialStore store, Action<string>? audit 
     {
         CheckProject();
         store.RenameProject(name);
-        audit?.Invoke("project renamed");
+        audit?.Information("project renamed");
         return true;
     });
 
@@ -307,7 +307,7 @@ public sealed class FindingsViewer(CredentialStore store, Action<string>? audit 
         CheckProject();
         if ((password ?? "") != (repeat ?? "")) throw new ArgumentException("The two passwords don't match.");
         var path = store.ExportProject(null, string.IsNullOrEmpty(password) ? null : password);
-        audit?.Invoke($"project exported to {path}");
+        audit?.Information("project exported to {File}", path);
         return path;
     });
 
@@ -326,7 +326,7 @@ public sealed class FindingsViewer(CredentialStore store, Action<string>? audit 
             throw new ArgumentException($"Type {CredentialStore.DiscardWord} to replace the current project without saving it.");
         var r = replace();
         FollowProject();
-        audit?.Invoke($"{what}; previous project {(r.SavedTo is { } f ? $"saved to {f}" : hadData ? "NOT saved" : "was empty")}");
+        audit?.Information("{Change}; previous project {Previous}", what, r.SavedTo is { } f ? $"saved to {f}" : hadData ? "NOT saved" : "was empty");
         return r;
     });
 

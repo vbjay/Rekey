@@ -43,7 +43,7 @@ public sealed class ScanOptions
     public string? AzureSubscription { get; init; }
     /// <summary>How to run the Azure CLI. Needed when key vaults are asked for.</summary>
     public AzureCliRunner? AzureCli { get; init; }
-    public Action<string>? Log { get; init; }
+    public Serilog.ILogger? Log { get; init; }
 }
 
 /// <summary>Walks the roots, runs the matching analyzers on each file and builds a <see cref="GatherBundle"/>.</summary>
@@ -60,9 +60,8 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
         var sdks = options.UserSecretsCli == UserSecretsCliMode.Off ? [] : EnvironmentProbe.DotnetSdks(TimeSpan.FromSeconds(20));
         host = host with { DotnetSdks = sdks, Identity = MachineIdentity.Collect(), IdentityVersion = MachineIdentity.Version };
         _useCli = options.UserSecretsCli == UserSecretsCliMode.On || options.UserSecretsCli == UserSecretsCliMode.Auto && sdks.Count > 0;
-        options.Log?.Invoke(sdks.Count > 0
-            ? $".NET SDK found ({sdks.Count}); dotnet user-secrets CLI {(_useCli ? "on" : "off")}"
-            : $"No .NET SDK found; user-secrets read from files{(options.UserSecretsCli == UserSecretsCliMode.On ? " (CLI forced on, will fail quietly)" : "")}");
+        if (sdks.Count > 0) options.Log?.Information(".NET SDK found ({SdkCount}); dotnet user-secrets CLI {UserSecretsCli}", sdks.Count, _useCli ? "on" : "off");
+        else options.Log?.Information("No .NET SDK found; user-secrets read from files{Note}", options.UserSecretsCli == UserSecretsCliMode.On ? " (CLI forced on, will fail quietly)" : "");
         var files = new List<ScannedFile>();
         var findings = new List<Finding>();
         var errors = new List<GatherError>();
@@ -80,7 +79,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
                 errors.Add(new GatherError(root, "Root does not exist."));
                 continue;
             }
-            options.Log?.Invoke($"Scanning {root}");
+            options.Log?.Information("Scanning {Root}", root);
             foreach (var file in EnumerateFiles(root, options, errors, ct))
                 ScanFile(file, options, host, files, findings, errors, seenFiles);
         }
@@ -148,7 +147,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
                     Path = path, Analyzer = analyzer.Name, Size = info!.Length, LastWriteUtc = info.LastWriteTimeUtc, Sha256 = hash,
                     FindingCount = found.Count(f => string.Equals(f.FilePath, path, StringComparison.OrdinalIgnoreCase)),
                 });
-                if (found.Count > 0) options.Log?.Invoke($"  {found.Count,3} finding(s)  {path}");
+                if (found.Count > 0) options.Log?.Information("  {Findings,3} finding(s)  {Path}", found.Count, path);
             }
             catch (Exception ex) when (ex is FormatException or InvalidOperationException or ArgumentException)
             {
