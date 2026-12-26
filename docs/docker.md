@@ -102,7 +102,7 @@ scripts/setup.sh /opt/credrem --provider Postgres --public-host intake.example.c
 cd /opt/credrem && docker compose up -d
 ```
 
-On Windows with Docker Desktop, use `scripts\setup.ps1 -Dir C:\credrem` for that step. It also locks the folders to your account.
+With the .NET SDK, `credrem setup --dir /opt/credrem --mode docker` does the same without the image. On Windows with Docker Desktop, use `scripts\setup.ps1 -Dir C:\credrem` for that step. It also locks the folders to your account.
 
 ## The deployment folder
 
@@ -143,7 +143,7 @@ For another one, use **Get gatherer** in either viewer, or:
 docker compose exec intake dotnet /app/credrem.dll build-gatherer --dir / --name site-a --runtime win-x64 --current
 ```
 
-It needs no internet access: the image holds the source and every package. One build uses about 500 MB of memory.
+It needs no internet access: the image holds the source and every package. Builds happen in memory (about 500 MB each), so the container's disk stays read-only.
 
 To scan folders of this Linux host in a container instead:
 
@@ -191,7 +191,8 @@ How much is kept is set in `config/intake.json`; restart the intake afterwards:
 Gathered secrets, tokens and keys are never logged, at any level. The gatherer never talks to Seq, because it runs on servers that may be compromised. Use `credgather --verbose` to see its steps; how long each part of a scan took is
 in the host's metadata under `timings`.
 
-To do without Seq: `scripts/setup.sh ~/credrem --no-seq`. To use one you already have on your private network, see the README. Compose accepts [Seq's license](https://datalust.co/doc/eula-current.pdf) for you; the free one
+To do without Seq: `scripts/setup.sh ~/credrem --no-seq`. To use one you already have on your private network, add `--seq-url http://seq.corp.example:5341 --seq-api-key-file key.txt` instead.
+Uploads and the viewers work while Seq is down, and what is logged meanwhile is sent when it is back, if that isn't too long. Compose accepts [Seq's license](https://datalust.co/doc/eula-current.pdf) for you; the free one
 is for one user.
 
 ## Choosing a database
@@ -232,6 +233,8 @@ docker compose pull seq && docker compose up -d      # in the deployment folder
 ```
 
 `--build` rebuilds only credrem; Seq needs the `pull`. Build gatherers again when you want them to have the new version too.
+
+A deployment from before Seq gets it on the next `scripts/docker-up.sh`, or after running `docker compose up -d` twice. `setup --force` makes a new certificate and compose file, but never new keys or passwords for your data.
 
 Behind a proxy that opens HTTPS, give the build its certificate: `docker build --secret id=extra_ca,src=proxy-ca.crt --target intake -t credrem/intake:latest .`
 

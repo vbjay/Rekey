@@ -56,77 +56,32 @@ them you still get the config. It creates random secrets, the bundle key pair, a
 upload-token list, `docker-compose.yml` and `.env`.
 
 ```sh
-# With Docker only, from this source folder (Linux or WSL). The first time it builds the image and sets up ~/credrem with defaults:
-# SQLite, a default gatherer, and an intake that only this computer can reach (set CREDREM_PUBLIC_HOST for others, CREDREM_DIR for another folder).
-scripts/docker-up.sh                             # builds, starts and shows the web viewer's link; use it again after code changes
-scripts/docker-up.sh --open                      # the same, then opens the web viewer, the log viewer and the desktop viewer
-# The same by hand:
-docker compose up -d --build
-docker compose exec intake get-viewer            # the web viewer's link (it changes on every start), and how to run the desktop viewer in WSL
-scripts/desktop-wsl.sh                           # the desktop viewer in WSL; Docker builds it, so .NET isn't needed
-docker compose logs setup                        # what the first run did
-
-# Or choose for yourself. Once, make the image; then run setup from it, as you:
-docker build --target intake -t credrem/intake:latest .
-scripts/setup.sh /opt/credrem --provider Postgres --public-host intake.example.com --dns-suffix corp.example.com
-cd /opt/credrem && docker compose up -d          # PostgreSQL (healthy) -> intake on https://:8543
-
-# Or with the .NET SDK:
-credrem setup --dir /opt/credrem --mode docker --provider Sqlite --public-host intake.example.com
-credrem setup --dir C:\credrem                   # no Docker: then 'credrem serve --config C:\credrem\config\intake.json'
+scripts/docker-up.sh                 # Docker: builds, sets up ~/credrem with defaults, starts, and shows the viewer's link
+credrem setup --dir C:\credrem       # no Docker: then 'credrem serve --config C:\credrem\config\intake.json'
 ```
 
-| Choice | What runs |
-| --- | --- |
-| `Sqlite` | One SQLCipher file in `./data`. Simplest. |
-| `Postgres` | A PostgreSQL container on an internal-only network (compose profile `postgres`, volume `credrem_pgdata`). |
-| `SqlServer` | Your existing SQL Server; give `--sqlserver-connection-file`. |
+The database is SQLite, a PostgreSQL container, or a PostgreSQL or SQL Server you already run: see [Choosing a database](docs/docker.md#choosing-a-database).
 
 The intake (`credrem serve`) is an HTTPS upload endpoint plus the inbox watcher. Uploads are written to `./inbox`, then
 decrypted and ingested; files move to `inbox/processed` or `inbox/failed`. The HTTP side never opens the
 database or the private key. Bundles copied into `./inbox` by hand are ingested the same way.
 
-### Docker in WSL
+### Docker
 
-`scripts/setup-wsl-docker.sh` installs Docker Engine and compose in an Ubuntu or Debian WSL that doesn't have them, from Docker's own repository. It does nothing when Docker
-already works; `--check` only reports.
-
-```powershell
-wsl -d Ubuntu -- bash scripts/setup-wsl-docker.sh
-```
-
-Keep a WSL window open while the intake runs: Windows can shut WSL down, containers included, soon after the last one closes.
-
-The intake image contains the .NET 10 SDK, the gatherer's source and the packages it needs, so `scripts/setup.sh` and **Get gatherer** compile gatherers for Windows or Linux in the
-container, without internet access. Builds happen in memory (`/tmp`); the container's disk and `./keys` stay read-only. Running setup again on an older
-deployment replaces its `docker-compose.yml` and keeps the old one as `docker-compose.yml.old`.
+One command sets up and starts everything, in Linux or WSL. The [Docker guide](docs/docker.md) has the first start, ports and settings, updates, backup, starting over and troubleshooting.
 
 ### Logs and Seq
 
-`credrem` and both viewers log with Serilog to the console. Docker Compose also runs [Seq](https://datalust.co/seq) to search those logs: http://localhost:8545, on this
-computer only, user `admin`, password in `secrets/seq/admin_password.txt`. `docker compose exec intake get-viewer` shows the address and password. Setup makes the password and an API key once;
-the key can only add logs. The desktop viewer finds both through `intake.json`. Uploads and the viewers work without Seq, and what is logged while it is down is sent when it is back
-(if that isn't too long). Gathered secrets, tokens and keys are never logged. `credgather` logs to its own console only and doesn't know about Seq.
+`credrem` and both viewers log to the console, with timed steps (traces) when asked. Docker Compose also runs [Seq](https://datalust.co/seq) to search them: see [Logs and traces](docs/docker.md#logs-and-traces).
+Gathered secrets, tokens and keys are never logged. `credgather` logs to its own console only.
 
-The intake and both viewers also record **traces**: timed, nested steps (.NET activities), with the log lines written during them. In Seq, an upload is one tree: the request, decrypting, storing, finding rotated
-secrets. Linking, status changes, gatherer builds and web requests are traced too. The console shows plain lines unless you ask for more:
-
-| Where | Setting | Default |
-| --- | --- | --- |
-| Seq | `"logLevel"` in `intake.json` | `Debug`: all steps and details. `Verbose` adds each viewer refresh and SQL statement (without values). |
-| Console of the intake and viewers | `"consoleLogLevel"` in `intake.json`, or the variable `CREDREM_LOG_LEVEL` | `Information`. From `Debug` on it shows steps and how long they took. |
-| `credgather` | `--verbose` | Off. The bundle always records how long each part of the scan took (`timings` in the host's metadata). |
+Without Docker, a Seq you already have on the private network can be used:
 
 ```sh
-credrem setup --mode docker --seq-port 9545      # another port. With Docker only: scripts/setup.sh <folder> --seq-port 9545
-credrem setup --mode docker --no-seq             # console only
-credrem setup --seq-url http://seq.corp.example:5341 --seq-api-key-file key.txt   # a Seq you already have, on the private network; also without Docker
-docker compose up -d --force-recreate            # afterwards, in the deployment folder
-docker compose pull seq && docker compose up -d  # newest Seq (scripts/docker-up.sh does this; '--build' only rebuilds credrem)
+credrem setup --seq-url http://seq.corp.example:5341 --seq-api-key-file key.txt
 ```
 
-Compose accepts [Seq's license](https://datalust.co/doc/eula-current.pdf) for you (`ACCEPT_EULA`); the free one is for one user. The logs are in the volume `credrem_seqdata`, which
-`docker compose down -v` deletes. A deployment from before Seq gets it on the next `scripts/docker-up.sh`, or after running `docker compose up -d` twice.
+`"logLevel"` (for Seq) and `"consoleLogLevel"` in `intake.json` set how much is logged; the variable `CREDREM_LOG_LEVEL` wins over the second. For the gatherer, use `credgather --verbose`.
 
 ### Without Docker
 
@@ -219,17 +174,12 @@ credrem protect --dir C:\credrem
 credrem protect --dir C:\credrem --allow DOMAIN\svc-credrem   # when another account runs the intake
 ```
 
-### Keeping keys safe across `docker compose down`
+### Backing up keys
 
-Nothing that matters lives only inside Docker: `./keys`, `./secrets`, `./tls`, `./config` and `./data` are host folders,
-and PostgreSQL uses the external volume `credrem_pgdata`, so `docker compose down` (even `-v`) loses none of them.
-**Back up `./secrets` and `./keys` off the machine.** Without `db_key`, `key_password` and the private key nothing can be decrypted.
-`setup --force` regenerates the certificate and compose file but never `db_key`, `key_password` or the key pair.
+**Back up `secrets/` and `keys/` off the machine.** Without `db_key`, `key_password` and the private key nothing can be decrypted.
+`setup --force` makes a new certificate and compose file, but never a new `db_key`, `key_password` or key pair. `docker compose down` touches none of them ([more](docs/docker.md#backup-and-restore)).
 
-Docker publishes the intake on 8543, the viewer on 8544 and Seq on 8545 (not its usual 5341), so it can run beside a credrem without Docker (8443 and 8444). Choose others with
-`credrem setup --port <intake> --gui-port <viewer>`, with or without Docker; running setup again keeps them. Gatherers have the intake's port built in: build them again after changing it.
-
-Behind a TLS-inspecting proxy, build images with `docker build --secret id=extra_ca,src=proxy-ca.crt ...`.
+`credrem setup --port <intake> --gui-port <viewer>` changes the ports; running setup again keeps them. Gatherers have the intake's port built in: build them again after changing it.
 
 ## Linking findings that are the same account
 
@@ -443,22 +393,14 @@ With several rows selected (desktop) or checked (web), Details shows one credent
 * **Export Markdown report** (both viewers, or `credrem export --format markdown -o report.md`) writes every credential: summary, counts by status, a table of all credentials, linked groups, hosts, then each credential's details, where it was found and history.
 * Secret values are always masked in Markdown, even with `--show-secrets`, and host-supplied text is escaped so it can't add links, images or HTML. A report is safe to attach to a ticket.
 
-## Security summary
+## Security
 
-The [security plan](docs/security-plan.md) has the threat model, an operator checklist and the known limits.
+* Private networks only, with no option to turn it off. For a remote site, use a VPN or carry the encrypted bundle by hand.
+* Bundles are always encrypted to the analyst's public key; the gatherer can't open its own output.
+* Secrets are encrypted in the database, masked on screen and never logged.
+* Keep a firewall in front of the intake, and never publish its port.
 
-* Private networks only, with no option to turn it off. `credgather` checks the intake address before it reads any file and stops if it is on the internet; the address is checked again when it connects, and proxies are not used. The intake and the web viewer drop connections from internet addresses. Allowed: 10/8, 172.16/12, 192.168/16, 100.64/10 (VPN overlays), loopback, link-local and IPv6 fc00::/7. For a remote site, use a VPN or carry the encrypted bundle by hand.
-  Limits: behind NAT, a reverse proxy or Docker Desktop the intake sees the forwarder's private address, so keep a firewall in front and never publish the port. Someone who changes the source code, or copies a bundle off the machine themselves, is not stopped by this.
-* Other programs (`dotnet`, `az`) are started by full path from PATH, never from the current folder or from beside `credgather`, and run from a system folder, so a planted program or `global.json` is not used.
-* `credgather` does not open config links to other computers (`\\server\share`), and `--out` must be on the machine itself.
-* Uploads go over HTTPS to an intake whose certificate SHA-256 is pinned in the gatherer config, with an upload-only token (the intake stores only its hash; tokens are revocable). Rate-limited, size-limited, and bundles not encrypted to the intake's key are refused.
-* Bundles are always encrypted to the analyst's RSA-4096 public key (AES-256-GCM, header authenticated). The gatherer has no plaintext mode and cannot decrypt its own output. `--key-id` stops a run if the public key file was swapped.
-* Every bundle has a SHA-256 (printed and in a `.sha256` sidecar) that ingest verifies.
-* Private key: PKCS#8, AES-256, PBKDF2-SHA256 600,000 rounds.
-* Database: SQLite files are encrypted whole with SQLCipher. On every provider, secret values are additionally encrypted by credrem (AES-256-GCM, bound to the row) with a data key wrapped by a key derived from your database key, so server DBAs and database backups never see raw secrets. `credrem rekey` changes the key.
-* Secrets are masked in output by default; `--no-store-values` keeps only fingerprints and masked previews.
-* The viewers show masked values; revealing one is a click that is logged with the credential id (never the value). Text from hosts is rendered as plain text in both viewers.
-* Config files are treated as hostile: no DTDs or external entities, size limits, errors recorded rather than fatal.
+The [security plan](docs/security-plan.md) has the threat model, every protection, an operator checklist and the known limits.
 
 ## Layout
 

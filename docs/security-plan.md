@@ -44,10 +44,11 @@ Only the inbox watcher decrypts. The upload endpoint, the transfer and the targe
 
 ## On the target machine
 
-* **Key check first.** The public key is loaded and compared with the expected key id before any file is read.
+* **Key check first.** The public key is loaded and compared with the expected key id (`--key-id`, or the one in the config) before any file is read.
 * **No plaintext mode.** The bundle format has no unencrypted variant, and the intake refuses bundles for any other key.
 * **Read-only.** Files are opened for reading only. Size is limited (10 MB by default), and junctions, symlinks and links to other computers are not followed.
-* **Private addresses only.** The intake's address is checked before the scan starts, and again when connecting. Proxies are not used.
+* **Private addresses only.** The intake's address is checked before the scan starts, and again when connecting. Proxies are not used. Allowed: 10/8, 172.16/12, 192.168/16, 100.64/10 (VPN overlays), loopback, link-local and IPv6 fc00::/7. The intake and the web viewer drop connections from any other address.
+* **Output stays on the machine.** `--out` must be a local folder. Each bundle's SHA-256 is printed and written beside it, and checked when it is loaded.
 * **Trusted programs.** `dotnet` and `az` run by full path from a system folder, never from the current folder or from beside `credgather`. `dotnet user-secrets` is used by id only, so no project code runs.
 * **Chosen analyzers only.** Analyzer packs are fixed when `credgather` is built. A DLL put beside it is not loaded. An added pack's code sees every file it reads: add only what you trust.
 * **Nothing secret in metadata.** Names, OS, network settings, arguments, times. No environment variables. Fingerprint parts are sent as hashes, inside the encrypted bundle.
@@ -80,6 +81,7 @@ At the intake:
 | PostgreSQL, SQL Server | DBAs and backups see only ciphertext for secrets. Host names, logins and paths are stored in clear. | your server |
 
 * **Folders.** Setup lets only you open the deployment's folders; on Windows also Administrators and SYSTEM. `credrem serve` warns when others can, and `credrem protect` fixes it.
+* **Values are optional.** `--no-store-values` keeps only fingerprints and masked previews.
 * **Masked first.** Revealing a value is a click on one credential. It is logged with the id, never the value, and hides itself after a minute.
 * **Web viewer.** On 127.0.0.1 only, with a new access link at every start. Other sites' requests are refused, a Content-Security-Policy allows only its own scripts, and it can't be framed.
 * **Host text stays text** in both viewers, and is escaped in Markdown reports. Those are always masked.
