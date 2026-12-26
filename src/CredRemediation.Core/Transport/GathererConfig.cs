@@ -24,6 +24,8 @@ public sealed record GathererConfig
     public required string PublicKeyPem { get; init; }
     public required string KeyId { get; init; }
     public List<string> DnsSuffixes { get; init; } = [];
+    /// <summary>Time server that confirms each bundle's date (RFC 3161). Null when none is set.</summary>
+    public string? TimestampUrl { get; init; }
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {

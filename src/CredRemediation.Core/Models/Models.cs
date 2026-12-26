@@ -133,6 +133,10 @@ public sealed record GatherBundle
     public int FormatVersion { get; init; } = CurrentFormatVersion;
     public Guid BundleId { get; init; } = Guid.NewGuid();
     public DateTimeOffset GatheredAtUtc { get; init; } = DateTimeOffset.UtcNow;
+    /// <summary>When reading began, by this computer's clock. <see cref="GatheredAtUtc"/> is when it ended.</summary>
+    public DateTimeOffset? StartedAtUtc { get; init; }
+    /// <summary>A time server's timestamp for this bundle's id, taken before the first file was read (see BundleTimestamp). Null when no time server is set.</summary>
+    public string? StartTimestamp { get; init; }
     public string GathererVersion { get; init; } = typeof(GatherBundle).Assembly.GetName().Version?.ToString() ?? "0";
     public required HostInfo Host { get; init; }
     public List<string> Roots { get; init; } = [];
