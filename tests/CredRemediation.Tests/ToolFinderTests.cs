@@ -36,4 +36,13 @@ public class ToolFinderTests
     [Fact]
     [Trait("Category", "Integration")]
     public void Dotnet_sdks_of_this_computer_are_found() => Assert.NotEmpty(EnvironmentProbe.DotnetSdks(TimeSpan.FromSeconds(20)));
+
+    [Fact]
+    public void Output_comes_only_from_a_program_that_finished_well_and_in_time()
+    {
+        Assert.Contains("[", ToolFinder.Run(ToolFinder.Dotnet("--list-sdks")!, TimeSpan.FromSeconds(60)));
+        Assert.Null(ToolFinder.Run(ToolFinder.Dotnet("no-such-command-here")!, TimeSpan.FromSeconds(60)));
+        Assert.Null(ToolFinder.Run(ToolFinder.Dotnet("--list-sdks")!, TimeSpan.Zero));
+        Assert.Null(ToolFinder.Run(new(Path.Combine(ToolFinder.SystemFolder, "no-such-program")) { RedirectStandardOutput = true }, TimeSpan.FromSeconds(60)));
+    }
 }

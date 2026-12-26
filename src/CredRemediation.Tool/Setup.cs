@@ -5,6 +5,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using CredRemediation.Core.Bundles;
 using CredRemediation.Core.Transport;
+using CredRemediation.Core.Gathering;
 using CredRemediation.Store;
 
 namespace CredRemediation.Tool;
@@ -529,13 +530,7 @@ internal static class Setup
     {
         // Compose's setup service is root and says whose files these will be.
         if (GathererBuilder.InContainer && Environment.GetEnvironmentVariable(flag == "-u" ? "CREDREM_UID" : "CREDREM_GID") is { Length: > 0 } given) return given;
-        try
-        {
-            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(CredRemediation.Core.Gathering.ToolFinder.Find("id") ?? "/usr/bin/id", flag) { RedirectStandardOutput = true })!;
-            var s = p.StandardOutput.ReadToEnd().Trim();
-            p.WaitForExit();
-            return s.Length > 0 ? s : "1654";
-        }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { return "1654"; }
+        var id = new System.Diagnostics.ProcessStartInfo(ToolFinder.Find("id") ?? "/usr/bin/id", flag) { RedirectStandardOutput = true };
+        return ToolFinder.Run(id, TimeSpan.FromSeconds(10))?.Trim() is { Length: > 0 } found ? found : "1654";
     }
 }

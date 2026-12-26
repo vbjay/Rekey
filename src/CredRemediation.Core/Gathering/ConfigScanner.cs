@@ -447,17 +447,7 @@ public static class DnsCollector
 public static class EnvironmentProbe
 {
     /// <summary>Lines of 'dotnet --list-sdks', e.g. "10.0.116 [/usr/lib/dotnet/sdk]"; empty when dotnet or an SDK is missing.</summary>
-    public static List<string> DotnetSdks(TimeSpan timeout)
-    {
-        try
-        {
-            if (ToolFinder.Dotnet("--list-sdks") is not { } psi) return [];
-            using var p = System.Diagnostics.Process.Start(psi);
-            if (p is null) return [];
-            var output = p.StandardOutput.ReadToEndAsync();
-            if (!p.WaitForExit(timeout)) { p.Kill(entireProcessTree: true); return []; }
-            return p.ExitCode != 0 ? [] : output.Result.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
-        }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { return []; }
-    }
+    public static List<string> DotnetSdks(TimeSpan timeout) =>
+        (ToolFinder.Dotnet("--list-sdks") is { } dotnet ? ToolFinder.Run(dotnet, timeout) : null)
+            ?.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList() ?? [];
 }

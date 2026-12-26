@@ -33,20 +33,10 @@ public static class UserSecretsLocator
     /// </summary>
     public static string? ReadViaCli(string userSecretsId, TimeSpan timeout)
     {
-        try
-        {
-            if (ToolFinder.Dotnet("user-secrets", "list", "--id", userSecretsId, "--json") is not { } psi) return null;
-            using var p = System.Diagnostics.Process.Start(psi);
-            if (p is null) return null;
-            var stdout = p.StandardOutput.ReadToEndAsync();
-            if (!p.WaitForExit(timeout)) { p.Kill(entireProcessTree: true); return null; }
-            var text = stdout.Result;
-            var begin = text.IndexOf("//BEGIN", StringComparison.Ordinal);
-            var end = text.IndexOf("//END", StringComparison.Ordinal);
-            if (p.ExitCode != 0 || begin < 0 || end <= begin) return null;
-            return text[(begin + "//BEGIN".Length)..end].Trim();
-        }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { return null; }
+        if (ToolFinder.Dotnet("user-secrets", "list", "--id", userSecretsId, "--json") is not { } dotnet || ToolFinder.Run(dotnet, timeout) is not { } text) return null;
+        var begin = text.IndexOf("//BEGIN", StringComparison.Ordinal);
+        var end = text.IndexOf("//END", StringComparison.Ordinal);
+        return begin < 0 || end <= begin ? null : text[(begin + "//BEGIN".Length)..end].Trim();
     }
 
     public static IEnumerable<string> CandidatePaths(string userSecretsId) =>

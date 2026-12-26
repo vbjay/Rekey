@@ -52,15 +52,6 @@ public static class WslName
         return new Wsl(version, container ? null : DistroFrom(RootPath(), Environment.GetEnvironmentVariable("WSL_DISTRO_NAME")), kernel, container);
     }
 
-    private static string? RootPath()
-    {
-        try
-        {
-            using var p = Process.Start(new ProcessStartInfo("/usr/bin/wslpath", ["-w", "/"]) { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = "/" })!;
-            var output = p.StandardOutput.ReadToEndAsync();
-            if (!p.WaitForExit(3000)) { p.Kill(); return null; }
-            return p.ExitCode == 0 ? output.GetAwaiter().GetResult() : null;
-        }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException) { return null; }
-    }
+    private static string? RootPath() => ToolFinder.Run(
+        new ProcessStartInfo("/usr/bin/wslpath", ["-w", "/"]) { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = "/" }, TimeSpan.FromSeconds(3));
 }

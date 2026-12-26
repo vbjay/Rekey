@@ -35,6 +35,21 @@ public static class ToolFinder
         return psi;
     }
 
+    /// <summary>What a program printed, or null when it can't be started, fails or takes too long (it is stopped then).</summary>
+    public static string? Run(ProcessStartInfo program, TimeSpan timeout)
+    {
+        try
+        {
+            using var p = Process.Start(program);
+            if (p is null) return null;
+            var output = p.StandardOutput.ReadToEndAsync();
+            if (program.RedirectStandardError) p.BeginErrorReadLine(); // unread, a full pipe would stop the program
+            if (!p.WaitForExit(timeout)) { p.Kill(entireProcessTree: true); return null; }
+            return p.ExitCode == 0 ? output.GetAwaiter().GetResult() : null;
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException) { return null; }
+    }
+
     /// <summary>A folder ordinary accounts can't put files in.</summary>
     public static string SystemFolder => OperatingSystem.IsWindows() ? Environment.SystemDirectory : "/";
 }
