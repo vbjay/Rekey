@@ -1,6 +1,10 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
+using Dock.Avalonia.Controls;
 
 namespace CredRemediation.Desktop;
 
@@ -47,23 +51,49 @@ internal static class Look
         Set(Brushes.White, "AccentButtonForeground", "AccentButtonForegroundPointerOver", "AccentButtonForegroundPressed", "TextControlBackground", "ComboBoxBackground");
         Set(new Thickness(1), "ButtonBorderThemeThickness");
         Set(new CornerRadius(7), "ControlCornerRadius");
-        Set(16.0, "TabItemHeaderFontSize");
-        Set(Section, "TabItemHeaderForegroundUnselected"); Set(Title, "TabItemHeaderForegroundSelected", "TabItemHeaderForegroundUnselectedPointerOver", "TabItemHeaderForegroundSelectedPointerOver");
         Set(Head, "DataGridColumnHeaderBackgroundBrush", "DataGridRowGroupHeaderBackgroundBrush"); Set(Brush.Parse("#24587f"), "DataGridColumnHeaderForegroundBrush");
         Set(Line, "DataGridGridLinesBrush");
         Set(Brush.Parse("#cfe8fd"), "DataGridRowSelectedBackgroundBrush", "DataGridRowSelectedUnfocusedBackgroundBrush");
         Set(Brush.Parse("#bfdffb"), "DataGridRowSelectedHoveredBackgroundBrush", "DataGridRowSelectedHoveredUnfocusedBackgroundBrush");
         Set(1.0, "DataGridRowSelectedBackgroundOpacity", "DataGridRowSelectedUnfocusedBackgroundOpacity", "DataGridRowSelectedHoveredBackgroundOpacity", "DataGridRowSelectedHoveredUnfocusedBackgroundOpacity");
         Set(Color.Parse("#f1f8fe"), "DataGridRowHoveredBackgroundColor");
+        // The docking library's own names.
+        foreach (var at in new[] { "ToolChromeControl", "ToolTabStripItem", "ToolPinItemControl", "DocumentTabStripItem" })
+        {
+            Set("_Pop out", $"{at}FloatString"); Set("Pop out _all", $"{at}FloatAllString"); Set("Open as _tab", $"{at}DockAsDocumentString"); Set("Put _back", $"{at}DockString"); Set("_Hide at the edge", $"{at}AutoHideString");
+        }
+        var tabText = Brush.Parse("#2b5f8c");
+        Set(Strong, "DockApplicationAccentBrushLow", "DockTabActiveBackgroundBrush", "DockTabActiveIndicatorBrush", "DockSurfaceHeaderActiveBrush", "DockTargetIndicatorBrush", "DockThemeAccentBrush");
+        Set(StrongHover, "DockApplicationAccentBrushMed", "DockApplicationAccentBrushHigh", "DockSplitterDragBrush"); Set(Brush.Parse("#a9d0ef"), "DockSplitterHoverBrush");
+        Set(Brushes.White, "DockApplicationAccentForegroundBrush", "DockTabActiveForegroundBrush", "DockDocumentTabSelectedForegroundBrush", "DockSurfacePanelBrush");
+        Set(Brushes.Transparent, "DockThemeBackgroundBrush", "DockThemeControlBackgroundBrush", "DockSurfaceWorkbenchBrush", "DockSurfaceEditorBrush", "DockDocumentTabStripBackgroundBrush", "DockTabBackgroundBrush", "DockSplitterIdleBrush", "DockSurfaceSidebarBrush");
+        Set(tabText, "DockTabForegroundBrush", "DockDocumentTabPointerOverForegroundBrush", "DockToolChromeIconBrush"); Set(Link, "DockTabSelectedForegroundBrush"); Set(Ink, "DockThemeForegroundBrush");
+        Set(Brush.Parse("#b3ffffff"), "DockTabHoverBackgroundBrush"); Set(SectionHead, "DockSurfaceHeaderBrush");
+        Set(Line, "DockThemeBorderLowBrush", "DockBorderSubtleBrush", "DockSeparatorBrush", "DockDocumentContentBorderBrush"); Set(StrongLine, "DockBorderStrongBrush", "DockWindowChromeBorderBrush");
     }
 
-    private static LinearGradientBrush Down(params string[] colors) => Gradient(new RelativePoint(0, 1, RelativeUnit.Relative), colors);
-    private static LinearGradientBrush Across(params string[] colors) => Gradient(new RelativePoint(1, 1, RelativeUnit.Relative), colors);
+    /// <summary>View tabs as rounded buttons, the open one filled: the web viewer's ".tabs button".</summary>
+    public static IEnumerable<Style> Tabs()
+    {
+        static Style Of(string? state, params SetterBase[] setters)
+        {
+            var s = new Style(x => state is null ? x.OfType<DocumentTabStripItem>() : x.OfType<DocumentTabStripItem>().Class(state));
+            foreach (var x in setters) s.Setters.Add(x);
+            return s;
+        }
+        yield return Of(null, new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(18)), new Setter(TemplatedControl.PaddingProperty, new Thickness(16, 7)), new Setter(Layoutable.MarginProperty, new Thickness(0, 2, 6, 6)),
+            new Setter(TemplatedControl.FontSizeProperty, 14.0), new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(0)));
+        yield return Of(":selected", new Setter(TemplatedControl.BackgroundProperty, Strong), new Setter(TemplatedControl.ForegroundProperty, Brushes.White), new Setter(TemplatedControl.FontWeightProperty, FontWeight.SemiBold));
+    }
 
-    private static LinearGradientBrush Gradient(RelativePoint end, string[] colors)
+    private static IBrush Down(params string[] colors) => Gradient(new RelativePoint(0, 1, RelativeUnit.Relative), colors);
+    private static IBrush Across(params string[] colors) => Gradient(new RelativePoint(1, 1, RelativeUnit.Relative), colors);
+
+    // Immutable, so it doesn't matter which thread uses this class first.
+    private static IBrush Gradient(RelativePoint end, string[] colors)
     {
         var b = new LinearGradientBrush { StartPoint = RelativePoint.TopLeft, EndPoint = end };
         for (var i = 0; i < colors.Length; i++) b.GradientStops.Add(new GradientStop(Color.Parse(colors[i]), i / (double)(colors.Length - 1)));
-        return b;
+        return b.ToImmutable();
     }
 }

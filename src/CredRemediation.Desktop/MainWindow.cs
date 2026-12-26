@@ -1,9 +1,11 @@
 using System.Text.Json;
 using Avalonia;
+using Avalonia.VisualTree;
 using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using Avalonia.Data;
+using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -27,7 +29,6 @@ public sealed class MainWindow : Window
     private readonly TextBlock _refreshed = new() { VerticalAlignment = VerticalAlignment.Center, Foreground = Look.Muted };
     private readonly CheckBox _auto = new() { Content = "Auto refresh", IsChecked = true };
     private readonly TextBlock _error = new() { Foreground = Brushes.Firebrick, TextWrapping = TextWrapping.Wrap, IsVisible = false };
-    private readonly TabControl _tabs = new();
 
     // credentials tab
     private readonly TextBox _search = new() { PlaceholderText = "Search name, server or login", Width = 260 };
@@ -55,6 +56,11 @@ public sealed class MainWindow : Window
     private readonly StackPanel _groupsPanel = new() { Spacing = 10, Margin = new Thickness(12) };
     private readonly DataGrid _hostsGrid = Grid(false);
     private readonly ComboBox _bundlePick = new() { MinWidth = 380 };
+    private readonly ScrollViewer _metadataScroll = new() { AllowAutoHide = false };
+    private readonly TreeView _metadataTree = new() { Background = Brushes.Transparent };
+    private readonly CheckBox _metadataAsText = new() { Content = "Plain text" };
+    private readonly HashSet<string> _closedSections = [];
+    private Button? _expandAll, _collapseAll;
     private readonly TextBox _metadata = new() { IsReadOnly = true, AcceptsReturn = true, FontFamily = new FontFamily("Cascadia Mono,Consolas,DejaVu Sans Mono,monospace"), FontSize = 12, TextWrapping = TextWrapping.Wrap };
     private IReadOnlyList<BundleView> _bundles = [];
     private readonly ListBox _suffixes = new() { MaxHeight = 130, Background = Brushes.White, BorderBrush = Look.ControlLine, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7) };
@@ -62,9 +68,25 @@ public sealed class MainWindow : Window
     private readonly TextBox _aliasName = new() { PlaceholderText = "Name (sql01.corp.example.com)" }, _aliasTarget = new() { PlaceholderText = "Is really: IP or other name" };
     private readonly CheckBox _live = new() { Content = "Also resolve from this machine" };
 
-    public MainWindow(FindingsViewer viewer)
+    private readonly Func<string, string, string, Task<(string? File, string Message)>>? _makeGatherer;
+    private readonly TextBox _gathererName = new() { Text = "default", MaxLength = 40, PlaceholderText = "Name" };
+    private readonly SelectableTextBlock _gathererResult = new() { TextWrapping = TextWrapping.Wrap, IsVisible = false };
+    private Button? _buildGatherer, _openGatherer;
+    private static readonly string[] Runtimes = [.. new[] { System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier, "win-x64", "linux-x64" }.Distinct()];
+    private readonly ComboBox _gathererRuntime = new()
+    {
+        ItemsSource = Runtimes.Select(r => r switch { "win-x64" => "For Windows", "linux-x64" => "For Linux", _ => $"For {r}" }).ToList(), SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch,
+    };
+    private readonly TextBox _gathererHost = new() { MaxLength = 253, PlaceholderText = "Intake host name (optional)" };
+    private string? _gathererFile;
+    private readonly Expander _warnings = new() { IsVisible = false, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(12, 8, 12, 0) };
+    private WarningList _warningsShown = WarningList.None;
+
+    public MainWindow(FindingsViewer viewer, Func<string, string, string, Task<(string? File, string Message)>>? makeGatherer = null)
     {
         _viewer = viewer;
+        _makeGatherer = makeGatherer;
+        _remediation = new RemediationCard(viewer);
         _link = Btn("Link selected", LinkSelectedAsync, accent: true);
         _unlink = Btn("Unlink selected", UnlinkSelectedAsync);
         _clear = Btn("Clear", () => { _grid.SelectedItems.Clear(); return Task.CompletedTask; });
@@ -77,47 +99,56 @@ public sealed class MainWindow : Window
         _checkBar.Children.Add(Btn("Clear", () => { CheckProposals(false); return Task.CompletedTask; }));
         _merge = Btn("Merge checked groups", MergeAsync, accent: true);
         Width = 1400; Height = 860; MinWidth = 900; MinHeight = 560;
+        SizeChanged += (_, _) => { if (_warnings.Content is ScrollViewer s) s.MaxHeight = WarningsHeight; };
         Title = "Credential Remediation";
+        Icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri("avares://credrem-desktop/credrem-desktop.ico")));
         Background = Look.Page;
         Foreground = Look.Ink;
 
+        _space = new Workspace([("Credentials", CredentialsTab()), ("Groups", GroupsTab()), ("Hosts", HostsTab())], 
+            [
+                new(ProjectSection, PanelOf(ProjectSection, ProjectCards(), Look.Side), Left: true), new(DnsSection, PanelOf(DnsSection, DnsCards(), Look.Side), Left: true),
+                new(Details, PanelOf(Details, new Panel { Children = { _detail, _hostDetail } }), Left: false), new(Remediation, PanelOf(Remediation, _remediation), Left: false),
+            ], Icon) { Margin = new Thickness(12, 8, 12, 12) };
         Content = new DockPanel
         {
             Children =
             {
                 Dock(Header(), Avalonia.Controls.Dock.Top),
                 Dock(_error, Avalonia.Controls.Dock.Top),
-                Dock(SidePanel(), Avalonia.Controls.Dock.Left),
-                _tabs,
+                Dock(_warnings, Avalonia.Controls.Dock.Top),
+                _space,
             },
         };
-        _tabs.ItemsSource = new[]
-        {
-            new TabItem { Header = "Credentials", Content = CredentialsTab() },
-            new TabItem { Header = "Groups", Content = GroupsTab() },
-            new TabItem { Header = "Hosts", Content = HostsTab() },
-        };
-        _tabs.SelectionChanged += async (_, e) => { if (e.Source == _tabs) { Notice(""); await Guard(LoadTabAsync); } };
+        // A notice is about what was just done, so it doesn't wait for the panel to be shown again.
+        _projectNotice.DetachedFromVisualTree += (_, _) => ProjectNotice("");
+        _linkNotice.DetachedFromVisualTree += (_, _) => LinkNotice("");
+        PanelsMoved();
+        _space.Moved += PanelsMoved;
+        _space.ViewsChanged += async () => { Notice(""); DetailsFollowViews(); await Guard(LoadTabAsync); };
 
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
         _refreshTimer.Tick += async (_, _) => { if (_auto.IsChecked == true && _secret is null) await RefreshAsync(); };
         _hideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
         _hideTimer.Tick += (_, _) => HideSecret();
         Opened += async (_, _) => { await RefreshAsync(); _refreshTimer.Start(); };
-        Closed += (_, _) => { _refreshTimer.Stop(); _hideTimer.Stop(); };
+        Closed += (_, _) => { _refreshTimer.Stop(); _hideTimer.Stop(); _space.CloseWindows(); };
     }
 
     /// <summary>Selects a tab by header and waits for it to load (also used by the headless render test).</summary>
     public async Task ShowTabAsync(string header)
     {
-        _tabs.SelectedItem = ((IEnumerable<TabItem>)_tabs.ItemsSource!).First(t => (string)t.Header! == header);
+        _space.ShowView(header);
         await Guard(LoadTabAsync);
     }
 
     public async Task SelectCredentialAsync(long id)
     {
         await ShowTabAsync("Credentials");
+        if (_space.PlaceOf(Details) != PanelPlace.Tab) _space.Show(Details);
         _grid.SelectedItem = _rows.FirstOrDefault(r => r.Credential.Id == id);
+        DetailsFollowViews();
+        ShowHost(false);
         await ShowDetailAsync(id);
     }
 
@@ -131,7 +162,10 @@ public sealed class MainWindow : Window
     public async Task SelectHostAsync(string machine)
     {
         await ShowTabAsync("Hosts");
+        if (_space.PlaceOf(Details) != PanelPlace.Tab) _space.Show(Details);
         _hostsGrid.SelectedItem = (_hostsGrid.ItemsSource as IEnumerable<HostRow>)?.FirstOrDefault(h => h.MachineName == machine);
+        DetailsFollowViews();
+        ShowHost(true);
         await LoadBundlesAsync(machine);
     }
 
@@ -196,15 +230,53 @@ public sealed class MainWindow : Window
         return new Border
         {
             Background = Look.Bar, BorderBrush = Look.StrongLine, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(16, 11),
-            Child = new DockPanel
+            Child = new TwoEnds(
+                new WrapPanel { ItemSpacing = 16, LineSpacing = 8, Children = { new TextBlock { Text = "Credential Remediation", FontSize = 19, FontWeight = FontWeight.SemiBold, Foreground = Look.Title, VerticalAlignment = VerticalAlignment.Center }, _summary } },
+                new WrapPanel { ItemSpacing = 10, LineSpacing = 8, Children = { LayoutMenu(), export, refresh, _auto, _refreshed } }),
+        };
+    }
+
+    private Button LayoutMenu()
+    {
+        // _space is made after this menu.
+        MenuItem Item(string text, Action go) { var m = new MenuItem { Header = text }; m.Click += (_, _) => go(); return m; }
+        void Tabs(string first, string second) { PlacePanel(first, PanelPlace.Tab); PlacePanel(second, PanelPlace.Tab); _space.Show(first); }
+        var close = Item("Close all popped-out windows", PutBackPanels);
+        var menu = new MenuFlyout
+        {
+            Items =
             {
-                Children =
-                {
-                    Dock(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { export, refresh, _auto, _refreshed } }, Avalonia.Controls.Dock.Right),
-                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Children = { new TextBlock { Text = "Credential Remediation", FontSize = 19, FontWeight = FontWeight.SemiBold, Foreground = Look.Title, VerticalAlignment = VerticalAlignment.Center }, _summary } },
-                },
+                Item("All panels as tabs", TabPanels), Item("All panels beside the list", ShowPanels), Item("Hide all panels at the edges", HidePanels),
+                new Separator(), Item("Project and DNS and linking as tabs", () => Tabs(ProjectSection, DnsSection)), Item("Details and Remediation as tabs", () => Tabs(Details, Remediation)),
+                new Separator(), close, Item("Reset layout", ResetLayout),
             },
         };
+        menu.Opening += (_, _) => close.IsEnabled = _space.AnyWindow;
+        return new Button { Content = "Layout ▾", Flyout = menu };
+    }
+
+    /// <summary>Builds a credgather that sends to this deployment's intake.</summary>
+    private Control GathererCard()
+    {
+        if (_makeGatherer is null) return Card("Get gatherer", new TextBlock { Text = "This viewer wasn't opened from a credrem setup folder.", Foreground = Look.Muted, TextWrapping = TextWrapping.Wrap });
+        _buildGatherer = Wide(Btn("Build gatherer", BuildGathererAsync, accent: true));
+        _openGatherer = Wide(Btn("Open its folder", async () => { if (_gathererFile is not null) await Avalonia.Platform.Storage.LauncherExtensions.LaunchDirectoryInfoAsync(Launcher, new DirectoryInfo(Path.GetDirectoryName(_gathererFile)!)); }));
+        _openGatherer.IsVisible = false;
+        return Card("Get gatherer", _gathererName, _gathererHost, _gathererRuntime, _buildGatherer, _gathererResult, _openGatherer,
+            new TextBlock { Text = "Builds a credgather that sends to this setup's intake. Enter a host name if the scanned computers reach it under another one than now; it is then kept. An existing name keeps its upload token; a new name gets its own. The file holds that token, so keep it private.", Foreground = Look.Muted, TextWrapping = TextWrapping.Wrap });
+    }
+
+    private async Task BuildGathererAsync()
+    {
+        (_buildGatherer!.IsEnabled, _gathererName.IsEnabled, _gathererHost.IsEnabled, _gathererRuntime.IsEnabled, _openGatherer!.IsVisible) = (false, false, false, false, false);
+        (_gathererResult.Text, _gathererResult.IsVisible) = ("Building. This can take a minute.", true);
+        try
+        {
+            (_gathererFile, var message) = await _makeGatherer!(_gathererName.Text ?? "", Runtimes[Math.Max(0, _gathererRuntime.SelectedIndex)], _gathererHost.Text ?? "");
+            _gathererResult.Text = _gathererFile is null ? message : $"{message}\n{_gathererFile}";
+            _openGatherer.IsVisible = _gathererFile is not null;
+        }
+        finally { _buildGatherer.IsEnabled = _gathererName.IsEnabled = _gathererHost.IsEnabled = _gathererRuntime.IsEnabled = true; }
     }
 
     private Control CredentialsTab()
@@ -230,6 +302,7 @@ public sealed class MainWindow : Window
         _grid.SelectionChanged += async (_, _) =>
         {
             if (_reloading) return;
+            ShowHost(false);
             if (SelectedIds() is [var id] && id != _current?.Credential.Id) await ShowDetailAsync(id);
             else UpdateDetailButtons();
         };
@@ -238,20 +311,92 @@ public sealed class MainWindow : Window
         filters.Margin = new Thickness(12, 8);
         var selection = Row(_picked, _link, _unlink, _clear, _undo, _notice);
         selection.Margin = new Thickness(12, 0, 12, 8);
-        var split = new Grid { ColumnDefinitions = new ColumnDefinitions("1.15*,10,*") };
-        split.Margin = new Thickness(12, 0, 12, 12);
-        split.Children.Add(Surface(_grid));
-        split.Children.Add(Col(new GridSplitter { Background = Brushes.Transparent }, 1));
-        split.Children.Add(Col(Surface(new ScrollViewer { Content = _detail }), 2));
-        _detail.Children.Add(Muted("Select a credential."));
-        return new DockPanel { Children = { Dock(filters, Avalonia.Controls.Dock.Top), Dock(selection, Avalonia.Controls.Dock.Top), split } };
+        var list = Surface(_grid);
+        list.Margin = new Thickness(12, 0, 12, 12);
+        DrawDetail();
+        // The first click of a double-click leaves only its row selected. When several were, they are selected again.
+        List<CredentialListRow> beforeClick = [];
+        _grid.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            if (e.ClickCount == 1) beforeClick = e.KeyModifiers == KeyModifiers.None ? _grid.SelectedItems.OfType<CredentialListRow>().ToList() : [];
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        _grid.DoubleTapped += async (_, e) =>
+        {
+            // A row, not a heading, the scroll bar or a group's button.
+            var clicked = (e.Source as Visual)?.GetSelfAndVisualAncestors().TakeWhile(v => v != _grid).ToList() ?? [];
+            if (clicked.OfType<Button>().Any() || clicked.OfType<DataGridRow>().FirstOrDefault()?.DataContext is not CredentialListRow row) return;
+            if (beforeClick.Count > 1 && beforeClick.Contains(row))
+            {
+                _reloading = true;
+                try { SelectRows([row, .. beforeClick.Where(r => r != row)]); }
+                finally { _reloading = false; }
+                UpdateDetailButtons();
+            }
+            if (_current?.Credential.Id != row.Credential.Id) await ShowDetailAsync(row.Credential.Id);
+            PopOutDetails();
+        };
+        return new DockPanel { Children = { Dock(filters, Avalonia.Controls.Dock.Top), Dock(selection, Avalonia.Controls.Dock.Top), list } };
     }
+
+    private const string Details = "Details", Remediation = "Remediation";
+    private readonly Workspace _space;
+    private readonly List<(string Panel, StackPanel Buttons, TextBlock Error)> _panelTops = [];
+
+    /// <summary>The window the details panel is in; null while it is in this one.</summary>
+    public Window? DetailsWindow => _space.WindowOf(Details);
+    public Window? RemediationWindow => _space.WindowOf(Remediation);
+    public Window? PanelWindow(string panel) => _space.WindowOf(panel);
+    public PanelPlace PlaceOf(string panel) => _space.PlaceOf(panel);
+
+    /// <summary>Moves the details panel to its own window, or brings that window to the front. It keeps following the list. Closing the window puts it back.</summary>
+    public void PopOutDetails() => PlacePanel(Details, PanelPlace.Window);
+
+    /// <summary>Puts a panel beside the tabs, among them, or in its own window (also used by the headless render test).</summary>
+    public void PlacePanel(string panel, PanelPlace to) => _space.Place(panel, to);
+
+    public void ResetLayout() => _space.Reset();
+    public void ShowPanels() => _space.ShowPanels();
+    public void HidePanels() => _space.HidePanels();
+    public void TabPanels() => _space.TabPanels();
+    public void PutBackPanels() => _space.PutBackAll();
+    public bool IsHidden(string panel) => _space.IsHidden(panel);
+
+    /// <summary>A panel: its content scrolls below the button that puts it back, if it isn't beside the list.</summary>
+    private DockPanel PanelOf(string name, Control content, IBrush? background = null)
+    {
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(14, 8, 14, 0), HorizontalAlignment = HorizontalAlignment.Right };
+        // Errors show in the main window, which may be covered.
+        var error = new TextBlock { Foreground = _error.Foreground, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(14, 10, 14, 0), IsVisible = false };
+        _panelTops.Add((name, buttons, error));
+        return new DockPanel { Background = background ?? Brushes.White, Children = { Dock(error, Avalonia.Controls.Dock.Top), Dock(buttons, Avalonia.Controls.Dock.Top), new ScrollViewer { Content = content, AllowAutoHide = false } } };
+    }
+
+    private void PanelsMoved()
+    {
+        ErrorsInWindows();
+        foreach (var (panel, buttons, _) in _panelTops)
+        {
+            Button To(string text, Action go) => Btn(text, () => { go(); return Task.CompletedTask; });
+            var place = _space.PlaceOf(panel);
+            if (buttons.Tag is PanelPlace shown && shown == place) continue;
+            buttons.Tag = place;
+            buttons.Children.Clear();
+            // Beside the list, the menu in its title bar has everything.
+            if (place == PanelPlace.Window) buttons.Children.Add(To("Put back", () => _space.PutBack(panel)));
+            if (place == PanelPlace.Tab) buttons.Children.Add(To("Put beside the list", () => _space.Place(panel, PanelPlace.Side)));
+            buttons.IsVisible = buttons.Children.Count > 0;
+        }
+        UpdateDetailButtons();
+    }
+
+    /// <summary>Open warnings take at most a third of the window, so the panels below keep room to scroll.</summary>
+    private double WarningsHeight => Math.Min(300, Math.Max(Bounds.Height, MinHeight) / 3);
 
     private Control GroupsTab()
     {
         var bar = Row(_merge, _undo2, _groupsNotice);
         bar.Margin = new Thickness(12, 8, 12, 0);
-        return new DockPanel { Children = { Dock(bar, Avalonia.Controls.Dock.Top), new ScrollViewer { Content = _groupsPanel } } };
+        return new DockPanel { Children = { Dock(bar, Avalonia.Controls.Dock.Top), new ScrollViewer { Content = _groupsPanel, AllowAutoHide = false } } };
     }
 
     // The same eight colors as .badge.g0 to .g7 in the web viewer's app.css.
@@ -282,17 +427,46 @@ public sealed class MainWindow : Window
     private Control HostsTab()
     {
         AddColumns(_hostsGrid, ("Machine", "MachineName"), ("FQDN", "Fqdn"), ("OS", "Os"), ("Credentials", "Credentials"), ("Bundles", "Bundles"), ("Last gathered", "LastSeen"));
-        _hostsGrid.SelectionChanged += async (_, _) => { if (_hostsGrid.SelectedItem is HostRow h) await LoadBundlesAsync(h.MachineName); };
+        _hostsGrid.SelectionChanged += async (_, _) =>
+        {
+            if (_hostsGrid.SelectedItem is not HostRow h) return;
+            if (h.MachineName != _hostShown) ShowHost(true); // not just a refresh
+            await LoadBundlesAsync(h.MachineName);
+        };
+        // The one already selected, after looking at something else.
+        _hostsGrid.Tapped += (_, e) => { if (RowUnder(e, _hostsGrid) is HostRow) ShowHost(true); };
+        _grid.Tapped += (_, e) => { if (RowUnder(e, _grid) is CredentialListRow) ShowHost(false); };
+        _hostsGrid.DoubleTapped += (_, e) => { if (RowUnder(e, _hostsGrid) is HostRow) PopOutDetails(); };
         _bundlePick.SelectionChanged += (_, _) => ShowMetadata();
-        var right = new DockPanel { Margin = new Thickness(12) };
-        right.Children.Add(Dock(_bundlePick, Avalonia.Controls.Dock.Top));
-        right.Children.Add(new ScrollViewer { Margin = new Thickness(0, 8, 0, 0), Content = _metadata });
-        var split = new Grid { ColumnDefinitions = new ColumnDefinitions("*,10,*") };
-        split.Margin = new Thickness(12);
-        split.Children.Add(Surface(_hostsGrid));
-        split.Children.Add(Col(new GridSplitter { Background = Brushes.Transparent }, 1));
-        split.Children.Add(Col(Surface(right), 2));
-        return split;
+        _expandAll = Btn("Expand all", () => { _closedSections.Clear(); ShowMetadata(); return Task.CompletedTask; });
+        _collapseAll = Btn("Collapse all", () => { _closedSections.UnionWith(JsonDisplay.Sections(PickedMetadata)); ShowMetadata(); return Task.CompletedTask; });
+        _metadataAsText.IsCheckedChanged += (_, _) => ShowMetadata();
+        _metadataScroll.Content = _metadata;
+        _hostDetail.Children.AddRange([_hostTitle, _hostFacts, _bundlePick, Row(_expandAll, _collapseAll, _metadataAsText), _metadataTree, _metadataScroll]);
+        ShowMetadata();
+        var list = Surface(_hostsGrid);
+        list.Margin = new Thickness(12);
+        return list;
+    }
+
+    // The Details panel is about a credential or a host, whichever was picked last.
+    private readonly StackPanel _hostDetail = new() { Spacing = 8, Margin = new Thickness(14), IsVisible = false };
+    private readonly SelectableTextBlock _hostTitle = new() { FontSize = 16, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap }, _hostFacts = new() { TextWrapping = TextWrapping.Wrap };
+    private string? _hostShown;
+    private bool _hostsWereOpen, _credentialsWereOpen = true;
+
+    private void ShowHost(bool host) => (_hostDetail.IsVisible, _detail.IsVisible) = (host, !host);
+
+    private static object? RowUnder(Avalonia.Interactivity.RoutedEventArgs e, DataGrid grid) =>
+        (e.Source as Visual)?.GetSelfAndVisualAncestors().TakeWhile(v => v != grid).OfType<DataGridRow>().FirstOrDefault()?.DataContext;
+
+    /// <summary>The details follow the list that came to the front.</summary>
+    private void DetailsFollowViews()
+    {
+        var (hosts, credentials) = (_space.IsOpen("Hosts"), _space.IsOpen("Credentials"));
+        if (hosts && !_hostsWereOpen) ShowHost(true);
+        else if (credentials && !_credentialsWereOpen) ShowHost(false);
+        (_hostsWereOpen, _credentialsWereOpen) = (hosts, credentials);
     }
 
     private Control DnsCards()
@@ -303,13 +477,14 @@ public sealed class MainWindow : Window
         var removeAlias = Wide(Btn("Remove aliases for name", async () => { await _viewer.RemoveAliasAsync(_aliasName.Text ?? ""); await LoadDnsAsync(); }));
         _resolutionsList.ItemTemplate = new FuncDataTemplate<ResolutionView>((r, _) => r is null ? null : TwoLines($"{r.Name} → {r.Address ?? r.Error}",
             r.Source + (r.Host is null ? "" : $" on {r.Host}") + (r.Address is not null && r.Error is not null ? $": {r.Error}" : "")));
+        foreach (var c in new Control[] { _resolutionsList, _suffixes, _metadataTree }) ScrollViewer.SetAllowAutoHide(c, false); // a bar that hides looks like there is no more
         ScrollViewer.SetHorizontalScrollBarVisibility(_resolutionsList, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
         Wide(_apply);
         Wide(_undo3);
 
         return new StackPanel
         {
-            Margin = new Thickness(12), Spacing = 12,
+            Margin = new Thickness(12), Spacing = 12, MaxWidth = 620,
             Children =
             {
                 _linkNotice,
@@ -334,7 +509,6 @@ public sealed class MainWindow : Window
 
     private async Task LoadDnsAsync()
     {
-        if (!_side!.IsVisible || !_dnsBody!.IsVisible) return;
         UpdateUndo();
         var suffixes = await _viewer.SuffixesAsync();
         if (!(_suffixes.ItemsSource as IEnumerable<string> ?? []).SequenceEqual(suffixes)) _suffixes.ItemsSource = suffixes; // unchanged lists keep their selection and scroll position
@@ -358,79 +532,14 @@ public sealed class MainWindow : Window
 
     private static TextBox Secret(string hint) => new() { PlaceholderText = hint, PasswordChar = '•' };
 
-    private readonly TextBlock _sideName = new() { FontSize = 16, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap }, _railName = new() { FontWeight = FontWeight.SemiBold, Foreground = Look.Title };
-
     private const string ProjectSection = "Project", DnsSection = "DNS and linking";
-    private Control? _side, _rail, _projectBody, _dnsBody;
-    private readonly TextBlock _projectArrow = new() { Foreground = Look.Section, VerticalAlignment = VerticalAlignment.Center }, _dnsArrow = new() { Foreground = Look.Section, VerticalAlignment = VerticalAlignment.Center };
-    private readonly Grid _sections = new() { RowDefinitions = new RowDefinitions("Auto,*,Auto,0") };
 
-    /// <summary>Opens one section of the side panel ("Project" or "DNS and linking"), which closes the other; "" closes both; null collapses the panel (also used by the headless render test).</summary>
+    /// <summary>Shows a panel, "Project" or "DNS and linking"; null hides all panels at the edges (also used by the headless render test).</summary>
     public async Task ShowSideAsync(string? section)
     {
-        (_side!.IsVisible, _rail!.IsVisible) = (section is not null, section is null);
-        if (section is null) return;
-        var (project, dns) = (section == ProjectSection, section == DnsSection);
-        if (_projectBody!.IsVisible != project || _dnsBody!.IsVisible != dns) { ProjectNotice(""); LinkNotice(""); }
-        (_projectBody.IsVisible, _dnsBody!.IsVisible) = (project, dns);
-        (_projectArrow.Text, _dnsArrow.Text) = (project ? "▾" : "▸", dns ? "▾" : "▸");
-        _sections.RowDefinitions = new RowDefinitions(project ? "Auto,*,Auto,0" : "Auto,0,Auto,*"); // with both closed, the headers sit together at the top
+        if (section is null) { _space.HidePanels(); return; }
+        _space.Show(section);
         await Guard(LoadDnsAsync);
-    }
-
-    /// <summary>The panel down the left side: Project, then DNS and linking, one open at a time. Collapsed, it is a strip with both names.</summary>
-    private Control SidePanel()
-    {
-        Button Opens(Control content, string tip, Func<string?> section)
-        {
-            var b = new Button { Content = content, Background = Brushes.Transparent, BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(0) };
-            ToolTip.SetTip(b, tip);
-            Avalonia.Automation.AutomationProperties.SetName(b, tip);
-            b.Click += async (_, _) => await ShowSideAsync(section());
-            return b;
-        }
-
-        Control Header(TextBlock arrow, Control title, string section, Control? extra)
-        {
-            var open = Opens(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { arrow, title } }, $"Show or hide {section}", () => (section == DnsSection ? _dnsBody : _projectBody)!.IsVisible ? "" : section);
-            (open.HorizontalAlignment, open.HorizontalContentAlignment, open.Padding) = (HorizontalAlignment.Stretch, HorizontalAlignment.Left, new Thickness(14, 10));
-            var bar = new DockPanel();
-            if (extra is not null) bar.Children.Add(Dock(extra, Avalonia.Controls.Dock.Right));
-            bar.Children.Add(open);
-            return new Border { Background = Look.SectionHead, BorderBrush = Look.StrongLine, BorderThickness = new Thickness(0, 0, 0, 1), Child = bar };
-        }
-
-        Control At(Control c, int row) { Avalonia.Controls.Grid.SetRow(c, row); return c; }
-
-        var collapse = Opens(new TextBlock { Text = "«", FontSize = 17, Foreground = Look.Title }, "Collapse the side panel", () => null);
-        (collapse.VerticalAlignment, collapse.Padding) = (VerticalAlignment.Stretch, new Thickness(14, 4));
-        _sideName.MaxWidth = 230;
-        _projectBody = new ScrollViewer { Content = ProjectCards() };
-        _dnsBody = new ScrollViewer { Content = DnsCards(), IsVisible = false };
-        _sections.Children.Add(At(Header(_projectArrow, new StackPanel { Children = { new TextBlock { Text = "PROJECT", FontSize = 11, Foreground = Look.Section }, _sideName } }, ProjectSection, collapse), 0));
-        _sections.Children.Add(At(_projectBody, 1));
-        _sections.Children.Add(At(Header(_dnsArrow, new TextBlock { Text = DnsSection, FontSize = 16, FontWeight = FontWeight.SemiBold, Foreground = Look.Title }, DnsSection, null), 2));
-        _sections.Children.Add(At(_dnsBody, 3));
-        _side = new Border { Width = 340, Child = _sections };
-
-        Control Strip(TextBlock name, string section)
-        {
-            var b = Opens(new StackPanel
-            {
-                Spacing = 12,
-                Children = { new TextBlock { Text = "»", HorizontalAlignment = HorizontalAlignment.Center, Foreground = Look.Title }, new LayoutTransformControl { LayoutTransform = new RotateTransform(90), Child = name } },
-            }, $"Show {section}", () => section);
-            (b.Width, b.VerticalAlignment, b.VerticalContentAlignment, b.HorizontalContentAlignment, b.Padding) = (44, VerticalAlignment.Stretch, VerticalAlignment.Top, HorizontalAlignment.Center, new Thickness(0, 14));
-            return new Border { BorderBrush = Look.StrongLine, BorderThickness = new Thickness(0, 0, 0, 1), Child = b };
-        }
-
-        _rail = new DockPanel
-        {
-            IsVisible = false,
-            Children = { Dock(Strip(new TextBlock { Text = DnsSection, FontWeight = FontWeight.SemiBold, Foreground = Look.Title }, DnsSection), Avalonia.Controls.Dock.Bottom), Strip(_railName, ProjectSection) },
-        };
-        (_projectArrow.Text, _dnsArrow.Text) = ("▾", "▸");
-        return new Border { Background = Look.Side, BorderBrush = Look.StrongLine, BorderThickness = new Thickness(0, 0, 1, 0), Child = new Panel { Children = { _side, _rail } } };
     }
 
     private Control ProjectCards()
@@ -449,11 +558,12 @@ public sealed class MainWindow : Window
 
         return new StackPanel
         {
-            Margin = new Thickness(12), Spacing = 12,
+            Margin = new Thickness(12), Spacing = 12, MaxWidth = 620,
             Children =
             {
                 _projectNotice,
                 Card("Name", _projectName, Wide(Btn("Save name", async () => { await _viewer.RenameProjectAsync(_projectName.Text); await RefreshAsync(); ProjectNotice("Project name saved."); }))),
+                GathererCard(),
                 Card("Switch project", [.. replace]),
                 _viewer.CanExport
                     ? Card("Export", _exportPassword, _exportRepeat, Wide(Btn("Export project", () => ExportProjectAsync(_exportPassword.Text, _exportRepeat.Text))),
@@ -477,8 +587,8 @@ public sealed class MainWindow : Window
 
     private async Task LoadProjectAsync(SummaryView s)
     {
-        _sideName.Text = s.Project.Length > 0 ? s.Project : "(unnamed)";
-        _railName.Text = $"Project: {_sideName.Text}";
+        var name = s.Project.Length > 0 ? s.Project : "(unnamed)";
+        _space.SetTitle(ProjectSection, "Project: " + (name.Length > 28 ? name[..27] + "…" : name));
         _hasData = await _viewer.ProjectHasDataAsync();
         if (_shownName != s.Project) _projectName.Text = _shownName = s.Project; // don't overwrite a name being typed
         var files = await _viewer.ProjectFilesAsync();
@@ -540,7 +650,8 @@ public sealed class MainWindow : Window
         _mergePick.Clear();
         _bundles = [];
         _bundlePick.ItemsSource = null;
-        _metadata.Text = "";
+        (_hostShown, _hostTitle.Text, _hostFacts.Text) = (null, "", "");
+        ShowMetadata();
     }
 
     // ---------------------------------------------------------------- loading
@@ -561,31 +672,46 @@ public sealed class MainWindow : Window
             _host.ItemsSource = names;
             _host.SelectedItem = names.Contains(selectedHost ?? "") ? selectedHost : "Any host";
         }
+        var openHost = (_hostsGrid.SelectedItem as HostRow)?.MachineName;
         _hostsGrid.ItemsSource = hosts;
+        _hostsGrid.SelectedItem = hosts.FirstOrDefault(h => h.MachineName == openHost);
+        ShowWarnings(await _viewer.WarningsAsync());
         await LoadProjectAsync(s);
         await LoadDnsAsync();
         await LoadTabAsync();
         _refreshed.Text = $"refreshed {DateTime.Now:T}";
     });
 
-    private string CurrentTab => (_tabs.SelectedItem as TabItem)?.Header as string ?? "Credentials";
+    private void ShowWarnings(WarningList list)
+    {
+        if (list.Same(_warningsShown)) return; // keeps the scroll position and selected text
+        _warningsShown = list;
+        _warnings.IsVisible = list.Total > 0;
+        _warnings.Header = new TextBlock { Text = $"{(list.Total == 1 ? "1 warning" : $"{list.Total} warnings")}: {list.Heading}", FontWeight = FontWeight.SemiBold, Foreground = Look.Status(CredentialStatus.NeedsRotation).Text };
+        var make = new WarningCards(SelectCredentialAsync, async machine => { await ShowTabAsync("Hosts"); await SelectHostAsync(machine); },
+            w => Guard(async () =>
+            {
+                try { await _viewer.CloseWarningAsync(w); }
+                finally { ShowWarnings(await _viewer.WarningsAsync()); }
+            }));
+        var cards = new WrapPanel();
+        cards.Children.AddRange(list.Newest.Select(make.Card));
+        var rows = new StackPanel { Children = { cards } };
+        if (list.Total > list.Newest.Count) rows.Children.Add(new TextBlock { Text = $"Only the newest {list.Newest.Count} are shown.", Foreground = Look.Muted });
+        _warnings.Content = new ScrollViewer { MaxHeight = WarningsHeight, Content = rows, AllowAutoHide = false };
+    }
 
     private async Task LoadTabAsync()
     {
-        switch (CurrentTab)
-        {
-            case "Credentials":
-                await LoadCredentialsAsync();
-                if (_current is not null)
-                {
-                    try { await _viewer.DetailAsync(_current.Credential.Id); }
-                    catch (KeyNotFoundException) { HideSecret(redraw: false); _current = null; DrawDetail(); break; } // the data was reset elsewhere
-                    await ShowDetailAsync(_current.Credential.Id);
-                }
-                break;
-            case "Groups": ShowGroups(await _viewer.GroupsAsync()); break;
-            case "Hosts": if (_hostsGrid.SelectedItem is HostRow h) await LoadBundlesAsync(h.MachineName); break;
-        }
+        // Several can be open side by side.
+        if (_space.IsOpen("Credentials")) await LoadCredentialsAsync();
+        if (_space.IsOpen("Groups")) ShowGroups(await _viewer.GroupsAsync());
+        if (_hostsGrid.SelectedItem is HostRow h) await LoadBundlesAsync(h.MachineName);
+        await _remediation.LoadAsync();
+        if (_current is null) return;
+        try { await _viewer.DetailAsync(_current.Credential.Id); }
+        catch (KeyNotFoundException) { HideSecret(redraw: false); _current = null; DrawDetail(); return; } // the data was reset elsewhere
+        await ShowDetailAsync(_current.Credential.Id);
     }
 
     private Task LoadCredentialsAsync() => Guard(async () =>
@@ -678,18 +804,19 @@ public sealed class MainWindow : Window
         DrawDetail();
     });
 
-    private void DrawDetail()
+    private void DrawDetail(bool force = false)
     {
+        // An auto refresh with no news keeps the text selection, and the cursor where someone is typing.
+        var state = JsonSerializer.Serialize(new { _current, _secret, _showMarkdown, _rawMarkdown, _status2.Text, Group = _current?.Credential.GroupId is { } linked ? _groupNames.GetValueOrDefault(linked) : null });
+        if (state == _drawn && !force) { UpdateDetailButtons(); return; }
+        _drawn = state;
         var markdown = _showMarkdown && _current is not null ? MarkdownReport.Credential(_current) : null;
-        var showing = markdown is null ? null : $"{_rawMarkdown}\n{_status2.Text}\n{markdown}";
-        if (showing is not null && showing == _markdownShown) return; // an auto refresh with no news keeps the text selection
-        _markdownShown = showing;
         _detail.Children.Clear();
         if (_current is null) { _detail.Children.Add(Muted("Select a credential.")); return; }
         var c = _current.Credential;
         var title = new SelectableTextBlock { Text = $"#{c.Id} {c.DisplayName}", FontSize = 16, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
         var copy = Btn("Copy as Markdown", CopyMarkdownAsync);
-        _detail.Children.Add(new DockPanel { Children = { Dock(Row(copy, Btn(_showMarkdown ? "Hide Markdown" : "Show Markdown", () => { ShowMarkdown(!_showMarkdown); return Task.CompletedTask; })), Avalonia.Controls.Dock.Right), title } });
+        _detail.Children.Add(new DockPanel { Children = { Dock(Row(copy, Btn(_showMarkdown ? "Hide Markdown" : "Show Markdown", () => { ShowMarkdown(!_showMarkdown); return Task.CompletedTask; })), Avalonia.Controls.Dock.Top), title } });
         if (_status2.Parent is Panel sp) sp.Children.Remove(_status2);
         if (_status2.Text is { Length: > 0 }) _detail.Children.Add(_status2);
 
@@ -729,7 +856,8 @@ public sealed class MainWindow : Window
         _detail.Children.Add(facts);
 
         _detail.Children.Add(Row(_newStatus, _note, _wholeGroup, Btn(SetStatusLabel(), SetStatusAsync, accent: true)));
-        _detail.Children.Add(Row(Btn("Unlink this one", () => UnlinkAsync([c.Id]))));
+        _detail.Children.Add(_appliesTo);
+        _detail.Children.Add(Row(Btn("Remediation...", () => { _space.Show(Remediation); return Task.CompletedTask; }), Btn("Unlink this one", () => UnlinkAsync([c.Id]))));
         UpdateDetailButtons();
 
         _detail.Children.Add(Section("Where it was found"));
@@ -753,8 +881,10 @@ public sealed class MainWindow : Window
         _detail.Children.Add(SmallGrid(_current.History, ("When (UTC)", "ChangedAt"), ("From", "OldStatus"), ("To", "NewStatus"), ("Note", "Note")));
     }
 
+    private readonly TextBlock _appliesTo = Muted("");
+    private readonly RemediationCard _remediation;
+    private string? _drawn;
     private bool _showMarkdown, _rawMarkdown;
-    private string? _markdownShown;
 
     /// <summary>Switches the details panel between its fields and the Markdown, formatted or as text (also used by the headless render test).</summary>
     public void ShowMarkdown(bool on, bool raw = false)
@@ -800,6 +930,9 @@ public sealed class MainWindow : Window
         _link.IsEnabled = ids.Count >= 2;
         _unlink.IsEnabled = SelectedLinkedIds().Count > 0;
         _clear.IsEnabled = ids.Count > 0;
+        _ = _remediation.ForAsync(ids, _current?.Credential.Id);
+        _appliesTo.IsVisible = _space?.PlaceOf(Details) is PanelPlace.Window or PanelPlace.Tab && _current is not null && ids.Count > 1; // the list may be out of sight
+        _appliesTo.Text = $"{ids.Count} rows are selected in the list, so a new status goes to all of them. Remediation says which rows it is for. Everything else here is about #{_current?.Credential.Id}.";
         UpdateUndo();
         foreach (var b in _detail.GetVisualDescendantsOfType<Button>())
         {
@@ -943,7 +1076,13 @@ public sealed class MainWindow : Window
 
     private Task LoadBundlesAsync(string machine) => Guard(async () =>
     {
-        _bundles = await _viewer.BundlesAsync(machine);
+        _hostShown = machine;
+        var bundles = await _viewer.BundlesAsync(machine);
+        if (_hostShown != machine) return; // another host was picked meanwhile
+        if (_hostsGrid.SelectedItem is HostRow h && h.MachineName == machine)
+            (_hostTitle.Text, _hostFacts.Text) = (machine, string.Join("\n", new[] { ("FQDN", h.Fqdn), ("OS", h.Os), ("Credentials", $"{h.Credentials}"), ("Last gathered", $"{h.LastSeen}") }.Where(f => !string.IsNullOrEmpty(f.Item2)).Select(f => $"{f.Item1}: {f.Item2}")));
+        if (_bundles.Count > 0 && bundles.Select(b => b.BundleId).SequenceEqual(_bundles.Select(b => b.BundleId))) return; // a refresh: keep the chosen bundle and the scroll position
+        _bundles = bundles;
         _bundlePick.ItemsSource = _bundles.Select(b => $"{b.GatheredAt}  ({b.BundleId})").ToList();
         _bundlePick.SelectedIndex = _bundles.Count > 0 ? 0 : -1;
         ShowMetadata();
@@ -951,9 +1090,70 @@ public sealed class MainWindow : Window
 
     private void ShowMetadata()
     {
-        var b = _bundlePick.SelectedIndex >= 0 && _bundlePick.SelectedIndex < _bundles.Count ? _bundles[_bundlePick.SelectedIndex] : null;
-        _metadata.Text = b is null ? "Select a host to see what the gatherer recorded."
-            : b.Metadata?.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) ?? "(no metadata in this bundle)";
+        var metadata = PickedMetadata;
+        var tree = metadata is not null && _metadataAsText.IsChecked != true;
+        _metadataTree.IsVisible = tree;
+        _metadataScroll.IsVisible = !tree; // all of it: an empty scroll area on top would take the tree's clicks
+        _metadataAsText.IsEnabled = metadata is not null;
+        _expandAll!.IsEnabled = _collapseAll!.IsEnabled = tree;
+        _metadata.Text = metadata is not null ? JsonDisplay.Text(metadata)
+            : PickedBundle is null ? "Select a host to see what the gatherer recorded." : "This bundle has no metadata.";
+        _metadataTree.ItemsSource = tree ? JsonItems(metadata, "") : null;
+    }
+
+    private BundleView? PickedBundle => _bundlePick.SelectedIndex >= 0 && _bundlePick.SelectedIndex < _bundles.Count ? _bundles[_bundlePick.SelectedIndex] : null;
+    private System.Text.Json.Nodes.JsonNode? PickedMetadata => PickedBundle?.Metadata;
+
+    /// <summary>One tree item per JSON value. Closed sections are remembered by path, so they stay closed after a refresh and for the next host.</summary>
+    private List<TreeViewItem> JsonItems(System.Text.Json.Nodes.JsonNode? parent, string parentPath)
+    {
+        var items = new List<TreeViewItem>();
+        foreach (var (name, node, path) in JsonDisplay.Children(parent, parentPath) ?? [])
+        {
+            var section = JsonDisplay.Children(node, path) is { Count: > 0 };
+            TextBlock text = section ? new TextBlock() : new SelectableTextBlock();
+            text.FontFamily = _metadata.FontFamily;
+            text.FontSize = 12;
+            text.Inlines = [];
+            if (name is not null)
+            {
+                text.Inlines.Add(new Avalonia.Controls.Documents.Run($"\"{name}\"") { Foreground = JsonKey, FontWeight = FontWeight.SemiBold });
+                text.Inlines.Add(new Avalonia.Controls.Documents.Run(": "));
+            }
+            var item = new TreeViewItem { Header = text, MinHeight = 0, Padding = new Thickness(2, 1) };
+            if (section)
+            {
+                var end = new Avalonia.Controls.Documents.Run { Foreground = Look.Muted };
+                text.Inlines.Add(end);
+                text.Background = Brushes.Transparent; // the whole line can be clicked, not just the letters
+                void Closed(bool closed) => end.Text = closed ? JsonDisplay.Closed(node) : node is System.Text.Json.Nodes.JsonArray ? "[" : "{";
+                item.ItemsSource = JsonItems(node, path);
+                item.IsExpanded = !_closedSections.Contains(path);
+                Closed(!item.IsExpanded);
+                item.PropertyChanged += (_, e) =>
+                {
+                    if (e.Property != TreeViewItem.IsExpandedProperty) return;
+                    if (item.IsExpanded) _closedSections.Remove(path); else _closedSections.Add(path);
+                    Closed(!item.IsExpanded);
+                };
+                text.Tapped += (_, _) => item.IsExpanded = !item.IsExpanded;
+                text.DoubleTapped += (_, e) => { item.IsExpanded = !item.IsExpanded; e.Handled = true; }; // a quick second click comes as this instead of Tapped
+            }
+            else text.Inlines.Add(new Avalonia.Controls.Documents.Run(JsonDisplay.Value(node)) { Foreground = JsonColors[JsonDisplay.Kind(node)] });
+            items.Add(item);
+        }
+        return items;
+    }
+
+    private static readonly IBrush JsonKey = Brush.Parse("#0b4f94");
+    private static readonly Dictionary<string, IBrush> JsonColors = new()
+    {
+        ["string"] = Brush.Parse("#15713f"), ["number"] = Brush.Parse("#955800"), ["bool"] = Brush.Parse("#6b3fa0"), ["null"] = Brush.Parse("#6b3fa0"),
+    };
+
+    private void ErrorsInWindows()
+    {
+        foreach (var (panel, _, error) in _panelTops) (error.Text, error.IsVisible) = (_error.Text, _error.IsVisible && _space.PlaceOf(panel) == PanelPlace.Window);
     }
 
     private async Task Guard(Func<Task> f)
@@ -962,11 +1162,13 @@ public sealed class MainWindow : Window
         {
             await f();
             _error.IsVisible = false;
+            ErrorsInWindows();
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException or InvalidDataException or System.Data.Common.DbException)
         {
             _error.Text = ex.Message;
             _error.IsVisible = true;
+            ErrorsInWindows();
         }
     }
 

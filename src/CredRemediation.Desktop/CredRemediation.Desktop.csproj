@@ -6,6 +6,7 @@
     <RootNamespace>CredRemediation.Desktop</RootNamespace>
     <ApplicationManifest Condition="Exists('app.manifest')">app.manifest</ApplicationManifest>
     <BuiltInComInteropSupport>false</BuiltInComInteropSupport>
+    <ApplicationIcon>credrem-desktop.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.2.2" />
@@ -13,9 +14,15 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.2" />
     <PackageReference Include="Avalonia.Controls.DataGrid" Version="12.1.2" />
+    <PackageReference Include="Dock.Avalonia" Version="12.2.0" />
+    <PackageReference Include="Dock.Avalonia.Themes.Fluent" Version="12.2.0" />
+    <PackageReference Include="Dock.Model.Avalonia" Version="12.2.0" />
     <PackageReference Include="System.CommandLine" Version="2.0.16" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\CredRemediation.Store\CredRemediation.Store.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <AvaloniaResource Include="credrem-desktop.ico" />
   </ItemGroup>
 </Project>

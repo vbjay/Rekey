@@ -15,7 +15,8 @@ public static class Program
         var providerOpt = new Option<StoreProvider>("--provider") { Description = "Database type when not using --config.", DefaultValueFactory = _ => StoreProvider.Sqlite };
         var dbOpt = new Option<string?>("--db") { Description = "Database file or connection string (file:<path> or env:<VAR> to read it from a file or variable). Also CREDREM_DB." };
         var keyOpt = new Option<string?>("--db-key-file") { Description = "File holding the database key. Also CREDREM_DB_KEY (the key itself)." };
-        var root = new RootCommand("credrem-desktop: inspect credential findings and track rotation.") { configOpt, providerOpt, dbOpt, keyOpt };
+        var credremOpt = new Option<string?>("--credrem") { Description = "The credrem program that builds gatherers, when it is not beside this one." };
+        var root = new RootCommand("credrem-desktop: inspect credential findings and track rotation.") { configOpt, providerOpt, dbOpt, keyOpt, credremOpt };
 
         var exit = 0;
         Serilog.Core.Logger? log = null;
@@ -25,6 +26,8 @@ public static class Program
             {
                 App.Viewer = OpenViewer(p.GetValue(configOpt), p.GetValue(providerOpt), p.GetValue(dbOpt), p.GetValue(keyOpt), out var title, out log);
                 App.Title = title;
+                if ((p.GetValue(configOpt) ?? Environment.GetEnvironmentVariable("CREDREM_CONFIG")) is { Length: > 0 } config && Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(config))) is { } deployment)
+                    App.Gatherer = new GathererRequest(deployment, p.GetValue(credremOpt)).MakeAsync;
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or UnauthorizedAccessException or System.Data.Common.DbException)
             {
@@ -44,6 +47,7 @@ public static class Program
     {
         config ??= Environment.GetEnvironmentVariable("CREDREM_CONFIG");
         CredentialStore store;
+        string? inbox = null;
         var secrets = new KnownSecrets();
         if (!string.IsNullOrEmpty(config))
         {
@@ -52,7 +56,8 @@ public static class Program
             secrets.Add(key);
             if (prov != StoreProvider.Sqlite) secrets.AddConnectionString(target);
             log = SeqLogs.ForDeployment("credrem-desktop", secrets, config);
-            title = $"Credential Remediation - {Path.GetFileName(Path.GetDirectoryName(Path.GetFullPath(config)) ?? "")}";
+            inbox = IntakeConfigHost.MapPath(config, IntakeConfig.Load(config).Inbox);
+            title = $"Credential Remediation - {Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(config))) ?? "")}";
         }
         else
         {
@@ -67,6 +72,6 @@ public static class Program
             log = SeqLogs.Create("credrem-desktop", secrets, null, () => null);
             title = "Credential Remediation";
         }
-        return new FindingsViewer(store, log.ForContext(Logs.Area, "viewer"));
+        return new FindingsViewer(store, log.ForContext(Logs.Area, "viewer"), inbox);
     }
 }
