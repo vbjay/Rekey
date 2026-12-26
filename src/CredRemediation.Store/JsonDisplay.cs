@@ -32,5 +32,10 @@ public static class JsonDisplay
     };
 
     /// <summary>Shown in place of a closed section's content.</summary>
-    public static string Closed(JsonNode? node) => node is JsonArray a ? $"[ {a.Count} {(a.Count == 1 ? "item" : "items")} ]" : ((JsonObject)node!) is { Count: 1 } ? "{ 1 value }" : $"{{ {((JsonObject)node).Count} values }}";
+    public static string Closed(JsonNode? node) => node switch
+    {
+        JsonArray { Count: 1 } => "[ 1 item ]", JsonArray a => $"[ {a.Count} items ]",
+        JsonObject { Count: 1 } => "{ 1 value }", JsonObject o => $"{{ {o.Count} values }}",
+        _ => "", // a plain value has no section to close
+    };
 }

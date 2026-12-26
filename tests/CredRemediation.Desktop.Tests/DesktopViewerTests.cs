@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
 using Xunit;
 using CredRemediation.Analyzers;
@@ -76,7 +77,7 @@ public class DesktopViewerTests
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             var frame = window.CaptureRenderedFrame();
             Assert.NotNull(frame);
-            if (!string.IsNullOrEmpty(outDir)) { Directory.CreateDirectory(outDir); using var fs = File.Create(Path.Combine(outDir, name)); frame!.Save(fs); }
+            if (!string.IsNullOrEmpty(outDir)) { Directory.CreateDirectory(outDir); using var fs = File.Create(Path.Combine(outDir, name)); frame!.Save(fs, PngBitmapEncoderOptions.Default); }
         }
 
         // At the start Details is open, and the left panels are only names at the edge. A click slides it out over the list, and a window it had goes back to that.
@@ -194,7 +195,7 @@ public class DesktopViewerTests
         Assert.Contains(Popped().GetVisualDescendants().OfType<TextBlock>(), t => t.Text?.StartsWith(CredentialStatus.InProgress) == true);
         await window.ShowTabAsync("Credentials");
         await Settle();
-        if (!string.IsNullOrEmpty(outDir)) { using var fs = File.Create(Path.Combine(outDir, "desktop-popped.png")); Popped().CaptureRenderedFrame()!.Save(fs); }
+        if (!string.IsNullOrEmpty(outDir)) { using var fs = File.Create(Path.Combine(outDir, "desktop-popped.png")); Popped().CaptureRenderedFrame()!.Save(fs, PngBitmapEncoderOptions.Default); }
         await PressIn(On(Popped(), "Put back"));
         Assert.Null(window.DetailsWindow);
         await Settle();
@@ -227,7 +228,7 @@ public class DesktopViewerTests
         Assert.Contains($"#{three[1].Credential.Id} ", DetailText(first));
         Assert.Contains(first.GetVisualDescendants().OfType<TextBlock>(), t => t.IsVisible && t.Text?.StartsWith("3 rows are selected") == true);
         On(first, "Set on 3 selected");
-        if (!string.IsNullOrEmpty(outDir)) { using var fs = File.Create(Path.Combine(outDir, "desktop-popped-several.png")); first.CaptureRenderedFrame()!.Save(fs); }
+        if (!string.IsNullOrEmpty(outDir)) { using var fs = File.Create(Path.Combine(outDir, "desktop-popped-several.png")); first.CaptureRenderedFrame()!.Save(fs, PngBitmapEncoderOptions.Default); }
 
         // Remediation: a panel of its own, for every selected row, and what is typed survives a refresh and a move.
         await PressIn(On(first, "Remediation..."));
@@ -267,7 +268,7 @@ public class DesktopViewerTests
         await Settle(); // the box reports a change a moment later
         await PressIn(Generate());
         Assert.True(CardText().Contains("Back up first, then dry run, then apply"), CardText());
-        if (!string.IsNullOrEmpty(outDir)) { own.Height = 1500; await Settle(); using var fs = File.Create(Path.Combine(outDir, "desktop-remediation.png")); own.CaptureRenderedFrame()!.Save(fs); }
+        if (!string.IsNullOrEmpty(outDir)) { own.Height = 1500; await Settle(); using var fs = File.Create(Path.Combine(outDir, "desktop-remediation.png")); own.CaptureRenderedFrame()!.Save(fs, PngBitmapEncoderOptions.Default); }
         var saveTo = Directory.CreateDirectory(Path.Combine(dir, "scripts")).FullName;
         await Card().SaveToAsync(saveTo);
         var saved = Directory.GetFiles(saveTo);
@@ -387,7 +388,7 @@ public class DesktopViewerTests
         // The host is on the Details panel, and so is a credential again once one is picked.
         Control InDetails(string text) => window.GetVisualDescendants().OfType<SelectableTextBlock>().First(t => t.IsEffectivelyVisible && t.Text?.StartsWith(text) == true && !t.GetVisualAncestors().OfType<DataGrid>().Any());
         Assert.NotEmpty(InDetails("WEB01").GetVisualAncestors().OfType<Dock.Avalonia.Controls.ToolControl>());
-        Assert.False(window.GetVisualDescendants().OfType<SelectableTextBlock>().Any(t => t.IsEffectivelyVisible && t.Text == $"#{linked.Id} {linked.DisplayName}"));
+        Assert.DoesNotContain(window.GetVisualDescendants().OfType<SelectableTextBlock>(), t => t.IsEffectivelyVisible && t.Text == $"#{linked.Id} {linked.DisplayName}");
         await window.ShowTabAsync("Credentials");
         await Settle();
         InDetails($"#{linked.Id} ");

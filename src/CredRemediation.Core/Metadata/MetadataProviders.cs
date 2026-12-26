@@ -173,8 +173,8 @@ public sealed class NetworkMetadata : IMetadataProvider
                 }).ToArray()),
                 ["gateways"] = new JsonArray(ip.GatewayAddresses.Select(g => (JsonNode?)JsonValue.Create(g.Address.ToString())).ToArray()),
                 ["dnsServers"] = new JsonArray(ip.DnsAddresses.Select(d => (JsonNode?)JsonValue.Create(d.ToString())).ToArray()),
-                ["dhcpServers"] = new JsonArray(Try(() => ip.DhcpServerAddresses.Select(d => (JsonNode?)JsonValue.Create(d.ToString())).ToArray()) ?? []),
-                ["dhcpEnabled"] = Try(() => (bool?)ip.GetIPv4Properties()?.IsDhcpEnabled),
+                ["dhcpServers"] = new JsonArray(Try(() => OperatingSystem.IsMacOS() ? null : ip.DhcpServerAddresses.Select(d => (JsonNode?)JsonValue.Create(d.ToString())).ToArray()) ?? []),
+                ["dhcpEnabled"] = Try(() => OperatingSystem.IsWindows() ? ip.GetIPv4Properties()?.IsDhcpEnabled : null),
             });
         }
         return new JsonObject

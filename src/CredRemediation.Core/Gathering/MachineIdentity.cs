@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -34,22 +35,22 @@ public static class MachineIdentity
 
     public static List<string> Collect()
     {
-        var raw = new List<(string Kind, string? Value)>();
-        if (OperatingSystem.IsWindows())
-        {
-            raw.Add(("hardware", Try(() => Registry(@"SYSTEM\HardwareConfig", "LastConfig"))));
-            raw.Add(("os", Try(() => Registry(@"SOFTWARE\Microsoft\Cryptography", "MachineGuid"))));
-            raw.Add(("drive", Try(() => VolumeSerial(Path.GetPathRoot(Environment.SystemDirectory)!))));
-            raw.AddRange((Try(WindowsCards) ?? []).Select(m => (Mac, (string?)m)));
-        }
-        else
-        {
-            // product_uuid needs root, so it would come and go with the user; it is left out.
-            raw.Add(("os", Try(() => File.ReadAllText("/etc/machine-id"))));
-            raw.AddRange((Try(UnixCards) ?? []).Select(m => (Mac, (string?)m)));
-        }
+        var raw = OperatingSystem.IsWindows() ? OnWindows() : OnUnix();
         return raw.Where(x => IsReal(x.Value)).Select(x => Item(x.Kind, x.Value!)).Distinct().ToList();
     }
+
+    [SupportedOSPlatform("windows")]
+    private static List<(string Kind, string? Value)> OnWindows() =>
+    [
+        ("hardware", Try(() => Registry(@"SYSTEM\HardwareConfig", "LastConfig"))),
+        ("os", Try(() => Registry(@"SOFTWARE\Microsoft\Cryptography", "MachineGuid"))),
+        ("drive", Try(() => VolumeSerial(Path.GetPathRoot(Environment.SystemDirectory)!))),
+        .. (Try(WindowsCards) ?? []).Select(m => (Mac, (string?)m)),
+    ];
+
+    // product_uuid needs root, so it would come and go with the user; it is left out.
+    private static List<(string Kind, string? Value)> OnUnix() =>
+        [("os", Try(() => File.ReadAllText("/etc/machine-id"))), .. (Try(UnixCards) ?? []).Select(m => (Mac, (string?)m))];
 
     /// <summary>What differs between the remembered computer and the reporting one, in words. Empty when they are the same computer.</summary>
     public static IReadOnlyList<string> Differences(IReadOnlyCollection<string> remembered, IReadOnlyCollection<string> reported, int reportedVersion = Version) =>
@@ -80,7 +81,7 @@ public static class MachineIdentity
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or Win32Exception or NetworkInformationException or PlatformNotSupportedException) { return null; }
     }
 
-    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    [SupportedOSPlatform("windows")]
     private static string? Registry(string key, string name)
     {
         using var root = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64);
