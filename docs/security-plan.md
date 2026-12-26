@@ -1,0 +1,113 @@
+# Security plan
+
+Designed by [Jay Asbury](https://github.com/vbjay) with [Claude](https://claude.com/claude-code).
+
+What this tool protects, from whom, and what you have to do yourself. For running it in containers, see the [Docker guide](docker.md).
+
+## Threat model
+
+The gatherer runs on machines that may still have an attacker on them, so nothing it writes there may be readable there. Only the analyst's side, which holds the private key, can open a bundle.
+
+| Asset | Where it lives | Threat | Control |
+| --- | --- | --- | --- |
+| Secrets in a bundle | Target machine, then in transit | An attacker on the target, or anyone on the way, reads them | Encrypted on write to the analyst's RSA-4096 public key (AES-256-GCM payload). The gatherer has no plaintext option and holds no key that can decrypt. |
+| Bundle integrity | In transit | A bundle is altered or swapped | The GCM tag covers payload and header, the upload token signs the whole file (HMAC), and a SHA-256 is compared on arrival. |
+| Bundle origin | The intake | One server reports for another, for example to mark its secrets as rotated | Each bundle carries a fingerprint of its computer. A known name with another fingerprint is held until a person accepts it. |
+| Bundle date | The intake | An old or future-dated bundle outranks real ones | Uploads must be dated within 15 minutes of the intake's clock, or carry timestamps from a time server you trust. |
+| Private key | Analyst side only | Theft opens every bundle | Password-protected PKCS#8 (AES-256, PBKDF2-SHA256, 600,000 rounds), readable by its owner only, never copied to targets. |
+| Findings database | Analyst side | Disk theft, backups, shared drives | SQLite: the whole file is encrypted with SQLCipher. Every engine: secret values are encrypted by credrem under a data key that only the database key unlocks. |
+| Secrets on screen, in exports and logs | Analyst session | Shoulder-surfing, tickets, log servers | Masked by default. Values are never logged, at any level. CSV export is masked unless asked and guards against formula injection. |
+| Gatherer config | Inside `credgather` | Someone redirects the bundles | The config is signed with the deployment's key and checked at every start. |
+| The tool itself | Anywhere | Used to harvest secrets over the internet | Private networks only, with no option to turn that off. |
+| Attacker-made config files | Target machine | Hostile XML or JSON aimed at the tools | No DTDs or external entities, size limits, no opening of files on other computers, errors recorded and never fatal. |
+
+An attacker who controls a target can still make it report anything about *itself*. Treat a bundle as evidence of what that machine said, not of what is true.
+
+## Data flow
+
+```mermaid
+flowchart LR
+  subgraph target[Target machine]
+    files[Config files] --> gather[credgather]
+  end
+  gather -- "encrypted, signed bundle<br/>HTTPS, pinned certificate" --> upload[Intake: upload endpoint]
+  gather -. "by hand" .-> inbox[(Inbox)]
+  upload --> inbox
+  inbox --> load[Intake: checks and decrypts]
+  load --> db[(Encrypted database)]
+  load -- "not proven" --> held[Held for a person]
+  held -- accept --> load
+  db --> view[Viewers, on this computer]
+```
+
+Only the inbox watcher decrypts. The upload endpoint, the transfer and the target only ever handle ciphertext.
+
+## On the target machine
+
+* **Key check first.** The public key is loaded and compared with the expected key id before any file is read.
+* **No plaintext mode.** The bundle format has no unencrypted variant, and the intake refuses bundles for any other key.
+* **Read-only.** Files are opened for reading only. Size is limited (10 MB by default), and junctions, symlinks and links to other computers are not followed.
+* **Private addresses only.** The intake's address is checked before the scan starts, and again when connecting. Proxies are not used.
+* **Trusted programs.** `dotnet` and `az` run by full path from a system folder, never from the current folder or from beside `credgather`. `dotnet user-secrets` is used by id only, so no project code runs.
+* **Chosen analyzers only.** Analyzer packs are fixed when `credgather` is built. A DLL put beside it is not loaded. An added pack's code sees every file it reads: add only what you trust.
+* **Nothing secret in metadata.** Names, OS, network settings, arguments, times. No environment variables. Fingerprint parts are sent as hashes, inside the encrypted bundle.
+* **Its log stays there.** `credgather` never learns where the logs are kept. `--verbose` shows steps and times, not values.
+
+## Moving bundles
+
+| Path | Confidentiality | Integrity | Authenticity of the receiver |
+| --- | --- | --- | --- |
+| HTTPS upload | Already encrypted; TLS also hides the token | GCM tag, token signature, SHA-256 | The intake's certificate is pinned by SHA-256, so a fake server or an intercepting proxy gets nothing |
+| By hand | Already encrypted | The same; a time server confirms the date | Not needed: only your key opens it |
+
+At the intake:
+
+* **Upload-only tokens**, one per batch. Only their hash is stored. A stolen one can send, never read.
+* **Revoking works everywhere.** A revoked token can't upload, and bundles it signed are not loaded from the inbox either. Nobody can wave that through.
+* **Held, not dropped.** Unsigned bundles, unknown tokens, unconfirmed dates and changed computers wait in `inbox/failed/` with the reason, shown in both viewers. `credrem accept` loads one.
+* **Limits.** 30 uploads per minute per address, 256 MB per bundle.
+* **Separation.** The request handler only writes files to the inbox. It uses neither the private key nor the database.
+
+## Analyst side
+
+| Item | Protection | Where |
+| --- | --- | --- |
+| Bundle private key | RSA-4096, PKCS#8, AES-256, PBKDF2-SHA256 with 600,000 rounds | `keys/credrem.key.pem` |
+| Config signing key | ECDSA P-256, readable by its owner only | `keys/config-signing.key.pem` |
+| Database key | From a file, `CREDREM_DB_KEY` or a prompt; never on a command line | `secrets/db_key.txt` |
+| Data key | Random 256-bit key wrapped under the database key; `credrem rekey` wraps it again | `meta` table |
+| Secret values | AES-256-GCM, bound to their row | `credentials.secret_value`, on every engine |
+| PostgreSQL, SQL Server | DBAs and backups see only ciphertext for secrets. Host names, logins and paths are stored in clear. | your server |
+
+* **Folders.** Setup lets only you open the deployment's folders; on Windows also Administrators and SYSTEM. `credrem serve` warns when others can, and `credrem protect` fixes it.
+* **Masked first.** Revealing a value is a click on one credential. It is logged with the id, never the value, and hides itself after a minute.
+* **Web viewer.** On 127.0.0.1 only, with a new access link at every start. Other sites' requests are refused, a Content-Security-Policy allows only its own scripts, and it can't be framed.
+* **Host text stays text** in both viewers, and is escaped in Markdown reports. Those are always masked.
+* **Remediation scripts hold the new secrets**, encoded but not encrypted, and their backups hold the old ones. Both are readable to anyone who gets the file. Delete them after use.
+* **Logs and traces** go to the console and, if set, to Seq on the private network. They hold names, counts, times and outcomes. The intake's own keys and tokens are masked even inside error messages. A sender's trace id is ignored, so nobody can write into a trace of yours.
+
+## Operator checklist
+
+- [ ] Run `credrem setup` on a clean analyst machine, never on a system under investigation.
+- [ ] Copy `secrets/` and `keys/` to encrypted offline storage. Losing `db_key.txt`, `key_password.txt` or `credrem.key.pem` makes everything unreadable.
+- [ ] Keep a firewall in front of the intake, and never publish its port to the internet.
+- [ ] Make one gatherer config per batch or site, and revoke its token when that batch is done.
+- [ ] Note the config key id that setup shows, and check that `credgather` shows the same one on each server.
+- [ ] Run the gatherer as an administrator, so every profile and IIS file is readable.
+- [ ] Look at held bundles before accepting them: is there a reason that computer changed?
+- [ ] Review with secrets masked. Share the Markdown report, not a CSV with secrets.
+- [ ] Run remediation scripts as a dry run first, then delete them and their backups when the change works.
+- [ ] After rotating, gather again: anything still present goes back to "needs rotation" by itself.
+- [ ] At the end, revoke all tokens, stop the intake, and archive or destroy the database and keys.
+
+## Known limits
+
+* **A compromised target can lie about itself.** Treat findings as a floor, not a complete list.
+* **Fingerprints can be copied** by someone who already read those values on that computer, and a name is free until its real computer has reported once.
+* **The source code can be changed.** Someone who builds their own version, or carries a bundle off the machine themselves, isn't stopped by the private-network rule.
+* **Behind NAT, a reverse proxy or Docker Desktop** the intake sees the forwarder's address, not the sender's.
+* **Not code-signed.** The built-in config is signed, but Windows can't tell who made the program. Compare the SHA-256 shown when it was built.
+* **Secrets in memory.** They are held until the bundle is encrypted, and .NET can't guarantee they are wiped.
+* **Metadata in clear on server databases.** Use SQLite or server-side encryption if host names and logins matter.
+* **SQLCipher** comes from a community build; Zetetic's supported package is the safer choice for production.
+* **Self-signed intake certificate.** Safe because gatherers pin it. After replacing it, build the gatherers again.

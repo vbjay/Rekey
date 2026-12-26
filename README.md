@@ -11,6 +11,8 @@ Finds every credential on a compromised system that needs rotating, and tracks e
 
 Both programs parse arguments with **System.CommandLine** (`--help` on any command).
 
+Guides: [running with Docker](docs/docker.md) and the [security plan](docs/security-plan.md).
+
 ## Quick start (command line)
 
 ```sh
@@ -44,6 +46,8 @@ Other databases: add `--provider Postgres` or `--provider SqlServer` and give `-
 or better `--db env:VAR` / `--db file:/path` so the server password stays off the command line. The schema is created on first use.
 
 ## Deploying the intake (setup tooling)
+
+With Docker, start with the [Docker guide](docs/docker.md): first start, settings, updates, backup and troubleshooting.
 
 `credrem setup` needs no options: SQLite, no Docker, this computer's name, and port 8443 or the next one that works here. It uses the current
 folder if that is empty, otherwise `credrem` in it. Run again, it keeps what was chosen before. It also makes a gatherer config named `default` and builds
@@ -441,7 +445,7 @@ With several rows selected (desktop) or checked (web), Details shows one credent
 
 ## Security summary
 
-See the security plan document for detail.
+The [security plan](docs/security-plan.md) has the threat model, an operator checklist and the known limits.
 
 * Private networks only, with no option to turn it off. `credgather` checks the intake address before it reads any file and stops if it is on the internet; the address is checked again when it connects, and proxies are not used. The intake and the web viewer drop connections from internet addresses. Allowed: 10/8, 172.16/12, 192.168/16, 100.64/10 (VPN overlays), loopback, link-local and IPv6 fc00::/7. For a remote site, use a VPN or carry the encrypted bundle by hand.
   Limits: behind NAT, a reverse proxy or Docker Desktop the intake sees the forwarder's private address, so keep a firewall in front and never publish the port. Someone who changes the source code, or copies a bundle off the machine themselves, is not stopped by this.
@@ -467,6 +471,7 @@ src/CredRemediation.Tool       credrem (CLI, setup, HTTPS intake, Blazor web vie
 src/CredRemediation.Desktop    credrem-desktop (Avalonia desktop viewer)
 tests/CredRemediation.Tests    xUnit tests and sample configs (all secrets are fake)
 tests/CredRemediation.Desktop.Tests  headless render of the desktop viewer (CREDREM_SCREENSHOTS=dir keeps PNGs)
+docs/                          Docker guide, security plan
 Dockerfile, docker-compose.yml, scripts/
 ```
 
