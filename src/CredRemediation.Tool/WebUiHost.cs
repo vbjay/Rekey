@@ -43,6 +43,7 @@ internal static class WebUiHost
         gatherer ??= new GathererMaker(null, null, null);
         builder.Services.AddSingleton(viewer);
         builder.Services.AddSingleton(gatherer);
+        builder.Services.AddSingleton<DetailLinks>();
         // Keys only protect live viewer sessions in this process: keep them in memory (nothing written, works on a read-only container).
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
         var formCookie = $"credrem_form_{port}"; // browsers share cookies between the ports of a computer

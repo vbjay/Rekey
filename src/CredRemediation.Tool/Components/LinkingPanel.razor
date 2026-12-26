@@ -1,0 +1,123 @@
+@inject FindingsViewer Viewer
+@implements IDisposable
+@* DNS and linking. In the docking area or in a tab of its own. *@
+<div class="side-body">
+    @if (_error is not null) { <p class="error" role="alert">@_error <button class="link" @onclick="() => _error = null">dismiss</button></p> }
+    @if (S.Notice is not null) { <p class="notice" role="status">@S.Notice</p> }
+    <section class="card">
+        <h3>Linking</h3>
+        <div class="stack">
+            <button @onclick="() => PreviewAsync(Viewer.LinkByDnsAsync(false, S.Live))">Preview link by DNS</button>
+            <label><input type="checkbox" @bind="S.Live" /> Also resolve from this machine</label>
+            <button @onclick="() => PreviewAsync(Viewer.LinkBySecretAsync(false))">Preview link by same secret</button>
+            @if (S.Proposals is { Count: 0 }) { <p class="muted">No matches found.</p> }
+            @if (S.Proposals is { Count: > 0 })
+            {
+                <div class="pair">
+                    <button @onclick="() => S.Picks.UnionWith(S.Proposals.Where(p => p.CanApply))" disabled="@(!S.Proposals.Any(p => p.CanApply))">Check all</button>
+                    <button @onclick="() => S.Picks.Clear()" disabled="@(S.Picks.Count == 0)">Clear</button>
+                </div>
+                <ul class="rows">
+                    @foreach (var p in S.Proposals)
+                    {
+                        <li @key="p"><label>
+                            @if (p.CanApply) { <input type="checkbox" aria-label="@($"Link {p.Credentials}")" checked="@S.Picks.Contains(p)" @onchange="e => { if (e.Value is true) S.Picks.Add(p); else S.Picks.Remove(p); }" /> }
+                            <span>@p.Credentials<small>@p.Result · @p.Method: @p.Reason</small></span>
+                        </label></li>
+                    }
+                </ul>
+                <button class="primary" @onclick="ApplyCheckedAsync" disabled="@(S.Picks.Count == 0)">Apply checked (@S.Picks.Count)</button>
+            }
+            <button @onclick="UndoAsync" disabled="@(Viewer.NextUndo is null)">@UndoText</button>
+        </div>
+    </section>
+    <section class="card">
+        <h3>DNS suffixes</h3>
+        <p class="muted">Short names like somesql are also tried with each suffix.</p>
+        <ul class="rows">
+            @foreach (var s in _suffixes) { <li>@s <button class="link" aria-label="@($"Remove suffix {s}")" @onclick="() => RemoveSuffixAsync(s)">remove</button></li> }
+        </ul>
+        <div class="pair"><input placeholder="corp.example.com" aria-label="DNS suffix" @bind="S.NewSuffix" /><button @onclick="AddSuffixAsync">Add</button></div>
+    </section>
+    <section class="card">
+        <h3>Name lookups</h3>
+        <div class="stack">
+            <input placeholder="Name (sql01.corp.example.com)" aria-label="Alias name" @bind="S.AliasName" />
+            <input placeholder="Is really: IP or other name" aria-label="Alias target" @bind="S.AliasTarget" />
+            <button @onclick="AddAliasAsync">Add alias</button>
+            <button @onclick="RemoveAliasAsync">Remove aliases for name</button>
+        </div>
+        <ul class="rows scroll">
+            @foreach (var r in _resolutions) { <li>@r.Name → @(r.Address ?? r.Error)<small>@r.Source@(r.Host is null ? "" : $" on {r.Host}")@(r.Address is not null && r.Error is not null ? $": {r.Error}" : "")</small></li> }
+        </ul>
+    </section>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public required ListLink Link { get; set; }
+
+    private ListLink? _joined;
+    private string? _error;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_joined == Link) return;
+        Leave();
+        _joined = Link;
+        _joined.Changed += OnChanged;
+        await Guard(LoadAsync);
+    }
+
+    private void OnChanged() => _ = InvokeAsync(async () => { await Guard(LoadAsync); StateHasChanged(); });
+    private void Leave() { if (_joined is not null) _joined.Changed -= OnChanged; }
+    public void Dispose() => Leave();
+
+    private async Task Guard(Func<Task> f)
+    {
+        try { await f(); }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException or InvalidDataException or System.Data.Common.DbException) { _error = ex.Message; }
+    }
+
+    // Shared, so a preview and what was typed are still there after a move to another tab.
+    private LinkingInput S => Link.Linking;
+    private IReadOnlyList<string> _suffixes = [];
+    private IReadOnlyList<ResolutionView> _resolutions = [];
+
+    private async Task LoadAsync()
+    {
+        if (S.Generation != Viewer.Generation) { S.Forget(); S.Generation = Viewer.Generation; } // another project: its numbers mean other credentials
+        _suffixes = await Viewer.SuffixesAsync();
+        _resolutions = await Viewer.ResolutionsAsync();
+    }
+
+    private string UndoText => Viewer.NextUndo is { } what ? $"Undo: {what}" : "Undo linking";
+
+    private Task UndoAsync() => Guard(async () =>
+    {
+        var what = await Viewer.UndoLinkingAsync();
+        S.Forget(); // it may no longer match
+        S.Notice = what is null ? "Nothing to undo." : $"Undone: {what}.";
+        await Link.EditedAsync(S.Notice);
+    });
+
+    private Task AddSuffixAsync() => Guard(async () => { await Viewer.AddSuffixAsync(S.NewSuffix); S.NewSuffix = ""; await LoadAsync(); });
+    private Task RemoveSuffixAsync(string s) => Guard(async () => { await Viewer.RemoveSuffixAsync(s); await LoadAsync(); });
+    private Task AddAliasAsync() => Guard(async () => { await Viewer.AddAliasAsync(S.AliasName, S.AliasTarget); S.AliasName = S.AliasTarget = ""; await LoadAsync(); });
+    private Task RemoveAliasAsync() => Guard(async () => { await Viewer.RemoveAliasAsync(S.AliasName); await LoadAsync(); });
+
+    private Task PreviewAsync(Task<IReadOnlyList<ProposalView>> preview) => Guard(async () =>
+    {
+        S.Picks.Clear();
+        S.Notice = null;
+        S.Proposals = await preview;
+    });
+
+    private Task ApplyCheckedAsync() => Guard(async () =>
+    {
+        var n = await Viewer.ApplyProposalsAsync(S.Picks.ToList());
+        S.Proposals = S.Proposals!.Select(p => S.Picks.Contains(p) ? p with { Result = "linked" } : p).ToList();
+        S.Picks.Clear();
+        S.Notice = $"Applied {n} link(s).";
+        await Link.EditedAsync(S.Notice);
+    });
+}

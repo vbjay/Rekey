@@ -3,6 +3,7 @@
 @inject FindingsViewer Viewer
 @using Microsoft.JSInterop
 @inject IJSRuntime JS
+@inject DetailLinks Links
 
 <div class="app">
     <header>
@@ -19,6 +20,17 @@
             </div>
         }
         <div class="actions">
+            <details class="menu"><summary class="button">Layout ▾</summary><div>
+                <button @onclick="@(() => ArrangeAsync("all", "tab"))">All panels as tabs</button>
+                <button @onclick="@(() => ArrangeAsync("all", "side"))">All panels beside the list</button>
+                <button @onclick="@(() => ArrangeAsync("all", "hide"))">Hide all panels at the edges</button>
+                <hr />
+                <button @onclick="@(() => LayoutAsync("both", "tab", "left"))">Project and DNS and linking as tabs</button>
+                <button @onclick="@(() => LayoutAsync("both", "tab", "right"))">Details and Remediation as tabs</button>
+                <hr />
+                <button disabled="@(_link.Away.Count == 0)" @onclick="@(() => ArrangeAsync("home"))">Close all popped-out tabs</button>
+                <button @onclick="@(() => ArrangeAsync("reset"))">Reset layout</button>
+            </div></details>
             <a class="button" href="report.md" download>Export Markdown report</a>
             <button @onclick="RefreshAsync">Refresh</button>
             <label><input type="checkbox" @bind="_auto" /> Auto refresh</label>
@@ -31,146 +43,43 @@
         <div class="error" role="alert">@_error <button class="link" @onclick="() => _error = null">dismiss</button></div>
     }
 
-    <div class="body">
-    <aside class="side @(_sideOpen ? "" : "closed")" aria-label="Project, DNS and linking">
-        @if (!_sideOpen)
-        {
-            <button class="side-rail grow" @onclick="@(() => ShowSideAsync("project"))" aria-expanded="false" title="Show the project panel"><span aria-hidden="true">»</span><span class="name">Project: @ProjectLabel</span></button>
-            <button class="side-rail" @onclick="@(() => ShowSideAsync("dns"))" aria-expanded="false" title="Show DNS and linking"><span aria-hidden="true">»</span><span class="name">DNS and linking</span></button>
-        }
-        else
-        {
-            <div class="side-head">
-                <button class="side-title" @onclick="@(() => ToggleSectionAsync("project"))" aria-expanded="@(_section == "project" ? "true" : "false")"><span aria-hidden="true">@(_section == "project" ? "▾" : "▸")</span><span><small>Project</small><strong>@ProjectLabel</strong></span></button>
-                <button class="chevron" @onclick="@(() => ShowSideAsync(null))" aria-label="Collapse the side panel" title="Collapse">«</button>
-            </div>
-            @if (_section == "project")
-            {
-            <div class="side-body">
-                @if (_projectNotice is not null) { <p class="notice" role="status">@_projectNotice</p> }
-                <section class="card">
-                    <h3>Name</h3>
-                    <div class="stack">
-                        <input @bind="_projectName" placeholder="Name this project" aria-label="Project name" maxlength="80" />
-                        <button @onclick="RenameProjectAsync" disabled="@_busy">Save name</button>
-                    </div>
-                </section>
-                <section class="card">
-                    <h3>Switch project</h3>
-                    @if (_hasData)
+    @if (_warnings.Total > 0)
+    {
+        <details class="warnings">
+            <summary>@(_warnings.Total == 1 ? "1 warning" : $"{_warnings.Total} warnings"): @_warnings.Heading</summary>
+            <CascadingValue Value="_warningLinks" IsFixed="true">
+                <ul class="warning-cards" tabindex="0" aria-label="Warnings">
+                    @foreach (var w in _warnings.Newest)
                     {
-                        <p><label><input type="checkbox" @bind="_saveCurrent" disabled="@(!Viewer.CanExport)" /> Export the current project first</label></p>
-                        @if (!SavesCurrent)
-                        {
-                            <p class="error">The current project will be lost. <input @bind="_discardWord" @bind:event="oninput" aria-label="Type DISCARD to confirm" placeholder="Type DISCARD to confirm" autocomplete="off" /></p>
-                        }
+                        <li @key="w.Key">
+                            @if (w.CanClose) { <button class="warning-close" title="@(w.AskBeforeClosing is null ? "Close" : "Close and delete the bundle")" aria-label="Close this warning" @onclick="() => CloseWarningAsync(w, sure: false)">&times;</button> }
+                            <DynamicComponent Type="WarningCards.ByWarning[w.GetType()]" Parameters="@(new Dictionary<string, object> { ["Warning"] = w })" />
+                            @if (_closing == w.Key)
+                            {
+                                <div class="warning-ask" role="alertdialog">
+                                    <p>@w.AskBeforeClosing</p>
+                                    <button class="danger" @onclick="() => CloseWarningAsync(w, sure: true)">Delete bundle</button>
+                                    <button @onclick="() => _closing = null">Keep it</button>
+                                </div>
+                            }
+                        </li>
                     }
-                    <h4>Start new</h4>
-                    <div class="stack">
-                        <input @bind="_newProject" placeholder="Name (optional)" aria-label="New project name" maxlength="80" />
-                        <label><input type="checkbox" @bind="_keepDns" /> Keep DNS suffixes and aliases</label>
-                        <button class="primary" @onclick="NewProjectAsync" disabled="@(!CanReplace)">Start new project</button>
-                    </div>
-                    @if (Viewer.CanExport)
-                    {
-                        <h4>Import</h4>
-                        @if (_projectFiles.Count == 0) { <p class="muted">No exported projects yet. To import one from elsewhere, put its .credproj file in the folder below.</p> }
-                        else
-                        {
-                            <div class="stack">
-                                <select @bind="_importFile" aria-label="Project to import">
-                                    <option value="">Choose a project...</option>
-                                    @foreach (var f in _projectFiles) { <option value="@f.Name">@f.Name (@f.Saved.ToString("g"))</option> }
-                                </select>
-                                <input type="password" @bind="_importPassword" placeholder="Password, if it has one" aria-label="Import password" autocomplete="off" />
-                                <button class="primary" @onclick="ImportProjectAsync" disabled="@(!CanReplace || _importFile.Length == 0)">Import</button>
-                            </div>
-                        }
-                    }
-                </section>
-                <section class="card">
-                    <h3>Export</h3>
-                    @if (Viewer.CanExport)
-                    {
-                        <div class="stack">
-                            <input type="password" @bind="_exportPassword" placeholder="Password (optional)" aria-label="Export password" autocomplete="new-password" />
-                            <input type="password" @bind="_exportRepeat" placeholder="Repeat password" aria-label="Repeat export password" autocomplete="new-password" />
-                            <button @onclick="ExportProjectAsync" disabled="@_busy">Export project</button>
-                        </div>
-                        <p class="muted">Saves the whole project, secrets included, as one encrypted file. Add a password if you'll open it on another computer or send it to someone. Without one, it can only be opened from this database.</p>
-                        <p class="muted path">@Viewer.ProjectsFolder</p>
-                    }
-                    else { <p class="muted">This database is on a server. Use the server's own backup tools.</p> }
-                </section>
-            </div>
-            }
-            <div class="side-head">
-                <button class="side-title" @onclick="@(() => ToggleSectionAsync("dns"))" aria-expanded="@(_section == "dns" ? "true" : "false")"><span aria-hidden="true">@(_section == "dns" ? "▾" : "▸")</span><strong>DNS and linking</strong></button>
-            </div>
-            @if (_section == "dns")
-            {
-            <div class="side-body">
-                @if (_linkNotice is not null) { <p class="notice" role="status">@_linkNotice</p> }
-                <section class="card">
-                    <h3>Linking</h3>
-                    <div class="stack">
-                        <button @onclick="() => PreviewAsync(Viewer.LinkByDnsAsync(false, _live))">Preview link by DNS</button>
-                        <label><input type="checkbox" @bind="_live" /> Also resolve from this machine</label>
-                        <button @onclick="() => PreviewAsync(Viewer.LinkBySecretAsync(false))">Preview link by same secret</button>
-                        @if (_proposals is { Count: 0 }) { <p class="muted">No matches found.</p> }
-                        @if (_proposals is { Count: > 0 })
-                        {
-                            <div class="pair">
-                                <button @onclick="() => _picks.UnionWith(_proposals.Where(p => p.CanApply))" disabled="@(!_proposals.Any(p => p.CanApply))">Check all</button>
-                                <button @onclick="() => _picks.Clear()" disabled="@(_picks.Count == 0)">Clear</button>
-                            </div>
-                            <ul class="rows">
-                                @foreach (var p in _proposals)
-                                {
-                                    <li @key="p"><label>
-                                        @if (p.CanApply) { <input type="checkbox" aria-label="@($"Link {p.Credentials}")" checked="@_picks.Contains(p)" @onchange="e => { if (e.Value is true) _picks.Add(p); else _picks.Remove(p); }" /> }
-                                        <span>@p.Credentials<small>@p.Result · @p.Method: @p.Reason</small></span>
-                                    </label></li>
-                                }
-                            </ul>
-                            <button class="primary" @onclick="ApplyCheckedAsync" disabled="@(_picks.Count == 0)">Apply checked (@_picks.Count)</button>
-                        }
-                        <button @onclick="UndoAsync" disabled="@(Viewer.NextUndo is null)">@UndoText</button>
-                    </div>
-                </section>
-                <section class="card">
-                    <h3>DNS suffixes</h3>
-                    <p class="muted">Short names like somesql are also tried with each suffix.</p>
-                    <ul class="rows">
-                        @foreach (var s in _suffixes) { <li>@s <button class="link" aria-label="@($"Remove suffix {s}")" @onclick="() => RemoveSuffixAsync(s)">remove</button></li> }
-                    </ul>
-                    <div class="pair"><input placeholder="corp.example.com" aria-label="DNS suffix" @bind="_newSuffix" /><button @onclick="AddSuffixAsync">Add</button></div>
-                </section>
-                <section class="card">
-                    <h3>Name lookups</h3>
-                    <div class="stack">
-                        <input placeholder="Name (sql01.corp.example.com)" aria-label="Alias name" @bind="_aliasName" />
-                        <input placeholder="Is really: IP or other name" aria-label="Alias target" @bind="_aliasTarget" />
-                        <button @onclick="AddAliasAsync">Add alias</button>
-                        <button @onclick="RemoveAliasAsync">Remove aliases for name</button>
-                    </div>
-                    <ul class="rows scroll">
-                        @foreach (var r in _resolutions) { <li>@r.Name → @(r.Address ?? r.Error)<small>@r.Source@(r.Host is null ? "" : $" on {r.Host}")@(r.Address is not null && r.Error is not null ? $": {r.Error}" : "")</small></li> }
-                    </ul>
-                </section>
-            </div>
-            }
-        }
-    </aside>
-    <main>
-    <nav class="tabs">
-        @foreach (var t in Tabs)
-        {
-            <button class="@(t == _tab ? "active" : "")" @onclick="() => SwitchTab(t)">@t</button>
-        }
-    </nav>
+                </ul>
+            </CascadingValue>
+            @if (_warnings.Total > _warnings.Newest.Count) { <p class="muted">Only the newest @_warnings.Newest.Count are shown.</p> }
+        </details>
+    }
 
-    @if (_tab == "Credentials")
+    <div class="body">
+    <main>
+    @* Each part stays in its own element for the life of the page; dock.js moves those elements, so nothing here may add or remove them. *@
+    <div class="dock" @ref="_dock" data-list="@_listId" data-away="@string.Join(' ', _link.Away)">
+    <nav class="dock-rail" data-rail="left" aria-label="Hidden panels"></nav>
+    <div class="dock-host" data-dock></div>
+    <nav class="dock-rail" data-rail="right" aria-label="Hidden panels"></nav>
+    <div hidden data-stock>
+    <div class="part" data-part="Credentials">
+    @if (Shows("Credentials"))
     {
         <div class="filters">
             <input placeholder="Search name, server or login" @bind="_search" @bind:event="oninput" @bind:after="LoadCredentialsAsync" />
@@ -198,10 +107,13 @@
             <button @onclick="UnlinkCheckedAsync" disabled="@(!_credentials.Any(c => c.GroupId is not null && _checked.Contains(c.Id)))">Unlink checked</button>
             <button @onclick="() => _checked.Clear()" disabled="@(_checked.Count == 0)">Clear</button>
             <button @onclick="UndoAsync" disabled="@(Viewer.NextUndo is null)">@UndoText</button>
+            @foreach (var away in _link.Away)
+            {
+                <span class="popped" @key="away">@(away == PanelKind.Linking ? "DNS and linking" : away) is in its own tab. <button data-pop-out="@away">Go to it</button> <button @onclick="() => _link.AskPutBack(away)">Put back</button></span>
+            }
             <span class="muted" role="status">@_notice</span>
         </div>
 
-        <div class="split">
             <div class="list">
                 <table>
                     <thead><tr><th></th><th>ID</th><th>Group</th><th>Status</th><th>Kind</th><th>Credential</th><th>Masked</th><th>Hosts</th><th>Seen</th></tr></thead>
@@ -218,8 +130,8 @@
                             @if (!open) { continue; }
                             @foreach (var c in g.Credentials)
                             {
-                            <tr class="@RowClass(c)" @onclick="() => SelectAsync(c.Id)">
-                                <td @onclick:stopPropagation="true"><input type="checkbox" checked="@_checked.Contains(c.Id)" @onchange="e => Check(c.Id, e)" /></td>
+                            <tr class="@RowClass(c)" data-credential="@c.Id" @onclick="() => _link.Select(c.Id)">
+                                <td class="check" @onclick:stopPropagation="true"><input type="checkbox" checked="@_checked.Contains(c.Id)" @onchange="e => Check(c.Id, e)" /></td>
                                 <td>@c.Id</td>
                                 <td @onclick:stopPropagation="true">
                                     @if (c.GroupId is { } gid)
@@ -239,123 +151,10 @@
                     </tbody>
                 </table>
             </div>
-
-            <div class="detail">
-                @if (_detail is null)
-                {
-                    <p class="muted">Select a credential.</p>
-                }
-                else
-                {
-                    var c = _detail.Credential;
-                    <div class="titlebar">
-                        <h2>#@c.Id @c.DisplayName</h2>
-                        <button @onclick="CopyMarkdownAsync">Copy as Markdown</button>
-                        <button class="link" @onclick="ToggleMarkdown">@(_showMarkdown ? "Hide Markdown" : "Show Markdown")</button>
-                    </div>
-                    @if (_copied is not null) { <p class="muted">@_copied</p> }
-                    @if (_showMarkdown)
-                    {
-                        <div class="toolbar">
-                            <label><input type="radio" name="mdview" checked="@(!_rawMarkdown)" @onchange="() => _rawMarkdown = false" /> Formatted</label>
-                            <label><input type="radio" name="mdview" checked="@_rawMarkdown" @onchange="() => _rawMarkdown = true" /> Markdown text</label>
-                        </div>
-                        @if (_rawMarkdown) { <textarea class="markdown" readonly aria-label="Markdown text">@MarkdownReport.Credential(_detail)</textarea> }
-                        else { <div class="md">@((MarkupString)MarkdownView.ToHtml(MarkdownReport.Credential(_detail)))</div> }
-                    }
-                    else
-                    {
-                    <dl>
-                        <dt>Kind</dt><dd>@c.Kind (@c.Confidence confidence)</dd>
-                        <dt>Status</dt><dd><span class="status @c.Status">@c.Status</span> @c.StatusNote @(c.RotatedAt is null ? "" : $"(rotated {c.RotatedAt})")</dd>
-                        <dt>Endpoint</dt><dd>@(c.Endpoint.Length == 0 ? "(none)" : c.Endpoint)</dd>
-                        <dt>Secret</dt>
-                        <dd>
-                            @if (_secret is not null)
-                            {
-                                <code class="secret">@_secret</code> <button @onclick="HideSecret">Hide</button>
-                            }
-                            else
-                            {
-                                <span class="mono">@c.Masked</span>
-                                @if (_detail.HasStoredValue) { <button @onclick="RevealAsync">Reveal</button> } else { <span class="muted"> (no value stored)</span> }
-                            }
-                        </dd>
-                        <dt>Seen</dt><dd>@c.FirstSeen to @c.LastSeen on @c.Hosts (@c.Occurrences place(s))</dd>
-                        <dt>Link group</dt><dd>@(c.GroupId is { } lg ? $"{lg}: {_groupNames.GetValueOrDefault(lg)}" : "(not linked)")</dd>
-                        @if (_detail.SameValue.Count > 0)
-                        {
-                            <dt>Possible reuse</dt><dd>Same value, not linked: @foreach (var o in _detail.SameValue) { @CredentialLink(o.Id) @o.DisplayName<br /> }</dd>
-                        }
-                    </dl>
-
-                    <div class="toolbar">
-                        <select @bind="_newStatus">
-                            @foreach (var s in FindingsViewer.Statuses) { <option value="@s">@s</option> }
-                        </select>
-                        <input class="note" placeholder="Note (ticket, who rotated it...)" @bind="_note" />
-                        <label><input type="checkbox" @bind="_wholeGroup" /> Whole linked group</label>
-                        <button class="primary" @onclick="SetStatusAsync">@(_checked.Count > 1 ? $"Set on {_checked.Count} checked" : "Set status")</button>
-                    </div>
-                    <div class="toolbar">
-                        <button @onclick="() => UnlinkAsync([c.Id])" disabled="@(c.GroupId is null)">Unlink this one</button>
-                    </div>
-
-                    <h3>Where it was found</h3>
-                    <table class="small">
-                        <thead><tr><th>Host</th><th>File</th><th>Location</th><th>Linked from</th><th>Note</th></tr></thead>
-                        <tbody>
-                            @foreach (var f in _detail.Findings)
-                            {
-                                <tr><td>@f.Host</td><td class="mono">@f.FilePath</td><td class="mono">@f.Location</td><td class="mono">@f.LinkedFrom</td><td>@f.Note</td></tr>
-                            }
-                        </tbody>
-                    </table>
-
-                    @if (_detail.Members.Count > 0)
-                    {
-                        <h3>Linked with</h3>
-                        <table class="small">
-                            <thead><tr><th>ID</th><th>Credential</th><th>Status</th><th>Linked by</th></tr></thead>
-                            <tbody>
-                                @foreach (var m in _detail.Members)
-                                {
-                                    <tr class="clickable" @onclick="() => SelectAsync(m.Credential.Id)"><td>@m.Credential.Id</td><td>@m.Credential.DisplayName</td><td><span class="status @m.Credential.Status">@m.Credential.Status</span></td><td>@m.LinkedBy</td></tr>
-                                }
-                            </tbody>
-                        </table>
-                    }
-
-                    @if (_detail.Changes.Count > 0)
-                    {
-                        <h3>Value changes</h3>
-                        <table class="small">
-                            <thead><tr><th>Found (UTC)</th><th>Old</th><th>New</th><th>Host</th><th>Where</th></tr></thead>
-                            <tbody>
-                                @foreach (var v in _detail.Changes)
-                                {
-                                    <tr><td>@v.GatheredAt</td><td>@CredentialLink(v.OldCredentialId)</td><td>@CredentialLink(v.NewCredentialId)</td><td>@v.Host</td><td class="mono">@v.FilePath @v.Location</td></tr>
-                                }
-                            </tbody>
-                        </table>
-                    }
-
-                    <h3>Status history</h3>
-                    <table class="small">
-                        <thead><tr><th>When (UTC)</th><th>From</th><th>To</th><th>Note</th></tr></thead>
-                        <tbody>
-                            @foreach (var h in _detail.History)
-                            {
-                                <tr><td>@h.ChangedAt</td><td>@(h.OldStatus ?? "-")</td><td>@h.NewStatus</td><td>@h.Note</td></tr>
-                            }
-                        </tbody>
-                    </table>
-                    }
-                }
-            </div>
-        </div>
     }
-    else if (_tab == "Groups")
+    </div>
+    <div class="part" data-part="Groups">
+    @if (Shows("Groups"))
     {
         <div class="filters">
             <button class="primary" @onclick="MergeAsync" disabled="@(_merge.Count < 2)">Merge checked groups</button>
@@ -391,50 +190,45 @@
         }
         </div>
     }
-    else if (_tab == "Hosts")
+    </div>
+    <div class="part" data-part="Hosts">
+    @if (Shows("Hosts"))
     {
-        <div class="split">
             <div class="list">
                 <table>
                     <thead><tr><th>Machine</th><th>FQDN</th><th>Credentials</th><th>Bundles</th><th>Last gathered</th></tr></thead>
                     <tbody>
                         @foreach (var h in _hosts)
                         {
-                            <tr class="@(h.MachineName == _hostSelected ? "selected" : "")" @onclick="() => SelectHostAsync(h.MachineName)">
+                            <tr class="@(h.MachineName == _link.Host ? "selected" : "")" data-host="@h.MachineName" @onclick="() => _link.SelectHost(h.MachineName)">
                                 <td>@h.MachineName</td><td>@h.Fqdn</td><td>@h.Credentials</td><td>@h.Bundles</td><td>@h.LastSeen</td>
                             </tr>
                         }
                     </tbody>
                 </table>
             </div>
-            <div class="detail">
-                @if (_bundles.Count == 0) { <p class="muted">Select a host to see what the gatherer recorded.</p> }
-                else
-                {
-                    <select @bind="_bundleId">
-                        @foreach (var b in _bundles) { <option value="@b.BundleId">@b.GatheredAt (@b.BundleId)</option> }
-                    </select>
-                    <pre class="json">@MetadataText()</pre>
-                }
-            </div>
-        </div>
     }
+    </div>
+    <div class="part" data-part="Project">@if (Shows("Project")) { <ProjectPanel Link="_link" /> }</div>
+    <div class="part" data-part="Linking" data-title="DNS and linking">@if (Shows("Linking")) { <LinkingPanel Link="_link" /> }</div>
+    <div class="part" data-part="Details"><div class="detail">@if (Shows("Details") && _link.ShowsHost) { <HostDetails Link="_link" /> } else if (Shows("Details")) { <CredentialDetails Link="_link" ShowRemediation="@(() => ShowPartAsync("Remediation"))" /> }</div></div>
+    <div class="part" data-part="Remediation"><div class="detail">@if (Shows("Remediation")) { <RemediationPanel Link="_link" /> }</div></div>
+    </div>
+    </div>
     </main>
     </div>
 </div>
 
 @code {
-    private static readonly string[] Tabs = ["Credentials", "Groups", "Hosts"];
-    private string _tab = "Credentials";
+    private ElementReference _dock;
+    private DotNetObjectReference<FindingsPage>? _self;
+    private IReadOnlyList<PanelKind> _awayShown = [];
+    private HashSet<string> _shows = ["Credentials", "Project"]; // the parts that can be seen; only those are loaded and drawn
+    private bool Shows(string part) => _shows.Contains(part);
     private SummaryView? _summary;
     private IReadOnlyList<CredentialView> _credentials = [];
     private IReadOnlyList<HostRow> _hosts = [];
     private IReadOnlyList<GroupView> _groups = [];
-    private IReadOnlyList<BundleView> _bundles = [];
-    private IReadOnlyList<string> _suffixes = [];
-    private IReadOnlyList<ResolutionView> _resolutions = [];
-    private IReadOnlyList<ProposalView>? _proposals;
-    private readonly HashSet<ProposalView> _picks = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<long> _checked = [];
     private readonly HashSet<string> _collapsed = [];
     private CredentialGroupBy _groupBy;
@@ -442,28 +236,23 @@
     private readonly HashSet<long> _merge = [];
     private readonly Dictionary<long, string> _names = [], _groupStatus = []; // edits on the Groups tab that aren't saved yet
     private string? _notice;
-    private CredentialDetail? _detail;
-    private long? _selected;
-    private string? _secret, _error, _hostSelected, _bundleId;
-    private string _search = "", _status = "", _kind = "", _host = "", _newStatus = CredentialStatus.Rotated, _note = "";
-    private string _newSuffix = "", _aliasName = "", _aliasTarget = "", _refreshed = "";
-    private bool _wholeGroup = true, _auto = true, _live, _showMarkdown, _rawMarkdown;
-    private string? _copied;
-    private IReadOnlyList<ProjectFile> _projectFiles = [];
-    private bool _saveCurrent = true, _keepDns = true, _hasData, _busy;
-    private string _projectName = "", _newProject = "", _exportPassword = "", _exportRepeat = "", _importFile = "", _importPassword = "", _discardWord = "";
-    private string? _shownName, _projectNotice;
-    private bool _sideOpen = true;
-    private string _section = "project"; // the open section of the side panel: project, dns or none
-    private string? _linkNotice;
+    // Alone until the first render, then shared with the details tab, if there is one.
+    private ListLink _link = new();
+    private Guid _listId = Guid.NewGuid();
+    private bool _joined;
+    private long? _selected => _link.Selected;
+    private string? _error;
+    private string _search = "", _status = "", _kind = "", _host = "";
+    private string _refreshed = "";
+    private bool _auto = true;
     private int _generation;
-    private Timer? _timer, _hideTimer;
+    private Timer? _timer;
 
     protected override async Task OnInitializedAsync()
     {
         _generation = Viewer.Generation;
         await RefreshAsync();
-        _timer = new Timer(_ => InvokeAsync(async () => { if (_auto && _secret is null) { await RefreshAsync(); StateHasChanged(); } }), null, 10_000, 10_000);
+        _timer = new Timer(_ => InvokeAsync(async () => { if (_auto) { await RefreshAsync(); StateHasChanged(); } }), null, 10_000, 10_000);
     }
 
     private async Task Guard(Func<Task> f)
@@ -480,63 +269,116 @@
         _summary = await Viewer.SummaryAsync();
         if (_generation != Viewer.Generation) { _generation = Viewer.Generation; DropSelections(); }
         _hosts = await Viewer.HostsAsync();
-        await LoadProjectAsync();
-        await LoadDnsAsync();
+        _warnings = await Viewer.WarningsAsync();
         await LoadTabAsync();
+        _link.DataChanged();
         _refreshed = $"refreshed {DateTime.Now:T}";
     });
 
+    private WarningList _warnings = WarningList.None;
+    private WarningLinks? _warningLinks;
+    private string? _closing; // the warning whose card is asking whether to delete
+
+    private Task CloseWarningAsync(ViewerWarning w, bool sure) => Guard(async () =>
+    {
+        if (w.AskBeforeClosing is not null && !sure) { _closing = w.Key; return; }
+        _closing = null;
+        try { await Viewer.CloseWarningAsync(w); }
+        finally { _warnings = await Viewer.WarningsAsync(); }
+    });
+
+    protected override void OnInitialized() => _warningLinks = new(EventCallback.Factory.Create<long>(this, OpenCredentialAsync), EventCallback.Factory.Create<string>(this, OpenHostAsync));
+
+    private async Task OpenHostAsync(string machine)
+    {
+        await ShowPartAsync("Hosts");
+        _link.SelectHost(machine);
+        await ShowPartAsync("Details");
+        if (!Shows("Hosts")) await ShowPartAsync("Hosts"); // Details is a tab among them
+    }
+
     private string ProjectLabel => _summary is { Project.Length: > 0 } s ? s.Project : "(unnamed)";
-
-    private async Task LoadProjectAsync()
-    {
-        _projectFiles = await Viewer.ProjectFilesAsync();
-        _hasData = await Viewer.ProjectHasDataAsync();
-        if (_shownName != _summary?.Project) _projectName = _shownName = _summary?.Project ?? ""; // don't overwrite a name being typed
-    }
-
-    private Task ToggleSectionAsync(string section) => ShowSideAsync(_section == section ? "none" : section);
-
-    /// <summary>Opens one section of the side panel, which closes the other; "none" closes both; null collapses the panel.</summary>
-    private async Task ShowSideAsync(string? section)
-    {
-        _sideOpen = section is not null;
-        if (section is not null && section != _section) (_section, _projectNotice, _linkNotice) = (section, null, null);
-        await Guard(LoadDnsAsync);
-        try { await JS.InvokeVoidAsync("localStorage.setItem", "credrem.side", section ?? "closed"); }
-        catch (JSException) { } // storage blocked: it just isn't remembered
-    }
+    private string? _titleShown;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender) return;
-        string? saved = null;
-        try { saved = await JS.InvokeAsync<string?>("localStorage.getItem", "credrem.side"); }
-        catch (JSException) { }
-        if (saved is not ("closed" or "dns" or "none")) return;
-        if (saved == "closed") _sideOpen = false; else _section = saved;
-        await Guard(LoadDnsAsync);
+        _link.ShareChecked(_checked);
+        if (_self is not null && _link.Away is var away && !away.SequenceEqual(_awayShown)) { _awayShown = away; await LayoutAsync("away", (object)away.Select(a => a.ToString()).ToArray()); }
+        if (!firstRender) { await TitleAsync(); return; }
+        await JoinAsync();
+        (_self, _awayShown) = (DotNetObjectReference.Create(this), _link.Away);
+        await TitleAsync();
+        await LayoutAsync("start", _dock, _self, _awayShown.Select(a => a.ToString()).ToArray());
+    }
+
+    /// <summary>The project's name is in the title of its panel.</summary>
+    private async Task TitleAsync()
+    {
+        if (_titleShown == ProjectLabel) return;
+        _titleShown = ProjectLabel;
+        await LayoutAsync("title", "Project", $"Project: {ProjectLabel}");
+    }
+
+    /// <summary>From here on a details tab can follow this list. After a reload this finds the one that was open, and what it shows.</summary>
+    private async Task JoinAsync()
+    {
+        try { if (Guid.TryParse(await JS.InvokeAsync<string?>("credrem.listId", _listId.ToString()), out var kept)) _listId = kept; }
+        catch (JSException) { } // it just isn't found again after a reload
+        var link = Links.Join(_listId);
+        var (selected, note) = (_link.Selected, _link.Note); // picked before this ran
+        (_link, _joined) = (link, true);
+        _link.Changed += OnLinkChanged;
+        _link.Edited += OnEditedAsync;
+        if (selected is not null) _link.Select(selected);
+        if (Shows("Hosts") && !Shows("Credentials")) _link.Turn(toHost: true);
+        if (note.Length > 0) _link.Note = note;
+        _link.ShareChecked(_checked);
         StateHasChanged();
     }
 
+    private void OnLinkChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private Task OnEditedAsync(string? notice) => InvokeAsync(async () =>
+    {
+        if (notice is null) await RefreshAsync(); else await DoneAsync(notice);
+        StateHasChanged();
+    });
+
     private async Task LoadTabAsync()
     {
-        switch (_tab)
-        {
-            case "Credentials":
-                await LoadCredentialsAsync();
-                if (_selected is { } id)
-                {
-                    try { _detail = await Viewer.DetailAsync(id); }
-                    catch (KeyNotFoundException) { HideSecret(); _selected = null; _detail = null; } // the data was reset elsewhere
-                }
-                break;
-            case "Groups": _groups = await Viewer.GroupsAsync(); _merge.IntersectWith(_groups.Select(g => g.GroupId)); break;
-            case "Hosts": if (_hostSelected is not null) _bundles = await Viewer.BundlesAsync(_hostSelected); break;
-        }
+        if (Shows("Credentials")) await LoadCredentialsAsync();
+        if (Shows("Groups")) { _groups = await Viewer.GroupsAsync(); _merge.IntersectWith(_groups.Select(g => g.GroupId)); }
     }
 
-    private Task SwitchTab(string t) { _tab = t; _notice = null; return Guard(LoadTabAsync); }
+    /// <summary>From dock.js: other parts can be seen now.</summary>
+    [JSInvokable]
+    public Task ShowsAsync(string[] parts) => InvokeAsync(async () =>
+    {
+        var opened = parts.Except(_shows).ToList();
+        (_shows, _notice) = ([.. parts], null);
+        if (opened.Contains("Hosts")) _link.Turn(toHost: true); else if (opened.Contains("Credentials")) _link.Turn(toHost: false);
+        await Guard(LoadTabAsync);
+        StateHasChanged();
+    });
+
+    private async Task ShowPartAsync(string part)
+    {
+        try { await JS.InvokeVoidAsync("credrem.dock.show", part); }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException) { } // the page is closing
+    }
+
+    /// <summary>Changes where all panels are, and brings back those in browser tabs of their own.</summary>
+    private async Task ArrangeAsync(string what, params object?[] args)
+    {
+        await LayoutAsync(what, args); // first: it says where they go
+        foreach (var p in _link.Away) _link.AskPutBack(p);
+    }
+
+    private async Task LayoutAsync(string what, params object?[] args)
+    {
+        try { await JS.InvokeVoidAsync("credrem.dock." + what, args); }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException) { }
+    }
 
     private Task LoadCredentialsAsync() => Guard(async () =>
     {
@@ -548,21 +390,15 @@
         _groupNames = await Viewer.GroupNamesAsync();
     });
 
-    private Task SelectAsync(long id) => Guard(async () =>
-    {
-        if (_selected != id) { HideSecret(); _copied = null; }
-        _selected = id;
-        _detail = await Viewer.DetailAsync(id);
-        _newStatus = _detail.Credential.Status == CredentialStatus.Rotated ? CredentialStatus.Rotated : CredentialStatus.Rotated;
-    });
-
     private async Task OpenCredentialAsync(long id)
     {
-        _tab = "Credentials";
+        await ShowPartAsync("Credentials");
         _search = _status = _kind = _host = "";
         _collapsed.Clear(); // so the opened credential is visible
         await LoadCredentialsAsync();
-        await SelectAsync(id);
+        _link.Select(id);
+        await ShowPartAsync("Details");
+        if (!Shows("Credentials")) await ShowPartAsync("Credentials"); // Details is a tab among them
     }
 
     private void ToggleGroup(string label)
@@ -575,56 +411,10 @@
         if (e.Value is true) _checked.Add(id); else _checked.Remove(id);
     }
 
-    private Task RevealAsync() => Guard(async () =>
-    {
-        if (_selected is not { } id) return;
-        _secret = await Viewer.Reveal(id, "the web viewer");
-        _hideTimer?.Dispose();
-        _hideTimer = new Timer(_ => InvokeAsync(() => { HideSecret(); StateHasChanged(); }), null, 60_000, Timeout.Infinite);
-    });
-
-    private void ToggleMarkdown()
-    {
-        _showMarkdown = !_showMarkdown;
-        _rawMarkdown = false;
-        HideSecret(); // the Markdown only ever shows it masked
-    }
-
-    private async Task CopyMarkdownAsync()
-    {
-        if (_detail is null) return;
-        try
-        {
-            await JS.InvokeVoidAsync("navigator.clipboard.writeText", MarkdownReport.Credential(_detail));
-            _copied = "Copied as Markdown (secret masked).";
-        }
-        catch (Microsoft.JSInterop.JSException)
-        {
-            _showMarkdown = _rawMarkdown = true;
-            _copied = "The browser blocked the clipboard, so the Markdown is shown below to copy by hand.";
-        }
-    }
-
-    private void HideSecret()
-    {
-        _secret = null;
-        _hideTimer?.Dispose();
-        _hideTimer = null;
-    }
-
-    private Task SetStatusAsync() => Guard(async () =>
-    {
-        var ids = _checked.Count > 0 ? _checked.ToList() : _selected is { } id ? [id] : [];
-        if (ids.Count == 0) return;
-        await Viewer.SetStatusAsync(ids, _newStatus, _note, _wholeGroup);
-        _note = "";
-        await RefreshAsync();
-    });
-
     private Task LinkCheckedAsync() => Guard(async () =>
     {
         var n = _checked.Count;
-        var g = await Viewer.LinkAsync(_checked.ToList(), Empty(_note));
+        var g = await Viewer.LinkAsync(_checked.ToList(), Empty(_link.Note));
         await DoneAsync($"Linked {n} credentials as group {g}.");
     });
 
@@ -641,10 +431,8 @@
     private Task UndoAsync() => Guard(async () =>
     {
         var what = await Viewer.UndoLinkingAsync();
-        _proposals = null; // it may no longer match
-        _picks.Clear();
+        _link.Linking.Forget(); // it may no longer match
         await DoneAsync(what is null ? "Nothing to undo." : $"Undone: {what}.");
-        _linkNotice = _notice;
     });
 
     private async Task DoneAsync(string notice)
@@ -666,7 +454,7 @@
 
     private async Task ShowGroupRowsAsync(long groupId)
     {
-        _tab = "Credentials";
+        await ShowPartAsync("Credentials");
         _search = _status = _kind = _host = "";
         await LoadCredentialsAsync();
         await CheckGroupAsync(groupId);
@@ -702,107 +490,15 @@
         _notice = $"{status} set on {changed.Count} credentials in group {groupId}.";
     });
 
-    private Task SelectHostAsync(string machine) => Guard(async () =>
-    {
-        _hostSelected = machine;
-        _bundles = await Viewer.BundlesAsync(machine);
-        _bundleId = _bundles.FirstOrDefault()?.BundleId;
-    });
-
-    private string MetadataText()
-    {
-        var b = _bundles.FirstOrDefault(x => x.BundleId == _bundleId) ?? _bundles.FirstOrDefault();
-        return b?.Metadata?.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) ?? "(no metadata in this bundle)";
-    }
-
-    private async Task LoadDnsAsync()
-    {
-        if (!_sideOpen || _section != "dns") return;
-        _suffixes = await Viewer.SuffixesAsync();
-        _resolutions = await Viewer.ResolutionsAsync();
-    }
-
-    private Task AddSuffixAsync() => Guard(async () => { await Viewer.AddSuffixAsync(_newSuffix); _newSuffix = ""; await LoadDnsAsync(); });
-    private Task RemoveSuffixAsync(string s) => Guard(async () => { await Viewer.RemoveSuffixAsync(s); await LoadDnsAsync(); });
-    private Task AddAliasAsync() => Guard(async () => { await Viewer.AddAliasAsync(_aliasName, _aliasTarget); _aliasName = _aliasTarget = ""; await LoadDnsAsync(); });
-    private Task RemoveAliasAsync() => Guard(async () => { await Viewer.RemoveAliasAsync(_aliasName); await LoadDnsAsync(); });
-    private bool SavesCurrent => _saveCurrent && Viewer.CanExport;
-    private bool CanReplace => !_busy && (!_hasData || SavesCurrent || _discardWord.Trim() == CredentialStore.DiscardWord);
-
-    private async Task Busy(Func<Task> f)
-    {
-        if (_busy) return;
-        _busy = true;
-        _projectNotice = _error = null;
-        await Guard(f);
-        _busy = false;
-    }
-
-    private async Task ProjectDoneAsync(string notice)
-    {
-        await RefreshAsync();
-        _projectNotice = notice;
-    }
-
-    private Task RenameProjectAsync() => Busy(async () =>
-    {
-        await Viewer.RenameProjectAsync(_projectName);
-        await ProjectDoneAsync("Project name saved.");
-    });
-
-    private Task ExportProjectAsync() => Busy(async () =>
-    {
-        var path = await Viewer.ExportProjectAsync(_exportPassword, _exportRepeat);
-        _exportPassword = _exportRepeat = "";
-        await ProjectDoneAsync($"Exported to {path}");
-    });
-
-    private Task NewProjectAsync() => Busy(async () => await ReplacedAsync("Started", await Viewer.NewProjectAsync(_newProject, ReplaceOptions(), _discardWord)));
-
-    private Task ImportProjectAsync() => Busy(async () =>
-    {
-        var file = _projectFiles.FirstOrDefault(f => f.Name == _importFile) ?? throw new ArgumentException("Choose a project to import.");
-        await ReplacedAsync("Imported", await Viewer.ImportProjectAsync(file.Path, _importPassword, ReplaceOptions(), _discardWord));
-    });
-
-    private ProjectOptions ReplaceOptions() => new() { SaveCurrent = SavesCurrent, KeepDnsSettings = _keepDns };
-
-    private Task ReplacedAsync(string verb, ProjectChange r)
-    {
-        _discardWord = _newProject = _importFile = _importPassword = "";
-        _saveCurrent = true;
-        return ProjectDoneAsync($"{verb} {(r.Project.Length == 0 ? "an unnamed project" : r.Project)}{(r.Credentials > 0 ? $": {r.Credentials} credentials on {r.Hosts} hosts" : "")}." + (r.SavedTo is null ? "" : $" The previous project was saved to {r.SavedTo}"));
-    }
-
     /// <summary>Another project took over (here or in another window): its numbers mean different credentials, so nothing stays selected.</summary>
     private void DropSelections()
     {
-        HideSecret();
-        _selected = null; _detail = null; _proposals = null; _hostSelected = _bundleId = null; _bundles = [];
-        _picks.Clear(); _checked.Clear(); _merge.Clear(); _groupStatus.Clear(); _names.Clear();
+        _link.Select(null);
+        _link.SelectHost(null);
+        _link.Turn(toHost: Shows("Hosts") && !Shows("Credentials"));
+        _checked.Clear(); _merge.Clear(); _groupStatus.Clear(); _names.Clear();
         _host = "";
-        _linkNotice = null;
     }
-
-    private Task PreviewAsync(Task<IReadOnlyList<ProposalView>> preview) => Guard(async () =>
-    {
-        _picks.Clear();
-        _linkNotice = null;
-        _proposals = await preview;
-    });
-
-    private Task ApplyCheckedAsync() => Guard(async () =>
-    {
-        var n = await Viewer.ApplyProposalsAsync(_picks.ToList());
-        _proposals = _proposals!.Select(p => _picks.Contains(p) ? p with { Result = "linked" } : p).ToList();
-        _picks.Clear();
-        await DoneAsync($"Applied {n} link(s).");
-        (_linkNotice, _notice) = (_notice, null);
-    });
-
-    private RenderFragment CredentialLink(long id) => id == _selected
-        ? @<span>#@id (this one)</span>
-        : @<button class="link" @onclick="() => SelectAsync(id)">#@id</button>;
 
     private string RowClass(CredentialView c) => (c.Id == _selected ? "selected " : "") + (c.Status is CredentialStatus.Rotated or CredentialStatus.Current or CredentialStatus.FalsePositive or CredentialStatus.AcceptedRisk ? "done" : "");
 
@@ -811,6 +507,9 @@
     public void Dispose()
     {
         _timer?.Dispose();
-        _hideTimer?.Dispose();
+        _self?.Dispose();
+        _link.Changed -= OnLinkChanged;
+        _link.Edited -= OnEditedAsync;
+        if (_joined) Links.Leave(_listId);
     }
 }

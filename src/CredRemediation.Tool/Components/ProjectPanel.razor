@@ -1,0 +1,182 @@
+@inject FindingsViewer Viewer
+@inject GathererMaker Gatherer
+@implements IDisposable
+@* The project: name, gatherer, switch, export. In the docking area or in a tab of its own. *@
+<div class="side-body">
+    @if (_error is not null) { <p class="error" role="alert">@_error <button class="link" @onclick="() => _error = null">dismiss</button></p> }
+    @if (S.ProjectNotice is not null) { <p class="notice" role="status">@S.ProjectNotice</p> }
+    <section class="card">
+        <h3>Name</h3>
+        <div class="stack">
+            <input @bind="S.ProjectName" placeholder="Name this project" aria-label="Project name" maxlength="80" />
+            <button @onclick="RenameProjectAsync" disabled="@S.Busy">Save name</button>
+        </div>
+    </section>
+    <section class="card">
+        <h3>Get gatherer</h3>
+        @if (Gatherer.Unavailable is { } why) { <p class="muted">@why</p> }
+        else
+        {
+            <div class="stack">
+                <input @bind="S.GathererName" @bind:event="oninput" placeholder="Name" aria-label="Gatherer name" maxlength="40" disabled="@S.Building" />
+                <input @bind="S.GathererHost" @bind:event="oninput" placeholder="Intake host name (optional)" aria-label="Intake host name" title="Name or IP address the scanned computers use to reach this intake. Blank keeps the present one." maxlength="253" disabled="@S.Building" />
+                <select @bind="S.GathererRuntime" aria-label="System to scan" disabled="@S.Building">
+                    @foreach (var r in GathererBuilder.Runtimes) { <option value="@r">@SystemName(r)</option> }
+                </select>
+                <button class="primary" @onclick="BuildGathererAsync" disabled="@S.Building">@(S.Building ? "Building..." : "Build gatherer")</button>
+                @if (S.Building) { <p class="muted" role="status">This can take a minute.</p> }
+                @if (S.Built is not null) { <p class="@(S.Built.File is null ? "error" : "notice")" role="status">@S.Built.Message</p> }
+                @if (S.Built is { File: { } file })
+                {
+                    <a class="button" href="@($"gatherer/{S.BuiltName}?runtime={S.BuiltRuntime}")" download="@Path.GetFileName(file)">Download @Path.GetFileName(file)</a>
+                    <p class="muted path">@file</p>
+                }
+            </div>
+            <p class="muted">Builds a credgather that sends to @Gatherer.Address unless you enter another host name, which is then kept. An existing name keeps its upload token; a new name gets its own. The file holds that token, so keep it private.</p>
+        }
+    </section>
+    <section class="card">
+        <h3>Switch project</h3>
+        @if (S.HasData)
+        {
+            <p><label><input type="checkbox" @bind="S.SaveCurrent" disabled="@(!Viewer.CanExport)" /> Export the current project first</label></p>
+            @if (!SavesCurrent)
+            {
+                <p class="error">The current project will be lost. <input @bind="S.DiscardWord" @bind:event="oninput" aria-label="Type DISCARD to confirm" placeholder="Type DISCARD to confirm" autocomplete="off" /></p>
+            }
+        }
+        <h4>Start new</h4>
+        <div class="stack">
+            <input @bind="S.NewProject" placeholder="Name (optional)" aria-label="New project name" maxlength="80" />
+            <label><input type="checkbox" @bind="S.KeepDns" /> Keep DNS suffixes and aliases</label>
+            <button class="primary" @onclick="NewProjectAsync" disabled="@(!CanReplace)">Start new project</button>
+        </div>
+        @if (Viewer.CanExport)
+        {
+            <h4>Import</h4>
+            @if (_projectFiles.Count == 0) { <p class="muted">No exported projects yet. To import one from elsewhere, put its .credproj file in the folder below.</p> }
+            else
+            {
+                <div class="stack">
+                    <select @bind="S.ImportFile" aria-label="Project to import">
+                        <option value="">Choose a project...</option>
+                        @foreach (var f in _projectFiles) { <option value="@f.Name">@f.Name (@f.Saved.ToString("g"))</option> }
+                    </select>
+                    <input type="password" @bind="S.ImportPassword" placeholder="Password, if it has one" aria-label="Import password" autocomplete="off" />
+                    <button class="primary" @onclick="ImportProjectAsync" disabled="@(!CanReplace || S.ImportFile.Length == 0)">Import</button>
+                </div>
+            }
+        }
+    </section>
+    <section class="card">
+        <h3>Export</h3>
+        @if (Viewer.CanExport)
+        {
+            <div class="stack">
+                <input type="password" @bind="S.ExportPassword" placeholder="Password (optional)" aria-label="Export password" autocomplete="new-password" />
+                <input type="password" @bind="S.ExportRepeat" placeholder="Repeat password" aria-label="Repeat export password" autocomplete="new-password" />
+                <button @onclick="ExportProjectAsync" disabled="@S.Busy">Export project</button>
+            </div>
+            <p class="muted">Saves the whole project, secrets included, as one encrypted file. Add a password if you'll open it on another computer or send it to someone. Without one, it can only be opened from this database.</p>
+            <p class="muted path">@Viewer.ProjectsFolder</p>
+        }
+        else { <p class="muted">This database is on a server. Use the server's own backup tools.</p> }
+    </section>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public required ListLink Link { get; set; }
+
+    private ListLink? _joined;
+    private string? _error;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_joined == Link) return;
+        Leave();
+        _joined = Link;
+        _joined.Changed += OnChanged;
+        await Guard(LoadAsync);
+    }
+
+    private void OnChanged() => _ = InvokeAsync(async () => { await Guard(LoadAsync); StateHasChanged(); });
+    private void Leave() { if (_joined is not null) _joined.Changed -= OnChanged; }
+    public void Dispose() => Leave();
+
+    private async Task Guard(Func<Task> f)
+    {
+        try { await f(); }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException or InvalidDataException or System.Data.Common.DbException) { _error = ex.Message; }
+    }
+
+    // Shared, so what was typed or is being built is still there after a move to another tab.
+    private ProjectInput S => Link.Project;
+    private IReadOnlyList<ProjectFile> _projectFiles = [];
+
+    private async Task LoadAsync()
+    {
+        _projectFiles = await Viewer.ProjectFilesAsync();
+        S.HasData = await Viewer.ProjectHasDataAsync();
+        var name = (await Viewer.SummaryAsync()).Project;
+        if (S.ShownName != name) S.ProjectName = S.ShownName = name; // don't overwrite a name being typed
+    }
+
+    private static string SystemName(string runtime) => runtime switch { "win-x64" => "For Windows", "linux-x64" => "For Linux", _ => $"For {runtime}" };
+
+    private async Task BuildGathererAsync()
+    {
+        if (S.Building) return;
+        (S.Building, S.Built, S.BuiltName, S.BuiltRuntime) = (true, null, S.GathererName.Trim(), S.GathererRuntime);
+        try { S.Built = await Task.Run(() => Gatherer.Make(S.BuiltName, runtime: S.BuiltRuntime, host: S.GathererHost)); }
+        finally { S.Building = false; }
+        Link.DataChanged(); // the panel may be in another tab by now
+    }
+
+    private bool SavesCurrent => S.SaveCurrent && Viewer.CanExport;
+    private bool CanReplace => !S.Busy && (!S.HasData || SavesCurrent || S.DiscardWord.Trim() == CredentialStore.DiscardWord);
+
+    private async Task Busy(Func<Task> f)
+    {
+        if (S.Busy) return;
+        S.Busy = true;
+        S.ProjectNotice = null; _error = null;
+        await Guard(f);
+        S.Busy = false;
+    }
+
+    private async Task ProjectDoneAsync(string notice)
+    {
+        await Link.EditedAsync(null);
+        S.ProjectNotice = notice;
+    }
+
+    private Task RenameProjectAsync() => Busy(async () =>
+    {
+        await Viewer.RenameProjectAsync(S.ProjectName);
+        await ProjectDoneAsync("Project name saved.");
+    });
+
+    private Task ExportProjectAsync() => Busy(async () =>
+    {
+        var path = await Viewer.ExportProjectAsync(S.ExportPassword, S.ExportRepeat);
+        S.ExportPassword = S.ExportRepeat = "";
+        await ProjectDoneAsync($"Exported to {path}");
+    });
+
+    private Task NewProjectAsync() => Busy(async () => await ReplacedAsync("Started", await Viewer.NewProjectAsync(S.NewProject, ReplaceOptions(), S.DiscardWord)));
+
+    private Task ImportProjectAsync() => Busy(async () =>
+    {
+        var file = _projectFiles.FirstOrDefault(f => f.Name == S.ImportFile) ?? throw new ArgumentException("Choose a project to import.");
+        await ReplacedAsync("Imported", await Viewer.ImportProjectAsync(file.Path, S.ImportPassword, ReplaceOptions(), S.DiscardWord));
+    });
+
+    private ProjectOptions ReplaceOptions() => new() { SaveCurrent = SavesCurrent, KeepDnsSettings = S.KeepDns };
+
+    private Task ReplacedAsync(string verb, ProjectChange r)
+    {
+        S.DiscardWord = S.NewProject = S.ImportFile = S.ImportPassword = "";
+        S.SaveCurrent = true;
+        return ProjectDoneAsync($"{verb} {(r.Project.Length == 0 ? "an unnamed project" : r.Project)}{(r.Credentials > 0 ? $": {r.Credentials} credentials on {r.Hosts} hosts" : "")}." + (r.SavedTo is null ? "" : $" The previous project was saved to {r.SavedTo}"));
+    }
+}

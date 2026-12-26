@@ -1,0 +1,71 @@
+@inject FindingsViewer Viewer
+@implements IDisposable
+@* What the gatherer recorded about the selected host. Shown on the Details panel, with the list or in a tab of its own. *@
+@if (_error is not null) { <p class="error" role="alert">@_error</p> }
+@if (_host is null) { <p class="muted">Select a host to see what the gatherer recorded.</p> }
+else
+{
+    <h2>@_host.MachineName</h2>
+    <dl>
+        <dt>FQDN</dt><dd>@_host.Fqdn</dd>
+        <dt>OS</dt><dd>@_host.Os</dd>
+        <dt>Credentials</dt><dd>@_host.Credentials</dd>
+        <dt>Last gathered</dt><dd>@_host.LastSeen</dd>
+    </dl>
+    @if (_bundles.Count > 0)
+    {
+        <select aria-label="Bundle" @bind="_bundleId">
+            @foreach (var b in _bundles) { <option value="@b.BundleId">@b.GatheredAt (@b.BundleId)</option> }
+        </select>
+    }
+    @if (Metadata is { } metadata)
+    {
+        <div class="jbar">
+            <button @onclick="() => _closedSections.Clear()" disabled="@_metadataText">Expand all</button>
+            <button @onclick="() => _closedSections.UnionWith(JsonDisplay.Sections(metadata))" disabled="@_metadataText">Collapse all</button>
+            <label><input type="checkbox" @bind="_metadataText" /> Plain text</label>
+        </div>
+        @if (_metadataText) { <pre class="json">@JsonDisplay.Text(metadata)</pre> }
+        else { <div class="json mono"><JsonView Node="metadata" Closed="_closedSections" /></div> }
+    }
+    else { <p class="muted">This bundle has no metadata.</p> }
+}
+
+@code {
+    [Parameter, EditorRequired] public required ListLink Link { get; set; }
+
+    private ListLink? _joined;
+    private HostRow? _host;
+    private IReadOnlyList<BundleView> _bundles = [];
+    private string? _bundleId, _error;
+    private readonly HashSet<string> _closedSections = []; // stays for the next host
+    private bool _metadataText;
+    private System.Text.Json.Nodes.JsonNode? Metadata => (_bundles.FirstOrDefault(x => x.BundleId == _bundleId) ?? _bundles.FirstOrDefault())?.Metadata;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_joined == Link) return;
+        if (_joined is not null) _joined.Changed -= OnChanged;
+        _joined = Link;
+        _joined.Changed += OnChanged;
+        await LoadAsync();
+    }
+
+    private void OnChanged() => _ = InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); });
+
+    private async Task LoadAsync()
+    {
+        var name = Link.Host;
+        try
+        {
+            var host = name is null ? null : (await Viewer.HostsAsync()).FirstOrDefault(h => h.MachineName == name);
+            IReadOnlyList<BundleView> bundles = host is null ? [] : await Viewer.BundlesAsync(host.MachineName);
+            if (Link.Host != name) return; // another one was picked meanwhile
+            (_host, _bundles, _error) = (host, bundles, null);
+            if (!_bundles.Any(b => b.BundleId == _bundleId)) _bundleId = _bundles.FirstOrDefault()?.BundleId;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or System.Data.Common.DbException) { _error = ex.Message; }
+    }
+
+    public void Dispose() { if (_joined is not null) _joined.Changed -= OnChanged; }
+}

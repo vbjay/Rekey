@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.TestHost;
 using System.Net;
 using System.Net.Sockets;
 using CredRemediation.Core.Analyzers;
@@ -194,23 +195,81 @@ public class WebViewerTests
     }
 
     [Fact]
-    public async Task Requires_the_token_then_serves_the_page_with_a_cookie()
+    public Task Requires_the_token_then_serves_the_page_with_a_cookie() => Check(inMemory: true);
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    public Task Does_the_same_on_a_real_port() => Check(inMemory: false);
+
+    private sealed class Kept : Serilog.Core.ILogEventSink
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<string> Lines { get; } = new();
+        public void Emit(Serilog.Events.LogEvent e) => Lines.Enqueue($"{e.Level} {e.RenderMessage()} {e.Exception?.Message}");
+    }
+
+    /// <summary>A browser still has the cookies of the viewer that ran before on the same port.</summary>
+    [Fact]
+    public async Task A_restart_logs_no_errors_about_cookies_of_the_last_run()
     {
         var (dir, viewer) = await ViewerFixture.CreateAsync();
         using var _ = dir;
         using var __ = viewer;
-        var port = FreePort();
+        var jar = new CookieContainer();
+        var kept = new Kept();
+        using var log = new Serilog.LoggerConfiguration().MinimumLevel.Warning().WriteTo.Sink(kept).CreateLogger();
+        for (var run = 0; run < 2; run++)
+        {
+            var token = WebUiHost.NewToken();
+            var (app, _) = await WebUiHost.StartAsync(viewer, IPAddress.Loopback, 1, null, token, CancellationToken.None, log: log, listener: h => h.UseTestServer());
+            await using var ___ = app;
+            using var http = new HttpClient(new Cookies(app.GetTestServer().CreateHandler(), jar)) { BaseAddress = new Uri("http://127.0.0.1:1") };
+            Assert.Equal(HttpStatusCode.Redirect, (await http.GetAsync($"/?token={token}")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/")).StatusCode);
+            Assert.Contains(jar.GetAllCookies(), c => c.Name == "credrem_form_1");
+            await app.StopAsync();
+        }
+        Assert.Empty(kept.Lines);
+    }
+
+    /// <summary>The in-memory server has no cookie jar of its own.</summary>
+    private sealed class Cookies(HttpMessageHandler inner, CookieContainer? jar = null) : DelegatingHandler(inner)
+    {
+        private readonly CookieContainer _jar = jar ?? new();
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (_jar.GetCookieHeader(request.RequestUri!) is { Length: > 0 } cookies) request.Headers.Add("Cookie", cookies);
+            var response = await base.SendAsync(request, ct);
+            if (response.Headers.TryGetValues("Set-Cookie", out var set)) foreach (var c in set) _jar.SetCookies(request.RequestUri!, c);
+            return response;
+        }
+    }
+
+    private static async Task Check(bool inMemory)
+    {
+        var (dir, viewer) = await ViewerFixture.CreateAsync();
+        using var _ = dir;
+        using var __ = viewer;
+        var port = inMemory ? 1 : FreePort();
         var token = WebUiHost.NewToken();
-        var (app, url) = await WebUiHost.StartAsync(viewer, IPAddress.Loopback, port, null, token, CancellationToken.None);
+        var deployment = new Deployment(dir.Path);
+        Directory.CreateDirectory(Path.Combine(deployment.Gatherers, "a"));
+        await File.WriteAllTextAsync(Path.Combine(deployment.Gatherers, "a", "credgather.exe"), "program");
+        var (app, url) = await WebUiHost.StartAsync(viewer, IPAddress.Loopback, port, null, token, CancellationToken.None, new GathererMaker(deployment, null, null),
+            listener: inMemory ? h => h.UseTestServer() : null);
         try
         {
             Assert.Equal($"http://127.0.0.1:{port}/?token={token}", url);
-            using var handler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = true, CookieContainer = new CookieContainer() };
+            using HttpMessageHandler handler = inMemory ? new Cookies(app.GetTestServer().CreateHandler())
+                : new HttpClientHandler { AllowAutoRedirect = false, UseCookies = true, CookieContainer = new CookieContainer() };
             using var http = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
 
             Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/")).StatusCode);
             Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/?token=wrong")).StatusCode);
             Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/_framework/blazor.web.js")).StatusCode);
+
+            Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/gatherer/a")).StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync($"/details/{Guid.NewGuid()}")).StatusCode);
+            foreach (var panel in new[] { "remediation", "project", "linking" }) Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync($"/{panel}/{Guid.NewGuid()}")).StatusCode);
 
             var login = await http.GetAsync($"/?token={token}");
             Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
@@ -223,6 +282,17 @@ public class WebViewerTests
             var html = await page.Content.ReadAsStringAsync();
             Assert.Contains("Credential Remediation", html);
             Assert.Contains("frame-ancestors 'none'", page.Headers.GetValues("Content-Security-Policy").Single());
+
+            Assert.Contains("Get gatherer", html);
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync($"/details/{Guid.NewGuid()}")).StatusCode);
+            foreach (var panel in new[] { "remediation", "project", "linking" }) Assert.Equal(HttpStatusCode.OK, (await http.GetAsync($"/{panel}/{Guid.NewGuid()}")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/favicon.svg")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/dock.js")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/lib/dockview-core.min.js")).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/details/x")).StatusCode);
+            Assert.Equal("program", await http.GetStringAsync("/gatherer/a"));
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/gatherer/b")).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/gatherer/..%2Fgatherers%2Fa")).StatusCode);
 
             // A request from another site is refused even with the cookie.
             using var cross = new HttpRequestMessage(HttpMethod.Get, "/");

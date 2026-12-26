@@ -1,0 +1,5 @@
+@inherits WarningCard<HeldUploadWarning>
+<div class="warning-top"><strong>@(Item.Upload.Host ?? "Unknown host")</strong><span class="tag">Not loaded</span><time>@Item.AtUtc.ToString("u")</time></div>
+<p>@Item.Upload.Reason</p>
+@if (Item.Upload.AcceptCommand is { } command) { <p>If you know where it came from, accept it:</p><code>@command</code> }
+<small>@Item.Upload.File</small>

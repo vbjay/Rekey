@@ -109,6 +109,14 @@ public class HeldUploadTests
         Assert.Equal(dir.File("inbox"), IntakeConfigHost.MapPath(dir.File(Path.Combine("config", "intake.json")), "/inbox"));
     }
 
+    [Fact]
+    public void Every_kind_of_warning_has_a_web_card()
+    {
+        var kinds = typeof(ViewerWarning).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(ViewerWarning)));
+        Assert.Equivalent(kinds, CredRemediation.Tool.Components.Warnings.WarningCards.ByWarning.Keys, strict: true);
+        Assert.All(CredRemediation.Tool.Components.Warnings.WarningCards.ByWarning, x => Assert.Equal(x.Key, x.Value.BaseType!.GetGenericArguments().Single()));
+    }
+
     [Theory]
     [MemberData(nameof(TestDb.Providers), MemberType = typeof(TestDb))]
     public async Task Warnings_from_the_database_go_away_when_dealt_with(StoreProvider provider)

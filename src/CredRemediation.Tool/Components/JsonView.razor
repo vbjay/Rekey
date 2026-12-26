@@ -1,0 +1,30 @@
+@using System.Text.Json.Nodes
+@* One level of a JSON value. Everything comes from gathered hosts, so it is only ever written as text. *@
+@foreach (var (name, node, path) in JsonDisplay.Children(Node, Path) ?? [])
+{
+    if (JsonDisplay.Children(node, path) is { Count: > 0 })
+    {
+        var open = !Closed.Contains(path);
+        <div class="jrow">
+            <button class="jtoggle" aria-expanded="@(open ? "true" : "false")" @onclick="() => Toggle(path)"><span class="jarrow">@(open ? "▾" : "▸")</span>@if (name is not null) {<span class="jkey">"@name"</span>@(": ")}@(open ? (node is JsonArray ? "[" : "{") : "")@if (!open) {<span class="muted">@JsonDisplay.Closed(node)</span>}</button>
+            @if (open)
+            {
+                <div class="jbody"><JsonView Node="node" Path="@path" Closed="Closed" /></div>
+                <div class="jend">@(node is JsonArray ? "]" : "}")</div>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="jrow jleaf">@if (name is not null) {<span class="jkey">"@name"</span>@(": ")}<span class="j@(JsonDisplay.Kind(node))">@JsonDisplay.Value(node)</span></div>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public JsonNode? Node { get; set; }
+    [Parameter] public string Path { get; set; } = "";
+    /// <summary>Paths of closed sections. Owned by the page, so they stay closed after a refresh and for the next host.</summary>
+    [Parameter, EditorRequired] public HashSet<string> Closed { get; set; } = [];
+
+    private void Toggle(string path) { if (!Closed.Remove(path)) Closed.Add(path); }
+}

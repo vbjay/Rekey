@@ -1,0 +1,4 @@
+@inherits WarningCard<StillInUseWarning>
+<div class="warning-top"><strong>@Item.Name</strong><span class="tag bad">Still in use</span><time>@Item.AtUtc.ToString("u")</time></div>
+<p>@Item.Where</p>
+<button class="link" @onclick="() => Links!.OpenCredential.InvokeAsync(Item.CredentialId)">Open #@Item.CredentialId</button>
