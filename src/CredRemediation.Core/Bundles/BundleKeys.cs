@@ -45,5 +45,5 @@ public static class BundleKeys
     }
 
     /// <summary>Short id of a key (first 16 bytes of SHA-256 over the public key), written into bundles so the right private key can be picked.</summary>
-    public static string KeyId(RSA rsa) => Convert.ToHexString(SHA256.HashData(rsa.ExportSubjectPublicKeyInfo()).AsSpan(0, 16)).ToLowerInvariant();
+    public static string KeyId(RSA rsa) => Sha256Hex.KeyId(rsa);
 }

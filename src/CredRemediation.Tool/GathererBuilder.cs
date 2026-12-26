@@ -1,3 +1,4 @@
+using CredRemediation.Core;
 using CredRemediation.Core.Logging;
 using System.Text.Json;
 using System.Runtime.InteropServices;
@@ -99,7 +100,7 @@ internal static class GathererBuilder
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); // it holds the token
         using var file = File.OpenRead(exe);
         Console.WriteLine($"Built {exe}");
-        Console.WriteLine($"  SHA-256 of this build only: {Convert.ToHexString(SHA256.HashData(file)).ToLowerInvariant()}");
+        Console.WriteLine($"  SHA-256 of this build only: {Sha256Hex.Of(file)}");
         Console.WriteLine("  Copy only this file to a server and run it there. Check that it shows the config key id above; that stays the same when you rebuild.");
         Console.WriteLine("  It holds the upload token: keep it as private as the config file.");
         return null;

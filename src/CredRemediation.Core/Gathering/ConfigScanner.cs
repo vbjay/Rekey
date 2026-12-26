@@ -229,7 +229,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             var bytes = new byte[fs.Length];
             fs.ReadExactly(bytes);
-            sha256 = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+            sha256 = Sha256Hex.Of(bytes);
             using var reader = new StreamReader(new MemoryStream(bytes), detectEncodingFromByteOrderMarks: true);
             return reader.ReadToEnd();
         }

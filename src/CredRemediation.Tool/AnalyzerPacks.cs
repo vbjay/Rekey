@@ -3,6 +3,7 @@ using System.Runtime.Loader;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Xml.Linq;
+using CredRemediation.Core;
 using CredRemediation.Core.Analyzers;
 using CredRemediation.Store;
 
@@ -100,7 +101,7 @@ internal sealed class AnalyzerPacks(Deployment d)
                 items.Add(new XElement("PackageReference", new XAttribute("Include", p.Name), new XAttribute("Version", $"[{version}]")), new XElement("AnalyzerPackage", new XAttribute("Include", p.Name)));
                 continue;
             }
-            if (!File.Exists(Dll(p.Name)) || Hash(File.ReadAllBytes(Dll(p.Name))) != p.Sha256)
+            if (!File.Exists(Dll(p.Name)) || Sha256Hex.Of(File.ReadAllBytes(Dll(p.Name))) != p.Sha256)
                 throw new InvalidDataException($"{Dll(p.Name)} is missing or not the file that was added. Add it again with 'credrem analyzers add', or remove it.");
             items.Add(new XElement("Reference", new XAttribute("Include", p.Name), new XElement("HintPath", Escape(Dll(p.Name)))));
             if (p.Analyzers.Count > 0) items.Add(new XElement("AnalyzerPack", new XAttribute("Include", p.Name)));
@@ -110,7 +111,6 @@ internal sealed class AnalyzerPacks(Deployment d)
     }
 
     private static bool Same(string a, string b) => a.Equals(b, StringComparison.OrdinalIgnoreCase);
-    private static string Hash(byte[] content) => Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant();
     private static string Escape(string path) => string.Concat(path.Select(c => "%$@';?*()".Contains(c) ? $"%{(int)c:X2}" : c.ToString())); // what MSBuild treats specially
 
     private static List<(AnalyzerPack Pack, byte[] Content)> Inspect(IReadOnlyCollection<string> files)
@@ -133,7 +133,7 @@ internal sealed class AnalyzerPacks(Deployment d)
                 {
                     throw new InvalidDataException($"The analyzers in {f} can't be loaded: {ex.Message} Add the DLLs it needs in the same command, and build it against this credrem's CredRemediation.Core.", ex);
                 }
-                found.Add((new AnalyzerPack { Name = name, Sha256 = Hash(content), Analyzers = analyzers }, content));
+                found.Add((new AnalyzerPack { Name = name, Sha256 = Sha256Hex.Of(content), Analyzers = analyzers }, content));
             }
             if (found.All(x => x.Item1.Analyzers.Count == 0)) throw new InvalidDataException($"There are no analyzers in {string.Join(", ", files)}: no public class implements {nameof(IFileAnalyzer)}.");
             return found;

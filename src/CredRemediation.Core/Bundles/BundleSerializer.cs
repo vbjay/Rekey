@@ -152,7 +152,7 @@ public static class BundleSerializer
     }
 
     /// <summary>SHA-256 of the bundle file as written, for checking it arrived unchanged.</summary>
-    public static string FileHash(byte[] fileBytes) => Convert.ToHexString(SHA256.HashData(fileBytes)).ToLowerInvariant();
+    public static string FileHash(byte[] fileBytes) => Sha256Hex.Of(fileBytes);
 
     private static byte[] AssociatedData(Envelope header) =>
         Encoding.UTF8.GetBytes($"{header.Format}|{header.Version}|{header.Encryption}|{header.KeyId}|{header.BundleId}|{header.Host}|{header.GatheredAtUtc:O}");

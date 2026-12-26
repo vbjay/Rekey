@@ -33,7 +33,7 @@ public static class SignedConfig
         throw new CryptographicException("The built-in config was changed: its signature is not valid.");
     }
 
-    public static string KeyId(ECDsa key) => Convert.ToHexString(SHA256.HashData(key.ExportSubjectPublicKeyInfo()).AsSpan(0, 16)).ToLowerInvariant();
+    public static string KeyId(ECDsa key) => Sha256Hex.KeyId(key);
 
     private static byte[] Signed(string configJson) => Encoding.UTF8.GetBytes("credgather-config-1|" + configJson);
 }

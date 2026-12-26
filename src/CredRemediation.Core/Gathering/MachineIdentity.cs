@@ -69,7 +69,7 @@ public static class MachineIdentity
     }
 
     internal static string Item(string kind, string value) =>
-        $"{kind}:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"credrem-machine-1|{kind}|{value.Trim().Trim('{', '}').ToLowerInvariant()}"))).ToLowerInvariant()}";
+        $"{kind}:{Sha256Hex.Of(Encoding.UTF8.GetBytes($"credrem-machine-1|{kind}|{value.Trim().Trim('{', '}').ToLowerInvariant()}"))}";
 
     /// <summary>Some boards report all zeros or all Fs instead of an id.</summary>
     private static bool IsReal(string? v) => v is not null && v.Where(char.IsAsciiLetterOrDigit).Select(char.ToLowerInvariant).ToHashSet() is var c && c.Count > 0 && !c.SetEquals("0") && !c.SetEquals("f");

@@ -8,6 +8,7 @@ namespace CredRemediation.Store;
 /// <summary>Which computer each name belongs to. Kept with the database rather than the project, so starting a new project doesn't forget it.</summary>
 public sealed partial class CredentialStore
 {
+    // Upper case, unlike Sha256Hex: databases already hold these names.
     private static string MachineKey(string name) => "machine:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name.ToLowerInvariant())));
 
     private sealed record Machine(int Version, List<string> Values);
