@@ -119,6 +119,8 @@ public sealed partial class CredentialStore
     public void AddAlias(string name, string target)
     {
         var n = NormalizeName(name);
+        if (n.Length == 0) throw new ArgumentException("Enter the alias's name.");
+        if (NormalizeName(target).Length == 0) throw new ArgumentException("Enter the IP address or other name the alias stands for.");
         var address = IPAddress.TryParse(target.Trim(), out var ip) ? ip.ToString() : "name:" + NormalizeName(target);
         Exec("INSERT INTO dns_resolutions (name, address, source, resolved_at) VALUES (@n, @address, 'manual', @t)", new { n, address, t = Now() });
     }

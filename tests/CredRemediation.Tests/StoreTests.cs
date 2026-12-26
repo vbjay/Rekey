@@ -111,6 +111,18 @@ public class StoreTests
 
 public class LinkingTests
 {
+    [Theory]
+    [InlineData("", "10.0.0.2", "alias's name")]
+    [InlineData(" . ", "10.0.0.2", "alias's name")]
+    [InlineData("sql01", " ", "stands for")]
+    public void Empty_aliases_are_refused(string name, string target, string message)
+    {
+        using var db = new TestDb(StoreProvider.Sqlite);
+        using var s = db.Open();
+        Assert.Contains(message, Assert.Throws<ArgumentException>(() => s.AddAlias(name, target)).Message);
+        Assert.Empty(s.ListResolutions());
+    }
+
     private const string Key = "test-db-key-not-real";
 
     private static async Task<CredentialStore> Seed(TestDb db, List<DnsResolution>? dns = null, List<string>? suffixes = null)
