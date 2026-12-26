@@ -14,7 +14,7 @@ using Serilog.Events;
 namespace CredRemediation.Tests;
 
 [Collection("environment")] // listening is per process, so nothing else runs meanwhile
-public class TracingTests
+public class TracingTests(MemoryIntakeFixture intake) : IClassFixture<MemoryIntakeFixture>
 {
     private static object? Fact(LogEvent e, string name) => (e.Properties.GetValueOrDefault(name) as ScalarValue)?.Value;
     private static bool IsSpan(LogEvent e) => e.Properties.ContainsKey("SpanStartTimestamp");
@@ -23,40 +23,18 @@ public class TracingTests
     [Fact]
     public async Task An_upload_and_what_became_of_it_are_one_trace_without_secrets()
     {
-        using var dir = new TempDir();
-        Setup.Run(new Setup.Options(dir.Path, StoreProvider.Sqlite, null, ["localhost"], 9000, "local", [], false));
-        Setup.GathererConfigCommand(dir.Path, "batch1", "https://localhost:9000", null, offline: false);
-        var deploy = new Deployment(dir.Path);
-        var cfg = IntakeConfig.Load(deploy.IntakeConfig);
-        var config = GathererConfig.Load(Path.Combine(deploy.Gatherers, "batch1.json"));
-        using var pub = BundleKeys.LoadPublic(config.PublicKeyPem);
-        string Read(string f) => File.ReadAllText(f).Trim();
-
-        var log = new TestLog(level: LogEventLevel.Verbose);
+        var log = intake.Log;
         using var spans = WebSpans.Listen(log.Logger);
-        using var store = CredentialStore.Open(cfg.Provider, Read(cfg.Database[5..]), Read(cfg.DatabaseKeyFile), createIfMissing: true);
-        var intake = new Intake(store, () => BundleKeys.LoadPrivate(File.ReadAllText(cfg.PrivateKey), Read(cfg.PrivateKeyPasswordFile)), true, () => UploadToken.Load(cfg.UploadTokensFile));
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.UseTestServer();
-        IntakeServer.AddLimits(builder.Services);
-        await using var app = builder.Build();
-        IntakeServer.MapEndpoints(app, cfg, deploy.Inbox, config.KeyId, intake.Uploaded, log.Logger);
-        await app.StartAsync();
-        using var http = app.GetTestClient();
-        http.DefaultRequestHeaders.Add("traceparent", "00-11111111111111111111111111111111-2222222222222222-01");
+        intake.Http.DefaultRequestHeaders.Add("traceparent", "00-11111111111111111111111111111111-2222222222222222-01");
 
-        var bundle = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions
-        {
-            Roots = [TestHelpers.SamplesDir], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off, Log = log.Logger,
-        });
-        Assert.True((await BundleUploader.UploadAsync(config, BundleSerializer.Write(bundle, pub, config.UploadToken), "t", log.Logger, attempts: 1, http: http)).Ok);
-        await intake.WatchAsync(deploy.Inbox, TimeSpan.Zero, once: true, autoLink: false, log.Logger, default);
-        using var viewer = new FindingsViewer(store, log.Logger);
+        var bundle = await intake.ScanAsync();
+        Assert.True((await intake.SendAsync(intake.Config, BundleSerializer.Write(bundle, intake.PublicKey, intake.Config.UploadToken))).Ok);
+        await intake.CheckInboxAsync();
+        using var viewer = new FindingsViewer(intake.Store, log.Logger);
         var id = (await viewer.CredentialsAsync())[0].Id;
         await viewer.Reveal(id, "test");
         await viewer.SetStatusAsync([id], "rotated", null, false);
         await Assert.ThrowsAnyAsync<Exception>(() => viewer.DetailAsync(-1));
-        intake.Dispose();
 
         // The gatherer's side: folder and files belong to the scan.
         var scan = Span(log, "scan");
@@ -75,7 +53,7 @@ public class TracingTests
         var logged = string.Join("\n", log.Lines) + string.Join("\n", log.Events.SelectMany(e => e.Properties.Values)) + string.Join("\n", log.Events.Select(e => e.Exception));
         var secrets = bundle.Findings.Select(f => f.Value).OfType<string>().Where(v => v.Length >= 8).ToList();
         Assert.True(secrets.Count > 5);
-        Assert.All([.. secrets, config.UploadToken!, Read(cfg.DatabaseKeyFile), Read(cfg.PrivateKeyPasswordFile)], s => Assert.DoesNotContain(s, logged));
+        Assert.All([.. secrets, intake.Config.UploadToken!, intake.DatabaseKey, intake.PrivateKeyPassword], s => Assert.DoesNotContain(s, logged));
     }
 
     [Fact]

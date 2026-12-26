@@ -19,8 +19,6 @@ public class FolderAccessTests
         new DirectoryInfo(dir).SetAccessControl(a);
     }
 
-    private static void Setup_(string dir) => Setup.Run(new Setup.Options(dir, StoreProvider.Sqlite, null, ["localhost"], 8443, "local", [], false));
-
     [Fact]
     public void Setup_locks_everything_even_where_new_folders_are_open_to_all()
     {
@@ -28,7 +26,7 @@ public class FolderAccessTests
         using var parent = new TempDir();
         OpenUp(parent.Path);
         var dir = parent.File("deploy");
-        Setup_(dir);
+        TestSetup.Run(dir, 8443);
         Assert.NotEmpty(FolderAccess.OpenTo(parent.Path));
         Assert.All(Directory.EnumerateFileSystemEntries(dir, "*", SearchOption.AllDirectories).Append(dir), p => Assert.Empty(FolderAccess.OpenTo(p)));
         File.AppendAllText(new Deployment(dir).Tokens, " "); // still usable by the person who ran it
@@ -40,7 +38,7 @@ public class FolderAccessTests
         if (!OperatingSystem.IsWindows()) return;
         using var parent = new TempDir();
         var d = new Deployment(parent.File("deploy"));
-        Setup_(d.Dir);
+        TestSetup.Run(d.Dir, 8443);
         OpenUp(d.Secrets);
         var key = new FileInfo(d.Secret("db_key"));
         var a = key.GetAccessControl();
@@ -63,7 +61,7 @@ public class FolderAccessTests
         using var dir = new TempDir();
         OpenUp(dir.Path);
         File.WriteAllText(dir.File("someone-elses.txt"), "");
-        Setup_(dir.Path);
+        TestSetup.Run(dir.Path, 8443);
         Assert.NotEmpty(FolderAccess.OpenTo(dir.File("someone-elses.txt")));
         Assert.Empty(Setup.OpenFolders(new Deployment(dir.Path)));
     }

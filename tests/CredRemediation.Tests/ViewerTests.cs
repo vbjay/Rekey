@@ -185,15 +185,6 @@ public class LinkManagementTests
 
 public class WebViewerTests
 {
-    private static int FreePort()
-    {
-        var l = new TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        var port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return port;
-    }
-
     [Fact]
     public Task Requires_the_token_then_serves_the_page_with_a_cookie() => Check(inMemory: true);
 
@@ -249,7 +240,7 @@ public class WebViewerTests
         var (dir, viewer) = await ViewerFixture.CreateAsync();
         using var _ = dir;
         using var __ = viewer;
-        var port = inMemory ? 1 : FreePort();
+        var port = inMemory ? 1 : TestSetup.FreePort();
         var token = WebUiHost.NewToken();
         var deployment = new Deployment(dir.Path);
         Directory.CreateDirectory(Path.Combine(deployment.Gatherers, "a"));

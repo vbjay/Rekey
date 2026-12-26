@@ -23,64 +23,37 @@ internal sealed class FakeConnection(Func<HttpRequestMessage, string, HttpRespon
 
 /// <summary>The intake's own endpoints and the gatherer's own uploader, joined in memory: no port, certificate or running server.</summary>
 [Collection("environment")]
-public class MockedUploadTests
+public class MockedUploadTests(MemoryIntakeFixture intake) : IClassFixture<MemoryIntakeFixture>
 {
     [Fact]
     public async Task Uploads_are_checked_loaded_refused_and_logged()
     {
-        using var dir = new TempDir();
-        Setup.Run(new Setup.Options(dir.Path, StoreProvider.Sqlite, null, ["localhost"], 9000, "local", [], false));
-        Setup.GathererConfigCommand(dir.Path, "batch1", "https://localhost:9000", null, offline: false);
-        var deploy = new Deployment(dir.Path);
-        var cfg = IntakeConfig.Load(deploy.IntakeConfig);
-        var config = GathererConfig.Load(Path.Combine(deploy.Gatherers, "batch1.json"));
-        using var pub = BundleKeys.LoadPublic(config.PublicKeyPem);
-
-        string Read(string f) => File.ReadAllText(f).Trim();
-        var dbKey = Read(cfg.DatabaseKeyFile);
-        using var store = CredentialStore.Open(cfg.Provider, Read(cfg.Database[5..]), dbKey, createIfMissing: true);
-        var intake = new Intake(store, () => BundleKeys.LoadPrivate(File.ReadAllText(cfg.PrivateKey), Read(cfg.PrivateKeyPasswordFile)), true, () => UploadToken.Load(cfg.UploadTokensFile));
-        var log = new TestLog();
-
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.UseTestServer();
-        IntakeServer.AddLimits(builder.Services);
-        await using var app = builder.Build();
-        IntakeServer.MapEndpoints(app, cfg, deploy.Inbox, config.KeyId, intake.Uploaded, log.Logger);
-        await app.StartAsync();
-        using var http = app.GetTestClient();
-        Task<BundleUploader.UploadResult> Send(GathererConfig c, byte[] b) => BundleUploader.UploadAsync(c, b, "t", log.Logger, attempts: 1, http: http);
-        Task CheckInbox() => intake.WatchAsync(deploy.Inbox, TimeSpan.Zero, once: true, autoLink: false, log.Logger, default);
-
-        var bundle = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions
-        {
-            Roots = [TestHelpers.SamplesDir], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off, Log = log.Logger,
-        });
+        var (config, pub, inbox, log) = (intake.Config, intake.PublicKey, intake.Inbox, intake.Log);
+        var bundle = await intake.ScanAsync();
         var bytes = BundleSerializer.Write(bundle, pub, config.UploadToken);
-        Assert.Equal(202, (await Send(config, bytes)).StatusCode);
-        await CheckInbox();
-        Assert.True(File.Exists(Path.Combine(deploy.Inbox, "processed", $"{bundle.BundleId}.credbundle")));
-        Assert.Equal(200, (await Send(config, bytes)).StatusCode); // already received
+        Assert.Equal(202, (await intake.SendAsync(config, bytes)).StatusCode);
+        await intake.CheckInboxAsync();
+        Assert.True(File.Exists(Path.Combine(inbox, "processed", $"{bundle.BundleId}.credbundle")));
+        Assert.Equal(200, (await intake.SendAsync(config, bytes)).StatusCode); // already received
 
         GatherBundle Another(DateTimeOffset at) => bundle with { BundleId = Guid.NewGuid(), GatheredAtUtc = at };
         var now = DateTimeOffset.UtcNow;
         const string wrong = "crt_wrong-but-secret";
-        Assert.Equal(401, (await Send(config with { UploadToken = wrong }, bytes)).StatusCode);
-        Assert.Equal(422, (await Send(config, BundleSerializer.Write(Another(now), pub, "crt_other"))).StatusCode);
-        Assert.Equal(422, (await Send(config, BundleSerializer.Write(Another(now.AddDays(-2)), pub, config.UploadToken))).StatusCode);
-        Assert.Equal(400, (await Send(config, "not a bundle"u8.ToArray())).StatusCode);
+        Assert.Equal(401, (await intake.SendAsync(config with { UploadToken = wrong }, bytes)).StatusCode);
+        Assert.Equal(422, (await intake.SendAsync(config, BundleSerializer.Write(Another(now), pub, "crt_other"))).StatusCode);
+        Assert.Equal(422, (await intake.SendAsync(config, BundleSerializer.Write(Another(now.AddDays(-2)), pub, config.UploadToken))).StatusCode);
+        Assert.Equal(400, (await intake.SendAsync(config, "not a bundle"u8.ToArray())).StatusCode);
 
         // A different computer using this one's name is received, then held.
         var impostor = Another(now) with { Host = bundle.Host with { Identity = [MachineIdentity.Item("os", "other")] } };
-        Assert.Equal(202, (await Send(config, BundleSerializer.Write(impostor, pub, config.UploadToken))).StatusCode);
-        await CheckInbox();
+        Assert.Equal(202, (await intake.SendAsync(config, BundleSerializer.Write(impostor, pub, config.UploadToken))).StatusCode);
+        await intake.CheckInboxAsync();
         using var ask = new HttpRequestMessage(HttpMethod.Get, $"/api/v1/bundles/{impostor.BundleId}");
         ask.Headers.Authorization = new("Bearer", config.UploadToken);
-        Assert.Contains("a different computer", await (await http.SendAsync(ask)).Content.ReadAsStringAsync());
+        Assert.Contains("a different computer", await (await intake.Http.SendAsync(ask)).Content.ReadAsStringAsync());
 
-        Setup.TokenRevoke(dir.Path, "batch1");
-        Assert.Equal(401, (await Send(config, bytes)).StatusCode);
-        intake.Dispose();
+        Setup.TokenRevoke(intake.Dir, "batch1");
+        Assert.Equal(401, (await intake.SendAsync(config, bytes)).StatusCode);
 
         string? Fact(Serilog.Events.LogEvent e, string name) => (e.Properties.GetValueOrDefault(name) as Serilog.Events.ScalarValue)?.Value?.ToString();
         var loaded = Assert.Single(log.Events, e => Fact(e, "Outcome") == "Loaded");
@@ -92,7 +65,7 @@ public class MockedUploadTests
         var logged = string.Join("\n", log.Lines) + string.Join("\n", log.Events.SelectMany(e => e.Properties.Values));
         var secrets = bundle.Findings.Select(f => f.Value).OfType<string>().Where(v => v.Length >= 8).ToList();
         Assert.True(secrets.Count > 5);
-        Assert.All([.. secrets, config.UploadToken!, wrong, dbKey, Read(cfg.PrivateKeyPasswordFile)], s => Assert.DoesNotContain(s, logged));
+        Assert.All([.. secrets, config.UploadToken!, wrong, intake.DatabaseKey, intake.PrivateKeyPassword], s => Assert.DoesNotContain(s, logged));
     }
 
     [Fact]

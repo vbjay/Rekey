@@ -6,7 +6,7 @@ using CredRemediation.Tool;
 
 namespace CredRemediation.Tests;
 
-public class WatcherTests
+public class WatcherTests(KeyPairFixture keys) : IClassFixture<KeyPairFixture>
 {
     [Fact]
     public async Task Bad_bundles_are_set_aside_and_good_ones_still_load()
@@ -14,8 +14,7 @@ public class WatcherTests
         using var inbox = new TempDir();
         using var db = new TestDb(StoreProvider.Sqlite);
         using var s = db.Open();
-        var pair = BundleKeys.Generate(null);
-        using var pub = BundleKeys.LoadPublic(pair.PublicKeyPem);
+        var pub = keys.Public;
         GatherBundle B() => new() { Host = new HostInfo { MachineName = "A", Identity = MachineIdentity.Collect() } };
         void Put(string name, byte[] b) => File.WriteAllBytes(inbox.File(name + ".credbundle"), b);
 
@@ -28,7 +27,7 @@ public class WatcherTests
         Put("7-good", BundleSerializer.Write(B(), pub));
 
         var log = new TestLog();
-        var intake = new Intake(s, () => BundleKeys.LoadPrivate(pair.PrivateKeyPem, null), true);
+        var intake = keys.OpenIntake(s);
         await intake.WatchAsync(inbox.Path, TimeSpan.FromSeconds(1), once: true, autoLink: false, log.Logger, default);
         intake.Dispose();
 
@@ -46,13 +45,12 @@ public class WatcherTests
         using var inbox = new TempDir();
         using var db = new TestDb(StoreProvider.Sqlite);
         using var s = db.Open();
-        var pair = BundleKeys.Generate(null);
-        using var pub = BundleKeys.LoadPublic(pair.PublicKeyPem);
+        var pub = keys.Public;
         var file = inbox.File("a.credbundle");
         File.WriteAllBytes(file, BundleSerializer.Write(new GatherBundle { Host = new HostInfo { MachineName = "A", Identity = MachineIdentity.Collect() } }, pub));
         File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(-1));
         var retried = new TaskCompletionSource();
-        var intake = new Intake(s, () => BundleKeys.LoadPrivate(pair.PrivateKeyPem, null), true);
+        var intake = keys.OpenIntake(s);
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         Task watch;
         using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None))

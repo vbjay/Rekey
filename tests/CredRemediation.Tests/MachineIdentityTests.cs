@@ -6,7 +6,7 @@ using CredRemediation.Tool;
 
 namespace CredRemediation.Tests;
 
-public class MachineIdentityTests
+public class MachineIdentityTests(KeyPairFixture keys) : IClassFixture<KeyPairFixture>
 {
     private static List<string> Id(string hw, string os, string drive, params string[] macs) =>
         [MachineIdentity.Item("hardware", hw), MachineIdentity.Item("os", os), MachineIdentity.Item("drive", drive), .. macs.Select(m => MachineIdentity.Item("network", m))];
@@ -59,10 +59,9 @@ public class MachineIdentityTests
         using var dir = new TempDir();
         using var db = new TestDb(StoreProvider.Sqlite);
         using var s = db.Open();
-        var pair = BundleKeys.Generate(null);
-        using var pub = BundleKeys.LoadPublic(pair.PublicKeyPem);
+        var pub = keys.Public;
         File.WriteAllBytes(dir.File("a.credbundle"), BundleSerializer.Write(new GatherBundle { Host = new HostInfo { MachineName = "A", Identity = Id("h", "o", "d"), IdentityVersion = 99 } }, pub));
-        var intake = new Intake(s, () => BundleKeys.LoadPrivate(pair.PrivateKeyPem, null), true);
+        var intake = keys.OpenIntake(s);
         Assert.Contains("Update credrem", Assert.Throws<InvalidDataException>(() => intake.IngestFile(dir.File("a.credbundle"))).Message);
         intake.Dispose();
     }
@@ -123,9 +122,8 @@ public class MachineIdentityTests
         using var dir = new TempDir();
         using var db = new TestDb(StoreProvider.Sqlite);
         using var s = db.Open();
-        var pair = BundleKeys.Generate(null);
-        using var pub = BundleKeys.LoadPublic(pair.PublicKeyPem);
-        var intake = new Intake(s, () => BundleKeys.LoadPrivate(pair.PrivateKeyPem, null), true);
+        var pub = keys.Public;
+        var intake = keys.OpenIntake(s);
         var start = DateTimeOffset.UtcNow.AddHours(-1);
         string Bundle(int minute, string value, List<string>? id, string host = "SQL01")
         {

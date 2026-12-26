@@ -27,7 +27,7 @@ public class LogTests
 
         public FakeSeq()
         {
-            Url = $"http://localhost:{FreePort()}";
+            Url = $"http://localhost:{TestSetup.FreePort()}";
             _http.Prefixes.Add(Url + "/");
             _http.Start();
             _ = Task.Run(async () =>
@@ -47,17 +47,10 @@ public class LogTests
         public void Dispose() => _http.Close();
     }
 
-    private static int FreePort()
-    {
-        using var l = new TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        return ((IPEndPoint)l.LocalEndpoint).Port;
-    }
-
     private static async Task<(string Output, string[] Secrets, Guid Bundle)> RunIntake(TempDir dir, string seqUrl, bool keyFile = true)
     {
-        var port = FreePort();
-        Setup.Run(new Setup.Options(dir.Path, StoreProvider.Sqlite, null, ["localhost"], port, "local", [], false));
+        var port = TestSetup.FreePort();
+        TestSetup.Run(dir.Path, port);
         Setup.GathererConfigCommand(dir.Path, "batch1", $"https://localhost:{port}", null, offline: false);
         var deploy = new Deployment(dir.Path);
         if (keyFile) File.WriteAllText(dir.File("seq.txt"), Key + "\n");
@@ -110,7 +103,7 @@ public class LogTests
         Assert.All(secrets, s => { Assert.DoesNotContain(s, seq.All); Assert.DoesNotContain(s, output); });
 
         // Setting up again keeps where the logs go.
-        Setup.Run(new Setup.Options(dir.Path, StoreProvider.Sqlite, null, ["localhost"], 9000, "local", [], true));
+        TestSetup.Run(dir.Path, force: true);
         Assert.Equal(seq.Url, IntakeConfig.Load(new Deployment(dir.Path).IntakeConfig).SeqUrl);
     }
 
@@ -121,7 +114,7 @@ public class LogTests
     public async Task Uploads_work_without_Seq_and_the_console_says_so(bool keyFile, string expected)
     {
         using var dir = new TempDir();
-        var (output, _, _) = await RunIntake(dir, $"http://localhost:{FreePort()}", keyFile);
+        var (output, _, _) = await RunIntake(dir, $"http://localhost:{TestSetup.FreePort()}", keyFile);
         Assert.Contains(expected, output);
         Assert.Contains("received bundle", output);
     }

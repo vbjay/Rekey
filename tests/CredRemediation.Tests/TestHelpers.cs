@@ -1,5 +1,9 @@
+using System.Net;
+using System.Net.Sockets;
 using CredRemediation.Core.Analyzers;
 using CredRemediation.Core.Models;
+using CredRemediation.Store;
+using CredRemediation.Tool;
 
 namespace CredRemediation.Tests;
 
@@ -34,5 +38,19 @@ internal sealed class TempDir : IDisposable
     public void Dispose()
     {
         try { Directory.Delete(Path, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+}
+
+/// <summary>What 'credrem setup' makes: SQLite, for this computer only.</summary>
+internal static class TestSetup
+{
+    public static void Run(string dir, int port = 9000, string mode = "local", bool force = false, params string[] suffixes) =>
+        Setup.Run(new Setup.Options(dir, StoreProvider.Sqlite, null, ["localhost"], port, mode, suffixes, force));
+
+    public static int FreePort()
+    {
+        using var l = new TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        return ((IPEndPoint)l.LocalEndpoint).Port;
     }
 }

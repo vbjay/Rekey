@@ -8,7 +8,7 @@ using CredRemediation.Tool;
 
 namespace CredRemediation.Tests;
 
-public class BundleSignatureTests
+public class BundleSignatureTests(KeyPairFixture keys) : IClassFixture<KeyPairFixture>
 {
     [Fact]
     public void Only_bundles_signed_with_an_issued_token_load_without_a_person()
@@ -16,11 +16,10 @@ public class BundleSignatureTests
         using var dir = new TempDir();
         using var db = new TestDb(StoreProvider.Sqlite);
         using var s = db.Open();
-        var pair = BundleKeys.Generate(null);
-        using var pub = BundleKeys.LoadPublic(pair.PublicKeyPem);
+        var pub = keys.Public;
         var issued = new UploadToken { Name = "site-a", Sha256 = UploadToken.Hash("token-a") };
         var other = new UploadToken { Name = "site-b", Sha256 = UploadToken.Hash("token-b") };
-        var intake = new Intake(s, () => BundleKeys.LoadPrivate(pair.PrivateKeyPem, null), true, () => [issued, other]);
+        var intake = keys.OpenIntake(s, () => [issued, other]);
         byte[] Make(string? token) => BundleSerializer.Write(new GatherBundle { Host = new HostInfo { MachineName = "A", Identity = MachineIdentity.Collect() } }, pub, token);
         string Load(byte[] b, bool accept = false)
         {

@@ -7,10 +7,8 @@ using Xunit;
 namespace CredRemediation.Tests;
 
 /// <summary>The web viewer and the intake that gatherers upload to must never share a port.</summary>
-public class PortTests
+public class PortTests(DeploymentFixture setup) : IClassFixture<DeploymentFixture>
 {
-    private static void Run(string dir, string mode, int port) => Setup.Run(new Setup.Options(dir, StoreProvider.Sqlite, null, ["localhost"], port, mode, [], false));
-
     [Fact]
     public void Defaults_differ()
     {
@@ -26,8 +24,8 @@ public class PortTests
     {
         using var dir = new TempDir();
         var file = new Deployment(dir.Path).IntakeConfig;
-        Run(dir.Path, "local", 8443);
-        Run(dir.Path, "local", port); // running setup again moves the intake
+        TestSetup.Run(dir.Path, 8443, "local");
+        TestSetup.Run(dir.Path, port, "local"); // running setup again moves the intake
         var c = IntakeConfig.Load(file);
         Assert.Equal((port, viewerPort), (c.Port, c.GuiPort));
     }
@@ -39,7 +37,7 @@ public class PortTests
     public void Docker_setup_publishes_two_ports_and_keeps_the_ones_inside_the_container(int port, int viewerPort)
     {
         using var dir = new TempDir();
-        Run(dir.Path, "docker", port);
+        TestSetup.Run(dir.Path, port, "docker");
         var env = File.ReadAllLines(dir.File(".env"));
         Assert.Contains($"INTAKE_PORT={port}", env);
         Assert.Contains($"GUI_PORT={viewerPort}", env);
@@ -52,7 +50,7 @@ public class PortTests
 
         // An older compose file is replaced, because the config belongs to the new one, and kept beside it.
         File.WriteAllText(dir.File("docker-compose.yml"), "old");
-        Run(dir.Path, "docker", port);
+        TestSetup.Run(dir.Path, port, "docker");
         Assert.Equal((compose, "old"), (File.ReadAllText(dir.File("docker-compose.yml")), File.ReadAllText(dir.File("docker-compose.yml.old"))));
     }
 
@@ -135,9 +133,7 @@ public class PortTests
     [Fact]
     public async Task Serve_refuses_a_shared_port_only_when_the_web_viewer_is_on()
     {
-        using var dir = new TempDir();
-        Run(dir.Path, "local", 8444);
-        var c = IntakeConfig.Load(new Deployment(dir.Path).IntakeConfig) with { GuiPort = 8444 }; // what --gui-port or an edited intake.json does
+        var c = setup.Config with { Port = 8444, GuiPort = 8444 }; // what --gui-port or an edited intake.json does
         var read = false;
         string Read(string f) { read = true; throw new IOException("stop here"); }
 
@@ -158,7 +154,7 @@ public class PortTests
         a.Start(); b.Start(); // both held at once, so they differ
         var (port, viewerPort) = (((IPEndPoint)a.LocalEndpoint).Port, ((IPEndPoint)b.LocalEndpoint).Port);
         a.Stop(); b.Stop();
-        Run(dir.Path, "local", port);
+        TestSetup.Run(dir.Path, port, "local");
         using var cts = new CancellationTokenSource();
         var server = IntakeServer.RunAsync(IntakeConfig.Load(new Deployment(dir.Path).IntakeConfig) with { GuiPort = viewerPort }, f => File.ReadAllText(f).Trim(), cts.Token, webGui: true, openBrowser: false);
         using var http = new HttpClient(new HttpClientHandler { ServerCertificateCustomValidationCallback = (_, _, _, _) => true });

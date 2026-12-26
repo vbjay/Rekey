@@ -97,21 +97,12 @@ public class UserSecretsTests
 [Collection("environment"), Trait("Category", "Integration")]
 public class IntakeEndToEndTests
 {
-    private static int FreePort()
-    {
-        var l = new TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        var port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return port;
-    }
-
     [Fact]
     public async Task Setup_gatherer_config_and_upload_end_to_end()
     {
         using var dir = new TempDir();
-        var port = FreePort();
-        Setup.Run(new Setup.Options(dir.Path, StoreProvider.Sqlite, null, ["localhost"], port, "local", ["corp.example.test"], false));
+        var port = TestSetup.FreePort();
+        TestSetup.Run(dir.Path, port, suffixes: "corp.example.test");
         Setup.GathererConfigCommand(dir.Path, "batch1", $"https://localhost:{port}", null, offline: false);
         var deploy = new Deployment(dir.Path);
         var config = GathererConfig.Load(Path.Combine(deploy.Gatherers, "batch1.json"));
@@ -235,19 +226,17 @@ public class IntakeEndToEndTests
     }
 }
 
-public class IntakeConfigHostTests
+public class IntakeConfigHostTests(DockerDeploymentFixture setup) : IClassFixture<DockerDeploymentFixture>
 {
     [Fact]
     public void Docker_paths_map_to_the_deployment_folders()
     {
-        using var dir = new TempDir();
-        Setup.Run(new Setup.Options(dir.Path, StoreProvider.Sqlite, null, ["localhost"], 8443, "docker", [], false));
-        var d = new Deployment(dir.Path);
+        var d = setup.Deployment;
         var (provider, target, key) = IntakeConfigHost.Resolve(d.IntakeConfig);
         Assert.Equal(StoreProvider.Sqlite, provider);
-        Assert.Equal(Path.Combine(dir.Path, "data", "findings.db"), target);
+        Assert.Equal(Path.Combine(setup.Dir, "data", "findings.db"), target);
         Assert.Equal(File.ReadAllText(d.Secret("db_key")).Trim(), key);
         Assert.Contains("findings.db", File.ReadAllText(d.Secret("db_connection")));
-        Assert.Contains("intake:", File.ReadAllText(Path.Combine(dir.Path, "docker-compose.yml")));
+        Assert.Contains("intake:", File.ReadAllText(Path.Combine(setup.Dir, "docker-compose.yml")));
     }
 }
