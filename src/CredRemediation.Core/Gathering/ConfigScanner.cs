@@ -225,11 +225,64 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
 
 public static class HostInfoCollector
 {
+    /// <summary>This computer's name with its domain, or null when neither the computer nor its network has one.</summary>
+    public static string? FullName() => FindFullName().Name;
+
+    /// <summary>The full name and where its domain came from: "host name", "computer domain", "dns" or "network connection".</summary>
+    public static (string? Name, string? Source) FindFullName() => Found.Value;
+
+    private static readonly Lazy<(string? Name, string? Source)> Found = new(() =>
+    {
+        string? answer = null, domain = null, connection = null;
+        string[] byAddress = [];
+        var host = Dns.GetHostName();
+        try { answer = Dns.GetHostEntry(host).HostName; } catch (SocketException) { }
+        try
+        {
+            domain = IPGlobalProperties.GetIPGlobalProperties().DomainName;
+            // Only a connection that leads somewhere: virtual switches and idle adapters have no gateway.
+            var connected = NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up).Select(n => n.GetIPProperties())
+                .Where(p => p.GatewayAddresses.Any(g => !g.Address.Equals(IPAddress.Any) && !g.Address.Equals(IPAddress.IPv6Any))).ToList();
+            // Asking for the computer's name often gives the bare name back; asking for its address gives the name DNS has for it.
+            if (FullName(host, answer, domain, null).Name is null)
+                byAddress = NamesOf(connected.SelectMany(p => p.UnicastAddresses).Select(a => a.Address).Where(a => !a.IsIPv6LinkLocal && !IPAddress.IsLoopback(a)));
+            connection = connected.Select(p => p.DnsSuffix).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
+        }
+        catch (Exception ex) when (ex is NetworkInformationException or PlatformNotSupportedException) { }
+        return FullName(host, answer, domain, connection, byAddress);
+    });
+
+    /// <summary>What DNS calls these addresses. Gives up after 3 seconds, so a DNS server that doesn't answer can't hold up a scan.</summary>
+    private static string[] NamesOf(IEnumerable<IPAddress> addresses)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var asked = addresses.Take(8).Select(a => Task.Run(() => Dns.GetHostEntry(a).HostName)).ToArray();
+        try { Task.WaitAll(asked, limit.Token); } catch (Exception ex) when (ex is AggregateException or OperationCanceledException) { }
+        return [.. asked.Where(t => t.IsCompletedSuccessfully).Select(t => t.Result)];
+    }
+
+    /// <summary>
+    /// The computer's own domain setting wins. Then a DNS answer (for the name, then for the addresses), but only if it is this computer's name plus a domain:
+    /// DNS often answers with the bare name, and a hosts file can answer with another name altogether. Last, the suffix the network
+    /// gave the connection (DHCP), which is all a computer outside a domain has.
+    /// </summary>
+    internal static (string? Name, string? Source) FullName(string host, string? dnsAnswer, string? domain, string? connectionSuffix, params string[] dnsNamesOfAddresses)
+    {
+        // "localdomain" is what Linux and WSL put in the hosts file when there is no domain.
+        static bool Real(string name) => !name.EndsWith(".localdomain", StringComparison.OrdinalIgnoreCase);
+        host = host.Trim().TrimEnd('.');
+        if (host.EndsWith(".localdomain", StringComparison.OrdinalIgnoreCase)) host = host[..^".localdomain".Length];
+        if (host.Contains('.')) return (host, "host name"); // some Linux hosts are named in full
+        if (domain?.Trim().Trim('.') is { Length: > 0 } d && Real("." + d)) return ($"{host}.{d}", "computer domain");
+        foreach (var answer in dnsNamesOfAddresses.Prepend(dnsAnswer ?? "").Select(a => a.Trim().TrimEnd('.')))
+            if (answer.StartsWith(host + ".", StringComparison.OrdinalIgnoreCase) && Real(answer)) return (answer, "dns");
+        return connectionSuffix?.Trim().Trim('.') is { Length: > 0 } c && Real("." + c) ? ($"{host}.{c}", "network connection") : (null, null);
+    }
+
     public static HostInfo Collect(IEnumerable<string>? extraSuffixes = null)
     {
-        var machine = Environment.MachineName;
-        string? fqdn = null;
-        try { fqdn = Dns.GetHostEntry(machine).HostName; } catch (SocketException) { }
+        var machine = WslName.MachineName;
+        var fqdn = FullName();
 
         var ips = new List<string>();
         var suffixes = new List<string>();
@@ -252,7 +305,7 @@ public static class HostInfoCollector
         catch (NetworkInformationException) { }
 
         suffixes.AddRange(DnsSuffixSources.SearchList());
-        if (fqdn is not null && fqdn.Contains('.')) suffixes.Add(fqdn[(fqdn.IndexOf('.') + 1)..]);
+        if (fqdn is not null) suffixes.Add(fqdn[(fqdn.IndexOf('.') + 1)..]);
         if (extraSuffixes is not null) suffixes.AddRange(extraSuffixes);
 
         return new HostInfo

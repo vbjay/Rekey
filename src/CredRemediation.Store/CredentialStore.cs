@@ -282,19 +282,20 @@ public sealed partial class CredentialStore : IDisposable
     {
         var key = h.MachineName.ToLowerInvariant();
         var id = Scalar<long?>("SELECT id FROM hosts WHERE machine_key = @key", new { key });
+        var fqdn = h.Fqdn?.Contains('.') == true ? h.Fqdn : null; // older gatherers could send the bare host name
         var ips = JsonSerializer.Serialize(h.IpAddresses);
         var suffixes = JsonSerializer.Serialize(h.DnsSuffixes);
         if (id is null)
             return Scalar<long>(_dialect.InsertReturningId("hosts", "machine_key, machine_name, fqdn, os, ip_addresses, dns_suffixes, first_seen, last_seen",
                 "@key, @name, @fqdn, @os, @ips, @suffixes, @seenAt, @seenAt"),
-                new { key, name = h.MachineName, fqdn = h.Fqdn, os = h.OsDescription, ips, suffixes, seenAt });
+                new { key, name = h.MachineName, fqdn, os = h.OsDescription, ips, suffixes, seenAt });
         Exec("""
-            UPDATE hosts SET fqdn = CASE WHEN @fqdn IS NULL THEN fqdn ELSE @fqdn END, os = CASE WHEN @os IS NULL THEN os ELSE @os END,
+            UPDATE hosts SET fqdn = CASE WHEN @fqdn IS NULL AND fqdn LIKE '%.%' THEN fqdn ELSE @fqdn END, os = CASE WHEN @os IS NULL THEN os ELSE @os END,
                 ip_addresses = @ips, dns_suffixes = @suffixes,
                 first_seen = CASE WHEN first_seen > @seenAt THEN @seenAt ELSE first_seen END,
                 last_seen = CASE WHEN last_seen < @seenAt THEN @seenAt ELSE last_seen END
             WHERE id = @id
-            """, new { fqdn = h.Fqdn, os = h.OsDescription, ips, suffixes, seenAt, id });
+            """, new { fqdn, os = h.OsDescription, ips, suffixes, seenAt, id });
         return id.Value;
     }
 

@@ -83,15 +83,16 @@ public sealed class SystemMetadata : IMetadataProvider
 
     public JsonNode Collect(MetadataContext ctx)
     {
-        string? fqdn = null;
-        try { fqdn = Dns.GetHostEntry(Environment.MachineName).HostName; } catch (SocketException) { }
         var props = IPGlobalProperties.GetIPGlobalProperties();
+        var (fqdn, fqdnSource) = Gathering.HostInfoCollector.FindFullName();
         return new JsonObject
         {
             ["hostName"] = Dns.GetHostName(),
             ["machineName"] = Environment.MachineName,
             ["reportedMachineName"] = ctx.MachineName,
             ["fqdn"] = fqdn,
+            ["fqdnSource"] = fqdnSource,
+            ["wsl"] = Gathering.WslName.Metadata(Gathering.WslName.Current),
             ["domainName"] = props.DomainName,
             ["userDomainName"] = Environment.UserDomainName,
             ["userName"] = Environment.UserName,
