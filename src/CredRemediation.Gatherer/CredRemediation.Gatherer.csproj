@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Authors>Jay Asbury</Authors>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>credgather</AssemblyName>
+    <RootNamespace>CredRemediation.Gatherer</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.CommandLine" Version="2.0.16" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\CredRemediation.Core\CredRemediation.Core.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Authors>Jay Asbury</Authors>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>credrem-desktop</AssemblyName>
+    <RootNamespace>CredRemediation.Desktop</RootNamespace>
+    <ApplicationManifest Condition="Exists('app.manifest')">app.manifest</ApplicationManifest>
+    <BuiltInComInteropSupport>false</BuiltInComInteropSupport>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Controls.DataGrid" Version="12.1.2" />
+    <PackageReference Include="System.CommandLine" Version="2.0.16" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\CredRemediation.Store\CredRemediation.Store.csproj" />
+  </ItemGroup>
+</Project>

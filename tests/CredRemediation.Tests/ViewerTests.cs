@@ -1,0 +1,287 @@
+using System.Net;
+using System.Net.Sockets;
+using CredRemediation.Core.Analyzers;
+using CredRemediation.Core.Gathering;
+using CredRemediation.Store;
+using CredRemediation.Tool;
+
+namespace CredRemediation.Tests;
+
+internal static class ViewerFixture
+{
+    public static async Task<(TempDir Dir, FindingsViewer Viewer)> CreateAsync()
+    {
+        var dir = new TempDir();
+        var store = CredentialStore.Open(dir.File("viewer.db"), TestDb.Key);
+        var bundle = await new ConfigScanner(AnalyzerRegistry.CreateDefault()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false, MachineNameOverride = "WEB01" });
+        store.Ingest(bundle);
+        store.LinkBySecret(dryRun: false);
+        var audit = new List<string>();
+        return (dir, new FindingsViewer(store, audit.Add));
+    }
+}
+
+public class FindingsViewerTests
+{
+    [Fact]
+    public async Task Lists_details_reveals_with_audit_and_sets_status_for_group()
+    {
+        using var dir = new TempDir();
+        var audit = new List<string>();
+        using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
+        store.Ingest(await new ConfigScanner(AnalyzerRegistry.CreateDefault()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false }));
+        store.LinkBySecret(dryRun: false);
+        using var viewer = new FindingsViewer(store, audit.Add);
+
+        var summary = await viewer.SummaryAsync();
+        Assert.True(summary.Credentials > 5);
+        var all = await viewer.CredentialsAsync();
+        Assert.DoesNotContain(all, c => c.Masked.Contains("FakeP@ss", StringComparison.Ordinal)); // list never carries raw secrets
+
+        var linked = all.First(c => c.GroupId is not null);
+        var detail = await viewer.DetailAsync(linked.Id);
+        Assert.NotEmpty(detail.Findings);
+        Assert.NotEmpty(detail.Members);
+
+        var secret = await viewer.Reveal(linked.Id, "test");
+        Assert.False(string.IsNullOrEmpty(secret));
+        Assert.Contains(audit, a => a.Contains($"#{linked.Id}", StringComparison.Ordinal) || a.Contains(linked.Id.ToString(), StringComparison.Ordinal));
+        Assert.DoesNotContain(audit, a => a.Contains(secret!, StringComparison.Ordinal)); // the audit line never holds the value
+
+        var changed = await viewer.SetStatusAsync([linked.Id], CredentialStatus.Rotated, "ticket 1", wholeGroup: true);
+        Assert.True(changed.Count >= 2);
+        var after = await viewer.CredentialsAsync(new CredentialFilter { Status = CredentialStatus.Rotated });
+        Assert.All(detail.Members, m => Assert.Contains(after, a => a.Id == m.Credential.Id));
+    }
+}
+
+public class CredentialGroupingTests
+{
+    private static CredentialView Cred(long id, string kind, string hosts, string? server = null, string status = CredentialStatus.NeedsRotation, long? group = null) =>
+        new(id, kind, "n", $"cred {id}", "***", null, server, null, null, null, status, null, null, group, "High", "", "", 1, hosts.Split(',').Length, hosts);
+
+    private static readonly CredentialView[] All =
+    [
+        Cred(1, "Password", "WEB02,WEB01", "sql01", CredentialStatus.Rotated, 7),
+        Cred(2, "ApiKey", "WEB01"),
+        Cred(3, "Password", "WEB02", "SQL01", group: 7),
+    ];
+
+    private static string Show(CredentialGroupBy by, string? host = null) =>
+        string.Join(" | ", CredentialGrouping.Group(All, by, host).Select(g => $"{g.Label}: {string.Join(",", g.Credentials.Select(c => c.Id))}"));
+
+    [Theory]
+    [InlineData(CredentialGroupBy.None, ": 1,2,3")]
+    [InlineData(CredentialGroupBy.Type, "ApiKey: 2 | Password: 1,3")]
+    [InlineData(CredentialGroupBy.Host, "WEB01: 1,2 | WEB02: 1,3")]
+    [InlineData(CredentialGroupBy.Server, "sql01: 1,3 | (no server): 2")]
+    [InlineData(CredentialGroupBy.Status, "needs_rotation: 2,3 | rotated: 1")]
+    public void Groups_in_order_with_missing_values_last(CredentialGroupBy by, string expected) => Assert.Equal(expected, Show(by));
+
+    [Fact]
+    public void Host_filter_limits_host_groups_to_that_host() => Assert.StartsWith("WEB02: 1,", Show(CredentialGroupBy.Host, "web02"));
+
+    [Fact]
+    public void Every_grouping_is_offered() => Assert.Equal(Enum.GetValues<CredentialGroupBy>(), CredentialGrouping.Options.Select(o => o.Value));
+}
+
+public class LinkManagementTests
+{
+    private static async Task<string> Links(FindingsViewer v) =>
+        string.Join(" | ", (await v.GroupsAsync()).Select(g => $"{g.GroupId} {g.Label}: {string.Join(",", g.Members.Select(m => m.Id))} ({string.Join("; ", g.Reasons)})"));
+
+    [Fact]
+    public async Task Every_linking_change_can_be_undone_in_turn()
+    {
+        var (dir, viewer) = await ViewerFixture.CreateAsync();
+        using var _ = dir;
+        using var __ = viewer;
+        var free = (await viewer.CredentialsAsync()).Where(c => c.GroupId is null).Select(c => c.Id).ToList();
+        var states = new List<string> { await Links(viewer) };
+
+        var a = await viewer.LinkAsync([free[0], free[1], free[2]], null);
+        states.Add(await Links(viewer));
+        var b = await viewer.LinkAsync([free[3], free[4]], null);
+        states.Add(await Links(viewer));
+        await viewer.RenameGroupAsync(b, "  Backup job  ");
+        Assert.Equal("Backup job", (await viewer.GroupNamesAsync())[b]);
+        states.Add(await Links(viewer));
+        Assert.Equal(a, await viewer.MergeGroupsAsync([b, a]));
+        Assert.Equal(5, (await viewer.GroupsAsync()).Single(g => g.GroupId == a).Members.Count);
+        states.Add(await Links(viewer));
+        await viewer.UnlinkAsync([free[0], free[4]]);
+        Assert.Equal(3, (await viewer.GroupsAsync()).Single(g => g.GroupId == a).Members.Count);
+        states.Add(await Links(viewer));
+        await viewer.DissolveGroupAsync(a);
+        Assert.DoesNotContain(await viewer.GroupsAsync(), g => g.GroupId == a);
+
+        foreach (var expected in Enumerable.Reverse(states))
+        {
+            Assert.NotNull(await viewer.UndoLinkingAsync());
+            Assert.Equal(expected, await Links(viewer));
+        }
+        Assert.Null(viewer.NextUndo);
+        Assert.Null(await viewer.UndoLinkingAsync());
+    }
+
+    [Fact]
+    public async Task Only_the_chosen_proposals_are_linked()
+    {
+        using var dir = new TempDir();
+        using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
+        Core.Models.Finding F(string server, string login, string value) => new()
+        {
+            Analyzer = "t", FilePath = server + login, Location = "L", Name = "N", Kind = Core.Models.CredentialKind.Password, Value = value,
+            Scope = $"sql|{server}|{login}", Endpoint = new() { Host = server, Login = login, Service = "sqlserver" },
+        };
+        store.Ingest(new Core.Models.GatherBundle
+        {
+            Host = new() { MachineName = "WEB01" },
+            Findings = [F("s1", "app", "v1"), F("s2", "app", "v1"), F("s3", "app", "v1"), F("s1", "job", "v2"), F("s2", "job", "v2"), F("s1", "other", "v2")],
+        });
+        using var viewer = new FindingsViewer(store);
+        var preview = await viewer.LinkBySecretAsync(false);
+        var app = preview.Single(p => p.Reason.Contains("login app"));
+        Assert.Equal(3, app.CredentialIds.Count); // one login, one value, three servers
+        Assert.False(preview.Single(p => p.Result == "reuse").CanApply);
+
+        Assert.Equal(1, await viewer.ApplyProposalsAsync([app]));
+        Assert.Equal(app.CredentialIds, Assert.Single(await viewer.GroupsAsync()).Members.Select(m => m.Id));
+        await Assert.ThrowsAsync<ArgumentException>(() => viewer.ApplyProposalsAsync([preview.Single(p => p.Result == "reuse")]));
+        await Assert.ThrowsAsync<ArgumentException>(() => viewer.ApplyProposalsAsync([]));
+        await viewer.UndoLinkingAsync();
+        Assert.Empty(await viewer.GroupsAsync());
+    }
+
+    [Fact]
+    public async Task Undo_refuses_when_the_links_changed_again_elsewhere()
+    {
+        using var dir = new TempDir();
+        using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
+        store.Ingest(await new ConfigScanner(AnalyzerRegistry.CreateDefault()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false }));
+        using var viewer = new FindingsViewer(store);
+        var ids = (await viewer.CredentialsAsync()).Select(c => c.Id).ToList();
+        var g = await viewer.LinkAsync(ids[..3], null);
+        store.Unlink(ids[0]); // for example 'credrem unlink'
+        await Assert.ThrowsAsync<InvalidOperationException>(viewer.UndoLinkingAsync);
+        Assert.Equal(ids[1..3], store.GroupMembers(g));
+    }
+
+    [Fact]
+    public async Task Group_status_covers_every_member_and_previews_are_not_undoable()
+    {
+        var (dir, viewer) = await ViewerFixture.CreateAsync();
+        using var _ = dir;
+        using var __ = viewer;
+        await viewer.LinkByDnsAsync(apply: false, live: false);
+        Assert.Null(viewer.NextUndo);
+        var g = (await viewer.GroupsAsync())[0];
+        await viewer.SetGroupStatusAsync(g.GroupId, CredentialStatus.FalsePositive);
+        Assert.All((await viewer.GroupsAsync())[0].Members, m => Assert.Equal(CredentialStatus.FalsePositive, m.Status));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => viewer.RenameGroupAsync(9999, "x"));
+    }
+}
+
+public class WebViewerTests
+{
+    private static int FreePort()
+    {
+        var l = new TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        var port = ((IPEndPoint)l.LocalEndpoint).Port;
+        l.Stop();
+        return port;
+    }
+
+    [Fact]
+    public async Task Requires_the_token_then_serves_the_page_with_a_cookie()
+    {
+        var (dir, viewer) = await ViewerFixture.CreateAsync();
+        using var _ = dir;
+        using var __ = viewer;
+        var port = FreePort();
+        var token = WebUiHost.NewToken();
+        var (app, url) = await WebUiHost.StartAsync(viewer, IPAddress.Loopback, port, null, token, CancellationToken.None);
+        try
+        {
+            Assert.Equal($"http://127.0.0.1:{port}/?token={token}", url);
+            using var handler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = true, CookieContainer = new CookieContainer() };
+            using var http = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+
+            Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/")).StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/?token=wrong")).StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/_framework/blazor.web.js")).StatusCode);
+
+            var login = await http.GetAsync($"/?token={token}");
+            Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
+            var cookie = Assert.Single(login.Headers.GetValues("Set-Cookie"), c => c.StartsWith("credrem_viewer=", StringComparison.Ordinal));
+            Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("samesite=strict", cookie, StringComparison.OrdinalIgnoreCase);
+
+            var page = await http.GetAsync("/");
+            Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+            var html = await page.Content.ReadAsStringAsync();
+            Assert.Contains("Credential Remediation", html);
+            Assert.Contains("frame-ancestors 'none'", page.Headers.GetValues("Content-Security-Policy").Single());
+
+            // A request from another site is refused even with the cookie.
+            using var cross = new HttpRequestMessage(HttpMethod.Get, "/");
+            cross.Headers.Add("Origin", "https://evil.example");
+            Assert.Equal(HttpStatusCode.Forbidden, (await http.SendAsync(cross)).StatusCode);
+        }
+        finally
+        {
+            await app.StopAsync();
+            await app.DisposeAsync();
+        }
+    }
+}
+
+
+public class MarkdownReportTests
+{
+    [Fact]
+    public void Formatted_markdown_shows_hostile_text_literally()
+    {
+        const string evil = "a|b [x](javascript:alert(1)) <img src=x onerror=alert(1)> ![i](http://evil.test/p.png) http://evil.test **b** `c`";
+        var html = MarkdownView.ToHtml($"## {MarkdownReport.Esc(evil)}\n\n- **Status:** {MarkdownReport.Esc(evil)}\n\n| A | B |\n|---|---|\n| {MarkdownReport.Esc(evil)} | `C:\\x` |\n");
+        Assert.Contains("<h2>", html);
+        Assert.Contains("<strong>Status:</strong>", html);
+        Assert.Contains("<code>C:\\x</code>", html);
+        Assert.Equal(2, html.Split("<td>").Length - 1);
+        Assert.Contains("&lt;img src=x", html);
+        Assert.DoesNotContain("<img", html);
+        Assert.DoesNotContain("<a ", html);
+
+        // Even Markdown that wasn't escaped can't bring in HTML or a live link.
+        html = MarkdownView.ToHtml("<script>alert(1)</script>\n\n[x](javascript:alert(1)) ![i](http://evil.test/p.png)");
+        Assert.DoesNotContain("<script", html);
+        Assert.DoesNotContain("javascript:", html);
+        Assert.DoesNotContain("evil.test", html);
+    }
+
+    [Fact]
+    public async Task Report_masks_secrets_and_escapes_host_text()
+    {
+        var (dir, viewer) = await ViewerFixture.CreateAsync();
+        using var _ = dir;
+        using var __ = viewer;
+        var all = await viewer.CredentialsAsync();
+        var md = await MarkdownReport.FullAsync(viewer);
+        Assert.StartsWith("# Credential remediation report", md);
+        Assert.Contains("## Summary", md);
+        Assert.Contains("## Linked groups", md);
+        foreach (var c in all)
+        {
+            Assert.Contains($"### #{c.Id} ", md);
+            var secret = await viewer.Reveal(c.Id, "test");
+            if (secret is { Length: >= 6 }) Assert.DoesNotContain(secret, md);
+        }
+
+        var one = MarkdownReport.Credential(await viewer.DetailAsync(all[0].Id));
+        Assert.StartsWith($"## #{all[0].Id} ", one);
+        Assert.Contains("(masked)", one);
+
+        Assert.Equal("a\\|b \\[x\\]\\(javascript:1\\) &lt;img&gt; \\*", MarkdownReport.Esc("a|b [x](javascript:1) <img>\n*"));
+    }
+}

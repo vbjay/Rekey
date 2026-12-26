@@ -1,0 +1,172 @@
+using System.Text;
+using CredRemediation.Core.Models;
+using CredRemediation.Store;
+
+namespace CredRemediation.Tests;
+
+public class ProjectTests
+{
+    private const string Password = "export-password-not-real";
+    private static readonly ProjectOptions Discard = new() { SaveCurrent = false };
+
+    private static Finding F(string value, string file, string location) =>
+        new() { Analyzer = "t", FilePath = file, Location = location, Name = "ApiKey", Kind = CredentialKind.ApiKey, Value = value };
+
+    private static GatherBundle Bundle(string host = "WEB01", string value = "fake-value-1") => new()
+    {
+        Host = new HostInfo { MachineName = host },
+        Findings = [F(value, "a.json", "Stripe:ApiKey"), F(value, "b.json", "Payments:Stripe:ApiKey")],
+        Files = [new ScannedFile { Path = "a.json", Analyzer = "t", Size = 1, Sha256 = "00" }],
+        Errors = [new GatherError("c.json", "denied")],
+        DnsResolutions = [new DnsResolution { Name = "sql01", Addresses = ["10.0.0.1"] }],
+    };
+
+    private static void Fill(CredentialStore s, GatherBundle b)
+    {
+        s.Ingest(b);
+        s.LinkBySecret(dryRun: false);
+        s.AddDnsSuffix("corp.example.test");
+        s.AddAlias("sql01", "10.0.0.2");
+    }
+
+    [Theory]
+    [MemberData(nameof(TestDb.Providers), MemberType = typeof(TestDb))]
+    public void New_project_starts_empty_and_keeps_dns_settings_unless_told_not_to(StoreProvider provider)
+    {
+        using var db = new TestDb(provider);
+        using var s = db.Open();
+        var bundle = Bundle();
+        Fill(s, bundle);
+        var r = s.NewProject("  Contoso  ", Discard);
+        Assert.Equal(("Contoso", null), (r.Project, r.SavedTo));
+        Assert.Equal("Contoso", s.ProjectName);
+        Assert.Empty(s.ListCredentials());
+        Assert.Empty(s.ListHosts());
+        Assert.Empty(s.ListGroups());
+        Assert.Equal(["corp.example.test"], s.ListDnsSuffixes());
+        Assert.Equal("manual", Assert.Single(s.ListResolutions()).Source);
+        Assert.False(s.Ingest(bundle).AlreadyIngested); // the same bundle can go into the new project
+        Assert.Equal("fake-value-1", s.ListCredentials()[0].SecretValue);
+
+        s.NewProject(null, Discard with { KeepDnsSettings = false });
+        Assert.False(s.ProjectHasData);
+    }
+
+    [Fact]
+    public void New_project_saves_the_current_one_and_import_brings_it_back()
+    {
+        using var dir = new TempDir();
+        using var s = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
+        s.RenameProject("Contoso / web: tier?");
+        Fill(s, Bundle());
+        s.SetStatus([1], CredentialStatus.InProgress, "ticket 1");
+        var saved = s.NewProject("Next", new ProjectOptions()).SavedTo!;
+        Assert.StartsWith(Path.Combine(s.ProjectsFolder!, "Contoso-web-tier-"), saved);
+        Assert.Equal(saved, Assert.Single(s.ProjectFiles()).Path);
+        Assert.NotEqual("SQLite format 3", Encoding.ASCII.GetString(File.ReadAllBytes(saved), 0, 15));
+        Assert.Throws<InvalidDataException>(() => CredentialStore.Open(saved, "wrong-key", createIfMissing: false));
+        s.Ingest(Bundle("WEB99", "fake-value-9"));
+
+        var before = File.ReadAllBytes(saved);
+        var r = s.ImportProject(saved, null, new ProjectOptions());
+        Assert.Equal(("Contoso / web: tier?", 2, 1), (r.Project, r.Credentials, r.Hosts));
+        Assert.Contains("Next-", r.SavedTo);
+        Assert.Equal(before, File.ReadAllBytes(saved));
+        Assert.Equal(["fake-value-1", "fake-value-1"], s.ListCredentials().Select(c => c.SecretValue));
+        Assert.Equal("ticket 1", s.GetCredential(1).StatusNote);
+        Assert.Single(s.ListGroups());
+        Assert.Equal(["corp.example.test"], s.ListDnsSuffixes());
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(s.DatabasePath)!, "*.partial*", SearchOption.AllDirectories));
+
+        // An empty project has nothing to save.
+        s.NewProject(null, Discard with { KeepDnsSettings = false });
+        Assert.Null(s.ImportProject(r.SavedTo!, null, new ProjectOptions()).SavedTo);
+        Assert.Equal("Next", s.ProjectName);
+    }
+
+    [Fact]
+    public void A_password_export_opens_in_another_database_and_open_connections_follow()
+    {
+        using var dir = new TempDir();
+        var file = dir.File("handover.credproj");
+        using (var a = CredentialStore.Open(dir.File("a.db"), "first-db-key-not-real"))
+        {
+            Fill(a, Bundle());
+            Assert.Throws<ArgumentException>(() => a.ExportProject(file, "short"));
+            Assert.Equal(file, a.ExportProject(file, Password));
+            Assert.Throws<InvalidOperationException>(() => a.ExportProject(file, Password)); // never overwrites
+        }
+
+        using var b = CredentialStore.Open(dir.File("b.db"), TestDb.Key);
+        using var intake = CredentialStore.Open(dir.File("b.db"), TestDb.Key); // like 'serve', opened before the import
+        b.Ingest(Bundle("OLD", "fake-value-7"));
+        foreach (var wrong in new[] { null, "wrong-password-here" })
+            Assert.Throws<InvalidOperationException>(() => b.ImportProject(file, wrong, Discard));
+        Assert.Equal("fake-value-7", b.ListCredentials()[0].SecretValue);
+
+        b.ImportProject(file, Password, Discard);
+        // The other connection reads and writes with the imported project's own data key.
+        Assert.Equal("fake-value-1", intake.ListCredentials()[0].SecretValue);
+        Assert.Equal(0, intake.Ingest(Bundle("WEB02")).NewCredentials);
+        Assert.Equal(1, intake.Ingest(new GatherBundle { Host = new HostInfo { MachineName = "WEB03" }, Findings = [F("fake-value-3", "z.json", "Other:Thing")] }).NewCredentials);
+        Assert.Contains("fake-value-3", b.ListCredentials().Select(c => c.SecretValue));
+        b.Dispose();
+        intake.Dispose();
+        using var again = CredentialStore.Open(dir.File("b.db"), TestDb.Key);
+        Assert.Equal(3, again.ListCredentials().Count);
+    }
+
+    [Fact]
+    public void Rekey_then_export_uses_the_new_key()
+    {
+        using var dir = new TempDir();
+        using var s = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
+        s.Ingest(Bundle());
+        s.Rekey(TestDb.Key, "second-key-not-real");
+        using var copy = CredentialStore.Open(s.ExportProject(), "second-key-not-real", createIfMissing: false);
+        Assert.Equal("fake-value-1", copy.ListCredentials()[0].SecretValue);
+    }
+
+    [Fact]
+    public void Nothing_is_replaced_when_saving_or_reading_fails()
+    {
+        using var dir = new TempDir();
+        using var s = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
+        Fill(s, Bundle());
+        File.WriteAllText(dir.File("junk.credproj"), new string('x', 5000));
+        Assert.Throws<InvalidOperationException>(() => s.ImportProject(dir.File("junk.credproj"), null, new ProjectOptions()));
+        Assert.Throws<InvalidOperationException>(() => s.ImportProject(dir.File("missing.credproj"), null, new ProjectOptions()));
+        Assert.Throws<InvalidOperationException>(() => s.ImportProject(s.DatabasePath, null, new ProjectOptions()));
+        Assert.Empty(s.ProjectFiles());
+        File.WriteAllText(s.ProjectsFolder!, "a file where the folder should go");
+        Assert.ThrowsAny<Exception>(() => s.NewProject("x", new ProjectOptions()));
+        Assert.Equal(2, s.ListCredentials().Count);
+    }
+
+    [Fact]
+    public async Task Viewer_asks_before_discarding_and_refuses_changes_meant_for_another_project()
+    {
+        using var dir = new TempDir();
+        using var s = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
+        using var s2 = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
+        s.Ingest(Bundle());
+        var log = new List<string>();
+        using var viewer = new FindingsViewer(s, log.Add);
+        using var other = new FindingsViewer(s2);
+        await viewer.LinkAsync([1, 2], null);
+        await Assert.ThrowsAsync<ArgumentException>(() => viewer.NewProjectAsync("n", Discard, "discard"));
+        Assert.Equal(2, s.ListCredentials().Count);
+        var generation = viewer.Generation;
+        await viewer.NewProjectAsync("n", Discard, "DISCARD");
+        Assert.NotEqual(generation, viewer.Generation);
+        Assert.Null(viewer.NextUndo);
+        Assert.Contains(log, l => l.Contains("NOT saved"));
+
+        // Same numbers, different project: the other window must refresh first.
+        s.Ingest(Bundle("NEW", "fake-value-2"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => other.SetStatusAsync([1], CredentialStatus.Rotated, null, false));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => other.LinkAsync([1, 2], null));
+        Assert.Equal("n", (await other.SummaryAsync()).Project);
+        await other.SetStatusAsync([1], CredentialStatus.Rotated, null, false);
+    }
+}

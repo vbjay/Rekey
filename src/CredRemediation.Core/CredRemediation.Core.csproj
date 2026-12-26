@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Authors>Jay Asbury</Authors>
+    <RootNamespace>CredRemediation.Core</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="CredRemediation.Tests" />
+  </ItemGroup>
+</Project>

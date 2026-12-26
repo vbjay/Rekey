@@ -1,0 +1,334 @@
+using System.Text.Json.Nodes;
+
+namespace CredRemediation.Store;
+
+/// <summary>A credential as the viewers show it: everything except the secret value.</summary>
+public sealed record CredentialView(long Id, string Kind, string Name, string DisplayName, string Masked, string? Service, string? EndpointHost,
+    int? EndpointPort, string? EndpointInstance, string? EndpointLogin, string Status, string? StatusNote, string? RotatedAt, long? GroupId,
+    string Confidence, string FirstSeen, string LastSeen, int Occurrences, int HostCount, string Hosts)
+{
+    public string Endpoint => EndpointHost is null ? ""
+        : $"{Service ?? "?"} {EndpointHost}{(EndpointInstance is null ? "" : "\\" + EndpointInstance)}{(EndpointPort is null ? "" : "," + EndpointPort)}  login {EndpointLogin ?? "(none)"}";
+
+    public static CredentialView From(CredentialRow c) => new(c.Id, c.Kind, c.Name, c.DisplayName, c.Masked, c.Service, c.EndpointHost, c.EndpointPort,
+        c.EndpointInstance, c.EndpointLogin, c.Status, c.StatusNote, c.RotatedAt, c.GroupId, c.Confidence, c.FirstSeen, c.LastSeen, c.Occurrences,
+        c.HostCount, c.Hosts);
+}
+
+public sealed record MemberView(CredentialView Credential, string LinkedBy);
+
+public sealed record CredentialDetail(CredentialView Credential, bool HasStoredValue, IReadOnlyList<FindingRow> Findings,
+    IReadOnlyList<HistoryRow> History, IReadOnlyList<MemberView> Members,
+    IReadOnlyList<ValueChange> Changes, IReadOnlyList<CredentialView> SameValue);
+
+public sealed record GroupView(long GroupId, string? Label, string Statuses, IReadOnlyList<CredentialView> Members, IReadOnlyList<string> Reasons);
+
+public sealed record BundleView(string BundleId, string GatheredAt, string? SourceFile, JsonNode? Metadata);
+
+public sealed record ResolutionView(string Name, string? Address, string? Error, string Source, string? Host);
+
+public sealed record ProposalView(string Result, string Method, string Reason, IReadOnlyList<long> CredentialIds, string Credentials)
+{
+    /// <summary>Reuse reports and existing links can't be applied.</summary>
+    public bool CanApply => Result == "would link";
+}
+
+public sealed record SummaryView(int Credentials, int NeedsRotation, int Rotated, int Hosts, int Bundles, int Groups, string Provider, string Database, string Project);
+
+/// <summary>
+/// What the Blazor and Avalonia viewers do with the findings database, in one place. Thread-safe (one call at a time),
+/// so a UI and the intake's watcher can share the process. Secret values leave only through <see cref="Reveal"/>.
+/// </summary>
+public sealed class FindingsViewer(CredentialStore store, Action<string>? audit = null) : IDisposable
+{
+    private readonly SemaphoreSlim _gate = new(1, 1);
+
+    public static IReadOnlyList<string> Statuses => CredentialStatus.All;
+
+    private async Task<T> Run<T>(Func<Task<T>> f)
+    {
+        await _gate.WaitAsync();
+        try { return await f(); }
+        finally { _gate.Release(); }
+    }
+
+    private Task<T> Run<T>(Func<T> f) => Run(() => Task.FromResult(f()));
+
+    public Task<SummaryView> SummaryAsync() => Run(() =>
+    {
+        FollowProject();
+        var s = store.Summary();
+        return new SummaryView(s.Credentials, s.NeedsRotation, s.Rotated, s.Hosts, s.Bundles, s.Groups, store.Provider.ToString(), store.DatabasePath, store.ProjectName);
+    });
+
+    public Task<IReadOnlyList<CredentialView>> CredentialsAsync(CredentialFilter? filter = null) =>
+        Run<IReadOnlyList<CredentialView>>(() => store.ListCredentials(filter).Select(CredentialView.From).ToList());
+
+    public Task<CredentialDetail> DetailAsync(long id) => Run(() =>
+    {
+        var c = store.GetCredential(id);
+        var members = new List<MemberView>();
+        if (c.GroupId is { } g)
+        {
+            var reasons = store.LinksFor(g).GroupBy(l => l.CredentialId)
+                .ToDictionary(x => x.Key, x => string.Join("; ", x.Select(l => $"{l.Method}: {l.Reason}").Distinct()));
+            members = store.ListCredentials(new CredentialFilter { GroupId = g }).Where(m => m.Id != id)
+                .Select(m => new MemberView(CredentialView.From(m), reasons.GetValueOrDefault(m.Id, ""))).ToList();
+        }
+        // Same value but not linked: possible reuse, for a person to judge.
+        var sameValue = c.SecretValue is null && c.Masked.Length == 0 ? [] : store.ListCredentials()
+            .Where(o => o.Id != id && o.ValueFingerprint == c.ValueFingerprint && (o.GroupId is null || o.GroupId != c.GroupId)).Select(CredentialView.From).ToList();
+        return new CredentialDetail(CredentialView.From(c), c.SecretValue is not null, store.FindingsFor(id), store.HistoryFor(id), members, store.ValueChangesFor(id), sameValue);
+    });
+
+    /// <summary>Returns the stored secret value (null when none is stored) and records that it was shown.</summary>
+    public Task<string?> Reveal(long id, string who) => Run(() =>
+    {
+        CheckProject();
+        var value = store.GetCredential(id).SecretValue;
+        audit?.Invoke($"secret of credential #{id} revealed in {who}");
+        return value;
+    });
+
+    public Task<IReadOnlyList<long>> SetStatusAsync(IReadOnlyCollection<long> ids, string status, string? note, bool wholeGroup) => Run(() =>
+    {
+        CheckProject();
+        var changed = store.SetStatus(ids, status, string.IsNullOrWhiteSpace(note) ? null : note.Trim(), wholeGroup);
+        audit?.Invoke($"status {CredentialStatus.Normalize(status)} set on {string.Join(", ", changed)}");
+        return changed;
+    });
+
+    // ---------------------------------------------------------------- linking, with undo
+
+    private const int MaxUndo = 20;
+    private readonly List<(string What, LinkState Before, LinkState After)> _undo = [];
+
+    /// <summary>What <see cref="UndoLinkingAsync"/> would undo, or null when there is nothing. Lasts until the viewer closes.</summary>
+    public string? NextUndo { get; private set; }
+
+    private async Task<T> UndoableAsync<T>(Func<Task<T>> change, Func<T, string> describe)
+    {
+        CheckProject();
+        var before = store.GetLinkState();
+        var result = await change();
+        var after = store.GetLinkState();
+        if (before.GroupOf.Any(b => after.GroupOf.GetValueOrDefault(b.Key) != b.Value) || before.Labels.Any(b => after.Labels.GetValueOrDefault(b.Key) != b.Value))
+        {
+            _undo.Add((describe(result), before, after));
+            if (_undo.Count > MaxUndo) _undo.RemoveAt(0);
+            NextUndo = _undo[^1].What;
+        }
+        return result;
+    }
+
+    private Task<T> Undoable<T>(Func<T> change, Func<T, string> describe) => UndoableAsync(() => Task.FromResult(change()), describe);
+
+    /// <summary>Undoes the latest link, unlink, merge, dissolve or rename made in this viewer. Returns what was undone (null when nothing was).</summary>
+    public Task<string?> UndoLinkingAsync() => Run(() =>
+    {
+        CheckProject();
+        if (_undo.Count == 0) return null;
+        var (what, before, after) = _undo[^1];
+        _undo.RemoveAt(_undo.Count - 1); // also when refused: it can't succeed later, and it would block the older ones
+        NextUndo = _undo.Count > 0 ? _undo[^1].What : null;
+        store.UndoLinkChange(before, after);
+        audit?.Invoke($"undone: {what}");
+        return what;
+    });
+
+    /// <summary>The name of every linked group, by id.</summary>
+    public Task<IReadOnlyDictionary<long, string>> GroupNamesAsync() => Run<IReadOnlyDictionary<long, string>>(() =>
+        store.ListGroups().ToDictionary(g => g.GroupId, g => g.Label ?? ""));
+
+    public Task<bool> RenameGroupAsync(long groupId, string? name) => Run(() => Undoable(() =>
+    {
+        store.RenameGroup(groupId, name);
+        audit?.Invoke($"group {groupId} renamed");
+        return true;
+    }, _ => $"rename group {groupId}"));
+
+    /// <summary>Merges linked groups into the lowest-numbered one, and returns its id.</summary>
+    public Task<long> MergeGroupsAsync(IReadOnlyCollection<long> groupIds) => Run(() => Undoable(() =>
+    {
+        if (groupIds.Count < 2) throw new ArgumentException("Pick at least two groups to merge.");
+        var from = string.Join(", ", groupIds.Order());
+        var g = store.Link(groupIds.Select(id => store.GroupMembers(id)[0]).ToList(), "manual", $"merged groups {from}");
+        audit?.Invoke($"merged groups {from} into {g}");
+        return g;
+    }, _ => $"merge groups {string.Join(", ", groupIds.Order())}"));
+
+    public Task<IReadOnlyList<long>> DissolveGroupAsync(long groupId) => Run(() => Undoable(() =>
+    {
+        var ids = store.DissolveGroup(groupId);
+        audit?.Invoke($"group {groupId} dissolved ({string.Join(", ", ids)})");
+        return ids;
+    }, _ => $"dissolve group {groupId}"));
+
+    /// <summary>Sets the status of every credential in a linked group.</summary>
+    public Task<IReadOnlyList<long>> SetGroupStatusAsync(long groupId, string status, string? note = null) => Run(() =>
+    {
+        CheckProject();
+        var changed = store.SetGroupStatus(groupId, status, string.IsNullOrWhiteSpace(note) ? null : note.Trim());
+        audit?.Invoke($"status {CredentialStatus.Normalize(status)} set on group {groupId} ({string.Join(", ", changed)})");
+        return changed;
+    });
+
+    public Task<long> LinkAsync(IReadOnlyCollection<long> ids, string? note) => Run(() => Undoable(() =>
+    {
+        var g = store.Link(ids, "manual", string.IsNullOrWhiteSpace(note) ? "linked in the viewer" : note.Trim());
+        audit?.Invoke($"linked {string.Join(", ", ids)} into group {g}");
+        return g;
+    }, g => $"link {ids.Count} credentials (group {g})"));
+
+    public Task<bool> UnlinkAsync(IReadOnlyCollection<long> ids) => Run(() => Undoable(() =>
+    {
+        store.Unlink(ids);
+        audit?.Invoke($"unlinked {string.Join(", ", ids)}");
+        return true;
+    }, _ => ids.Count == 1 ? $"unlink #{ids.First()}" : $"unlink {ids.Count} credentials"));
+
+    public Task<IReadOnlyList<GroupView>> GroupsAsync() => Run<IReadOnlyList<GroupView>>(() =>
+    {
+        var all = store.ListCredentials();
+        return store.ListGroups().Select(g => new GroupView(g.GroupId, g.Label, g.Statuses,
+            all.Where(c => c.GroupId == g.GroupId).Select(CredentialView.From).ToList(),
+            store.LinksFor(g.GroupId).Select(l => $"{l.Method}: {l.Reason}").Distinct().ToList())).ToList();
+    });
+
+    public Task<IReadOnlyList<HostRow>> HostsAsync() => Run(() => store.ListHosts());
+
+    public Task<IReadOnlyList<BundleView>> BundlesAsync(string machine) => Run<IReadOnlyList<BundleView>>(() =>
+        store.BundlesFor(machine).Select(b => new BundleView(b.BundleId, b.GatheredAt, b.SourceFile, b.Metadata is null ? null : JsonNode.Parse(b.Metadata))).ToList());
+
+    public Task<IReadOnlyList<string>> SuffixesAsync() => Run(() => store.ListDnsSuffixes());
+
+    public Task<IReadOnlyList<ResolutionView>> ResolutionsAsync() => Run<IReadOnlyList<ResolutionView>>(() =>
+        store.ListResolutions().Select(r => new ResolutionView(r.Name, r.Address, r.Error, r.Source, r.Host)).ToList());
+
+    public Task<bool> AddSuffixAsync(string s) => Run(() => { store.AddDnsSuffix(s); return true; });
+    public Task<bool> RemoveSuffixAsync(string s) => Run(() => store.RemoveDnsSuffix(s));
+    public Task<bool> AddAliasAsync(string name, string target) => Run(() => { store.AddAlias(name, target); return true; });
+    public Task<bool> RemoveAliasAsync(string name) => Run(() => store.RemoveAlias(name));
+
+    private readonly Dictionary<string, IReadOnlyList<string>> _liveLookups = new(StringComparer.OrdinalIgnoreCase); // from the latest DNS preview
+
+    /// <summary>Links the chosen rows of a preview. Returns how many were linked.</summary>
+    public Task<int> ApplyProposalsAsync(IReadOnlyCollection<ProposalView> chosen) => Run(() => Undoable(() =>
+    {
+        if (chosen.Count == 0) throw new ArgumentException("Check at least one match to link.");
+        store.ApplyProposals(chosen.Select(p => new LinkProposal(p.CredentialIds, p.Method, p.Reason, false)).ToList());
+        if (chosen.Any(p => p.Method == "dns"))
+        {
+            foreach (var (name, addresses) in _liveLookups) store.SaveLiveLookup(name, addresses);
+            _liveLookups.Clear();
+        }
+        audit?.Invoke($"applied {chosen.Count} proposed link(s): {string.Join("; ", chosen.Select(p => string.Join(", ", p.CredentialIds)))}");
+        return chosen.Count;
+    }, n => $"apply {n} proposed link(s)"));
+
+    public Task<IReadOnlyList<ProposalView>> LinkByDnsAsync(bool apply, bool live) => Run(() => UndoableAsync(async () =>
+    {
+        _liveLookups.Clear();
+        var proposals = await store.LinkByDnsAsync(new DnsLinkOptions
+        {
+            DryRun = !apply,
+            LiveResolver = live
+                ? async (name, token) =>
+                {
+                    using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    cts.CancelAfter(TimeSpan.FromSeconds(3));
+                    var addresses = (await System.Net.Dns.GetHostAddressesAsync(name, cts.Token)).Select(a => a.ToString()).ToList();
+                    if (!apply) _liveLookups[name] = addresses;
+                    return addresses;
+                }
+                : null,
+        });
+        if (apply) audit?.Invoke("link by DNS applied");
+        return Describe(proposals, apply);
+    }, _ => "link by DNS"));
+
+    public Task<IReadOnlyList<ProposalView>> LinkBySecretAsync(bool apply) => Run(() => Undoable(() =>
+    {
+        var proposals = store.LinkBySecret(!apply);
+        if (apply) audit?.Invoke("link by same secret applied");
+        return Describe(proposals, apply);
+    }, _ => "link by same secret"));
+
+    private IReadOnlyList<ProposalView> Describe(IReadOnlyList<LinkProposal> proposals, bool applied)
+    {
+        var names = store.ListCredentials().ToDictionary(c => c.Id, c => c.DisplayName);
+        return proposals.Select(p => new ProposalView(
+            p.Method == "reuse" ? "reuse" : p.AlreadyLinked ? "already linked" : applied ? "linked" : "would link",
+            p.Method, p.Reason, p.CredentialIds,
+            string.Join("; ", p.CredentialIds.Select(id => $"#{id} {names.GetValueOrDefault(id)}")))).ToList();
+    }
+
+    // ---------------------------------------------------------------- projects
+
+    private string _project = store.ProjectId;
+
+    /// <summary>Goes up when another project takes over, here or in another window. Credential numbers start over then, so selections must be dropped.</summary>
+    public int Generation { get; private set; }
+
+    /// <summary>A change is refused until the viewer has loaded the project it would apply to.</summary>
+    private void CheckProject()
+    {
+        if (store.ProjectId != _project) throw new InvalidOperationException("Another project was opened in this database, so nothing was changed. Refresh, then try again.");
+    }
+
+    private void FollowProject()
+    {
+        var id = store.ProjectId;
+        if (id == _project) return;
+        _project = id;
+        _undo.Clear();
+        NextUndo = null;
+        _liveLookups.Clear();
+        Generation++;
+    }
+
+    public bool CanExport => store.CanExport;
+    public string? ProjectsFolder => store.ProjectsFolder;
+
+    public Task<bool> ProjectHasDataAsync() => Run(() => store.ProjectHasData);
+    public Task<IReadOnlyList<ProjectFile>> ProjectFilesAsync() => Run(() => store.ProjectFiles());
+
+    public Task<bool> RenameProjectAsync(string? name) => Run(() =>
+    {
+        CheckProject();
+        store.RenameProject(name);
+        audit?.Invoke("project renamed");
+        return true;
+    });
+
+    /// <summary>Exports to the projects folder. An empty password means the file opens with this database's key only.</summary>
+    public Task<string> ExportProjectAsync(string? password, string? repeat) => Run(() =>
+    {
+        CheckProject();
+        if ((password ?? "") != (repeat ?? "")) throw new ArgumentException("The two passwords don't match.");
+        var path = store.ExportProject(null, string.IsNullOrEmpty(password) ? null : password);
+        audit?.Invoke($"project exported to {path}");
+        return path;
+    });
+
+    /// <summary>Starts an empty project. <paramref name="typed"/> is needed only when the current one has data and is not being saved.</summary>
+    public Task<ProjectChange> NewProjectAsync(string? name, ProjectOptions options, string? typed = null) =>
+        ReplaceProject(options, typed, "new project started", () => store.NewProject(name, options));
+
+    public Task<ProjectChange> ImportProjectAsync(string file, string? password, ProjectOptions options, string? typed = null) =>
+        ReplaceProject(options, typed, $"project imported from {file}", () => store.ImportProject(file, string.IsNullOrEmpty(password) ? null : password, options));
+
+    private Task<ProjectChange> ReplaceProject(ProjectOptions options, string? typed, string what, Func<ProjectChange> replace) => Run(() =>
+    {
+        CheckProject();
+        var hadData = store.ProjectHasData;
+        if (hadData && !options.SaveCurrent && typed?.Trim() != CredentialStore.DiscardWord)
+            throw new ArgumentException($"Type {CredentialStore.DiscardWord} to replace the current project without saving it.");
+        var r = replace();
+        FollowProject();
+        audit?.Invoke($"{what}; previous project {(r.SavedTo is { } f ? $"saved to {f}" : hadData ? "NOT saved" : "was empty")}");
+        return r;
+    });
+
+    public void Dispose() => _gate.Dispose();
+}

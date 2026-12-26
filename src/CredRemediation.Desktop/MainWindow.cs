@@ -1,0 +1,1083 @@
+using System.Text.Json;
+using Avalonia;
+using Avalonia.Collections;
+using Avalonia.Controls;
+using Avalonia.Controls.Templates;
+using Avalonia.Data;
+using Avalonia.Input.Platform;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using CredRemediation.Core.Models;
+using CredRemediation.Store;
+
+namespace CredRemediation.Desktop;
+
+/// <summary>
+/// The desktop findings viewer: the same four views as the web viewer, built on the shared FindingsViewer service.
+/// Everything shown comes from gathered hosts, so it is only ever set as plain text (never parsed as markup).
+/// </summary>
+public sealed class MainWindow : Window
+{
+    private readonly FindingsViewer _viewer;
+    private readonly DispatcherTimer _refreshTimer, _hideTimer;
+
+    // header
+    private readonly StackPanel _summary = new() { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _refreshed = new() { VerticalAlignment = VerticalAlignment.Center, Foreground = Look.Muted };
+    private readonly CheckBox _auto = new() { Content = "Auto refresh", IsChecked = true };
+    private readonly TextBlock _error = new() { Foreground = Brushes.Firebrick, TextWrapping = TextWrapping.Wrap, IsVisible = false };
+    private readonly TabControl _tabs = new();
+
+    // credentials tab
+    private readonly TextBox _search = new() { PlaceholderText = "Search name, server or login", Width = 260 };
+    private readonly ComboBox _status = new() { Width = 150 }, _kind = new() { Width = 210 }, _host = new() { Width = 150 }, _groupBy = new() { Width = 230 };
+    private readonly DataGrid _grid = Grid(true);
+    private List<CredentialListRow> _rows = [];
+    private CredentialGroupBy _rowsGroupedBy;
+    private bool _reloading;
+    private readonly TextBlock _picked = new() { FontWeight = FontWeight.SemiBold }, _notice = Muted(""), _groupsNotice = Muted("");
+    private readonly TextBlock _linkNotice = new() { TextWrapping = TextWrapping.Wrap, Foreground = Look.Good, Background = Look.GoodPanel, Padding = new Thickness(12, 9), FontSize = 13, IsVisible = false };
+    private readonly WrapPanel _checkBar = new() { ItemSpacing = 8, IsVisible = false };
+    private readonly StackPanel _proposalsList = new() { Spacing = 6 };
+    private readonly ListBox _resolutionsList = new() { MaxHeight = 260, Background = Brushes.White, BorderBrush = Look.ControlLine, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7) };
+    private readonly Button _link, _unlink, _clear, _undo, _undo2, _undo3, _merge, _apply;
+    private readonly HashSet<long> _mergePick = [];
+    private string? _groupsShown;
+    private readonly StackPanel _detail = new() { Spacing = 6, Margin = new Thickness(14) };
+    private CredentialDetail? _current;
+    private string? _secret;
+    private readonly ComboBox _newStatus = new() { Width = 150 };
+    private readonly TextBox _note = new() { PlaceholderText = "Note (ticket, who rotated it...)", Width = 170 };
+    private readonly CheckBox _wholeGroup = new() { Content = "Whole linked group", IsChecked = true };
+
+    // groups, hosts, dns
+    private readonly StackPanel _groupsPanel = new() { Spacing = 10, Margin = new Thickness(12) };
+    private readonly DataGrid _hostsGrid = Grid(false);
+    private readonly ComboBox _bundlePick = new() { MinWidth = 380 };
+    private readonly TextBox _metadata = new() { IsReadOnly = true, AcceptsReturn = true, FontFamily = new FontFamily("Cascadia Mono,Consolas,DejaVu Sans Mono,monospace"), FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    private IReadOnlyList<BundleView> _bundles = [];
+    private readonly ListBox _suffixes = new() { MaxHeight = 130, Background = Brushes.White, BorderBrush = Look.ControlLine, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7) };
+    private readonly TextBox _newSuffix = new() { PlaceholderText = "corp.example.com" };
+    private readonly TextBox _aliasName = new() { PlaceholderText = "Name (sql01.corp.example.com)" }, _aliasTarget = new() { PlaceholderText = "Is really: IP or other name" };
+    private readonly CheckBox _live = new() { Content = "Also resolve from this machine" };
+
+    public MainWindow(FindingsViewer viewer)
+    {
+        _viewer = viewer;
+        _link = Btn("Link selected", LinkSelectedAsync, accent: true);
+        _unlink = Btn("Unlink selected", UnlinkSelectedAsync);
+        _clear = Btn("Clear", () => { _grid.SelectedItems.Clear(); return Task.CompletedTask; });
+        _undo = Btn("Undo linking", UndoAsync);
+        _undo2 = Btn("Undo linking", UndoAsync);
+        _undo3 = Btn("Undo linking", UndoAsync);
+        _apply = Btn("Apply checked (0)", ApplyCheckedAsync, accent: true);
+        _apply.IsEnabled = _apply.IsVisible = false;
+        _checkBar.Children.Add(Btn("Check all", () => { CheckProposals(true); return Task.CompletedTask; }));
+        _checkBar.Children.Add(Btn("Clear", () => { CheckProposals(false); return Task.CompletedTask; }));
+        _merge = Btn("Merge checked groups", MergeAsync, accent: true);
+        Width = 1400; Height = 860; MinWidth = 900; MinHeight = 560;
+        Title = "Credential Remediation";
+        Background = Look.Page;
+        Foreground = Look.Ink;
+
+        Content = new DockPanel
+        {
+            Children =
+            {
+                Dock(Header(), Avalonia.Controls.Dock.Top),
+                Dock(_error, Avalonia.Controls.Dock.Top),
+                Dock(SidePanel(), Avalonia.Controls.Dock.Left),
+                _tabs,
+            },
+        };
+        _tabs.ItemsSource = new[]
+        {
+            new TabItem { Header = "Credentials", Content = CredentialsTab() },
+            new TabItem { Header = "Groups", Content = GroupsTab() },
+            new TabItem { Header = "Hosts", Content = HostsTab() },
+        };
+        _tabs.SelectionChanged += async (_, e) => { if (e.Source == _tabs) { Notice(""); await Guard(LoadTabAsync); } };
+
+        _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
+        _refreshTimer.Tick += async (_, _) => { if (_auto.IsChecked == true && _secret is null) await RefreshAsync(); };
+        _hideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
+        _hideTimer.Tick += (_, _) => HideSecret();
+        Opened += async (_, _) => { await RefreshAsync(); _refreshTimer.Start(); };
+        Closed += (_, _) => { _refreshTimer.Stop(); _hideTimer.Stop(); };
+    }
+
+    /// <summary>Selects a tab by header and waits for it to load (also used by the headless render test).</summary>
+    public async Task ShowTabAsync(string header)
+    {
+        _tabs.SelectedItem = ((IEnumerable<TabItem>)_tabs.ItemsSource!).First(t => (string)t.Header! == header);
+        await Guard(LoadTabAsync);
+    }
+
+    public async Task SelectCredentialAsync(long id)
+    {
+        await ShowTabAsync("Credentials");
+        _grid.SelectedItem = _rows.FirstOrDefault(r => r.Credential.Id == id);
+        await ShowDetailAsync(id);
+    }
+
+    /// <summary>Changes the credentials list's grouping (also used by the headless render test).</summary>
+    public async Task GroupByAsync(CredentialGroupBy by)
+    {
+        _groupBy.SelectedIndex = CredentialGrouping.Options.ToList().FindIndex(o => o.Value == by);
+        await LoadCredentialsAsync();
+    }
+
+    public async Task SelectHostAsync(string machine)
+    {
+        await ShowTabAsync("Hosts");
+        _hostsGrid.SelectedItem = (_hostsGrid.ItemsSource as IEnumerable<HostRow>)?.FirstOrDefault(h => h.MachineName == machine);
+        await LoadBundlesAsync(machine);
+    }
+
+    public Task PreviewDnsLinkingAsync() => Guard(() => PreviewAsync(_viewer.LinkByDnsAsync(false, false)));
+
+    /// <summary>Checks the given rows of the DNS and linking preview, or every row that can be linked (also used by the headless render test).</summary>
+    public int CheckProposals(bool on)
+    {
+        foreach (var p in _proposals) p.Checked = on && p.Proposal.CanApply;
+        ShowProposals(_proposals);
+        return _proposals.Count(p => p.Checked);
+    }
+
+    private List<ProposalRow> _proposals = [];
+
+    private async Task PreviewAsync(Task<IReadOnlyList<ProposalView>> preview)
+    {
+        ShowProposals((await preview).Select(p => new ProposalRow { Proposal = p }).ToList());
+        LinkNotice(_proposals.Count == 0 ? "No matches found." : "");
+    }
+
+    private void ShowProposals(List<ProposalRow> rows)
+    {
+        _proposals = rows;
+        _proposalsList.Children.Clear();
+        _proposalsList.Children.AddRange(rows.Select(ProposalItem));
+        _checkBar.IsVisible = _apply.IsVisible = rows.Count > 0;
+        UpdateApply();
+    }
+
+    private void UpdateApply()
+    {
+        var n = _proposals.Count(p => p.Checked);
+        _apply.Content = $"Apply checked ({n})";
+        _apply.IsEnabled = n > 0;
+    }
+
+    private async Task ApplyCheckedAsync()
+    {
+        var n = await _viewer.ApplyProposalsAsync(_proposals.Where(p => p.Checked).Select(p => p.Proposal).ToList());
+        ShowProposals(_proposals.Select(p => new ProposalRow { Proposal = p.Checked ? p.Proposal with { Result = "linked" } : p.Proposal }).ToList());
+        await RefreshAsync();
+        LinkNotice($"Applied {n} link(s).");
+    }
+
+    private Control ProposalItem(ProposalRow row)
+    {
+        var text = TwoLines(row.Proposal.Credentials, $"{row.Proposal.Result} · {row.Proposal.Method}: {row.Proposal.Reason}");
+        if (!row.Proposal.CanApply) return text;
+        var box = new CheckBox { IsChecked = row.Checked, MinWidth = 0, Content = text, HorizontalAlignment = HorizontalAlignment.Stretch };
+        box.IsCheckedChanged += (_, _) => { row.Checked = box.IsChecked == true; UpdateApply(); };
+        return box;
+    }
+
+    // ---------------------------------------------------------------- layout
+
+    private Control Header()
+    {
+        var refresh = new Button { Content = "Refresh" };
+        refresh.Click += async (_, _) => await RefreshAsync();
+        var export = Btn("Export Markdown report", ExportReportAsync);
+        return new Border
+        {
+            Background = Look.Bar, BorderBrush = Look.StrongLine, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(16, 11),
+            Child = new DockPanel
+            {
+                Children =
+                {
+                    Dock(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { export, refresh, _auto, _refreshed } }, Avalonia.Controls.Dock.Right),
+                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Children = { new TextBlock { Text = "Credential Remediation", FontSize = 19, FontWeight = FontWeight.SemiBold, Foreground = Look.Title, VerticalAlignment = VerticalAlignment.Center }, _summary } },
+                },
+            },
+        };
+    }
+
+    private Control CredentialsTab()
+    {
+        _status.ItemsSource = new[] { "Any status" }.Concat(FindingsViewer.Statuses).ToList();
+        _kind.ItemsSource = new[] { "Any kind" }.Concat(Enum.GetNames<CredentialKind>()).ToList();
+        _status.SelectedIndex = _kind.SelectedIndex = 0;
+        _host.ItemsSource = new[] { "Any host" };
+        _host.SelectedIndex = 0;
+        _groupBy.ItemsSource = CredentialGrouping.Options.Select(o => o.Label).ToList();
+        _groupBy.SelectedIndex = 0;
+        _newStatus.ItemsSource = FindingsViewer.Statuses;
+        _newStatus.SelectedItem = CredentialStatus.Rotated;
+        _search.TextChanged += async (_, _) => await LoadCredentialsAsync();
+        foreach (var c in new[] { _status, _kind, _host, _groupBy }) c.SelectionChanged += async (_, _) => await LoadCredentialsAsync();
+
+        _grid.SelectionMode = DataGridSelectionMode.Extended;
+        _grid.LoadingRowGroup += (_, e) => { e.RowGroupHeader.IsPropertyNameVisible = false; e.RowGroupHeader.IsItemCountVisible = true; };
+        AddColumns(_grid, ("ID", "Credential.Id"), ("Kind", "Credential.Kind"), ("Credential", "Credential.DisplayName"),
+            ("Masked", "Credential.Masked"), ("Hosts", "Credential.Hosts"), ("Seen", "Credential.Occurrences"));
+        _grid.Columns.Insert(1, new DataGridTemplateColumn { Header = "Group", SortMemberPath = "Credential.GroupId", CellTemplate = new FuncDataTemplate<CredentialListRow>((_, _) => GroupBadgeCell()) });
+        _grid.Columns.Insert(2, new DataGridTemplateColumn { Header = "Status", SortMemberPath = "Credential.Status", CellTemplate = new FuncDataTemplate<CredentialListRow>((_, _) => StatusCell()) });
+        _grid.SelectionChanged += async (_, _) =>
+        {
+            if (_reloading) return;
+            if (SelectedIds() is [var id] && id != _current?.Credential.Id) await ShowDetailAsync(id);
+            else UpdateDetailButtons();
+        };
+
+        var filters = Row(_search, _status, _kind, _host, _groupBy, new TextBlock { Text = "Ctrl or Shift+click to pick several", Foreground = Look.Muted });
+        filters.Margin = new Thickness(12, 8);
+        var selection = Row(_picked, _link, _unlink, _clear, _undo, _notice);
+        selection.Margin = new Thickness(12, 0, 12, 8);
+        var split = new Grid { ColumnDefinitions = new ColumnDefinitions("1.15*,10,*") };
+        split.Margin = new Thickness(12, 0, 12, 12);
+        split.Children.Add(Surface(_grid));
+        split.Children.Add(Col(new GridSplitter { Background = Brushes.Transparent }, 1));
+        split.Children.Add(Col(Surface(new ScrollViewer { Content = _detail }), 2));
+        _detail.Children.Add(Muted("Select a credential."));
+        return new DockPanel { Children = { Dock(filters, Avalonia.Controls.Dock.Top), Dock(selection, Avalonia.Controls.Dock.Top), split } };
+    }
+
+    private Control GroupsTab()
+    {
+        var bar = Row(_merge, _undo2, _groupsNotice);
+        bar.Margin = new Thickness(12, 8, 12, 0);
+        return new DockPanel { Children = { Dock(bar, Avalonia.Controls.Dock.Top), new ScrollViewer { Content = _groupsPanel } } };
+    }
+
+    // The same eight colors as .badge.g0 to .g7 in the web viewer's app.css.
+    private static readonly IBrush[] BadgeColors = new[] { "#dbe7ff", "#d9f2e1", "#ffe8cc", "#f3dcf7", "#d5f1f4", "#ffdcdc", "#ece7b8", "#e2e0fb" }.Select(c => (IBrush)Brush.Parse(c)).ToArray();
+
+    private static Button Badge(long groupId) => new()
+    {
+        Content = groupId.ToString(), Background = BadgeColors[groupId % BadgeColors.Length], Foreground = Brushes.Black, FontSize = 12, FontWeight = FontWeight.SemiBold,
+        Padding = new Thickness(9, 1), MinHeight = 0, CornerRadius = new CornerRadius(10), VerticalAlignment = VerticalAlignment.Center,
+    };
+
+    /// <summary>The Group column: a colored button that selects every row in the linked group. Rows are recycled, so it follows its data context.</summary>
+    private Decorator GroupBadgeCell()
+    {
+        var cell = new Decorator { Margin = new Thickness(8, 0) };
+        cell.DataContextChanged += (_, _) =>
+        {
+            cell.Child = null;
+            if (cell.DataContext is not CredentialListRow { Credential.GroupId: { } id } row) return;
+            var badge = Badge(id);
+            ToolTip.SetTip(badge, $"{row.LinkName}: select every row in this linked group");
+            badge.Click += async (_, _) => await SelectGroupAsync(id);
+            cell.Child = badge;
+        };
+        return cell;
+    }
+
+    private Control HostsTab()
+    {
+        AddColumns(_hostsGrid, ("Machine", "MachineName"), ("FQDN", "Fqdn"), ("OS", "Os"), ("Credentials", "Credentials"), ("Bundles", "Bundles"), ("Last gathered", "LastSeen"));
+        _hostsGrid.SelectionChanged += async (_, _) => { if (_hostsGrid.SelectedItem is HostRow h) await LoadBundlesAsync(h.MachineName); };
+        _bundlePick.SelectionChanged += (_, _) => ShowMetadata();
+        var right = new DockPanel { Margin = new Thickness(12) };
+        right.Children.Add(Dock(_bundlePick, Avalonia.Controls.Dock.Top));
+        right.Children.Add(new ScrollViewer { Margin = new Thickness(0, 8, 0, 0), Content = _metadata });
+        var split = new Grid { ColumnDefinitions = new ColumnDefinitions("*,10,*") };
+        split.Margin = new Thickness(12);
+        split.Children.Add(Surface(_hostsGrid));
+        split.Children.Add(Col(new GridSplitter { Background = Brushes.Transparent }, 1));
+        split.Children.Add(Col(Surface(right), 2));
+        return split;
+    }
+
+    private Control DnsCards()
+    {
+        var addSuffix = Btn("Add", async () => { await _viewer.AddSuffixAsync(_newSuffix.Text ?? ""); _newSuffix.Text = ""; await LoadDnsAsync(); });
+        var removeSuffix = Wide(Btn("Remove selected suffix", async () => { if (_suffixes.SelectedItem is string s) { await _viewer.RemoveSuffixAsync(s); await LoadDnsAsync(); } }));
+        var addAlias = Wide(Btn("Add alias", async () => { await _viewer.AddAliasAsync(_aliasName.Text ?? "", _aliasTarget.Text ?? ""); _aliasName.Text = _aliasTarget.Text = ""; await LoadDnsAsync(); }));
+        var removeAlias = Wide(Btn("Remove aliases for name", async () => { await _viewer.RemoveAliasAsync(_aliasName.Text ?? ""); await LoadDnsAsync(); }));
+        _resolutionsList.ItemTemplate = new FuncDataTemplate<ResolutionView>((r, _) => r is null ? null : TwoLines($"{r.Name} → {r.Address ?? r.Error}",
+            r.Source + (r.Host is null ? "" : $" on {r.Host}") + (r.Address is not null && r.Error is not null ? $": {r.Error}" : "")));
+        ScrollViewer.SetHorizontalScrollBarVisibility(_resolutionsList, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
+        Wide(_apply);
+        Wide(_undo3);
+
+        return new StackPanel
+        {
+            Margin = new Thickness(12), Spacing = 12,
+            Children =
+            {
+                _linkNotice,
+                Card("Linking",
+                    Wide(Btn("Preview link by DNS", () => PreviewAsync(_viewer.LinkByDnsAsync(false, _live.IsChecked == true)))),
+                    _live,
+                    Wide(Btn("Preview link by same secret", () => PreviewAsync(_viewer.LinkBySecretAsync(false)))),
+                    _checkBar, _proposalsList, _apply, _undo3),
+                Card("DNS suffixes", Muted("Short names like somesql are also tried with each suffix."), _suffixes, removeSuffix,
+                    new DockPanel { HorizontalSpacing = 8, Children = { Dock(addSuffix, Avalonia.Controls.Dock.Right), _newSuffix } }),
+                Card("Name lookups", _aliasName, _aliasTarget, addAlias, removeAlias, _resolutionsList),
+            },
+        };
+    }
+
+    private static Button Wide(Button b) { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.HorizontalContentAlignment = HorizontalAlignment.Center; return b; }
+
+    private static StackPanel TwoLines(string text, string small) => new()
+    {
+        Children = { new TextBlock { Text = text, FontSize = 13, TextWrapping = TextWrapping.Wrap }, new TextBlock { Text = small, FontSize = 12, Foreground = Look.Muted, TextWrapping = TextWrapping.Wrap } },
+    };
+
+    private async Task LoadDnsAsync()
+    {
+        if (!_side!.IsVisible || !_dnsBody!.IsVisible) return;
+        UpdateUndo();
+        var suffixes = await _viewer.SuffixesAsync();
+        if (!(_suffixes.ItemsSource as IEnumerable<string> ?? []).SequenceEqual(suffixes)) _suffixes.ItemsSource = suffixes; // unchanged lists keep their selection and scroll position
+        _suffixes.IsVisible = suffixes.Count > 0;
+        var resolutions = await _viewer.ResolutionsAsync();
+        if (!(_resolutionsList.ItemsSource as IEnumerable<ResolutionView> ?? []).SequenceEqual(resolutions)) _resolutionsList.ItemsSource = resolutions;
+        _resolutionsList.IsVisible = resolutions.Count > 0;
+    }
+
+    private readonly TextBox _projectName = new() { PlaceholderText = "Name this project", MaxLength = 80 }, _newProject = new() { PlaceholderText = "Name (optional)", MaxLength = 80 };
+    private readonly TextBox _exportPassword = Secret("Password (optional)"), _exportRepeat = Secret("Repeat password"), _importPassword = Secret("Password, if it has one");
+    private readonly TextBox _discardWord = new() { PlaceholderText = "Type DISCARD to confirm" };
+    private readonly CheckBox _saveCurrent = new() { Content = "Export the current project first", IsChecked = true }, _keepDns = new() { Content = "Keep DNS suffixes and aliases", IsChecked = true };
+    private readonly ComboBox _projectFiles = new() { PlaceholderText = "Choose a project...", DisplayMemberBinding = new Avalonia.Data.Binding("Name") };
+    private readonly SelectableTextBlock _projectNotice = new() { TextWrapping = TextWrapping.Wrap, Foreground = Look.Good, Background = Look.GoodPanel, Padding = new Thickness(12, 9), FontSize = 13, IsVisible = false };
+    private StackPanel? _discardRow;
+    private Button? _startNew, _import;
+    private bool _hasData;
+    private string? _shownName;
+    private int _generation;
+
+    private static TextBox Secret(string hint) => new() { PlaceholderText = hint, PasswordChar = '•' };
+
+    private readonly TextBlock _sideName = new() { FontSize = 16, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap }, _railName = new() { FontWeight = FontWeight.SemiBold, Foreground = Look.Title };
+
+    private const string ProjectSection = "Project", DnsSection = "DNS and linking";
+    private Control? _side, _rail, _projectBody, _dnsBody;
+    private readonly TextBlock _projectArrow = new() { Foreground = Look.Section, VerticalAlignment = VerticalAlignment.Center }, _dnsArrow = new() { Foreground = Look.Section, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Grid _sections = new() { RowDefinitions = new RowDefinitions("Auto,*,Auto,0") };
+
+    /// <summary>Opens one section of the side panel ("Project" or "DNS and linking"), which closes the other; "" closes both; null collapses the panel (also used by the headless render test).</summary>
+    public async Task ShowSideAsync(string? section)
+    {
+        (_side!.IsVisible, _rail!.IsVisible) = (section is not null, section is null);
+        if (section is null) return;
+        var (project, dns) = (section == ProjectSection, section == DnsSection);
+        if (_projectBody!.IsVisible != project || _dnsBody!.IsVisible != dns) { ProjectNotice(""); LinkNotice(""); }
+        (_projectBody.IsVisible, _dnsBody!.IsVisible) = (project, dns);
+        (_projectArrow.Text, _dnsArrow.Text) = (project ? "▾" : "▸", dns ? "▾" : "▸");
+        _sections.RowDefinitions = new RowDefinitions(project ? "Auto,*,Auto,0" : "Auto,0,Auto,*"); // with both closed, the headers sit together at the top
+        await Guard(LoadDnsAsync);
+    }
+
+    /// <summary>The panel down the left side: Project, then DNS and linking, one open at a time. Collapsed, it is a strip with both names.</summary>
+    private Control SidePanel()
+    {
+        Button Opens(Control content, string tip, Func<string?> section)
+        {
+            var b = new Button { Content = content, Background = Brushes.Transparent, BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(0) };
+            ToolTip.SetTip(b, tip);
+            Avalonia.Automation.AutomationProperties.SetName(b, tip);
+            b.Click += async (_, _) => await ShowSideAsync(section());
+            return b;
+        }
+
+        Control Header(TextBlock arrow, Control title, string section, Control? extra)
+        {
+            var open = Opens(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { arrow, title } }, $"Show or hide {section}", () => (section == DnsSection ? _dnsBody : _projectBody)!.IsVisible ? "" : section);
+            (open.HorizontalAlignment, open.HorizontalContentAlignment, open.Padding) = (HorizontalAlignment.Stretch, HorizontalAlignment.Left, new Thickness(14, 10));
+            var bar = new DockPanel();
+            if (extra is not null) bar.Children.Add(Dock(extra, Avalonia.Controls.Dock.Right));
+            bar.Children.Add(open);
+            return new Border { Background = Look.SectionHead, BorderBrush = Look.StrongLine, BorderThickness = new Thickness(0, 0, 0, 1), Child = bar };
+        }
+
+        Control At(Control c, int row) { Avalonia.Controls.Grid.SetRow(c, row); return c; }
+
+        var collapse = Opens(new TextBlock { Text = "«", FontSize = 17, Foreground = Look.Title }, "Collapse the side panel", () => null);
+        (collapse.VerticalAlignment, collapse.Padding) = (VerticalAlignment.Stretch, new Thickness(14, 4));
+        _sideName.MaxWidth = 230;
+        _projectBody = new ScrollViewer { Content = ProjectCards() };
+        _dnsBody = new ScrollViewer { Content = DnsCards(), IsVisible = false };
+        _sections.Children.Add(At(Header(_projectArrow, new StackPanel { Children = { new TextBlock { Text = "PROJECT", FontSize = 11, Foreground = Look.Section }, _sideName } }, ProjectSection, collapse), 0));
+        _sections.Children.Add(At(_projectBody, 1));
+        _sections.Children.Add(At(Header(_dnsArrow, new TextBlock { Text = DnsSection, FontSize = 16, FontWeight = FontWeight.SemiBold, Foreground = Look.Title }, DnsSection, null), 2));
+        _sections.Children.Add(At(_dnsBody, 3));
+        _side = new Border { Width = 340, Child = _sections };
+
+        Control Strip(TextBlock name, string section)
+        {
+            var b = Opens(new StackPanel
+            {
+                Spacing = 12,
+                Children = { new TextBlock { Text = "»", HorizontalAlignment = HorizontalAlignment.Center, Foreground = Look.Title }, new LayoutTransformControl { LayoutTransform = new RotateTransform(90), Child = name } },
+            }, $"Show {section}", () => section);
+            (b.Width, b.VerticalAlignment, b.VerticalContentAlignment, b.HorizontalContentAlignment, b.Padding) = (44, VerticalAlignment.Stretch, VerticalAlignment.Top, HorizontalAlignment.Center, new Thickness(0, 14));
+            return new Border { BorderBrush = Look.StrongLine, BorderThickness = new Thickness(0, 0, 0, 1), Child = b };
+        }
+
+        _rail = new DockPanel
+        {
+            IsVisible = false,
+            Children = { Dock(Strip(new TextBlock { Text = DnsSection, FontWeight = FontWeight.SemiBold, Foreground = Look.Title }, DnsSection), Avalonia.Controls.Dock.Bottom), Strip(_railName, ProjectSection) },
+        };
+        (_projectArrow.Text, _dnsArrow.Text) = ("▾", "▸");
+        return new Border { Background = Look.Side, BorderBrush = Look.StrongLine, BorderThickness = new Thickness(0, 0, 1, 0), Child = new Panel { Children = { _side, _rail } } };
+    }
+
+    private Control ProjectCards()
+    {
+        _startNew = Wide(Btn("Start new project", NewProjectAsync, accent: true));
+        _import = Wide(Btn("Import", () => _projectFiles.SelectedItem is ProjectFile f ? ImportProjectAsync(f.Path) : Task.CompletedTask, accent: true));
+        _discardRow = new StackPanel { Spacing = 6, Children = { new TextBlock { Text = "The current project will be lost.", Foreground = Brushes.Firebrick }, _discardWord } };
+        _saveCurrent.IsCheckedChanged += (_, _) => UpdateProjectButtons();
+        _discardWord.TextChanged += (_, _) => UpdateProjectButtons();
+        _projectFiles.SelectionChanged += (_, _) => UpdateProjectButtons();
+        _projectFiles.HorizontalAlignment = HorizontalAlignment.Stretch;
+
+        var replace = new List<Control> { _saveCurrent, _discardRow, Section("Start new"), _newProject, _keepDns, _startNew };
+        if (_viewer.CanExport) replace.AddRange([Section("Import"), _projectFiles, _importPassword, _import, Wide(Btn("Browse for a file...", BrowseProjectAsync))]);
+        else (_saveCurrent.IsChecked, _saveCurrent.IsEnabled) = (false, false);
+
+        return new StackPanel
+        {
+            Margin = new Thickness(12), Spacing = 12,
+            Children =
+            {
+                _projectNotice,
+                Card("Name", _projectName, Wide(Btn("Save name", async () => { await _viewer.RenameProjectAsync(_projectName.Text); await RefreshAsync(); ProjectNotice("Project name saved."); }))),
+                Card("Switch project", [.. replace]),
+                _viewer.CanExport
+                    ? Card("Export", _exportPassword, _exportRepeat, Wide(Btn("Export project", () => ExportProjectAsync(_exportPassword.Text, _exportRepeat.Text))),
+                        Muted("Saves the whole project, secrets included, as one encrypted file. Add a password if you'll open it on another computer or send it to someone. Without one, it can only be opened from this database."),
+                        new SelectableTextBlock { Text = _viewer.ProjectsFolder, FontSize = 11, Foreground = Look.Muted, TextWrapping = TextWrapping.Wrap })
+                    : Card("Export", Muted("This database is on a server. Use the server's own backup tools.")),
+            },
+        };
+    }
+
+    private bool CanReplace => !_hasData || _saveCurrent.IsChecked == true || _discardWord.Text?.Trim() == CredentialStore.DiscardWord;
+
+    private void UpdateProjectButtons()
+    {
+        if (_startNew is null || _import is null || _discardRow is null) return;
+        _saveCurrent.IsVisible = _hasData;
+        _discardRow.IsVisible = _hasData && _saveCurrent.IsChecked != true;
+        _startNew.IsEnabled = CanReplace;
+        _import.IsEnabled = CanReplace && _projectFiles.SelectedItem is ProjectFile;
+    }
+
+    private async Task LoadProjectAsync(SummaryView s)
+    {
+        _sideName.Text = s.Project.Length > 0 ? s.Project : "(unnamed)";
+        _railName.Text = $"Project: {_sideName.Text}";
+        _hasData = await _viewer.ProjectHasDataAsync();
+        if (_shownName != s.Project) _projectName.Text = _shownName = s.Project; // don't overwrite a name being typed
+        var files = await _viewer.ProjectFilesAsync();
+        if (!files.SequenceEqual(_projectFiles.ItemsSource as IEnumerable<ProjectFile> ?? []))
+        {
+            var picked = (_projectFiles.SelectedItem as ProjectFile)?.Path;
+            _projectFiles.ItemsSource = files;
+            _projectFiles.SelectedItem = files.FirstOrDefault(f => f.Path == picked);
+        }
+        UpdateProjectButtons();
+    }
+
+    private void ProjectNotice(string text) => (_projectNotice.Text, _projectNotice.IsVisible) = (text, text.Length > 0);
+
+    public async Task ExportProjectAsync(string? password, string? repeat)
+    {
+        var path = await _viewer.ExportProjectAsync(password, repeat);
+        _exportPassword.Text = _exportRepeat.Text = "";
+        await RefreshAsync();
+        ProjectNotice($"Exported to {path}");
+    }
+
+    private ProjectOptions ReplaceOptions() => new() { SaveCurrent = _saveCurrent.IsChecked == true, KeepDnsSettings = _keepDns.IsChecked == true };
+
+    public async Task NewProjectAsync() => await ReplacedAsync("Started", await _viewer.NewProjectAsync(_newProject.Text, ReplaceOptions(), _discardWord.Text));
+
+    public async Task ImportProjectAsync(string file) =>
+        await ReplacedAsync("Imported", await _viewer.ImportProjectAsync(file, _importPassword.Text, ReplaceOptions(), _discardWord.Text));
+
+    private async Task BrowseProjectAsync()
+    {
+        if (!CanReplace) throw new InvalidOperationException($"Type {CredentialStore.DiscardWord} first, or export the current project.");
+        var picked = await StorageProvider.OpenFilePickerAsync(new Avalonia.Platform.Storage.FilePickerOpenOptions
+        {
+            Title = "Import a project",
+            FileTypeFilter = [new Avalonia.Platform.Storage.FilePickerFileType("credrem project") { Patterns = ["*" + CredentialStore.ProjectExtension, "*.db"] }],
+        });
+        if (picked.Count > 0 && Avalonia.Platform.Storage.StorageProviderExtensions.TryGetLocalPath(picked[0]) is { } path) await ImportProjectAsync(path);
+    }
+
+    private async Task ReplacedAsync(string verb, ProjectChange r)
+    {
+        _discardWord.Text = _newProject.Text = _importPassword.Text = "";
+        _saveCurrent.IsChecked = _viewer.CanExport;
+        await RefreshAsync();
+        ProjectNotice($"{verb} {(r.Project.Length == 0 ? "an unnamed project" : r.Project)}{(r.Credentials > 0 ? $": {r.Credentials} credentials on {r.Hosts} hosts" : "")}." + (r.SavedTo is null ? "" : $" The previous project was saved to {r.SavedTo}"));
+    }
+
+    /// <summary>Another project took over (here or in another window): its numbers mean different credentials, so nothing stays selected.</summary>
+    private void DropSelections()
+    {
+        HideSecret(redraw: false);
+        _current = null;
+        DrawDetail();
+        _reloading = true;
+        try { _grid.SelectedItem = null; }
+        finally { _reloading = false; }
+        ShowProposals([]);
+        _mergePick.Clear();
+        _bundles = [];
+        _bundlePick.ItemsSource = null;
+        _metadata.Text = "";
+    }
+
+    // ---------------------------------------------------------------- loading
+
+    private async Task RefreshAsync() => await Guard(async () =>
+    {
+        var s = await _viewer.SummaryAsync();
+        if (_generation != _viewer.Generation) { _generation = _viewer.Generation; DropSelections(); }
+        _summary.Children.Clear();
+        var chip = Brush.Parse("#c8ffffff");
+        foreach (var (text, status) in new[] { ($"{s.Credentials} credentials", ""), ($"{s.NeedsRotation} to rotate", CredentialStatus.NeedsRotation), ($"{s.Rotated} rotated", CredentialStatus.Rotated), ($"{s.Hosts} hosts", ""), ($"{s.Groups} linked groups", ""), (s.Provider, "") })
+            _summary.Children.Add(status.Length == 0 ? Look.Pill(text, chip, Look.Ink) : Look.Pill(text, Look.Status(status).Back, Look.Status(status).Text));
+        var hosts = await _viewer.HostsAsync();
+        var selectedHost = _host.SelectedItem as string;
+        var names = new[] { "Any host" }.Concat(hosts.Select(h => h.MachineName)).ToList();
+        if (!(_host.ItemsSource as IEnumerable<string> ?? []).SequenceEqual(names))
+        {
+            _host.ItemsSource = names;
+            _host.SelectedItem = names.Contains(selectedHost ?? "") ? selectedHost : "Any host";
+        }
+        _hostsGrid.ItemsSource = hosts;
+        await LoadProjectAsync(s);
+        await LoadDnsAsync();
+        await LoadTabAsync();
+        _refreshed.Text = $"refreshed {DateTime.Now:T}";
+    });
+
+    private string CurrentTab => (_tabs.SelectedItem as TabItem)?.Header as string ?? "Credentials";
+
+    private async Task LoadTabAsync()
+    {
+        switch (CurrentTab)
+        {
+            case "Credentials":
+                await LoadCredentialsAsync();
+                if (_current is not null)
+                {
+                    try { await _viewer.DetailAsync(_current.Credential.Id); }
+                    catch (KeyNotFoundException) { HideSecret(redraw: false); _current = null; DrawDetail(); break; } // the data was reset elsewhere
+                    await ShowDetailAsync(_current.Credential.Id);
+                }
+                break;
+            case "Groups": ShowGroups(await _viewer.GroupsAsync()); break;
+            case "Hosts": if (_hostsGrid.SelectedItem is HostRow h) await LoadBundlesAsync(h.MachineName); break;
+        }
+    }
+
+    private Task LoadCredentialsAsync() => Guard(async () =>
+    {
+        var rows = await _viewer.CredentialsAsync(new CredentialFilter
+        {
+            Search = string.IsNullOrWhiteSpace(_search.Text) ? null : _search.Text.Trim(),
+            Status = _status.SelectedIndex > 0 ? _status.SelectedItem as string : null,
+            Kind = _kind.SelectedIndex > 0 ? _kind.SelectedItem as string : null,
+            Host = _host.SelectedIndex > 0 ? _host.SelectedItem as string : null,
+        });
+        _groupNames = await _viewer.GroupNamesAsync();
+        ShowRows(rows, CredentialGrouping.Options[Math.Max(0, _groupBy.SelectedIndex)].Value, _host.SelectedIndex > 0 ? _host.SelectedItem as string : null);
+    });
+
+    private IReadOnlyDictionary<long, string> _groupNames = new Dictionary<long, string>();
+
+    private void ShowRows(IReadOnlyList<CredentialView> credentials, CredentialGroupBy by, string? host)
+    {
+        var groups = CredentialGrouping.Group(credentials, by, host);
+        var rows = groups.SelectMany(g => g.Credentials.Select(c => new CredentialListRow(g.Label, c, c.GroupId is { } id ? _groupNames.GetValueOrDefault(id) : null))).ToList();
+        if (_grid.ItemsSource is not null && by == _rowsGroupedBy && rows.SequenceEqual(_rows)) return; // an auto refresh with no news keeps collapsed groups and scroll position
+
+        var selected = _grid.SelectedItems.OfType<CredentialListRow>().Select(r => (r.Group, r.Credential.Id)).ToHashSet();
+        var view = new DataGridCollectionView(rows);
+        if (by != CredentialGroupBy.None)
+        {
+            var description = new DataGridPathGroupDescription(nameof(CredentialListRow.Group));
+            foreach (var g in groups) description.GroupKeys.Add(g.Label); // keeps the headings in order when a column is sorted
+            view.GroupDescriptions.Add(description);
+        }
+        if (_grid.ItemsSource is DataGridCollectionView old) foreach (var s in old.SortDescriptions) view.SortDescriptions.Add(s);
+
+        _reloading = true;
+        try
+        {
+            _rows = rows;
+            _rowsGroupedBy = by;
+            _grid.ItemsSource = view;
+            var pick = new List<CredentialListRow>();
+            foreach (var same in rows.GroupBy(r => r.Credential.Id).Where(g => selected.Any(s => s.Id == g.Key)))
+            {
+                // By host, one credential can have several rows: reselect the ones that were selected, or the first after a regroup.
+                var exact = same.Where(r => selected.Contains((r.Group, r.Credential.Id))).ToList();
+                pick.AddRange(exact.Count > 0 ? exact : [same.First()]);
+            }
+            SelectRows(pick);
+        }
+        finally { _reloading = false; }
+        UpdateDetailButtons();
+    }
+
+    private void SelectRows(IReadOnlyList<CredentialListRow> rows)
+    {
+        _grid.SelectedItem = null;
+        _grid.SelectedItem = rows.FirstOrDefault(); // also makes it the current row; adding the current row to SelectedItems alone doesn't stick
+        foreach (var r in rows.Skip(1)) _grid.SelectedItems.Add(r);
+    }
+
+    /// <summary>Selects exactly the rows of one linked group.</summary>
+    public Task SelectGroupAsync(long groupId) => Guard(async () =>
+    {
+        var members = (await _viewer.CredentialsAsync(new CredentialFilter { GroupId = groupId })).Count;
+        _reloading = true;
+        try { SelectRows(_rows.Where(r => r.Credential.GroupId == groupId).ToList()); }
+        finally { _reloading = false; }
+        UpdateDetailButtons();
+        var hidden = members - SelectedIds().Count;
+        Notice($"Group {groupId}: {SelectedIds().Count} selected{(hidden > 0 ? $", {hidden} more hidden by the filters" : "")}.");
+    });
+
+    private async Task ShowGroupRowsAsync(long groupId)
+    {
+        _search.Text = "";
+        _status.SelectedIndex = _kind.SelectedIndex = _host.SelectedIndex = 0;
+        await ShowTabAsync("Credentials");
+        await SelectGroupAsync(groupId);
+    }
+
+    private void Notice(string text) => _notice.Text = _groupsNotice.Text = text;
+
+    private void LinkNotice(string text) => (_linkNotice.Text, _linkNotice.IsVisible) = (text, text.Length > 0);
+
+    private List<long> SelectedIds() => _grid.SelectedItems.OfType<CredentialListRow>().Select(r => r.Credential.Id).Distinct().ToList();
+
+    private Task ShowDetailAsync(long id) => Guard(async () =>
+    {
+        if (_current?.Credential.Id != id) { HideSecret(redraw: false); _status2.Text = ""; }
+        _current = await _viewer.DetailAsync(id);
+        DrawDetail();
+    });
+
+    private void DrawDetail()
+    {
+        var markdown = _showMarkdown && _current is not null ? MarkdownReport.Credential(_current) : null;
+        var showing = markdown is null ? null : $"{_rawMarkdown}\n{_status2.Text}\n{markdown}";
+        if (showing is not null && showing == _markdownShown) return; // an auto refresh with no news keeps the text selection
+        _markdownShown = showing;
+        _detail.Children.Clear();
+        if (_current is null) { _detail.Children.Add(Muted("Select a credential.")); return; }
+        var c = _current.Credential;
+        var title = new SelectableTextBlock { Text = $"#{c.Id} {c.DisplayName}", FontSize = 16, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+        var copy = Btn("Copy as Markdown", CopyMarkdownAsync);
+        _detail.Children.Add(new DockPanel { Children = { Dock(Row(copy, Btn(_showMarkdown ? "Hide Markdown" : "Show Markdown", () => { ShowMarkdown(!_showMarkdown); return Task.CompletedTask; })), Avalonia.Controls.Dock.Right), title } });
+        if (_status2.Parent is Panel sp) sp.Children.Remove(_status2);
+        if (_status2.Text is { Length: > 0 }) _detail.Children.Add(_status2);
+
+        if (markdown is not null)
+        {
+            var formatted = new RadioButton { Content = "Formatted", IsChecked = !_rawMarkdown, GroupName = "markdown" };
+            var raw = new RadioButton { Content = "Markdown text", IsChecked = _rawMarkdown, GroupName = "markdown" };
+            raw.IsCheckedChanged += (_, _) => { if (raw.IsChecked == !_rawMarkdown) ShowMarkdown(true, raw.IsChecked == true); };
+            _detail.Children.Add(Row(formatted, raw));
+            _detail.Children.Add(_rawMarkdown
+                ? new TextBox { Text = markdown, IsReadOnly = true, AcceptsReturn = true, FontFamily = _metadata.FontFamily, FontSize = 12, TextWrapping = TextWrapping.Wrap }
+                : MarkdownPanel.Render(markdown));
+            return;
+        }
+
+        var facts = new Grid { ColumnDefinitions = new ColumnDefinitions("110,*"), RowSpacing = 4 };
+        var secretRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        if (_secret is not null)
+        {
+            secretRow.Children.Add(new SelectableTextBlock { Text = _secret, FontFamily = _metadata.FontFamily, Background = Brushes.LightYellow, Padding = new Thickness(4, 1) });
+            secretRow.Children.Add(Btn("Hide", () => { HideSecret(); return Task.CompletedTask; }));
+        }
+        else
+        {
+            secretRow.Children.Add(new TextBlock { Text = c.Masked, FontFamily = _metadata.FontFamily, VerticalAlignment = VerticalAlignment.Center });
+            if (_current.HasStoredValue) secretRow.Children.Add(Btn("Reveal", RevealAsync));
+            else secretRow.Children.Add(Muted("(no value stored)"));
+        }
+        AddFact(facts, "Kind", new TextBlock { Text = $"{c.Kind} ({c.Confidence} confidence)" });
+        AddFact(facts, "Status", new TextBlock { Text = $"{c.Status}  {c.StatusNote}{(c.RotatedAt is null ? "" : $" (rotated {c.RotatedAt})")}" });
+        AddFact(facts, "Endpoint", new SelectableTextBlock { Text = c.Endpoint.Length == 0 ? "(none)" : c.Endpoint, TextWrapping = TextWrapping.Wrap });
+        AddFact(facts, "Secret", secretRow);
+        AddFact(facts, "Seen", new TextBlock { Text = $"{c.FirstSeen} to {c.LastSeen} on {c.Hosts} ({c.Occurrences} place(s))", TextWrapping = TextWrapping.Wrap });
+        AddFact(facts, "Link group", new TextBlock { Text = c.GroupId is { } g ? $"{g}: {_groupNames.GetValueOrDefault(g)}" : "(not linked)" });
+        if (_current.SameValue.Count > 0)
+            AddFact(facts, "Possible reuse", new SelectableTextBlock { Text = "Same value, not linked: " + string.Join("; ", _current.SameValue.Select(o => $"#{o.Id} {o.DisplayName}")), TextWrapping = TextWrapping.Wrap });
+        _detail.Children.Add(facts);
+
+        _detail.Children.Add(Row(_newStatus, _note, _wholeGroup, Btn(SetStatusLabel(), SetStatusAsync, accent: true)));
+        _detail.Children.Add(Row(Btn("Unlink this one", () => UnlinkAsync([c.Id]))));
+        UpdateDetailButtons();
+
+        _detail.Children.Add(Section("Where it was found"));
+        _detail.Children.Add(SmallGrid(_current.Findings, ("Host", "Host"), ("File", "FilePath"), ("Location", "Location"), ("Linked from", "LinkedFrom"), ("Note", "Note")));
+        if (_current.Members.Count > 0)
+        {
+            _detail.Children.Add(Section("Linked with"));
+            var members = SmallGrid(_current.Members.Select(m => new { m.Credential.Id, m.Credential.DisplayName, m.Credential.Status, m.LinkedBy }).ToList(),
+                ("ID", "Id"), ("Credential", "DisplayName"), ("Status", "Status"), ("Linked by", "LinkedBy"));
+            members.DoubleTapped += async (_, _) => { if (members.SelectedItem?.GetType().GetProperty("Id")?.GetValue(members.SelectedItem) is long id) await SelectCredentialAsync(id); };
+            _detail.Children.Add(members);
+        }
+        if (_current.Changes.Count > 0)
+        {
+            _detail.Children.Add(Section("Value changes"));
+            var changes = SmallGrid(_current.Changes, ("Found (UTC)", "GatheredAt"), ("Old", "OldCredentialId"), ("New", "NewCredentialId"), ("Host", "Host"), ("File", "FilePath"), ("Location", "Location"));
+            changes.DoubleTapped += async (_, _) => { if (changes.SelectedItem is ValueChange v) await SelectCredentialAsync(v.OldCredentialId == c.Id ? v.NewCredentialId : v.OldCredentialId); };
+            _detail.Children.Add(changes);
+        }
+        _detail.Children.Add(Section("Status history"));
+        _detail.Children.Add(SmallGrid(_current.History, ("When (UTC)", "ChangedAt"), ("From", "OldStatus"), ("To", "NewStatus"), ("Note", "Note")));
+    }
+
+    private bool _showMarkdown, _rawMarkdown;
+    private string? _markdownShown;
+
+    /// <summary>Switches the details panel between its fields and the Markdown, formatted or as text (also used by the headless render test).</summary>
+    public void ShowMarkdown(bool on, bool raw = false)
+    {
+        (_showMarkdown, _rawMarkdown) = (on, raw);
+        HideSecret(redraw: false); // the Markdown only ever shows it masked
+        DrawDetail();
+    }
+
+    private readonly TextBlock _status2 = new() { Foreground = Look.Muted };
+
+    private async Task CopyMarkdownAsync()
+    {
+        if (_current is null || Clipboard is null) return;
+        await Clipboard.SetTextAsync(MarkdownReport.Credential(_current));
+        _status2.Text = "Copied as Markdown (secret masked).";
+        DrawDetail();
+    }
+
+    private async Task ExportReportAsync()
+    {
+        var file = await StorageProvider.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions
+        {
+            Title = "Export Markdown report",
+            SuggestedFileName = $"credential-report-{DateTime.UtcNow:yyyyMMdd-HHmm}.md",
+            DefaultExtension = "md",
+            FileTypeChoices = [new Avalonia.Platform.Storage.FilePickerFileType("Markdown") { Patterns = ["*.md"] }],
+        });
+        if (file is null) return;
+        var md = await MarkdownReport.FullAsync(_viewer);
+        await using var stream = await file.OpenWriteAsync();
+        await using var w = new StreamWriter(stream);
+        await w.WriteAsync(md);
+        _refreshed.Text = $"report saved: {file.Name}";
+    }
+
+    private string SetStatusLabel() => SelectedIds() is { Count: > 1 } ids ? $"Set on {ids.Count} selected" : "Set status";
+
+    private void UpdateDetailButtons()
+    {
+        var ids = SelectedIds();
+        _picked.Text = $"{ids.Count} selected";
+        _link.IsEnabled = ids.Count >= 2;
+        _unlink.IsEnabled = SelectedLinkedIds().Count > 0;
+        _clear.IsEnabled = ids.Count > 0;
+        UpdateUndo();
+        foreach (var b in _detail.GetVisualDescendantsOfType<Button>())
+        {
+            if (b.Content is string s && s.StartsWith("Set ", StringComparison.Ordinal)) b.Content = SetStatusLabel();
+            if (b.Content as string == "Unlink this one") b.IsEnabled = _current?.Credential.GroupId is not null;
+        }
+    }
+
+    private async Task RevealAsync()
+    {
+        if (_current is null) return;
+        _secret = await _viewer.Reveal(_current.Credential.Id, "the desktop viewer");
+        _hideTimer.Stop();
+        _hideTimer.Start();
+        DrawDetail();
+    }
+
+    private void HideSecret(bool redraw = true)
+    {
+        _hideTimer.Stop();
+        if (_secret is null) return;
+        _secret = null;
+        if (redraw) DrawDetail();
+    }
+
+    private async Task SetStatusAsync()
+    {
+        var ids = SelectedIds();
+        if (ids.Count == 0 && _current is not null) ids.Add(_current.Credential.Id);
+        if (ids.Count == 0) return;
+        await _viewer.SetStatusAsync(ids, _newStatus.SelectedItem as string ?? CredentialStatus.Rotated, _note.Text, _wholeGroup.IsChecked == true);
+        _note.Text = "";
+        await RefreshAsync();
+    }
+
+    private async Task LinkSelectedAsync()
+    {
+        var ids = SelectedIds();
+        var g = await _viewer.LinkAsync(ids, string.IsNullOrWhiteSpace(_note.Text) ? null : _note.Text);
+        await RefreshAsync();
+        Notice($"Linked {ids.Count} credentials as group {g}.");
+    }
+
+    private List<long> SelectedLinkedIds() => _grid.SelectedItems.OfType<CredentialListRow>().Where(r => r.Credential.GroupId is not null).Select(r => r.Credential.Id).Distinct().ToList();
+
+    private Task UnlinkSelectedAsync() => UnlinkAsync(SelectedLinkedIds());
+
+    private async Task UnlinkAsync(IReadOnlyCollection<long> ids)
+    {
+        await _viewer.UnlinkAsync(ids);
+        await RefreshAsync();
+        Notice(ids.Count == 1 ? $"Unlinked #{ids.First()}." : $"Unlinked {ids.Count} credentials.");
+    }
+
+    private async Task UndoAsync()
+    {
+        try
+        {
+            var what = await _viewer.UndoLinkingAsync();
+            ShowProposals([]); // the preview may no longer match
+            await RefreshAsync();
+            Notice(what is null ? "Nothing to undo." : $"Undone: {what}.");
+            LinkNotice(_notice.Text ?? "");
+        }
+        finally { UpdateUndo(); }
+    }
+
+    private void UpdateUndo()
+    {
+        foreach (var b in new[] { _undo, _undo2, _undo3 })
+        {
+            b.Content = _viewer.NextUndo is { } what ? $"Undo: {what}" : "Undo linking";
+            b.IsEnabled = _viewer.NextUndo is not null;
+        }
+    }
+
+    private async Task MergeAsync()
+    {
+        var g = await _viewer.MergeGroupsAsync(_mergePick.ToList());
+        _mergePick.Clear();
+        await RefreshAsync();
+        Notice($"Merged into group {g}.");
+    }
+
+    private void ShowGroups(IReadOnlyList<GroupView> groups)
+    {
+        UpdateUndo();
+        var shown = JsonSerializer.Serialize(groups);
+        if (shown == _groupsShown) return; // an auto refresh with no news keeps a name that is being typed
+        _groupsShown = shown;
+        _mergePick.IntersectWith(groups.Select(g => g.GroupId));
+        _merge.IsEnabled = _mergePick.Count >= 2;
+        _groupsPanel.Children.Clear();
+        if (groups.Count == 0) _groupsPanel.Children.Add(Muted("No linked groups yet. Select two or more rows on the Credentials tab, then Link selected."));
+        foreach (var g in groups)
+        {
+            var list = new StackPanel { Spacing = 2 };
+            foreach (var m in g.Members)
+            {
+                var link = new Button { Content = new TextBlock { Text = $"#{m.Id} {m.DisplayName}   [{m.Status}]" }, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(2), Foreground = Look.Link };
+                var id = m.Id;
+                link.Click += async (_, _) => await SelectCredentialAsync(id);
+                list.Children.Add(Row(link, Btn("Remove from group", () => UnlinkAsync([id]))));
+            }
+            foreach (var r in g.Reasons) list.Children.Add(Muted("why: " + r));
+            _groupsPanel.Children.Add(Card($"Group {g.GroupId}  [{g.Statuses}]", GroupBar(g), list));
+        }
+    }
+
+    private WrapPanel GroupBar(GroupView g)
+    {
+        var pick = new CheckBox { IsChecked = _mergePick.Contains(g.GroupId), MinWidth = 0 };
+        ToolTip.SetTip(pick, "Pick to merge");
+        pick.IsCheckedChanged += (_, _) =>
+        {
+            if (pick.IsChecked == true) _mergePick.Add(g.GroupId); else _mergePick.Remove(g.GroupId);
+            _merge.IsEnabled = _mergePick.Count >= 2;
+        };
+        var badge = Badge(g.GroupId);
+        ToolTip.SetTip(badge, "Show these rows on the Credentials tab");
+        badge.Click += async (_, _) => await ShowGroupRowsAsync(g.GroupId);
+        var name = new TextBox { Text = g.Label, Width = 340, MaxLength = CredentialStore.MaxGroupNameLength, PlaceholderText = "Group name" };
+        var status = new ComboBox { Width = 150, ItemsSource = FindingsViewer.Statuses, SelectedItem = CredentialStatus.Rotated };
+        return Row(pick, badge, name,
+            Btn("Save name", async () => { await _viewer.RenameGroupAsync(g.GroupId, name.Text); await RefreshAsync(); Notice($"Group {g.GroupId} renamed."); }),
+            status,
+            Btn($"Set on all {g.Members.Count}", async () =>
+            {
+                var s = (string)status.SelectedItem!;
+                var changed = await _viewer.SetGroupStatusAsync(g.GroupId, s);
+                await RefreshAsync();
+                Notice($"{s} set on {changed.Count} credentials in group {g.GroupId}.");
+            }),
+            Btn("Dissolve group", async () =>
+            {
+                var ids = await _viewer.DissolveGroupAsync(g.GroupId);
+                await RefreshAsync();
+                Notice($"Group {g.GroupId} dissolved: {ids.Count} credentials unlinked.");
+            }));
+    }
+
+    private Task LoadBundlesAsync(string machine) => Guard(async () =>
+    {
+        _bundles = await _viewer.BundlesAsync(machine);
+        _bundlePick.ItemsSource = _bundles.Select(b => $"{b.GatheredAt}  ({b.BundleId})").ToList();
+        _bundlePick.SelectedIndex = _bundles.Count > 0 ? 0 : -1;
+        ShowMetadata();
+    });
+
+    private void ShowMetadata()
+    {
+        var b = _bundlePick.SelectedIndex >= 0 && _bundlePick.SelectedIndex < _bundles.Count ? _bundles[_bundlePick.SelectedIndex] : null;
+        _metadata.Text = b is null ? "Select a host to see what the gatherer recorded."
+            : b.Metadata?.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) ?? "(no metadata in this bundle)";
+    }
+
+    private async Task Guard(Func<Task> f)
+    {
+        try
+        {
+            await f();
+            _error.IsVisible = false;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException or InvalidDataException or System.Data.Common.DbException)
+        {
+            _error.Text = ex.Message;
+            _error.IsVisible = true;
+        }
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private static DataGrid Grid(bool main) => new()
+    {
+        AutoGenerateColumns = false, IsReadOnly = true, CanUserResizeColumns = true, CanUserSortColumns = true,
+        GridLinesVisibility = DataGridGridLinesVisibility.Horizontal, HeadersVisibility = DataGridHeadersVisibility.Column,
+        SelectionMode = DataGridSelectionMode.Single, FontSize = main ? 13 : 12, Background = Brushes.White,
+    };
+
+    private static void AddColumns(DataGrid g, params (string Header, string Path)[] cols) => AddColumns(g, true, cols);
+
+    private static void AddColumns(DataGrid g, bool stars, params (string Header, string Path)[] cols)
+    {
+        foreach (var (h, p) in cols)
+            g.Columns.Add(new DataGridTextColumn { Header = h, Binding = new Binding(p) { Mode = BindingMode.OneWay }, Width = stars && h is "Credential" or "File" or "Location" or "Why" or "Note" ? new DataGridLength(1, DataGridLengthUnitType.Star) : DataGridLength.Auto, MinWidth = h is "Credential" ? 220 : h is "Why" ? 160 : 0 });
+    }
+
+    private static DataGrid SmallGrid(System.Collections.IEnumerable items, params (string Header, string Path)[] cols)
+    {
+        var g = Grid(false);
+        AddColumns(g, false, cols); // natural widths; the grid scrolls sideways for long paths
+        g.ItemsSource = items;
+        g.MaxHeight = 220;
+        return g;
+    }
+
+    private Button Btn(string text, Func<Task> onClick, bool accent = false)
+    {
+        var b = new Button { Content = text };
+        if (accent) b.Classes.Add("accent");
+        b.Click += async (_, _) => await Guard(onClick);
+        return b;
+    }
+
+    private static T Dock<T>(T c, Avalonia.Controls.Dock d) where T : Control { DockPanel.SetDock(c, d); return c; }
+    private static T Col<T>(T c, int col) where T : Control { Avalonia.Controls.Grid.SetColumn(c, col); return c; }
+    private static Border Surface(Control child) => new()
+    {
+        Background = Brushes.White, BorderBrush = Look.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), ClipToBounds = true, Child = child,
+    };
+
+    /// <summary>The Status column: a colored pill. Rows are recycled, so it follows its data context.</summary>
+    private static Decorator StatusCell()
+    {
+        var cell = new Decorator { Margin = new Thickness(8, 0) };
+        cell.DataContextChanged += (_, _) =>
+        {
+            cell.Child = null;
+            if (cell.DataContext is not CredentialListRow row) return;
+            var (back, text) = Look.Status(row.Credential.Status);
+            cell.Child = Look.Pill(row.Credential.Status, back, text);
+        };
+        return cell;
+    }
+
+    private static TextBlock Muted(string t) => new() { Text = t, Foreground = Look.Muted, TextWrapping = TextWrapping.Wrap };
+    private static TextBlock Section(string t) => new() { Text = t.ToUpperInvariant(), Foreground = Look.Section, FontSize = 12, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 12, 0, 0) };
+    private static WrapPanel Row(params Control[] items)
+    {
+        var p = new WrapPanel { ItemSpacing = 8, LineSpacing = 6 }; // wraps when the window or the space beside the project panel is narrow
+        foreach (var i in items)
+        {
+            if (i.Parent is Panel old) old.Children.Remove(i); // shared inputs move to the redrawn panel
+            i.VerticalAlignment = VerticalAlignment.Center;
+            p.Children.Add(i);
+        }
+        return p;
+    }
+    private static Border Card(string title, params Control[] body)
+    {
+        var p = new StackPanel { Spacing = 8 };
+        p.Children.Add(new TextBlock { Text = title.ToUpperInvariant(), Foreground = Look.Section, FontSize = 12, FontWeight = FontWeight.SemiBold });
+        foreach (var b in body) p.Children.Add(b);
+        return new Border { BorderBrush = Look.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 12), Background = Brushes.White, BoxShadow = Look.Shadow, Child = p };
+    }
+    private static void AddFact(Grid g, string label, Control value)
+    {
+        var row = g.RowDefinitions.Count;
+        g.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+        var l = new TextBlock { Text = label, Foreground = Look.Muted };
+        Avalonia.Controls.Grid.SetRow(l, row);
+        Avalonia.Controls.Grid.SetRow(value, row);
+        Avalonia.Controls.Grid.SetColumn(value, 1);
+        g.Children.Add(l);
+        g.Children.Add(value);
+    }
+}
+
+/// <summary>One line in the credentials list. By host, a credential found on several hosts has a line under each.</summary>
+public sealed record CredentialListRow(string Group, CredentialView Credential, string? LinkName);
+
+/// <summary>A proposed link with its checkbox.</summary>
+public sealed class ProposalRow
+{
+    public required ProposalView Proposal { get; init; }
+    public bool Checked { get; set; }
+}
+
+internal static class VisualExtensions
+{
+    public static IEnumerable<T> GetVisualDescendantsOfType<T>(this Control root) where T : Control
+    {
+        foreach (var child in root.GetLogicalChildren())
+        {
+            if (child is T t) yield return t;
+            if (child is Control c) foreach (var d in c.GetVisualDescendantsOfType<T>()) yield return d;
+        }
+    }
+
+    private static IEnumerable<Avalonia.LogicalTree.ILogical> GetLogicalChildren(this Control c) => ((Avalonia.LogicalTree.ILogical)c).LogicalChildren;
+}

@@ -1,0 +1,14 @@
+**/bin/
+**/obj/
+tests/
+secrets/
+keys/
+inbox/
+bundles/
+outbox/
+*.credbundle
+*.credproj
+*.db
+*.db-wal
+*.db-shm
+.git/

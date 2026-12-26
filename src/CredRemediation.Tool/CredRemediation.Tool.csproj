@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <Authors>Jay Asbury</Authors>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>credrem</AssemblyName>
+    <RootNamespace>CredRemediation.Tool</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.CommandLine" Version="2.0.16" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 'credrem setup' writes this compose file into the deployment folder. -->
+    <EmbeddedResource Include="..\..\docker-compose.yml" LogicalName="docker-compose.yml" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="CredRemediation.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\CredRemediation.Core\CredRemediation.Core.csproj" />
+    <ProjectReference Include="..\CredRemediation.Store\CredRemediation.Store.csproj" />
+  </ItemGroup>
+</Project>

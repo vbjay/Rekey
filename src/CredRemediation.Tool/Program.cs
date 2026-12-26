@@ -1,0 +1,608 @@
+using System.CommandLine;
+using System.Net;
+using System.Security.Cryptography;
+using CredRemediation.Core.Bundles;
+using CredRemediation.Store;
+using CredRemediation.Tool;
+
+// ------------------------------------------------------------------ shared options
+var dbOpt = new Option<string>("--db", "-d")
+{
+    Description = "SQLite: path to the encrypted database file. SQL Server / PostgreSQL: a connection string, env:NAME to read it from an environment variable, or file:PATH to read it from a file such as a Docker secret (keeps server passwords off the command line).",
+    Recursive = true,
+};
+var providerOpt = new Option<StoreProvider>("--provider", "-p")
+{
+    Description = "Database engine: Sqlite (default, SQLCipher-encrypted file), SqlServer or Postgres.",
+    DefaultValueFactory = _ => StoreProvider.Sqlite,
+    Recursive = true,
+};
+var dbKeyFileOpt = new Option<string?>("--db-key-file") { Description = $"File holding the database key. Otherwise ${Secrets.DbKeyEnv}, otherwise you are prompted.", Recursive = true };
+
+string DbTarget(ParseResult p)
+{
+    var db = p.GetValue(dbOpt) ?? throw new InvalidOperationException("--db is required for this command.");
+    if (db.StartsWith("file:", StringComparison.Ordinal))
+        db = File.ReadAllText(db[5..]).Trim();
+    else if (db.StartsWith("env:", StringComparison.Ordinal))
+        db = Environment.GetEnvironmentVariable(db[4..]) is { Length: > 0 } v ? v : throw new InvalidOperationException($"Environment variable {db[4..]} is not set.");
+    return db;
+}
+
+bool IsNewSqlite(ParseResult p) => p.GetValue(providerOpt) == StoreProvider.Sqlite && !File.Exists(DbTarget(p));
+
+CredentialStore OpenStore(ParseResult p, bool create = false)
+{
+    var key = Secrets.Get("Database key", Secrets.DbKeyEnv, p.GetValue(dbKeyFileOpt), confirm: create && IsNewSqlite(p));
+    return CredentialStore.Open(p.GetValue(providerOpt), DbTarget(p), key, createIfMissing: create);
+}
+
+var root = new RootCommand("credrem: tracks credentials found on compromised systems until they are rotated.");
+
+// ------------------------------------------------------------------ keygen (no --db needed)
+var keygen = new Command("keygen", "Create the RSA key pair that gatherer bundles are encrypted to. Give the .pub.pem to credgather; keep the private key here.");
+var kgOut = new Option<string>("--out", "-o") { Description = "Folder for the key files.", DefaultValueFactory = _ => "." };
+var kgName = new Option<string>("--name", "-n") { Description = "File name prefix.", DefaultValueFactory = _ => "credrem" };
+var kgNoPw = new Option<bool>("--no-password") { Description = "Store the private key without a password (not recommended)." };
+var kgPwFile = new Option<string?>("--password-file") { Description = $"File holding the private key password. Otherwise ${Secrets.PrivateKeyPasswordEnv}, otherwise you are prompted." };
+var kgIfMissing = new Option<bool>("--if-missing") { Description = "Do nothing (exit 0) when the key files already exist. For automated setup." };
+keygen.Options.Add(kgOut); keygen.Options.Add(kgName); keygen.Options.Add(kgNoPw); keygen.Options.Add(kgPwFile); keygen.Options.Add(kgIfMissing);
+keygen.SetAction(p =>
+{
+    Directory.CreateDirectory(p.GetValue(kgOut)!);
+    var pub = Path.Combine(p.GetValue(kgOut)!, p.GetValue(kgName) + ".pub.pem");
+    var priv = Path.Combine(p.GetValue(kgOut)!, p.GetValue(kgName) + ".key.pem");
+    if (File.Exists(priv))
+    {
+        if (p.GetValue(kgIfMissing))
+        {
+            Console.WriteLine($"Key pair already present. Key id: {BundleKeys.KeyId(BundleKeys.LoadPublic(File.ReadAllText(pub)))}");
+            return 0;
+        }
+        Console.Error.WriteLine($"{priv} already exists; not overwriting.");
+        return 1;
+    }
+    var pw = p.GetValue(kgNoPw) ? null : Secrets.Get("Private key password", Secrets.PrivateKeyPasswordEnv, p.GetValue(kgPwFile), confirm: true);
+    var pair = BundleKeys.Generate(pw);
+    File.WriteAllText(pub, pair.PublicKeyPem);
+    File.WriteAllText(priv, pair.PrivateKeyPem);
+    if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(priv, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+    Console.WriteLine($"Public key:  {Path.GetFullPath(pub)}  (copy to the machines you gather from)");
+    Console.WriteLine($"Private key: {Path.GetFullPath(priv)}  (keep on this workstation{(pw is null ? ", UNPROTECTED" : ", password protected")})");
+    Console.WriteLine($"Key id:      {pair.KeyId}");
+    return 0;
+});
+root.Subcommands.Add(keygen);
+
+// Commands below all use the database.
+Command DbCommand(string name, string description)
+{
+    var c = new Command(name, description);
+    root.Subcommands.Add(c);
+    return c;
+}
+root.Options.Add(dbOpt);
+root.Options.Add(providerOpt);
+root.Options.Add(dbKeyFileOpt);
+
+string RequireDb(ParseResult p) => DbTarget(p);
+
+// ------------------------------------------------------------------ init / rekey
+var init = DbCommand("init", "Create a new database, or the schema in an empty server database (you choose its key).");
+init.SetAction(p =>
+{
+    var path = RequireDb(p);
+    if (p.GetValue(providerOpt) == StoreProvider.Sqlite && File.Exists(path)) { Console.Error.WriteLine($"{path} already exists."); return 1; }
+    using var s = OpenStore(p, create: true);
+    Console.WriteLine($"Ready: {s.DatabasePath} ({(s.Provider == StoreProvider.Sqlite ? "SQLCipher-encrypted file" : s.Provider + "; secret values encrypted by credrem")})");
+    return 0;
+});
+
+var rekey = DbCommand("rekey", "Change the database key.");
+var newKeyFile = new Option<string?>("--new-key-file") { Description = "File holding the new key. Otherwise CREDREM_NEW_DB_KEY, otherwise you are prompted." };
+rekey.Options.Add(newKeyFile);
+rekey.SetAction(p =>
+{
+    RequireDb(p);
+    var current = Secrets.Get("Current database key", Secrets.DbKeyEnv, p.GetValue(dbKeyFileOpt));
+    using var s = CredentialStore.Open(p.GetValue(providerOpt), DbTarget(p), current, createIfMissing: false);
+    s.Rekey(current, Secrets.Get("New database key", "CREDREM_NEW_DB_KEY", p.GetValue(newKeyFile), confirm: true));
+    Console.WriteLine("Database key changed.");
+    return 0;
+});
+
+// ------------------------------------------------------------------ project
+var project = DbCommand("project", "The database holds one project at a time. Show it, or start a new one, export it, or import an exported one.");
+var prName = new Option<string?>("--name", "-n") { Description = "Project name." };
+var prDiscard = new Option<bool>("--discard-current") { Description = $"Don't save the current project first. Asks you to type {CredentialStore.DiscardWord}." };
+var prYes = new Option<bool>("--yes") { Description = "With --discard-current: don't ask. For scripts." };
+var prClearDns = new Option<bool>("--clear-dns") { Description = "Start without the current DNS suffixes and aliases." };
+var prPassword = new Option<bool>("--password") { Description = "Protect the file with its own password, so it can be opened on another computer or by someone else. Prompts, or reads CREDREM_PROJECT_PASSWORD." };
+var prPasswordFile = new Option<string?>("--password-file") { Description = "File holding that password." };
+
+string? ProjectPassword(ParseResult p, bool confirm) => p.GetValue(prPassword) || p.GetValue(prPasswordFile) is not null
+    ? Secrets.Get("Project password", "CREDREM_PROJECT_PASSWORD", p.GetValue(prPasswordFile), confirm) : null;
+
+static string ProjectLabel(string name) => name.Length == 0 ? "(unnamed project)" : name;
+
+void ShowProject(CredentialStore s)
+{
+    var sum = s.Summary();
+    Console.WriteLine($"Project: {ProjectLabel(s.ProjectName)}");
+    Console.WriteLine($"{s.DatabasePath}: {sum.Credentials} credential(s) ({sum.NeedsRotation} still to rotate), {sum.Hosts} host(s), {sum.Bundles} bundle(s), {sum.Groups} linked group(s).");
+}
+
+ProjectOptions? ReplaceOptions(ParseResult p, CredentialStore s)
+{
+    var discard = p.GetValue(prDiscard);
+    if (!s.ProjectHasData) return new ProjectOptions { SaveCurrent = false };
+    if (!discard && !s.CanExport) throw new InvalidOperationException($"credrem can't export a {s.Provider} database. Back it up with the server's own tools, then add --discard-current.");
+    if (discard && !p.GetValue(prYes))
+    {
+        if (Console.IsInputRedirected) throw new InvalidOperationException("Discarding a project needs confirmation: run it in a terminal, or add --yes.");
+        ShowProject(s);
+        Console.Write($"This project will NOT be saved and can't be brought back. Type {CredentialStore.DiscardWord} to continue: ");
+        if (Console.ReadLine()?.Trim() != CredentialStore.DiscardWord) { Console.Error.WriteLine("Nothing was changed."); return null; }
+    }
+    return new ProjectOptions { SaveCurrent = !discard };
+}
+
+project.SetAction(p =>
+{
+    RequireDb(p);
+    using var s = OpenStore(p);
+    ShowProject(s);
+    var files = s.ProjectFiles();
+    if (files.Count > 0)
+    {
+        Console.WriteLine($"\nExported projects in {s.ProjectsFolder}:");
+        Output.Table(["FILE", "SAVED", "SIZE"], files.Select(f => (IReadOnlyList<string?>)[f.Name, f.Saved.ToString("yyyy-MM-dd HH:mm"), $"{f.Size / 1024:N0} KB"]));
+    }
+    return 0;
+});
+
+var prNew = new Command("new", "Start an empty project. The current one is exported to the projects folder first. Keys, configuration and bundle files are not touched.") { prName, prClearDns, prDiscard, prYes };
+prNew.SetAction(p =>
+{
+    RequireDb(p);
+    using var s = OpenStore(p);
+    if (ReplaceOptions(p, s) is not { } options) return 1;
+    var r = s.NewProject(p.GetValue(prName), options with { KeepDnsSettings = !p.GetValue(prClearDns) });
+    if (r.SavedTo is not null) Console.WriteLine($"Saved the previous project: {r.SavedTo}");
+    Console.WriteLine($"New project: {ProjectLabel(r.Project)}");
+    return 0;
+});
+
+var prOut = new Option<string?>("--out", "-o") { Description = "File to write. Default: the projects folder beside the database, with the project name and time." };
+var prExport = new Command("export", "Save the current project, secrets included, to one encrypted file. Without a password, it can only be opened from this database.") { prOut, prPassword, prPasswordFile };
+prExport.SetAction(p =>
+{
+    RequireDb(p);
+    using var s = OpenStore(p);
+    var password = ProjectPassword(p, confirm: true);
+    Console.WriteLine($"Exported: {s.ExportProject(p.GetValue(prOut), password)}");
+    Console.WriteLine(password is null ? "It can only be opened from this database. To open it on another computer or send it to someone, export with --password." : "It opens with the password you gave.");
+    return 0;
+});
+
+var prFile = new Argument<string>("file") { Description = "The .credproj file, or just its name when it is in the projects folder." };
+var prImport = new Command("import", "Replace the current project with an exported one. The current one is exported to the projects folder first.") { prFile, prPassword, prPasswordFile, prDiscard, prYes };
+prImport.SetAction(p =>
+{
+    RequireDb(p);
+    using var s = OpenStore(p);
+    var file = p.GetValue(prFile)!;
+    if (!File.Exists(file) && s.ProjectFiles().FirstOrDefault(f => f.Name.Equals(file, StringComparison.OrdinalIgnoreCase)) is { } known) file = known.Path;
+    var password = ProjectPassword(p, confirm: false);
+    if (ReplaceOptions(p, s) is not { } options) return 1;
+    var r = s.ImportProject(file, password, options);
+    if (r.SavedTo is not null) Console.WriteLine($"Saved the previous project: {r.SavedTo}");
+    Console.WriteLine($"Imported: {ProjectLabel(r.Project)}, {r.Credentials} credential(s) on {r.Hosts} host(s).");
+    return 0;
+});
+
+var prNewName = new Argument<string>("name") { Description = "The new name." };
+var prRename = new Command("rename", "Name the current project.") { prNewName };
+prRename.SetAction(p =>
+{
+    RequireDb(p);
+    using var s = OpenStore(p);
+    s.RenameProject(p.GetValue(prNewName));
+    Console.WriteLine($"Project: {ProjectLabel(s.ProjectName)}");
+    return 0;
+});
+foreach (var c in new[] { prNew, prExport, prImport, prRename }) project.Subcommands.Add(c);
+
+// ------------------------------------------------------------------ ingest
+var ingest = DbCommand("ingest", "Load one or more .credbundle files from credgather.");
+var bundlesArg = new Argument<string[]>("bundles") { Description = "Bundle files or folders containing *.credbundle.", Arity = ArgumentArity.OneOrMore };
+var privKeyOpt = new Option<string?>("--private-key", "-k") { Description = "Private key PEM from 'credrem keygen' (needed for encrypted bundles)." };
+var privKeyPwFile = new Option<string?>("--private-key-password-file") { Description = $"File with the private key password. Otherwise ${Secrets.PrivateKeyPasswordEnv}, otherwise you are prompted." };
+var noValuesOpt = new Option<bool>("--no-store-values") { Description = "Store only fingerprints and masked previews, not the secret values." };
+var autoLinkOpt = new Option<bool>("--auto-link") { Description = "Link matches by DNS and by same secret after ingest without asking. By default they are only counted, for you to approve in a viewer." };
+var noAutoLinkOpt = new Option<bool>("--no-auto-link") { Description = "Now the default; still accepted so older scripts keep working.", Hidden = true };
+var expectHashOpt = new Option<string?>("--sha256") { Description = "Expected SHA-256 printed by credgather (single bundle only). Ingest stops if the file differs." };
+ingest.Arguments.Add(bundlesArg);
+ingest.Options.Add(privKeyOpt); ingest.Options.Add(privKeyPwFile); ingest.Options.Add(noValuesOpt); ingest.Options.Add(autoLinkOpt); ingest.Options.Add(noAutoLinkOpt); ingest.Options.Add(expectHashOpt);
+Func<RSA> PrivateKeyLoader(ParseResult p) => () =>
+{
+    var keyPath = p.GetValue(privKeyOpt) ?? throw new InvalidOperationException("Bundles are encrypted; give --private-key.");
+    var pem = File.ReadAllText(keyPath);
+    var pw = pem.Contains("ENCRYPTED", StringComparison.Ordinal)
+        ? Secrets.Get("Private key password", Secrets.PrivateKeyPasswordEnv, p.GetValue(privKeyPwFile))
+        : null;
+    return BundleKeys.LoadPrivate(pem, pw);
+};
+
+ingest.SetAction(async (p, ct) =>
+{
+    RequireDb(p);
+    var files = p.GetValue(bundlesArg)!.SelectMany(x => Directory.Exists(x) ? Directory.GetFiles(x, "*.credbundle") : [x]).ToList();
+    var expected = p.GetValue(expectHashOpt);
+    if (expected is not null && files.Count != 1) throw new ArgumentException("--sha256 checks a single bundle; give one file.");
+    using var s = OpenStore(p, create: true);
+    var intake = new Intake(s, PrivateKeyLoader(p), !p.GetValue(noValuesOpt));
+    try
+    {
+        foreach (var file in files) Console.WriteLine(intake.IngestFile(file, expected));
+        if (await intake.MatchAsync(p.GetValue(autoLinkOpt) && !p.GetValue(noAutoLinkOpt), ct) is { } matches) Console.WriteLine(matches);
+        var sum = s.Summary();
+        Console.WriteLine($"Database: {sum.Credentials} credential(s), {sum.NeedsRotation} to rotate, {sum.Rotated} rotated, {sum.Hosts} host(s), {sum.Groups} linked group(s).");
+        return 0;
+    }
+    finally
+    {
+        intake.Dispose();
+    }
+});
+
+// ------------------------------------------------------------------ watch (long-running intake, used by docker compose)
+var watch = DbCommand("watch", "Keep running: ingest every bundle dropped in an inbox folder, then move it to processed/ or failed/.");
+var inboxOpt = new Option<string>("--inbox", "-i") { Description = "Folder to watch.", Required = true };
+var intervalOpt = new Option<int>("--interval") { Description = "Seconds between checks.", DefaultValueFactory = _ => 10 };
+var onceOpt = new Option<bool>("--once") { Description = "Process what is there now, then exit." };
+foreach (var o in new Option[] { inboxOpt, intervalOpt, onceOpt, privKeyOpt, privKeyPwFile, noValuesOpt, autoLinkOpt, noAutoLinkOpt }) watch.Options.Add(o);
+watch.SetAction(async (p, ct) =>
+{
+    RequireDb(p);
+    using var s = OpenStore(p, create: true);
+    var intake = new Intake(s, PrivateKeyLoader(p), !p.GetValue(noValuesOpt));
+    try
+    {
+        // Unlock the private key up front so a bad key or password fails at start-up, not on the first bundle.
+        PrivateKeyLoader(p)().Dispose();
+        await intake.WatchAsync(p.GetValue(inboxOpt)!, TimeSpan.FromSeconds(Math.Max(1, p.GetValue(intervalOpt))), p.GetValue(onceOpt),
+            p.GetValue(autoLinkOpt) && !p.GetValue(noAutoLinkOpt), m => Console.WriteLine($"{DateTime.UtcNow:O} {m}"), ct);
+        return 0;
+    }
+    finally
+    {
+        intake.Dispose();
+    }
+});
+
+// ------------------------------------------------------------------ list / show / hosts
+var list = DbCommand("list", "List credentials.");
+var stOpt = new Option<string?>("--status", "-s") { Description = string.Join(", ", CredentialStatus.All) + "." };
+var hostOpt = new Option<string?>("--host") { Description = "Only credentials found on this machine." };
+var kindOpt = new Option<string?>("--kind") { Description = "Only this kind (e.g. ConnectionStringPassword, ApiKey, MachineKeyValidationKey)." };
+var groupOpt = new Option<long?>("--group", "-g") { Description = "Only this link group." };
+var searchOpt = new Option<string?>("--search", "-q") { Description = "Text to match in name, server or login." };
+var showSecretsOpt = new Option<bool>("--show-secrets") { Description = "Print secret values instead of masked previews." };
+foreach (var o in new Option[] { stOpt, hostOpt, kindOpt, groupOpt, searchOpt, showSecretsOpt }) list.Options.Add(o);
+list.SetAction(p =>
+{
+    RequireDb(p);
+    using var s = OpenStore(p);
+    var rows = s.ListCredentials(new CredentialFilter
+    {
+        Status = p.GetValue(stOpt), Host = p.GetValue(hostOpt), Kind = p.GetValue(kindOpt), GroupId = p.GetValue(groupOpt), Search = p.GetValue(searchOpt),
+    });
+    var show = p.GetValue(showSecretsOpt);
+    Output.Table(["ID", "GROUP", "STATUS", "KIND", "CREDENTIAL", show ? "SECRET" : "MASKED", "HOSTS", "SEEN"],
+        rows.Select(c => (IReadOnlyList<string?>)[c.Id.ToString(), c.GroupId?.ToString(), c.Status, c.Kind, c.DisplayName,
+            show ? c.SecretValue ?? "(not stored)" : c.Masked, c.Hosts, c.Occurrences.ToString()]));
+    Console.WriteLine($"{rows.Count} credential(s).");
+    return 0;
+});
+
+var show = DbCommand("show", "Show one credential: where it was found, its links and its status history.");
+var idArg = new Argument<long>("id");
+show.Arguments.Add(idArg);
+show.Options.Add(showSecretsOpt);
+show.SetAction(p =>
+{
+    RequireDb(p);
+    using var s = OpenStore(p);
+    var c = s.GetCredential(p.GetValue(idArg));
+    Console.WriteLine($"#{c.Id} {c.DisplayName}");
+    Console.WriteLine($"  Kind:       {c.Kind} ({c.Confidence} confidence)");
+    Console.WriteLine($"  Status:     {c.Status}{(c.StatusNote is null ? "" : " - " + c.StatusNote)}");
+    if (c.EndpointHost is not null)
+        Console.WriteLine($"  Endpoint:   {c.Service ?? "?"} {c.EndpointHost}{(c.EndpointInstance is null ? "" : "\\" + c.EndpointInstance)}{(c.EndpointPort is null ? "" : "," + c.EndpointPort)} login {c.EndpointLogin ?? "(none)"}");
+    Console.WriteLine($"  Secret:     {(p.GetValue(showSecretsOpt) ? c.SecretValue ?? "(not stored)" : c.Masked)}");
+    Console.WriteLine($"  Seen:       {c.FirstSeen} .. {c.LastSeen} on {c.Hosts}");
+    Console.WriteLine("  Found in:");
+    foreach (var f in s.FindingsFor(c.Id))
+        Console.WriteLine($"    {f.Host}: {f.FilePath} [{f.Location}]{(f.LinkedFrom is null ? "" : $" (linked from {f.LinkedFrom})")}{(f.Note is null ? "" : $"\n      note: {f.Note}")}");
+    if (c.GroupId is { } g)
+    {
+        Console.WriteLine($"  Link group {g}:");
+        foreach (var m in s.ListCredentials(new CredentialFilter { GroupId = g }).Where(m => m.Id != c.Id))
+            Console.WriteLine($"    #{m.Id} {m.DisplayName} [{m.Status}]");
+        foreach (var l in s.LinksFor(g).Where(l => l.CredentialId == c.Id))
+            Console.WriteLine($"    linked by {l.Method}: {l.Reason}");
+    }
+    Console.WriteLine("  History:");
+    foreach (var h in s.HistoryFor(c.Id))
+        Console.WriteLine($"    {h.ChangedAt}  {h.OldStatus ?? "-"} -> {h.NewStatus}{(h.Note is null ? "" : "  " + h.Note)}");
+    return 0;
+});
+
+var hosts = DbCommand("hosts", "List the machines that bundles came from.");
+hosts.SetAction(p =>
+{
+    RequireDb(p);
+    using var s = OpenStore(p);
+    Output.Table(["ID", "MACHINE", "FQDN", "IPS", "DNS SUFFIXES", "BUNDLES", "CREDENTIALS", "LAST GATHERED"],
+        s.ListHosts().Select(h => (IReadOnlyList<string?>)[h.Id.ToString(), h.MachineName, h.Fqdn, h.IpAddresses, h.DnsSuffixes, h.Bundles.ToString(), h.Credentials.ToString(), h.LastSeen]));
+    return 0;
+});
+
+var hostInfo = DbCommand("host-info", "Show what the gatherer recorded about a machine: names, OS, network (like ipconfig /all), the gatherer's arguments.");
+var machineArg = new Argument<string>("machine");
+var allBundlesOpt = new Option<bool>("--all") { Description = "Every bundle from this machine, not just the newest." };
+hostInfo.Arguments.Add(machineArg); hostInfo.Options.Add(allBundlesOpt);
+hostInfo.SetAction(p =>
+{
+    RequireDb(p);
+    using var s = OpenStore(p);
+    var bundles = s.BundlesFor(p.GetValue(machineArg)!);
+    if (bundles.Count == 0) { Console.Error.WriteLine("No bundles from that machine."); return 1; }
+    foreach (var b in p.GetValue(allBundlesOpt) ? bundles : bundles.Take(1))
+    {
+        Console.WriteLine($"# bundle {b.BundleId} gathered {b.GatheredAt}{(b.SourceFile is null ? "" : " from " + b.SourceFile)}");
+        Console.WriteLine(b.Metadata is null ? "(no metadata)" :
+            System.Text.Json.Nodes.JsonNode.Parse(b.Metadata)!.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+    }
+    return 0;
+});
+
+// ------------------------------------------------------------------ mark
+var mark = DbCommand("mark", "Set the status of credentials. A linked group moves together unless --no-group.");
+var idsArg = new Argument<long[]>("ids") { Arity = ArgumentArity.OneOrMore };
+var statusOpt = new Option<string>("--status", "-s") { Description = string.Join(", ", CredentialStatus.All), Required = true };
+var noteOpt = new Option<string?>("--note") { Description = "Why, ticket number, who rotated it..." };
+var noGroupOpt = new Option<bool>("--no-group") { Description = "Change only the given ids, not their linked groups." };
+mark.Arguments.Add(idsArg); mark.Options.Add(statusOpt); mark.Options.Add(noteOpt); mark.Options.Add(noGroupOpt);
+mark.SetAction(p =>
+{
+    RequireDb(p);
+    using var s = OpenStore(p);
+    var changed = s.SetStatus(p.GetValue(idsArg)!, p.GetValue(statusOpt)!, p.GetValue(noteOpt), !p.GetValue(noGroupOpt));
+    Console.WriteLine($"Set {changed.Count} credential(s) to {CredentialStatus.Normalize(p.GetValue(statusOpt)!)}: {string.Join(", ", changed)}");
+    return 0;
+});
+
+// ------------------------------------------------------------------ linking
+var link = DbCommand("link", "Link credentials you know are the same account.");
+var linkIds = new Argument<long[]>("ids") { Arity = new ArgumentArity(2, 1000) };
+link.Arguments.Add(linkIds); link.Options.Add(noteOpt);
+link.SetAction(p =>
+{
+    RequireDb(p);
+    using var s = OpenStore(p);
+    var g = s.Link(p.GetValue(linkIds)!, "manual", p.GetValue(noteOpt));
+    Console.WriteLine($"Linked into group {g}.");
+    return 0;
+});
+
+var unlink = DbCommand("unlink", "Remove a credential from its link group.");
+unlink.Arguments.Add(idArg);
+unlink.SetAction(p =>
+{
+    RequireDb(p);
+    using var s = OpenStore(p);
+    s.Unlink(p.GetValue(idArg));
+    Console.WriteLine("Unlinked.");
+    return 0;
+});
+
+void PrintProposals(CredentialStore s, IReadOnlyList<LinkProposal> proposals, bool dryRun)
+{
+    var names = s.ListCredentials().ToDictionary(c => c.Id, c => c.DisplayName);
+    if (proposals.Count == 0) { Console.WriteLine("No matches found."); return; }
+    foreach (var pr in proposals)
+    {
+        var state = pr.Method == "reuse" ? "REUSE" : pr.AlreadyLinked ? "already linked" : dryRun ? "would link" : "linked";
+        Console.WriteLine($"[{state}] {pr.Reason}");
+        foreach (var id in pr.CredentialIds) Console.WriteLine($"    #{id} {names.GetValueOrDefault(id)}");
+    }
+}
+
+var linkDns = DbCommand("link-dns", "Link credentials that reach the same login on the same server, matching IPs, DNS names, short names and ports.");
+var liveOpt = new Option<bool>("--live") { Description = "Also resolve names from this workstation (saved as 'live'). Off by default: the gathered machines' own lookups are used." };
+var suffixOpt = new Option<string[]>("--dns-suffix") { Description = "Extra DNS suffix for this run (e.g. corp.example.com). Repeatable. Use 'credrem dns-suffix add' to save one.", AllowMultipleArgumentsPerToken = true };
+var dryOpt = new Option<bool>("--dry-run") { Description = "Show what would be linked without changing anything." };
+linkDns.Options.Add(liveOpt); linkDns.Options.Add(suffixOpt); linkDns.Options.Add(dryOpt);
+linkDns.SetAction(async (p, ct) =>
+{
+    RequireDb(p);
+    using var s = OpenStore(p);
+    var opts = new DnsLinkOptions
+    {
+        DryRun = p.GetValue(dryOpt),
+        ExtraSuffixes = p.GetValue(suffixOpt) ?? [],
+        LiveResolver = p.GetValue(liveOpt)
+            ? async (name, token) =>
+            {
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                cts.CancelAfter(TimeSpan.FromSeconds(3));
+                return (await Dns.GetHostAddressesAsync(name, cts.Token)).Select(a => a.ToString()).ToList();
+            }
+            : null,
+    };
+    PrintProposals(s, await s.LinkByDnsAsync(opts, ct), opts.DryRun);
+    return 0;
+});
+
+var linkSecret = DbCommand("link-secret", "Link credentials with the same secret and the same login, server or setting name; report other equal values as possible reuse.");
+linkSecret.Options.Add(dryOpt);
+linkSecret.SetAction(p =>
+{
+    RequireDb(p);
+    using var s = OpenStore(p);
+    PrintProposals(s, s.LinkBySecret(p.GetValue(dryOpt)), p.GetValue(dryOpt));
+    return 0;
+});
+
+var groups = DbCommand("groups", "List link groups.");
+groups.SetAction(p =>
+{
+    RequireDb(p);
+    using var s = OpenStore(p);
+    Output.Table(["GROUP", "MEMBERS", "STATUSES", "LABEL"],
+        s.ListGroups().Select(g => (IReadOnlyList<string?>)[g.GroupId.ToString(), g.Members.ToString(), g.Statuses, g.Label]));
+    return 0;
+});
+
+// ------------------------------------------------------------------ dns-suffix / alias / dns
+var dnsSuffix = DbCommand("dns-suffix", "Manage saved DNS suffixes used to expand short names (somesql -> somesql.corp.example.com).");
+var sfxArg = new Argument<string>("suffix");
+var sfxAdd = new Command("add", "Save a suffix.") { sfxArg };
+sfxAdd.SetAction(p => { RequireDb(p); using var s = OpenStore(p); s.AddDnsSuffix(p.GetValue(sfxArg)!); Console.WriteLine("Saved."); return 0; });
+var sfxRemove = new Command("remove", "Remove a saved suffix.") { sfxArg };
+sfxRemove.SetAction(p => { RequireDb(p); using var s = OpenStore(p); Console.WriteLine(s.RemoveDnsSuffix(p.GetValue(sfxArg)!) ? "Removed." : "Not found."); return 0; });
+var sfxList = new Command("list", "List saved suffixes and each host's own.");
+sfxList.SetAction(p =>
+{
+    RequireDb(p);
+    using var s = OpenStore(p);
+    foreach (var x in s.ListDnsSuffixes()) Console.WriteLine($"{x}  (saved)");
+    foreach (var h in s.ListHosts()) Console.WriteLine($"{h.DnsSuffixes}  (from {h.MachineName})");
+    return 0;
+});
+dnsSuffix.Subcommands.Add(sfxAdd); dnsSuffix.Subcommands.Add(sfxRemove); dnsSuffix.Subcommands.Add(sfxList);
+
+var alias = DbCommand("alias", "Manage manual name-to-IP (or name-to-name) aliases for names DNS can't answer.");
+var aliasName = new Argument<string>("name");
+var aliasTarget = new Argument<string>("target") { Description = "IP address, or another host name." };
+var aliasAdd = new Command("add", "Add an alias.") { aliasName, aliasTarget };
+aliasAdd.SetAction(p => { RequireDb(p); using var s = OpenStore(p); s.AddAlias(p.GetValue(aliasName)!, p.GetValue(aliasTarget)!); Console.WriteLine("Saved. Run 'credrem link-dns' to apply."); return 0; });
+var aliasRemove = new Command("remove", "Remove all manual aliases for a name.") { aliasName };
+aliasRemove.SetAction(p => { RequireDb(p); using var s = OpenStore(p); Console.WriteLine(s.RemoveAlias(p.GetValue(aliasName)!) ? "Removed." : "Not found."); return 0; });
+alias.Subcommands.Add(aliasAdd); alias.Subcommands.Add(aliasRemove);
+
+var dns = DbCommand("dns", "Show every name-to-address record: gathered on each host, live and manual.");
+dns.SetAction(p =>
+{
+    RequireDb(p);
+    using var s = OpenStore(p);
+    Output.Table(["NAME", "ADDRESS", "SOURCE", "FROM HOST", "ERROR"],
+        s.ListResolutions().Select(r => (IReadOnlyList<string?>)[r.Name, r.Address, r.Source, r.Host, r.Error]));
+    return 0;
+});
+
+// ------------------------------------------------------------------ export
+var export = DbCommand("export", "Export credentials as CSV (masked unless --show-secrets) or as a Markdown report (always masked).");
+var exportOut = new Option<string?>("--out", "-o") { Description = "Output file. Default: standard output." };
+var formatOpt = new Option<string>("--format", "-f") { Description = "csv or markdown.", DefaultValueFactory = _ => "csv" };
+formatOpt.AcceptOnlyFromAmong("csv", "markdown", "md");
+export.Options.Add(exportOut); export.Options.Add(showSecretsOpt); export.Options.Add(stOpt); export.Options.Add(formatOpt);
+export.SetAction(async (p, ct) =>
+{
+    RequireDb(p);
+    using var s = OpenStore(p);
+    if (p.GetValue(formatOpt) is "markdown" or "md")
+    {
+        if (p.GetValue(showSecretsOpt)) Console.Error.WriteLine("--show-secrets is ignored for Markdown: reports always mask secret values.");
+        using var viewer = new FindingsViewer(s);
+        var md = await MarkdownReport.FullAsync(viewer, new CredentialFilter { Status = p.GetValue(stOpt) });
+        if (p.GetValue(exportOut) is { } file) { await File.WriteAllTextAsync(file, md, ct); Console.Error.WriteLine($"Wrote {file}"); }
+        else Console.Out.Write(md);
+        return 0;
+    }
+    var rows = s.ListCredentials(new CredentialFilter { Status = p.GetValue(stOpt) });
+    using var w = p.GetValue(exportOut) is { } path ? new StreamWriter(path) : new StreamWriter(Console.OpenStandardOutput());
+    Output.WriteCredentialsCsv(w, rows, p.GetValue(showSecretsOpt));
+    if (p.GetValue(showSecretsOpt) && p.GetValue(exportOut) is not null) Console.Error.WriteLine("WARNING: the export holds live secrets in plain text.");
+    return 0;
+});
+
+// ------------------------------------------------------------------ deployment: setup / serve / gatherer-config / token
+var dirOpt = new Option<string>("--dir") { Description = "Deployment folder (secrets, keys, tls, config, inbox, data).", DefaultValueFactory = _ => "." };
+
+var setup = new Command("setup", "Create a deployment: database choice, keys, secrets, intake TLS certificate, intake config and docker compose files.");
+var setupProvider = new Option<StoreProvider?>("--provider", "-p") { Description = "Sqlite, Postgres or SqlServer. Asked interactively when omitted." };
+var sqlConnFile = new Option<string?>("--sqlserver-connection-file") { Description = "File holding the SQL Server connection string (Provider SqlServer)." };
+var pgConnFile = new Option<string?>("--postgres-connection-file") { Description = "File holding a connection string to an existing PostgreSQL server (Provider Postgres), instead of the bundled container." };
+var hostOpt2 = new Option<string[]>("--public-host") { Description = "Name or IP gatherers will use to reach the intake (repeatable). Goes in the TLS certificate.", AllowMultipleArgumentsPerToken = true };
+var portOpt = new Option<int>("--port") { Description = "Intake HTTPS port.", DefaultValueFactory = _ => 8443 };
+var modeOpt = new Option<string>("--mode") { Description = "docker (paths for docker compose) or local (paths on this machine, for 'credrem serve').", DefaultValueFactory = _ => "docker" };
+var setupSuffix = new Option<string[]>("--dns-suffix") { Description = "DNS suffix gatherers should try for short server names (repeatable).", AllowMultipleArgumentsPerToken = true };
+var forceOpt = new Option<bool>("--force") { Description = "Rewrite the certificate, compose file and generated secrets. Never replaces db_key, key_password or the key pair." };
+foreach (var o in new Option[] { dirOpt, setupProvider, sqlConnFile, pgConnFile, hostOpt2, portOpt, modeOpt, setupSuffix, forceOpt }) setup.Options.Add(o);
+setup.SetAction(p => Setup.Run(new Setup.Options(p.GetValue(dirOpt)!, p.GetValue(setupProvider), p.GetValue(sqlConnFile),
+    p.GetValue(hostOpt2) ?? [], p.GetValue(portOpt), p.GetValue(modeOpt)!, p.GetValue(setupSuffix) ?? [], p.GetValue(forceOpt), p.GetValue(pgConnFile))));
+root.Subcommands.Add(setup);
+
+var serve = new Command("serve", "Run the intake: HTTPS upload endpoint for gatherers, plus ingesting everything that lands in the inbox.");
+var serveConfig = new Option<string>("--config") { Description = "intake.json written by 'credrem setup'.", Required = true };
+var guiOpt = new Option<string?>("--gui")
+{
+    Description = "Also start a findings viewer: web (Blazor in your browser; the default for a bare --gui), desktop (Avalonia app) or none. Overrides 'gui' in intake.json.",
+    Arity = ArgumentArity.ZeroOrOne,
+};
+guiOpt.AcceptOnlyFromAmong("web", "desktop", "none");
+var guiPortOpt = new Option<int?>("--gui-port") { Description = "Web viewer port (default 8444, or guiPort in intake.json)." };
+var guiBindOpt = new Option<string?>("--gui-bind") { Description = "Web viewer address (default 127.0.0.1). Anything else gets HTTPS with the intake certificate." };
+var noBrowserOpt = new Option<bool>("--no-browser") { Description = "Print the web viewer link without opening a browser." };
+var desktopPathOpt = new Option<string?>("--desktop-path") { Description = "Path to credrem-desktop when it is not next to credrem. Also CREDREM_DESKTOP." };
+foreach (var o in new Option[] { serveConfig, guiOpt, guiPortOpt, guiBindOpt, noBrowserOpt, desktopPathOpt }) serve.Options.Add(o);
+serve.SetAction(async (p, ct) =>
+{
+    var configPath = Path.GetFullPath(p.GetValue(serveConfig)!);
+    var cfg = IntakeConfig.Load(configPath);
+    // A bare --gui means web; no --gui means whatever intake.json says.
+    var guiResult = p.GetResult(guiOpt);
+    var gui = guiResult is null ? cfg.Gui : p.GetValue(guiOpt) ?? "web";
+    cfg = cfg with { GuiPort = p.GetValue(guiPortOpt) ?? cfg.GuiPort, GuiBind = p.GetValue(guiBindOpt) ?? cfg.GuiBind };
+    Action? onReady = null;
+    if (gui == "desktop")
+    {
+        var exe = DesktopLauncher.Find(p.GetValue(desktopPathOpt));
+        if (exe is null) Console.Error.WriteLine("--gui desktop: credrem-desktop not found. Build src/CredRemediation.Desktop (or scripts/publish) or pass --desktop-path.");
+        else onReady = () => { DesktopLauncher.Start(exe, configPath); Console.WriteLine($"Opened the desktop viewer ({exe})."); };
+    }
+    return await IntakeServer.RunAsync(cfg, f => File.ReadAllText(f).Trim(), ct, onReady, webGui: gui == "web", openBrowser: !p.GetValue(noBrowserOpt));
+});
+root.Subcommands.Add(serve);
+
+var gcfg = new Command("gatherer-config", "Make a gatherer.json: public key, intake URL, pinned intake certificate and a new upload-only token.");
+var gName = new Option<string>("--name", "-n") { Description = "Label for this config and its token (engagement, batch, site...).", DefaultValueFactory = _ => "default" };
+var gUrl = new Option<string?>("--url") { Description = "Intake address gatherers use, e.g. https://intake.example.com:8443. Default: first --public-host from setup." };
+var gOut = new Option<string?>("--out", "-o") { Description = "Output file. Default: gatherers/<name>.json in the deployment." };
+var gOffline = new Option<bool>("--offline") { Description = "No intake upload: config holds only the public key (bundles are carried by hand)." };
+foreach (var o in new Option[] { dirOpt, gName, gUrl, gOut, gOffline }) gcfg.Options.Add(o);
+gcfg.SetAction(p => Setup.GathererConfigCommand(p.GetValue(dirOpt)!, p.GetValue(gName)!, p.GetValue(gUrl), p.GetValue(gOut), p.GetValue(gOffline)));
+root.Subcommands.Add(gcfg);
+
+var token = new Command("token", "List or revoke gatherer upload tokens.");
+var tList = new Command("list", "List upload tokens.") { dirOpt };
+tList.SetAction(p => Setup.TokenList(p.GetValue(dirOpt)!));
+var tName = new Argument<string>("name");
+var tRevoke = new Command("revoke", "Revoke an upload token by name.") { dirOpt, tName };
+tRevoke.SetAction(p => Setup.TokenRevoke(p.GetValue(dirOpt)!, p.GetValue(tName)!));
+token.Subcommands.Add(tList); token.Subcommands.Add(tRevoke);
+root.Subcommands.Add(token);
+
+try
+{
+    return await root.Parse(args).InvokeAsync(new InvocationConfiguration { EnableDefaultExceptionHandler = false });
+}
+catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or CryptographicException or KeyNotFoundException
+                               or ArgumentException or IOException or UnauthorizedAccessException)
+{
+    Console.Error.WriteLine($"error: {ex.Message}");
+    return 1;
+}

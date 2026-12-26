@@ -1,0 +1,361 @@
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using CredRemediation.Core.Analyzers;
+using CredRemediation.Core.Detection;
+using CredRemediation.Core.Models;
+
+namespace CredRemediation.Core.Gathering;
+
+public enum UserSecretsCliMode { Auto, On, Off }
+
+public sealed class ScanOptions
+{
+    public List<string> Roots { get; init; } = [];
+    public long MaxFileBytes { get; init; } = 10 * 1024 * 1024;
+    public HashSet<string> ExcludedDirectoryNames { get; init; } = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".git", ".svn", ".hg", "node_modules", "$Recycle.Bin", "System Volume Information", "WinSxS", ".vs", "packages",
+    };
+    /// <summary>Follow web.config configSource / appSettings file links.</summary>
+    public bool FollowLinkedFiles { get; init; } = true;
+    /// <summary>Resolve the server names found in findings using this machine's DNS.</summary>
+    public bool ResolveDns { get; init; } = true;
+    public TimeSpan DnsTimeout { get; init; } = TimeSpan.FromSeconds(3);
+    /// <summary>Extra DNS suffixes to try for short names, on top of the machine's own.</summary>
+    public List<string> ExtraDnsSuffixes { get; init; } = [];
+    /// <summary>
+    /// Read the current user's dotnet user-secrets through 'dotnet user-secrets list --id' as well as from files.
+    /// Auto (default) turns it on when the pre-scan probe finds a .NET SDK.
+    /// </summary>
+    public UserSecretsCliMode UserSecretsCli { get; init; } = UserSecretsCliMode.Auto;
+    /// <summary>The gatherer's own arguments, recorded in the bundle metadata.</summary>
+    public IReadOnlyList<string> CommandLine { get; init; } = [];
+    /// <summary>Report this machine name instead of the real one (for example when the gatherer runs in a container).</summary>
+    public string? MachineNameOverride { get; init; }
+    /// <summary>Azure Key Vaults to read through the Azure CLI.</summary>
+    public List<string> KeyVaults { get; init; } = [];
+    /// <summary>Also read every vault the Azure CLI can list in the subscription.</summary>
+    public bool AllKeyVaults { get; init; }
+    /// <summary>Subscription name or id for Key Vault commands; null for the Azure CLI's default.</summary>
+    public string? AzureSubscription { get; init; }
+    /// <summary>How to run the Azure CLI. Needed when key vaults are asked for.</summary>
+    public AzureCliRunner? AzureCli { get; init; }
+    public Action<string>? Log { get; init; }
+}
+
+/// <summary>Walks the roots, runs the matching analyzers on each file and builds a <see cref="GatherBundle"/>.</summary>
+public sealed class ConfigScanner(AnalyzerRegistry registry)
+{
+    private bool _useCli;
+
+    public async Task<GatherBundle> ScanAsync(ScanOptions options, CancellationToken ct = default)
+    {
+        var host = HostInfoCollector.Collect(options.ExtraDnsSuffixes);
+        if (!string.IsNullOrWhiteSpace(options.MachineNameOverride)) host = host with { MachineName = options.MachineNameOverride.Trim() };
+
+        // Pre-scan probe: is a .NET SDK here? It decides whether 'dotnet user-secrets' can be used.
+        var sdks = options.UserSecretsCli == UserSecretsCliMode.Off ? [] : EnvironmentProbe.DotnetSdks(TimeSpan.FromSeconds(20));
+        host = host with { DotnetSdks = sdks };
+        _useCli = options.UserSecretsCli == UserSecretsCliMode.On || options.UserSecretsCli == UserSecretsCliMode.Auto && sdks.Count > 0;
+        options.Log?.Invoke(sdks.Count > 0
+            ? $".NET SDK found ({sdks.Count}); dotnet user-secrets CLI {(_useCli ? "on" : "off")}"
+            : $"No .NET SDK found; user-secrets read from files{(options.UserSecretsCli == UserSecretsCliMode.On ? " (CLI forced on, will fail quietly)" : "")}");
+        var files = new List<ScannedFile>();
+        var findings = new List<Finding>();
+        var errors = new List<GatherError>();
+        var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var root in options.Roots.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (File.Exists(root))
+            {
+                ScanFile(root, options, host, files, findings, errors, seenFiles);
+                continue;
+            }
+            if (!Directory.Exists(root))
+            {
+                errors.Add(new GatherError(root, "Root does not exist."));
+                continue;
+            }
+            options.Log?.Invoke($"Scanning {root}");
+            foreach (var file in EnumerateFiles(root, options, errors, ct))
+                ScanFile(file, options, host, files, findings, errors, seenFiles);
+        }
+
+        if (options.KeyVaults.Count > 0 || options.AllKeyVaults)
+        {
+            var az = options.AzureCli ?? throw new InvalidOperationException("Reading Key Vaults needs the Azure CLI.");
+            var (vaultFindings, vaultErrors) = await KeyVaultCollector.CollectAsync(az, options.KeyVaults, options.AllKeyVaults, options.AzureSubscription, host.MachineName, options.Log, ct);
+            findings.AddRange(vaultFindings);
+            errors.AddRange(vaultErrors);
+        }
+
+        var dns = options.ResolveDns ? await DnsCollector.ResolveAsync(findings, host, options.DnsTimeout, ct) : [];
+        var metadata = Metadata.MetadataCollector.Collect(Metadata.MetadataCollector.Discover(),
+            new Metadata.MetadataContext { CommandLine = options.CommandLine, MachineName = host.MachineName, DotnetSdks = host.DotnetSdks });
+
+        return new GatherBundle
+        {
+            Host = host,
+            Roots = [.. options.Roots, .. options.KeyVaults.Select(v => $"keyvault:{v}"), .. options.AllKeyVaults ? new[] { "keyvault:*" } : []],
+            Files = files,
+            Findings = findings
+                .GroupBy(f => (f.FilePath.ToLowerInvariant(), f.Location, f.Kind))
+                .Select(g => g.First())
+                .ToList(),
+            DnsResolutions = dns,
+            Errors = errors,
+            Metadata = metadata,
+        };
+    }
+
+    private void ScanFile(string path, ScanOptions options, HostInfo host, List<ScannedFile> files, List<Finding> findings,
+        List<GatherError> errors, HashSet<string> seenFiles)
+    {
+        var analyzers = registry.For(path).ToList();
+        if (analyzers.Count == 0 || !seenFiles.Add(path)) return;
+
+        var content = ReadText(path, options, errors, out var info, out var hash);
+        if (content is null) return;
+
+        foreach (var analyzer in analyzers)
+        {
+            var ctx = new FileAnalysisContext
+            {
+                FilePath = path,
+                Content = content,
+                MachineName = host.MachineName,
+                ReadUserSecretsViaCli = _useCli ? id => UserSecretsLocator.ReadViaCli(id, TimeSpan.FromSeconds(30)) : null,
+                ReadLinkedFile = options.FollowLinkedFiles
+                    ? linked =>
+                    {
+                        var text = ReadText(linked, options, errors, out var li, out var lh);
+                        if (text is not null && seenFiles.Add(linked) && li is not null)
+                            files.Add(new ScannedFile { Path = linked, Analyzer = analyzer.Name + " (linked)", Size = li.Length, LastWriteUtc = li.LastWriteTimeUtc, Sha256 = lh });
+                        return text;
+                    }
+                    : null,
+            };
+            try
+            {
+                var found = analyzer.Analyze(ctx).ToList();
+                findings.AddRange(found);
+                files.Add(new ScannedFile
+                {
+                    Path = path, Analyzer = analyzer.Name, Size = info!.Length, LastWriteUtc = info.LastWriteTimeUtc, Sha256 = hash,
+                    FindingCount = found.Count(f => string.Equals(f.FilePath, path, StringComparison.OrdinalIgnoreCase)),
+                });
+                if (found.Count > 0) options.Log?.Invoke($"  {found.Count,3} finding(s)  {path}");
+            }
+            catch (Exception ex) when (ex is FormatException or InvalidOperationException or ArgumentException)
+            {
+                errors.Add(new GatherError(path, $"{analyzer.Name}: {ex.Message}"));
+            }
+        }
+    }
+
+    private static string? ReadText(string path, ScanOptions options, List<GatherError> errors, out FileInfo? info, out string? sha256)
+    {
+        info = null;
+        sha256 = null;
+        try
+        {
+            info = new FileInfo(path);
+            if (!info.Exists)
+            {
+                errors.Add(new GatherError(path, "File not found."));
+                return null;
+            }
+            if (info.Length > options.MaxFileBytes)
+            {
+                errors.Add(new GatherError(path, $"Skipped: {info.Length} bytes is over the {options.MaxFileBytes} byte limit."));
+                return null;
+            }
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var bytes = new byte[fs.Length];
+            fs.ReadExactly(bytes);
+            sha256 = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+            using var reader = new StreamReader(new MemoryStream(bytes), detectEncodingFromByteOrderMarks: true);
+            return reader.ReadToEnd();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            errors.Add(new GatherError(path, ex.Message));
+            return null;
+        }
+    }
+
+    private static IEnumerable<string> EnumerateFiles(string root, ScanOptions options, List<GatherError> errors, CancellationToken ct)
+    {
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            var dir = pending.Pop();
+            string[] subdirs, files;
+            try
+            {
+                files = Directory.GetFiles(dir);
+                subdirs = Directory.GetDirectories(dir);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                errors.Add(new GatherError(dir, ex.Message));
+                continue;
+            }
+            foreach (var f in files) yield return f;
+            foreach (var d in subdirs)
+            {
+                if (options.ExcludedDirectoryNames.Contains(Path.GetFileName(d))) continue;
+                try
+                {
+                    // Don't follow junctions/symlinks: avoids loops and scanning the same tree twice.
+                    if (new DirectoryInfo(d).LinkTarget is not null) continue;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+                pending.Push(d);
+            }
+        }
+    }
+}
+
+public static class HostInfoCollector
+{
+    public static HostInfo Collect(IEnumerable<string>? extraSuffixes = null)
+    {
+        var machine = Environment.MachineName;
+        string? fqdn = null;
+        try { fqdn = Dns.GetHostEntry(machine).HostName; } catch (SocketException) { }
+
+        var ips = new List<string>();
+        var suffixes = new List<string>();
+        try
+        {
+            var props = IPGlobalProperties.GetIPGlobalProperties();
+            if (!string.IsNullOrWhiteSpace(props.DomainName)) suffixes.Add(props.DomainName);
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up))
+            {
+                var ipProps = nic.GetIPProperties();
+                foreach (var ua in ipProps.UnicastAddresses)
+                    if (!IPAddress.IsLoopback(ua.Address)) ips.Add(ua.Address.ToString());
+                try
+                {
+                    if (!string.IsNullOrWhiteSpace(ipProps.DnsSuffix)) suffixes.Add(ipProps.DnsSuffix);
+                }
+                catch (PlatformNotSupportedException) { }
+            }
+        }
+        catch (NetworkInformationException) { }
+
+        suffixes.AddRange(DnsSuffixSources.SearchList());
+        if (fqdn is not null && fqdn.Contains('.')) suffixes.Add(fqdn[(fqdn.IndexOf('.') + 1)..]);
+        if (extraSuffixes is not null) suffixes.AddRange(extraSuffixes);
+
+        return new HostInfo
+        {
+            MachineName = machine,
+            Fqdn = fqdn,
+            OsDescription = RuntimeInformation.OSDescription,
+            UserName = Environment.UserDomainName + "\\" + Environment.UserName,
+            IpAddresses = ips.Distinct().ToList(),
+            DnsSuffixes = suffixes.Select(s => s.Trim().Trim('.').ToLowerInvariant()).Where(s => s.Length > 0).Distinct().ToList(),
+        };
+    }
+}
+
+internal static class DnsSuffixSources
+{
+    public static IEnumerable<string> SearchList()
+    {
+        var result = new List<string>();
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters");
+                foreach (var name in new[] { "SearchList", "Domain", "NV Domain" })
+                    if (key?.GetValue(name) is string v) result.AddRange(v.Split(',', ' ', StringSplitOptions.RemoveEmptyEntries));
+                using var policy = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Microsoft\Windows NT\DNSClient");
+                if (policy?.GetValue("SearchList") is string pv) result.AddRange(pv.Split(',', ' ', StringSplitOptions.RemoveEmptyEntries));
+            }
+            else if (File.Exists("/etc/resolv.conf"))
+            {
+                foreach (var line in File.ReadLines("/etc/resolv.conf"))
+                {
+                    var parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length > 1 && parts[0] is "search" or "domain") result.AddRange(parts.Skip(1));
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+        return result;
+    }
+}
+
+/// <summary>Resolves the server names seen in findings from this machine, trying DNS suffixes for short names.</summary>
+public static class DnsCollector
+{
+    public static async Task<List<DnsResolution>> ResolveAsync(IEnumerable<Finding> findings, HostInfo host, TimeSpan timeout, CancellationToken ct)
+    {
+        var names = findings
+            .Select(f => f.Endpoint)
+            .Where(e => e is { IsLocal: false } && e.Host != "(unspecified)" && !EndpointParser.IsIpAddress(e.Host))
+            .Select(e => e!.Host)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .SelectMany(n => n.Contains('.') ? [n] : new[] { n }.Concat(host.DnsSuffixes.Select(s => $"{n}.{s}")))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        using var gate = new SemaphoreSlim(8);
+        var tasks = names.Select(async name =>
+        {
+            await gate.WaitAsync(ct);
+            try
+            {
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                cts.CancelAfter(timeout);
+                var addrs = await Dns.GetHostAddressesAsync(name, cts.Token);
+                return new DnsResolution { Name = name, Addresses = addrs.Select(a => a.ToString()).Distinct().ToList() };
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return new DnsResolution { Name = name, Error = "timeout" };
+            }
+            catch (SocketException ex)
+            {
+                return new DnsResolution { Name = name, Error = ex.SocketErrorCode.ToString() };
+            }
+            finally
+            {
+                gate.Release();
+            }
+        });
+        return (await Task.WhenAll(tasks)).ToList();
+    }
+}
+
+/// <summary>Checks the machine before analyzers run, so analyzers can use tools that are present.</summary>
+public static class EnvironmentProbe
+{
+    /// <summary>Lines of 'dotnet --list-sdks', e.g. "10.0.116 [/usr/lib/dotnet/sdk]"; empty when dotnet or an SDK is missing.</summary>
+    public static List<string> DotnetSdks(TimeSpan timeout)
+    {
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            psi.ArgumentList.Add("--list-sdks");
+            psi.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
+            psi.Environment["DOTNET_NOLOGO"] = "1";
+            using var p = System.Diagnostics.Process.Start(psi);
+            if (p is null) return [];
+            var output = p.StandardOutput.ReadToEndAsync();
+            if (!p.WaitForExit(timeout)) { p.Kill(entireProcessTree: true); return []; }
+            return p.ExitCode != 0 ? [] : output.Result.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { return []; }
+    }
+}
