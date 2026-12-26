@@ -12,3 +12,4 @@ outbox/
 *.db-wal
 *.db-shm
 .git/
+dist/

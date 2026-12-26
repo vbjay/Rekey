@@ -9,6 +9,9 @@ if (Select-String -Path (Join-Path $full '.env') -Pattern 'COMPOSE_PROFILES=post
   docker volume inspect credrem_pgdata *> $null
   if ($LASTEXITCODE -ne 0) { docker volume create credrem_pgdata | Out-Null }
 }
-# Lock the secrets and keys folders to the current user.
-foreach ($d in 'secrets','keys','tls') { icacls (Join-Path $full $d) /inheritance:r /grant:r "$($env:USERNAME):(OI)(CI)F" | Out-Null }
-Write-Host "Then: cd $full; docker compose up -d"
+# Only you, Administrators (S-1-5-32-544) and SYSTEM (S-1-5-18) can open the deployment's folders.
+foreach ($d in 'secrets','keys','tls','config','inbox','data','gatherers') {
+  icacls (Join-Path $full $d) /inheritance:r /grant:r "$($env:USERDOMAIN)\$($env:USERNAME):(OI)(CI)F" '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "Could not lock $d. Run this again as administrator." }
+}
+Write-Host "Then: cd $full; docker compose up -d; docker compose exec intake get-viewer"

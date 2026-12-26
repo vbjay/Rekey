@@ -12,4 +12,4 @@ grep -q '^CREDREM_UID=' "$DIR/.env" 2>/dev/null || printf 'CREDREM_UID=%s\nCREDR
 if grep -q 'COMPOSE_PROFILES=postgres' "$DIR/.env"; then
   docker volume inspect credrem_pgdata >/dev/null 2>&1 || docker volume create credrem_pgdata >/dev/null
 fi
-echo "Then: cd $DIR && docker compose up -d"
+echo "Then: cd $DIR && docker compose up -d && docker compose exec intake get-viewer"

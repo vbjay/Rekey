@@ -126,6 +126,23 @@ public class SetupDefaultsTests
         Assert.Equal("x.cs", Path.GetFileName(Assert.Single(Directory.GetFiles(dir.File("t"), "*", SearchOption.AllDirectories))));
     }
 
+    [Fact]
+    public void Docker_files_have_what_a_gatherer_build_needs()
+    {
+        var root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "CredentialRemediation.slnx"))) root = Path.GetDirectoryName(root)!;
+        var docker = File.ReadAllText(Path.Combine(root, "Dockerfile"));
+        Assert.Contains("FROM mcr.microsoft.com/dotnet/sdk:10.0 AS intake", docker);
+        Assert.Contains("CREDREM_SOURCE=", docker);
+        var compose = File.ReadAllText(Path.Combine(root, "docker-compose.yml"));
+        Assert.Contains("/gatherers:/gatherers", compose);
+        Assert.DoesNotContain("/config:/config:ro", compose);
+        Assert.Contains("/keys:/keys:ro", compose);
+        Assert.Contains("setup: { condition: service_completed_successfully }", compose); // 'up' alone sets up a new deployment
+        Assert.DoesNotContain("db_key.txt }", compose); // Compose won't start when a secret file is missing
+        Assert.Contains("first-run.sh", docker);
+    }
+
     [Theory]
     [InlineData("site-a", true)]
     [InlineData("..", false)]
