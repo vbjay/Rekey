@@ -15,7 +15,9 @@ Both programs parse arguments with **System.CommandLine** (`--help` on any comma
 
 ```sh
 dotnet build -c Release
-dotnet test
+dotnet test                                    # leaves out integration tests; the network is mocked
+dotnet test -p:Integration=true                # everything: also starts a real intake and viewer on this computer
+dotnet test --filter Category=Integration      # only the integration tests
 
 # 1. On your workstation: key pair. Keep credrem.key.pem here; copy credrem.pub.pem to the targets.
 credrem keygen --out keys            # prompts for a private key password; prints the key id
@@ -43,18 +45,30 @@ or better `--db env:VAR` / `--db file:/path` so the server password stays off th
 
 ## Deploying the intake (setup tooling)
 
-`credrem setup` builds a whole deployment folder: it asks which database to use (or take `--provider`), then creates
-random secrets, the bundle key pair, a self-signed TLS certificate for the intake, `config/intake.json`, an empty
+`credrem setup` needs no options: SQLite, no Docker, this computer's name, and port 8443 or the next one that works here. It uses the current
+folder if that is empty, otherwise `credrem` in it. Run again, it keeps what was chosen before. It also makes a gatherer config named `default` and builds
+`gatherers/default/credgather` with that config inside (skip with `--no-gatherer`). Building needs the .NET SDK and the source code (`--source`); without
+them you still get the config. It creates random secrets, the bundle key pair, a self-signed TLS certificate for the intake, `config/intake.json`, an empty
 upload-token list, `docker-compose.yml` and `.env`.
 
 ```sh
-# With Docker only (runs setup from the image as you):
+# With Docker only, from this source folder (Linux or WSL). The first time it builds the image and sets up ~/credrem with defaults:
+# SQLite, a default gatherer, and an intake that only this computer can reach (set CREDREM_PUBLIC_HOST for others, CREDREM_DIR for another folder).
+scripts/docker-up.sh                             # builds, starts and shows the web viewer's link; use it again after code changes
+# The same by hand:
+docker compose up -d --build
+docker compose exec intake get-viewer            # the web viewer's link (it changes on every start), and how to run the desktop viewer in WSL
+scripts/desktop-wsl.sh                           # the desktop viewer in WSL; Docker builds it, so .NET isn't needed
+docker compose logs setup                        # what the first run did
+
+# Or choose for yourself. Once, make the image; then run setup from it, as you:
+docker build --target intake -t credrem/intake:latest .
 scripts/setup.sh /opt/credrem --provider Postgres --public-host intake.example.com --dns-suffix corp.example.com
-cd /opt/credrem && docker compose up -d          # PostgreSQL (healthy) -> intake on https://:8443
+cd /opt/credrem && docker compose up -d          # PostgreSQL (healthy) -> intake on https://:8543
 
 # Or with the .NET SDK:
-credrem setup --dir /opt/credrem --provider Sqlite --public-host intake.example.com
-credrem setup --dir C:\credrem --mode local ...  # no Docker: then 'credrem serve --config C:\credrem\config\intake.json'
+credrem setup --dir /opt/credrem --mode docker --provider Sqlite --public-host intake.example.com
+credrem setup --dir C:\credrem                   # no Docker: then 'credrem serve --config C:\credrem\config\intake.json'
 ```
 
 | Choice | What runs |
@@ -67,6 +81,39 @@ The intake (`credrem serve`) is an HTTPS upload endpoint plus the inbox watcher.
 decrypted and ingested; files move to `inbox/processed` or `inbox/failed`. The HTTP side never opens the
 database or the private key. Bundles copied into `./inbox` by hand are ingested the same way.
 
+### Docker in WSL
+
+`scripts/setup-wsl-docker.sh` installs Docker Engine and compose in an Ubuntu or Debian WSL that doesn't have them, from Docker's own repository. It does nothing when Docker
+already works; `--check` only reports.
+
+```powershell
+wsl -d Ubuntu -- bash scripts/setup-wsl-docker.sh
+```
+
+Keep a WSL window open while the intake runs: Windows can shut WSL down, containers included, soon after the last one closes.
+
+The intake image contains the .NET 10 SDK, the gatherer's source and the packages it needs, so `scripts/setup.sh` and **Get gatherer** compile gatherers for Windows or Linux in the
+container, without internet access. Builds happen in memory (`/tmp`); the container's disk and `./keys` stay read-only. Running setup again on an older
+deployment replaces its `docker-compose.yml` and keeps the old one as `docker-compose.yml.old`.
+
+### Logs and Seq
+
+`credrem` and both viewers log with Serilog to the console. Docker Compose also runs [Seq](https://datalust.co/seq) to search those logs: http://localhost:8545, on this
+computer only, user `admin`, password in `secrets/seq/admin_password.txt`. `docker compose exec intake get-viewer` shows the address and password. Setup makes the password and an API key once;
+the key can only add logs. The desktop viewer finds both through `intake.json`. Uploads and the viewers work without Seq, and what is logged while it is down is sent when it is back
+(if that isn't too long). Gathered secrets, tokens and keys are never logged. `credgather` logs to its own console only and doesn't know about Seq.
+
+```sh
+credrem setup --mode docker --seq-port 9545      # another port. With Docker only: scripts/setup.sh <folder> --seq-port 9545
+credrem setup --mode docker --no-seq             # console only
+credrem setup --seq-url http://seq.corp.example:5341 --seq-api-key-file key.txt   # a Seq you already have, on the private network; also without Docker
+docker compose up -d --force-recreate            # afterwards, in the deployment folder
+docker compose pull seq && docker compose up -d  # newest Seq (scripts/docker-up.sh does this; '--build' only rebuilds credrem)
+```
+
+Compose accepts [Seq's license](https://datalust.co/doc/eula-current.pdf) for you (`ACCEPT_EULA`); the free one is for one user. The logs are in the volume `credrem_seqdata`, which
+`docker compose down -v` deletes. A deployment from before Seq gets it on the next `scripts/docker-up.sh`, or after running `docker compose up -d` twice.
+
 ### Without Docker
 
 Docker is optional everywhere. `scripts/publish.ps1` (or `.sh`) builds self-contained single-file `credgather` and
@@ -77,6 +124,8 @@ credrem setup --dir C:\credrem --mode local --provider Sqlite --public-host inta
 #   Postgres/SqlServer you already run: --provider Postgres --postgres-connection-file pg.txt (or --sqlserver-connection-file)
 credrem serve --config C:\credrem\config\intake.json         # runs while it is open
 ```
+
+Type `gui` in its window to open the web viewer (it is started if it wasn't running), `gui desktop` for the desktop viewer, or `?` for the list. In Docker, use `get-viewer` instead.
 
 While running, `credrem serve` prints how gatherers connect: this machine's addresses with the port, the certificate
 names and SHA-256 fingerprint, the bundle key id, and the `gatherer-config` / `credgather` commands to use.
@@ -93,9 +142,33 @@ scripts/credrem.sh token list                                # or: credrem token
 scripts/credrem.sh token revoke site-a
 ```
 
+One config can serve many machines. `credgather` identifies each computer by its hardware id, operating system id, system drive serial number and network cards' built-in addresses
+(sent as hashes inside the encrypted bundle). The intake remembers them the first time it sees a computer name. A later bundle with that name but other values, or with none, is not loaded:
+it goes to `inbox/failed/` and the log says what differs. After a reinstall or new hardware, accept it with `credrem accept <bundle id> --dir <setup folder>`.
+The `fingerprint` section of the host metadata lists the version and the parts used, without values. If a later version uses other parts, computers already remembered are compared on the parts both versions share, so updating doesn't hold their bundles.
+This stops another server from using a known name. It can't stop someone who has already read those values on that computer, or who uses a name before the real computer has reported.
+
+Bundles are also signed with the config's upload token, over the whole encrypted file. The header holds a token id, not the token. An upload must be signed with the token that sends it, and bundles copied into the inbox by hand are checked the same way.
+Unsigned bundles (`--offline` configs, or `--public-key` without a config) and bundles signed with a token this intake didn't issue are held in `inbox/failed/` until you run `credrem accept`; a wrong signature is never accepted.
+Both viewers have a warnings panel, urgent ones first: rotated secrets that a later scan still found, bundles that were not loaded (with the reason), and hosts whose latest scan had errors. Close a card with its ×. For a bundle that was not loaded, that **deletes the bundle** (it asks first, and it can't be undone); the others are only hidden, for everyone, until it happens again. `credgather` waits up to 30 seconds after uploading to say whether its bundle was loaded or held, and why (exit code 9 when held; the local copy is kept).
+WSL has the same host name as Windows, so `credgather` adds the distro there: `PC01-WSL-Ubuntu`. `--host-name` sets another name.
+Revoking a token blocks both routes: uploads with it are refused, bundles it signed are not loaded from the inbox, and `credrem accept` can't override that. Gather again with a new config. Uploads received before the token was revoked still load.
+`credrem ingest` and `credrem watch` check signatures when given `--upload-tokens <setup folder>/config/upload-tokens.json`.
+
+The intake also checks each bundle's date. Without a timestamp, an upload must be dated within 15 minutes of the intake's own clock; bundles dated in the future are never loaded.
+To know the date for certain, also for bundles carried by hand, set a time server on your own network (any RFC 3161 timestamp server; public ones are refused like every internet address):
+
+```sh
+credrem timestamp --dir . --url http://time.corp.example.com/tsa     # shows and trusts its certificate; --certificate-sha256 to insist on one, --off to stop
+credrem gatherer-config --dir . --name site-b                        # new configs include the time server; restart the intake too
+```
+
+`credgather` then gets two timestamps: one for the bundle's id before it reads the first file, and one over the finished bundle. The intake uses the second as the bundle's date, whatever the scanned machine's clock said and however late the bundle arrives. A hand-carried bundle without both, valid and from that server, is held. The `dates` section of the host metadata shows both times, whether they were confirmed, the name and certificate of the time server that did, and otherwise the reason (`notConfirmedBecause`).
+The time server sees only hashes. The two times show that the bundle was made between them; someone who changes `credgather` could still put in files read earlier. Without a time server, the dates of hand-carried bundles are not confirmed.
+
 On a target: `credgather --config site-a.json` scans, encrypts, uploads, and keeps the local copy unless
 `--delete-after-upload`. If the upload fails the bundle stays on disk (exit code 4) for carrying by hand.
-`--offline` makes a config with only the public key.
+`--offline` makes a config with only the public key; its bundles are unsigned, so each needs `credrem accept`.
 
 With Docker on a Linux target:
 
@@ -105,12 +178,42 @@ GATHER_CONFIG=./gatherers/site-a.json SCAN_PATH=/var/www GATHER_HOST=$(hostname)
 
 IIS servers are Windows: use the single-file `credgather.exe` (`scripts/publish.ps1`) with the same `--config`.
 
+#### A credgather with its config built in
+
+```powershell
+credrem gatherer-config --dir C:\credrem --name site-a
+credrem build-gatherer --dir C:\credrem --name site-a      # needs the .NET SDK and the source code; writes C:\credrem\gatherers\site-a\credgather.exe
+```
+
+**Get gatherer** in the Project panel of either viewer does both steps for the setup it was started from: it uses the intake's present address, port, certificate and time server, and builds
+`gatherers/<name>/credgather.exe` (or `credgather` for Linux). An existing name keeps its token. The same from the command line: `credrem build-gatherer --current --dir C:\credrem --name site-a`.
+Enter a host name there (or `credrem build-gatherer --host intake.corp.example.com`) when the scanned computers reach the intake under another name than the present one, such as `localhost`. The name is kept for later gatherers; it must be on a private network, and the port stays the same.
+
+That copy needs no `gatherer.json` and ignores `--config`, `--public-key`, `--key-id` and `CREDGATHER_CONFIG`. The config is signed with the deployment's own key
+(`keys/config-signing.key.pem`), and `credgather` stops before reading anything if the config was changed, such as where bundles are sent.
+`credrem setup` shows the signing key's id ("Config key id"), and each copy shows the id of the key that signed its config when it starts. Compare the two: the id stays the same
+however often you rebuild `credgather`. It shows the config came from your setup, not that the program is unmodified: a rebuilt fake could print any id. `build-gatherer` also prints the SHA-256 of that one build.
+The upload token can still be read out of the exe: treat the exe like the config file, and revoke the token if a copy leaks.
+
+### Who can open the deployment folder (Windows)
+
+A new folder under `C:\` can be read and changed by every account on the computer. `credrem setup` removes that access before it writes any key: only you, Administrators and SYSTEM can open the deployment.
+`serve` warns when a deployment is still open, for example one made by an older version. Lock it from an administrator terminal:
+
+```powershell
+credrem protect --dir C:\credrem
+credrem protect --dir C:\credrem --allow DOMAIN\svc-credrem   # when another account runs the intake
+```
+
 ### Keeping keys safe across `docker compose down`
 
 Nothing that matters lives only inside Docker: `./keys`, `./secrets`, `./tls`, `./config` and `./data` are host folders,
 and PostgreSQL uses the external volume `credrem_pgdata`, so `docker compose down` (even `-v`) loses none of them.
 **Back up `./secrets` and `./keys` off the machine.** Without `db_key`, `key_password` and the private key nothing can be decrypted.
 `setup --force` regenerates the certificate and compose file but never `db_key`, `key_password` or the key pair.
+
+Docker publishes the intake on 8543, the viewer on 8544 and Seq on 8545 (not its usual 5341), so it can run beside a credrem without Docker (8443 and 8444). Choose others with
+`credrem setup --port <intake> --gui-port <viewer>`, with or without Docker; running setup again keeps them. Gatherers have the intake's port built in: build them again after changing it.
 
 Behind a TLS-inspecting proxy, build images with `docker build --secret id=extra_ca,src=proxy-ca.crt ...`.
 
@@ -157,13 +260,52 @@ Run the gatherer again and ingest the new bundle. Each place (file and setting, 
 | A value already marked `rotated` is found again | `needs_rotation` | |
 
 * The comparison happens at ingest. Gatherers leave no secrets or hashes behind on the target.
+* A Key Vault secret whose new value was read by a different machine than the old one becomes `in_progress` until you confirm it.
 * A different server or login is a repointed setting, not a rotation. A setting that was deleted is not treated as rotated either.
 * The details panel lists **Value changes**, and each status change is in the history. Statuses `false_positive` and `accepted_risk` are never overridden.
 * A changed setting shows that the new value is deployed, not that the old one was disabled. Check that at the server or provider.
 
+## Remediation scripts
+
+Both viewers have a **Remediation** panel (**Remediation...** on the details shows it; see [Panels](#panels) for moving it). Enter the new
+secret, and it makes one script per host that puts it where the old one was found: `.ps1` for Windows (Windows PowerShell 5.1 or later),
+`.sh` for Linux (needs `python3`). Save them where you like.
+
+> **Never apply a script you haven't checked.** Back up the files first, do a dry run, read the difference, and only then apply it.
+
+```
+powershell -ExecutionPolicy Bypass -File .\remediate-WEB01-5.ps1            # dry run: changes nothing
+powershell -ExecutionPolicy Bypass -File .\remediate-WEB01-5.ps1 -Apply
+sudo sh ./remediate-lin01-5.sh                                              # dry run
+sudo sh ./remediate-lin01-5.sh --apply
+```
+
+* **Which rows:** with several rows checked (web) or selected (desktop), pick those rows or only the open one. The section lists what the
+  scripts are for. Each item has its own new value; an empty one is skipped. Linked credentials are one login, so they share a value.
+* **Collecting:** *Add to collection* keeps what you entered while you select other rows and add more. *Generate* then makes one script per
+  host for everything collected. Entering a credential again replaces its value. The collection is in memory only.
+* **The dry run** makes the changes to a copy in memory, checks that the new value reads back, shows the lines that differ with the secrets
+  hidden (`-ShowSecrets` / `--show-secrets` shows them), and says when a file couldn't be written.
+* **Only the old secret is replaced,** and only in the setting where it was found. A setting that holds something else is left alone and
+  reported. Comments, layout, encoding and permissions stay. The exit code is 1 when anything needs attention.
+* **Quoting** is done for you: type the secret as it is. The script holds it as base64 and writes it as the XML, JSON, connection string or
+  URL needs it.
+* **Only on its own host:** the computer's name must match, and the operating system's id when the scan recorded one. `-AnyHost` /
+  `--any-host` skips that, for example after a rename.
+* **User secrets** of the account running the script are set with `dotnet user-secrets set --id <id>`. That command writes the file again
+  with flat keys and without comments. Another account's, or without the .NET SDK, the file itself is edited.
+* **Azure Key Vault** secrets get one script for all vaults, to run on any computer with `az`. It uses the session `az` has, or runs
+  `az login` once, then `az keyvault secret set` for each. Vault names can't contain `:`, so `Smtp:Password` is `Smtp--Password` there.
+  Content type and tags are kept; an expiry date is not, and the script says so. The old version stays in the vault until you disable it.
+* **By hand:** encrypted config sections, certificates in a vault, and secrets whose value isn't stored are listed with what to do.
+
+A script holds the new secrets (base64 hides nothing), so keep it private and delete it afterwards, or tick *Keep the new values out of
+the scripts* and it asks when it runs. Its backup folder, beside the script, holds the old secrets. Scripts don't change the secret where
+it is issued, and don't mark anything rotated: the next scan does that.
+
 ## Projects: new, export and import
 
-The database holds one project at a time (an engagement, a client, a trial run): its findings, secrets, statuses, links, hosts and DNS settings. Use the **Project** section of the side panel in either viewer, or:
+The database holds one project at a time (an engagement, a client, a trial run): its findings, secrets, statuses, links, hosts and DNS settings. Use the **Project** panel in either viewer, or:
 
 ```sh
 credrem project --db data/findings.db                          # what is open, and the exported projects
@@ -181,10 +323,13 @@ credrem project import --db data/findings.db Contoso-20260105-101500.credproj
 * A new project keeps your DNS suffixes and aliases unless you untick it (`--clear-dns`). An imported one brings its own.
 * PostgreSQL and SQL Server: `new --discard-current` works; for export and import use the server's own tools.
 
-## Adding an analyzer
-## Adding an analyzer
+## Analyzers
 
-Create a public class with a parameterless constructor in `CredRemediation.Core` that implements `IFileAnalyzer`:
+Each analyzer finds credentials in one kind of file and knows only `CredRemediation.Core`, not the other analyzers or the rest of credgather. The ones it
+comes with are separate projects (`src/CredRemediation.Analyzers.*`), and MEF (`System.Composition`) loads them the same way as any you add.
+
+To add one, make a class library that references `CredRemediation.Core` (the project or its DLL) and implement `IFileAnalyzer` in a public class.
+It needs no attributes:
 
 ```csharp
 public sealed class DotEnvAnalyzer : IFileAnalyzer
@@ -197,14 +342,29 @@ public sealed class DotEnvAnalyzer : IFileAnalyzer
 }
 ```
 
-`AnalyzerRegistry.CreateDefault()` discovers it automatically (`credgather --list-analyzers`). Use `FindingFactory` and
-`SecretHeuristics` so connection-string parsing, endpoint extraction, placeholder skipping and masking stay consistent.
-Throw `FormatException` for unparsable files: the gatherer records it and carries on.
+Then choose what goes into the gatherers of a setup, and build them again:
+
+```
+credrem analyzers add Acme.DotEnv.dll --dir <setup folder>                  # with the DLLs it needs, if any, in the same command
+credrem analyzers add Acme.Packs --version 1.2.0 --dir <setup folder>       # a NuGet package, at exactly that version
+credrem analyzers remove CredRemediation.Analyzers.UserSecrets --dir <setup folder>   # leave out one it comes with; 'add' puts it back
+credrem analyzers list --dir <setup folder>
+credrem build-gatherer --dir <setup folder>
+credgather --list-analyzers                                                 # what this copy has, and from which pack
+```
+
+* **They are compiled into credgather**, never picked up from a folder on the scanned server: someone who can put a DLL there gets nothing run.
+* **Add only what you trust.** An analyzer runs with credgather's rights on every server and sees the files it reads.
+* A DLL is copied to `config/analyzers` with its SHA-256; the build stops if it was changed since.
+* The gatherer config is signed, the added code is not. A NuGet package is downloaded from the sources set up for the computer that builds, so the intake container needs internet access for one; a DLL works offline.
+
+Use `FindingFactory` and `SecretHeuristics` so connection-string parsing, endpoint extraction, placeholder skipping and masking stay consistent.
+Throw `FormatException` for unparsable files: the gatherer records it and carries on. Any other failure is recorded too, without its message.
 
 Built in:
 
 * `web.config`: web/app/machine/exe/dll `.config`, `applicationHost.config`; follows `configSource` and `appSettings file=` links.
-* `appsettings.json`: `appsettings*.json` and user-secrets `secrets.json`.
+* `appsettings.json`: `appsettings*.json` and user-secrets `secrets.json`. Findings are named by the full key, as in `dotnet user-secrets`: `Smtp:Password`, `Clients:0:ApiKey`.
 * `user-secrets`: `.csproj`/`.vbproj`/`.fsproj`/`Directory.Build.props` with `<UserSecretsId>`. Reads that id's `secrets.json`
   in every user profile. Before analyzing, the gatherer runs `dotnet --list-sdks`; when an SDK is present it also uses
   `dotnet user-secrets list --id <id> --json` for the current user (by id, so no project code is evaluated).
@@ -212,7 +372,7 @@ Built in:
 
 ## Host metadata
 
-Before scanning, metadata providers record facts about the machine and the run in the bundle: host name, FQDN, domain,
+Before scanning, metadata providers record facts about the machine and the run in the bundle: host name, FQDN (from the computer's domain, DNS, or else the network connection's DNS suffix; `fqdnSource` says which), domain,
 OS, architecture, uptime, time zone, user and elevation, every network interface (addresses and prefixes, MAC, gateways,
 DNS servers, DNS suffix, DHCP, like `ipconfig /all`), the DNS search list, installed .NET SDKs, and the gatherer's version
 and exact arguments. Environment variables are not collected (they often hold secrets).
@@ -226,14 +386,14 @@ is discovered automatically; its section appears under its `Name`.
 
 ## Viewing findings (web and desktop)
 
-Two viewers share one service (`FindingsViewer`), so they behave the same: three tabs (Credentials, Groups, Hosts), a side panel with Project and DNS and linking (opening one closes the other, and clicking an open header closes it; « collapses the panel to a strip, » opens it), a details panel with where each credential was found, linked logins and status history, Reveal on click (logged, hides itself after a minute), set status for one, several or a whole linked group, link and unlink, DNS suffixes and aliases, and preview or apply linking.
+Two viewers share one service (`FindingsViewer`), so they behave the same: three tabs (Credentials, Groups, Hosts), Project and DNS and linking panels (on the left), a Details panel about the credential or host picked last (where a credential was found, linked logins and status history; or what the gatherer recorded about the host), a Remediation panel, Reveal on click (logged, hides itself after a minute), set status for one, several or a whole linked group, link and unlink, DNS suffixes and aliases, and preview or apply linking.
 
 The credentials list can be grouped by credential type, host it was found on, server it logs in to, or status; click a heading to collapse it. By host, a credential found on several machines is listed under each one, and it still counts once when you set a status or link.
 
 Linked groups can be managed in both viewers:
 
 * On the Credentials tab, pick two or more rows and **Link**; **Unlink** takes the picked rows out of their groups. Click a row's colored group number to pick every row in that group.
-* Under **DNS and linking** in the side panel, preview matches by DNS or by same secret, check the ones you want, and **Apply checked**.
+* On the **DNS and linking** panel, preview matches by DNS or by same secret, check the ones you want, and **Apply checked**.
 * On the Groups tab, name a group, merge several, set a status on all of a group, remove one credential, or dissolve the group.
 * **Undo** steps back through the last 20 linking changes made since the viewer started (not status changes).
 * Ingest never links on its own, unless automatic linking is turned on. With it on, a pair you unlink is linked again by the next ingest if it still matches.
@@ -245,9 +405,22 @@ credrem serve --config config/intake.json --gui none       # intake only
 credrem-desktop --config config/intake.json                # desktop viewer on its own (or --db/--provider/--db-key-file)
 ```
 
-* The default comes from `"gui"` in intake.json (`none`, `web` or `desktop`); `--gui` overrides it. `--gui-port` (default 8444), `--gui-bind` (default 127.0.0.1) and `--no-browser` tune the web viewer. `--desktop-path` or `CREDREM_DESKTOP` points to credrem-desktop when it isn't next to credrem.
+* The default comes from `"gui"` in intake.json (`none`, `web` or `desktop`); `--gui` overrides it. `--gui-port` (default 8444, or 8445 when the intake has 8444; never the same port as the intake), `--gui-bind` (default 127.0.0.1) and `--no-browser` tune the web viewer. `--desktop-path` or `CREDREM_DESKTOP` points to credrem-desktop when it isn't next to credrem.
 * The web viewer listens on 127.0.0.1 only, on its own port, separate from the intake port gatherers use. Every start prints a new link with a one-time access token; the browser swaps it for an HttpOnly, SameSite=Strict cookie. Other sites can't call it (Origin check, strict Content-Security-Policy, no framing). Binding anything other than loopback switches it to HTTPS with the intake certificate.
-* In Docker the viewer runs inside the intake container and compose publishes it on the host's 127.0.0.1:8444 only. The link is in `docker compose logs intake`. Set `INTAKE_GUI=none` in `.env` to turn it off.
+* In Docker the viewer runs inside the intake container and compose publishes it on the host's 127.0.0.1:8544 only. `docker compose exec intake get-viewer` shows the link. Set `INTAKE_GUI=none` in `.env` to turn it off.
+
+### Panels
+
+Project, DNS and linking, Details and Remediation are panels you can put where you want, in both viewers. At the start Details is open on the right with Remediation as a tab behind it, and Project and DNS and linking are hidden at the left edge: click a name to show it. In the desktop viewer it slides out over the list, and the pin in its title bar keeps it open. Drag one by its title or tab, or use its ▾ menu:
+
+* **Pop out** gives it a window of its own (desktop) or a browser tab of its own (web). It keeps showing what you select in the list. Double-clicking a row pops out Details. **Put back**, or closing it, returns it to where it was. The browser may ask to allow pop-ups for the viewer.
+* **Open as tab** puts it among Credentials, Groups and Hosts; **Put beside the list** undoes that.
+* **Hide at the edge** leaves only its name there (the pin in the desktop viewer does the same).
+* The web viewer also has **Float here**: over the list, in the same page.
+
+**Layout ▾** at the top puts all panels in tabs, beside the list, or at the edges, or just one pair in tabs. It also closes everything you popped out, which puts those panels back, and resets the layout. The web viewer remembers the layout in the browser; the desktop viewer starts with the usual one. On a narrow screen the web viewer makes every panel a tab.
+
+With several rows selected (desktop) or checked (web), Details shows one credential, and says that a new status goes to all of them. What you typed on a panel stays when you move it; on Remediation it is cleared when you pick other credentials.
 
 ### Markdown
 
@@ -260,6 +433,10 @@ credrem-desktop --config config/intake.json                # desktop viewer on i
 
 See the security plan document for detail.
 
+* Private networks only, with no option to turn it off. `credgather` checks the intake address before it reads any file and stops if it is on the internet; the address is checked again when it connects, and proxies are not used. The intake and the web viewer drop connections from internet addresses. Allowed: 10/8, 172.16/12, 192.168/16, 100.64/10 (VPN overlays), loopback, link-local and IPv6 fc00::/7. For a remote site, use a VPN or carry the encrypted bundle by hand.
+  Limits: behind NAT, a reverse proxy or Docker Desktop the intake sees the forwarder's private address, so keep a firewall in front and never publish the port. Someone who changes the source code, or copies a bundle off the machine themselves, is not stopped by this.
+* Other programs (`dotnet`, `az`) are started by full path from PATH, never from the current folder or from beside `credgather`, and run from a system folder, so a planted program or `global.json` is not used.
+* `credgather` does not open config links to other computers (`\\server\share`), and `--out` must be on the machine itself.
 * Uploads go over HTTPS to an intake whose certificate SHA-256 is pinned in the gatherer config, with an upload-only token (the intake stores only its hash; tokens are revocable). Rate-limited, size-limited, and bundles not encrypted to the intake's key are refused.
 * Bundles are always encrypted to the analyst's RSA-4096 public key (AES-256-GCM, header authenticated). The gatherer has no plaintext mode and cannot decrypt its own output. `--key-id` stops a run if the public key file was swapped.
 * Every bundle has a SHA-256 (printed and in a `.sha256` sidecar) that ingest verifies.
@@ -272,7 +449,8 @@ See the security plan document for detail.
 ## Layout
 
 ```
-src/CredRemediation.Core       models, analyzers, scanner, bundle encryption
+src/CredRemediation.Core       models, scanner, bundle encryption, what analyzers build on
+src/CredRemediation.Analyzers.* one project per analyzer
 src/CredRemediation.Store      Dapper storage: SQLite/SQLCipher, PostgreSQL, SQL Server; linking
 src/CredRemediation.Gatherer   credgather
 src/CredRemediation.Tool       credrem (CLI, setup, HTTPS intake, Blazor web viewer)
