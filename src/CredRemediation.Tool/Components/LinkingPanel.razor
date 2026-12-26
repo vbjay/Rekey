@@ -1,8 +1,8 @@
 @inject FindingsViewer Viewer
-@implements IDisposable
+@inherits ListPanel
 @* DNS and linking. In the docking area or in a tab of its own. *@
 <div class="side-body">
-    @if (_error is not null) { <p class="error" role="alert">@_error <button class="link" @onclick="() => _error = null">dismiss</button></p> }
+    @if (Error is not null) { <p class="error" role="alert">@Error <button class="link" @onclick="() => Error = null">dismiss</button></p> }
     @if (S.Notice is not null) { <p class="notice" role="status">@S.Notice</p> }
     <section class="card">
         <h3>Linking</h3>
@@ -54,36 +54,12 @@
 </div>
 
 @code {
-    [Parameter, EditorRequired] public required ListLink Link { get; set; }
-
-    private ListLink? _joined;
-    private string? _error;
-
-    protected override async Task OnParametersSetAsync()
-    {
-        if (_joined == Link) return;
-        Leave();
-        _joined = Link;
-        _joined.Changed += OnChanged;
-        await Guard(LoadAsync);
-    }
-
-    private void OnChanged() => _ = InvokeAsync(async () => { await Guard(LoadAsync); StateHasChanged(); });
-    private void Leave() { if (_joined is not null) _joined.Changed -= OnChanged; }
-    public void Dispose() => Leave();
-
-    private async Task Guard(Func<Task> f)
-    {
-        try { await f(); }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException or InvalidDataException or System.Data.Common.DbException) { _error = ex.Message; }
-    }
-
     // Shared, so a preview and what was typed are still there after a move to another tab.
     private LinkingInput S => Link.Linking;
     private IReadOnlyList<string> _suffixes = [];
     private IReadOnlyList<ResolutionView> _resolutions = [];
 
-    private async Task LoadAsync()
+    protected override async Task LoadAsync()
     {
         if (S.Generation != Viewer.Generation) { S.Forget(); S.Generation = Viewer.Generation; } // another project: its numbers mean other credentials
         _suffixes = await Viewer.SuffixesAsync();
