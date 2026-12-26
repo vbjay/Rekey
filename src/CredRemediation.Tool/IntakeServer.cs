@@ -47,8 +47,9 @@ internal static class IntakeServer
             throw new ArgumentException($"The web viewer and the intake can't both use port {cfg.Port}. Give the viewer another one: --gui-port {IntakeConfig.GuiPortBeside(cfg.Port)}, or guiPort in intake.json.");
     }
 
+    /// <param name="openDesktop">Opens the desktop viewer and says so, for the 'gui desktop' command.</param>
     public static async Task<int> RunAsync(IntakeConfig cfg, Func<string, string> readSecretFile, CancellationToken ct, Action? onDatabaseReady = null,
-        bool webGui = false, bool openBrowser = true, Deployment? deployment = null)
+        bool webGui = false, bool openBrowser = true, Deployment? deployment = null, Func<string>? openDesktop = null)
     {
         if (webGui) CheckGuiPort(cfg);
         var dbKey = readSecretFile(cfg.DatabaseKeyFile);
@@ -132,6 +133,13 @@ internal static class IntakeServer
         }
         else if (inContainer) ViewerLink.Save(ViewerLink.DefaultFile, null);
         onDatabaseReady?.Invoke();
+        if (!inContainer && !Console.IsInputRedirected)
+        {
+            Console.WriteLine("Type ? for commands, such as 'gui' to open the viewer.");
+            var commands = new ServeCommands(async () => { var url = await StartViewerAsync(); if (openBrowser) WebUiHost.TryOpenBrowser(url); return LinkText(url); },
+                openDesktop ?? (() => "The desktop viewer can't be opened from here."));
+            _ = commands.RunAsync(Console.In, Console.Out, cts.Token); // not awaited: it may be waiting for a line that never comes
+        }
         var web = app.RunAsync(cts.Token);
         var watcher = intake.WatchAsync(inbox, TimeSpan.FromSeconds(Math.Max(1, cfg.WatchIntervalSeconds)), once: false, autoLink: cfg.AutoLink, log, cts.Token);
         await Task.WhenAny(web, watcher);

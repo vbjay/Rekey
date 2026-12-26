@@ -604,7 +604,7 @@ serve.SetAction(async (p, ct) =>
         return $"Opened the desktop viewer ({exe}).";
     }
     Action? onReady = gui == "desktop" ? () => Console.WriteLine(OpenDesktop()) : null;
-    return await IntakeServer.RunAsync(cfg, f => File.ReadAllText(f).Trim(), ct, onReady, webGui: gui == "web", openBrowser: !p.GetValue(noBrowserOpt), deployment: File.Exists(deployment.Info) ? deployment : null);
+    return await IntakeServer.RunAsync(cfg, f => File.ReadAllText(f).Trim(), ct, onReady, webGui: gui == "web", openBrowser: !p.GetValue(noBrowserOpt), deployment: File.Exists(deployment.Info) ? deployment : null, OpenDesktop);
 });
 root.Subcommands.Add(serve);
 
