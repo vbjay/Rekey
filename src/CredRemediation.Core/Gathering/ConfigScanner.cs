@@ -58,7 +58,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
 
         // Pre-scan probe: is a .NET SDK here? It decides whether 'dotnet user-secrets' can be used.
         var sdks = options.UserSecretsCli == UserSecretsCliMode.Off ? [] : EnvironmentProbe.DotnetSdks(TimeSpan.FromSeconds(20));
-        host = host with { DotnetSdks = sdks };
+        host = host with { DotnetSdks = sdks, Identity = MachineIdentity.Collect(), IdentityVersion = MachineIdentity.Version };
         _useCli = options.UserSecretsCli == UserSecretsCliMode.On || options.UserSecretsCli == UserSecretsCliMode.Auto && sdks.Count > 0;
         options.Log?.Invoke(sdks.Count > 0
             ? $".NET SDK found ({sdks.Count}); dotnet user-secrets CLI {(_useCli ? "on" : "off")}"

@@ -100,6 +100,10 @@ public sealed record HostInfo
     public List<string> DnsSuffixes { get; init; } = [];
     /// <summary>Output of 'dotnet --list-sdks' on the machine (empty when no SDK), from the pre-scan probe.</summary>
     public List<string> DotnetSdks { get; init; } = [];
+    /// <summary>Hashes that tell this computer from others (see MachineIdentity). Null from gatherers older than this check.</summary>
+    public List<string>? Identity { get; init; }
+    /// <summary>Which version of the parts list <see cref="Identity"/> was made with (MachineIdentity.PartsByVersion).</summary>
+    public int IdentityVersion { get; init; } = 1;
 }
 
 public sealed record ScannedFile

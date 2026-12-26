@@ -125,6 +125,25 @@ public sealed class SystemMetadata : IMetadataProvider
     }
 }
 
+/// <summary>Which parts the machine fingerprint was made from. Names only: the values are hashed and kept out of reports.</summary>
+public sealed class FingerprintMetadata : IMetadataProvider
+{
+    public string Name => "fingerprint";
+
+    public JsonNode Collect(MetadataContext ctx)
+    {
+        var used = Gathering.MachineIdentity.Collect().Select(i => i.Split(':')[0]).ToList();
+        JsonArray Names(IEnumerable<string> n) => new(n.Select(s => (JsonNode?)JsonValue.Create(s)).ToArray());
+        return new JsonObject
+        {
+            ["version"] = Gathering.MachineIdentity.Version,
+            ["parts"] = Names(used.Distinct()),
+            ["notAvailable"] = Names(Gathering.MachineIdentity.PartsByVersion[Gathering.MachineIdentity.Version].Except(used)),
+            ["networkCards"] = used.Count(k => k == "network"),
+        };
+    }
+}
+
 /// <summary>Network configuration, like 'ipconfig /all': interfaces, addresses, gateways, DNS servers and suffixes.</summary>
 public sealed class NetworkMetadata : IMetadataProvider
 {
