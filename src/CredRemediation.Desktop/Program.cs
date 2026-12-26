@@ -63,8 +63,7 @@ public static class Program
         else
         {
             db ??= Environment.GetEnvironmentVariable("CREDREM_DB") ?? throw new ArgumentException("Pass --config <intake.json> or --db with --db-key-file.");
-            if (db.StartsWith("file:", StringComparison.Ordinal)) db = File.ReadAllText(db[5..]).Trim();
-            else if (db.StartsWith("env:", StringComparison.Ordinal)) db = Environment.GetEnvironmentVariable(db[4..]) ?? throw new ArgumentException($"{db[4..]} is not set.");
+            db = DatabaseTarget.Read(db);
             var key = keyFile is not null ? File.ReadAllText(keyFile).Trim()
                 : Environment.GetEnvironmentVariable("CREDREM_DB_KEY") ?? throw new ArgumentException("Pass --db-key-file or set CREDREM_DB_KEY.");
             store = CredentialStore.Open(provider, db, key, createIfMissing: false);

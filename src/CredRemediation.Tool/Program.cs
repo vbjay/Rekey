@@ -19,15 +19,7 @@ var providerOpt = new Option<StoreProvider>("--provider", "-p")
 };
 var dbKeyFileOpt = new Option<string?>("--db-key-file") { Description = $"File holding the database key. Otherwise ${Secrets.DbKeyEnv}, otherwise you are prompted.", Recursive = true };
 
-string DbTarget(ParseResult p)
-{
-    var db = p.GetValue(dbOpt) ?? throw new InvalidOperationException("--db is required for this command.");
-    if (db.StartsWith("file:", StringComparison.Ordinal))
-        db = File.ReadAllText(db[5..]).Trim();
-    else if (db.StartsWith("env:", StringComparison.Ordinal))
-        db = Environment.GetEnvironmentVariable(db[4..]) is { Length: > 0 } v ? v : throw new InvalidOperationException($"Environment variable {db[4..]} is not set.");
-    return db;
-}
+string DbTarget(ParseResult p) => DatabaseTarget.Read(p.GetValue(dbOpt) ?? throw new InvalidOperationException("--db is required for this command."));
 
 bool IsNewSqlite(ParseResult p) => p.GetValue(providerOpt) == StoreProvider.Sqlite && !File.Exists(DbTarget(p));
 

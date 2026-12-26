@@ -60,9 +60,7 @@ internal static class IntakeServer
         var inbox = Directory.CreateDirectory(cfg.Inbox).FullName;
         var maxBytes = cfg.MaxBundleMegabytes * 1024L * 1024L;
 
-        var dbTarget = cfg.Database.StartsWith("file:", StringComparison.Ordinal) ? File.ReadAllText(cfg.Database[5..]).Trim()
-            : cfg.Database.StartsWith("env:", StringComparison.Ordinal) ? Environment.GetEnvironmentVariable(cfg.Database[4..]) ?? ""
-            : cfg.Database;
+        var dbTarget = DatabaseTarget.Read(cfg.Database);
 
         // Fail at start-up, not on the first upload, if anything is wrong with the keys or database.
         using var store = CredentialStore.Open(cfg.Provider, dbTarget, dbKey, createIfMissing: true);

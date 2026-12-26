@@ -119,9 +119,7 @@ public static class IntakeConfigHost
         var cfg = IntakeConfig.Load(configPath);
         string Map(string p) => MapPath(configPath, p);
 
-        var target = cfg.Database;
-        if (target.StartsWith("file:", StringComparison.Ordinal)) target = File.ReadAllText(Map(target[5..])).Trim();
-        else if (target.StartsWith("env:", StringComparison.Ordinal)) target = Environment.GetEnvironmentVariable(target[4..]) ?? "";
+        var target = DatabaseTarget.Read(cfg.Database, Map);
         if (cfg.Provider == StoreProvider.Sqlite) target = Map(target);
         var key = File.ReadAllText(Map(cfg.DatabaseKeyFile)).Trim();
         return (cfg.Provider, target, key);
