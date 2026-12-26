@@ -103,6 +103,15 @@ computer only, user `admin`, password in `secrets/seq/admin_password.txt`. `dock
 the key can only add logs. The desktop viewer finds both through `intake.json`. Uploads and the viewers work without Seq, and what is logged while it is down is sent when it is back
 (if that isn't too long). Gathered secrets, tokens and keys are never logged. `credgather` logs to its own console only and doesn't know about Seq.
 
+The intake and both viewers also record **traces**: timed, nested steps (.NET activities), with the log lines written during them. In Seq, an upload is one tree: the request, decrypting, storing, finding rotated
+secrets. Linking, status changes, gatherer builds and web requests are traced too. The console shows plain lines unless you ask for more:
+
+| Where | Setting | Default |
+| --- | --- | --- |
+| Seq | `"logLevel"` in `intake.json` | `Debug`: all steps and details. `Verbose` adds each viewer refresh and SQL statement (without values). |
+| Console of the intake and viewers | `"consoleLogLevel"` in `intake.json`, or the variable `CREDREM_LOG_LEVEL` | `Information`. From `Debug` on it shows steps and how long they took. |
+| `credgather` | `--verbose` | Off. The bundle always records how long each part of the scan took (`timings` in the host's metadata). |
+
 ```sh
 credrem setup --mode docker --seq-port 9545      # another port. With Docker only: scripts/setup.sh <folder> --seq-port 9545
 credrem setup --mode docker --no-seq             # console only

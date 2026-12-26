@@ -1,3 +1,4 @@
+using CredRemediation.Core.Logging;
 using System.Text.Json;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -37,7 +38,15 @@ internal static class GathererBuilder
     private static bool IsSource(string folder) => File.Exists(Path.Combine(folder, Marker)) && File.Exists(Path.Combine(folder, Project));
 
     /// <summary>Builds gatherers/&lt;name&gt;/credgather from gatherers/&lt;name&gt;.json. Returns what is missing or went wrong, or null when it worked.</summary>
-    public static string? Build(Deployment d, string name, string? source, string? runtime, string? outFolder)
+    public static string? Build(Deployment d, string name, string? source, string? runtime, string? outFolder) => Spans.Run("build gatherer", span =>
+    {
+        span.With("Gatherer", name).With("Runtime", runtime ?? DefaultRuntime);
+        var problem = BuildCore(d, name, source, runtime, outFolder);
+        if (problem is not null) span.Fail("not built");
+        return problem;
+    });
+
+    private static string? BuildCore(Deployment d, string name, string? source, string? runtime, string? outFolder)
     {
         if (source is not null && !IsSource(source)) return $"{source} is not the credrem source folder";
         runtime ??= DefaultRuntime;

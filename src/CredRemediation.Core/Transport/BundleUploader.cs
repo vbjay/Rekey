@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using CredRemediation.Core.Bundles;
+using CredRemediation.Core.Logging;
 
 namespace CredRemediation.Core.Transport;
 
@@ -50,6 +51,16 @@ public static class BundleUploader
     public static async Task<UploadResult> UploadAsync(GathererConfig config, byte[] bundleBytes, string fileName, Serilog.ILogger? log,
         int attempts = 3, CancellationToken ct = default, HttpClient? http = null, TimeSpan? retryAfter = null)
     {
+        using var span = Logging.Spans.Start("send bundle", System.Diagnostics.ActivityKind.Client).With("Bytes", bundleBytes.Length);
+        var result = await SendAsync(config, bundleBytes, fileName, log, attempts, ct, http, retryAfter);
+        span.With("StatusCode", result.StatusCode);
+        if (!result.Ok) span.Fail("not accepted");
+        return result;
+    }
+
+    private static async Task<UploadResult> SendAsync(GathererConfig config, byte[] bundleBytes, string fileName, Serilog.ILogger? log,
+        int attempts, CancellationToken ct, HttpClient? http, TimeSpan? retryAfter)
+    {
         if (config.IntakeUrl is null) throw new InvalidOperationException("The config has no intake URL.");
         using var own = http is null ? CreateClient(config.ServerCertificateSha256!, TimeSpan.FromMinutes(5)) : null;
         var client = http ?? own!; // tests pass one that answers without a network
@@ -59,6 +70,7 @@ public static class BundleUploader
         UploadResult last = new(false, 0, "not attempted");
         for (var attempt = 1; attempt <= attempts; attempt++)
         {
+            log?.Debug("Sending {Bytes} bytes to {Url}, attempt {Attempt} of {MaxAttempts}", bundleBytes.Length, url, attempt, attempts);
             try
             {
                 using var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = new ByteArrayContent(bundleBytes) };
@@ -69,6 +81,7 @@ public static class BundleUploader
                 using var resp = await client.SendAsync(req, ct);
                 var body = await resp.Content.ReadAsStringAsync(ct);
                 last = new UploadResult(resp.IsSuccessStatusCode, (int)resp.StatusCode, Summarize(body));
+                log?.Debug("The intake answered {StatusCode}: {Answer}", last.StatusCode, last.Message);
                 // 4xx means the intake refused it (bad token, wrong key...): retrying will not help.
                 if (resp.IsSuccessStatusCode || (int)resp.StatusCode is >= 400 and < 500) return last;
             }

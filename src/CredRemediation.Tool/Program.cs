@@ -274,6 +274,7 @@ watch.SetAction(async (p, ct) =>
     using var s = OpenStore(p, create: true);
     var intake = new Intake(s, PrivateKeyLoader(p), !p.GetValue(noValuesOpt), TokensFrom(p));
     await using var log = SeqLogs.Create("credrem", new CredRemediation.Core.Logging.KnownSecrets(), null, () => null);
+    using var spans = CredRemediation.Core.Logging.Spans.Listen(log);
     try
     {
         // Unlock the private key up front so a bad key or password fails at start-up, not on the first bundle.

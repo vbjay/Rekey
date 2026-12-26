@@ -51,6 +51,10 @@ public sealed record IntakeConfig
     public string? SeqLocalUrl { get; init; }
     /// <summary>File holding the Seq API key, which can only add events. Never the key itself.</summary>
     public string? SeqApiKeyFile { get; init; }
+    /// <summary>How much goes to Seq: Verbose (also every read and SQL statement), Debug, Information, Warning.</summary>
+    public Serilog.Events.LogEventLevel LogLevel { get; init; } = Serilog.Events.LogEventLevel.Debug;
+    /// <summary>The same for the console. The variable CREDREM_LOG_LEVEL wins over it.</summary>
+    public Serilog.Events.LogEventLevel ConsoleLogLevel { get; init; } = Serilog.Events.LogEventLevel.Information;
 
     /// <summary>Time server put into new gatherer configs. Set by 'credrem timestamp'.</summary>
     public string? TimestampUrl { get; init; }

@@ -17,13 +17,28 @@ public static class Logs
     public const string Area = "Area";
 
     /// <summary>The gatherer's log: the console only. It runs on servers that may be compromised, so it never learns where the logs are kept.</summary>
-    public static Logger ForGatherer(bool quiet) => Create("credgather", new KnownSecrets(), to =>
+    public static Logger ForGatherer(bool quiet, bool verbose = false) => Create("credgather", new KnownSecrets(), to =>
     {
-        if (!quiet) to.Console(new OneLine(timestamps: false), standardErrorFromLevel: LogEventLevel.Verbose);
+        if (verbose) to.Console(new OneLine(), standardErrorFromLevel: LogEventLevel.Verbose);
+        else if (!quiet) to.Console(new OneLine(timestamps: false), standardErrorFromLevel: LogEventLevel.Verbose);
+    }, verbose ? LogEventLevel.Debug : LogEventLevel.Information);
+
+    /// <summary>Set to e.g. Debug to see more on the console of any program here, whatever its config says.</summary>
+    public const string LevelVariable = "CREDREM_LOG_LEVEL";
+
+    /// <summary>The console of the intake and the viewers. Timed steps are shown from level Debug on; the usual console stays readable without them.</summary>
+    public static void ToConsole(LoggerSinkConfiguration to, LogEventLevel level) => to.Logger(c =>
+    {
+        c.MinimumLevel.Is(level);
+        if (level > LogEventLevel.Debug) c.Filter.ByExcluding(e => Spans.Took(e) is not null);
+        c.WriteTo.Console(new OneLine());
     });
 
-    public static Logger Create(string program, KnownSecrets secrets, Action<LoggerSinkConfiguration> sinks) => new LoggerConfiguration()
-        .MinimumLevel.Information()
+    public static LogEventLevel ConsoleLevel(LogEventLevel configured) =>
+        Enum.TryParse<LogEventLevel>(Environment.GetEnvironmentVariable(LevelVariable), ignoreCase: true, out var level) && Enum.IsDefined(level) ? level : configured;
+
+    public static Logger Create(string program, KnownSecrets secrets, Action<LoggerSinkConfiguration> sinks, LogEventLevel level = LogEventLevel.Information) => new LoggerConfiguration()
+        .MinimumLevel.Is(level)
         .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
         .MinimumLevel.Override("System", LogEventLevel.Warning)
         .MinimumLevel.Override("Microsoft.AspNetCore.DataProtection", LogEventLevel.Error) // warns about storing keys, but the viewer keeps them in memory
@@ -43,8 +58,12 @@ public static class Logs
             if (timestamps && e.Level >= LogEventLevel.Warning) text.Write(e.Level == LogEventLevel.Warning ? "WARNING " : "ERROR ");
             if (e.Properties.TryGetValue(Area, out var area) && area is ScalarValue { Value: string name }) text.Write(name + ": ");
             Message.Format(e, text);
+            if (Spans.Took(e) is { } took) text.Write($" ({string.Join(", ", Tags(e).Prepend($"{took.TotalMilliseconds:0.0} ms"))})");
             if (e.Exception is not null) text.Write($" {e.Exception}");
             output.WriteLine(string.Concat(text.ToString().Select(c => char.IsControl(c) ? ' ' : c)));
         }
+
+        private static IEnumerable<string> Tags(LogEvent e) => e.Properties
+            .Where(p => p.Key is not (Area or "Program" or "SpanStartTimestamp" or "ParentSpanId" or "SpanKind" or "SourceContext" or "ActivitySource")).Select(p => $"{p.Key}: {p.Value}");
     }
 }

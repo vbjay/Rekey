@@ -1,3 +1,4 @@
+using CredRemediation.Core.Logging;
 using System.Text.Json.Nodes;
 
 namespace CredRemediation.Store;
@@ -45,14 +46,23 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
 
     public static IReadOnlyList<string> Statuses => CredentialStatus.All;
 
-    private async Task<T> Run<T>(Func<Task<T>> f)
+    /// <summary>Asked again on every refresh.</summary>
+    private static readonly HashSet<string> Reads = [nameof(SummaryAsync), nameof(CredentialsAsync), nameof(DetailAsync), nameof(GroupsAsync), nameof(GroupNamesAsync), nameof(HostsAsync),
+        nameof(BundlesAsync), nameof(SuffixesAsync), nameof(ResolutionsAsync), nameof(ProjectHasDataAsync), nameof(ProjectFilesAsync), nameof(WarningsAsync)];
+
+    private async Task<T> Run<T>(Func<Task<T>> f, [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
+        var step = "viewer: " + name.Replace("Async", "");
+        using var span = Reads.Contains(name) ? Spans.Read(step) : Spans.Start(step);
+        var waited = System.Diagnostics.Stopwatch.StartNew();
         await _gate.WaitAsync();
+        span.With("WaitedMs", waited.ElapsedMilliseconds);
         try { return await f(); }
+        catch (Exception ex) { span.Fail(ex); throw; }
         finally { _gate.Release(); }
     }
 
-    private Task<T> Run<T>(Func<T> f) => Run(() => Task.FromResult(f()));
+    private Task<T> Run<T>(Func<T> f, [System.Runtime.CompilerServices.CallerMemberName] string name = "") => Run(() => Task.FromResult(f()), name);
 
     /// <summary>What a person should look at. Held uploads are missing when the viewer doesn't know the inbox.</summary>
     public async Task<WarningList> WarningsAsync()

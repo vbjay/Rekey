@@ -1,3 +1,4 @@
+using CredRemediation.Core.Logging;
 using System.Net;
 using System.Text.Json;
 using CredRemediation.Core.Detection;
@@ -144,7 +145,15 @@ public sealed partial class CredentialStore
     /// Addresses come from (1) manual aliases, (2) lookups the gatherer made on each machine, (3) the gathered machines'
     /// own names and IPs, and optionally (4) live lookups from where credrem runs.
     /// </summary>
-    public async Task<IReadOnlyList<LinkProposal>> LinkByDnsAsync(DnsLinkOptions options, CancellationToken ct = default)
+    public async Task<IReadOnlyList<LinkProposal>> LinkByDnsAsync(DnsLinkOptions options, CancellationToken ct = default) =>
+        await Spans.RunAsync("link by DNS", async span =>
+        {
+            var found = await LinkByDnsCoreAsync(options, ct);
+            span.With("DryRun", options.DryRun).With("Proposals", found.Count);
+            return found;
+        });
+
+    private async Task<IReadOnlyList<LinkProposal>> LinkByDnsCoreAsync(DnsLinkOptions options, CancellationToken ct)
     {
         var creds = LoadEndpointCredentials();
         if (creds.Count < 2) return [];
@@ -267,7 +276,15 @@ public sealed partial class CredentialStore
     /// Links credentials that hold the same secret and also share some context: the same login, the same server, or the same setting name.
     /// An equal value alone is only reported, as possible reuse. Different logins are never linked.
     /// </summary>
-    public IReadOnlyList<LinkProposal> LinkBySecret(bool dryRun)
+    public IReadOnlyList<LinkProposal> LinkBySecret(bool dryRun) =>
+        Spans.Run("link by same secret", span =>
+        {
+            var found = LinkBySecretCore(dryRun);
+            span.With("DryRun", dryRun).With("Proposals", found.Count);
+            return found;
+        });
+
+    private IReadOnlyList<LinkProposal> LinkBySecretCore(bool dryRun)
     {
         var rows = ListCredentials().Where(c => c.Kind != "ProtectedConfigSection").ToList();
         var names = Query<(long CredentialId, string Name, string Location)>("SELECT DISTINCT credential_id, name, location FROM findings")

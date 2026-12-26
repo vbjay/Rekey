@@ -1,3 +1,4 @@
+using CredRemediation.Core.Logging;
 using System.Data;
 using System.Data.Common;
 using System.Security.Cryptography;
@@ -46,7 +47,10 @@ public sealed partial class CredentialStore : IDisposable
     /// Opens a store. <paramref name="target"/> is a file path for SQLite and a connection string otherwise.
     /// The schema is created on first use. Throws <see cref="InvalidDataException"/> for a wrong key.
     /// </summary>
-    public static CredentialStore Open(StoreProvider provider, string target, string key, bool createIfMissing = true)
+    public static CredentialStore Open(StoreProvider provider, string target, string key, bool createIfMissing = true) =>
+        Spans.Run("open database", span => { span.With("Provider", provider.ToString()); return OpenCore(provider, target, key, createIfMissing); });
+
+    private static CredentialStore OpenCore(StoreProvider provider, string target, string key, bool createIfMissing)
     {
         if (string.IsNullOrEmpty(key)) throw new ArgumentException("A database key is required.", nameof(key));
         var dialect = Dialect.For(provider);
@@ -132,7 +136,17 @@ public sealed partial class CredentialStore : IDisposable
     /// A credential marked rotated that shows up in a bundle gathered after the rotation goes back to needs_rotation.
     /// A place whose value changed since an earlier gather marks the old value rotated (see DetectRotations).
     /// </summary>
-    public IngestResult Ingest(GatherBundle bundle, string? sourceFile = null, bool storeSecretValues = true, string? sourceSha256 = null)
+    public IngestResult Ingest(GatherBundle bundle, string? sourceFile = null, bool storeSecretValues = true, string? sourceSha256 = null) =>
+        Spans.Run("store bundle", span =>
+        {
+            span.With("BundleId", bundle.BundleId).With("Host", bundle.Host.MachineName).With("Files", bundle.Files.Count);
+            var r = IngestCore(bundle, sourceFile, storeSecretValues, sourceSha256);
+            span.With("AlreadyIngested", r.AlreadyIngested).With("Findings", r.Findings).With("NewCredentials", r.NewCredentials)
+                .With("Rotated", r.Rotated).With("PartlyRotated", r.PartlyRotated).With("Reappeared", r.Reappeared);
+            return r;
+        });
+
+    private IngestResult IngestCore(GatherBundle bundle, string? sourceFile, bool storeSecretValues, string? sourceSha256)
     {
         var bundleId = bundle.BundleId.ToString();
         if (Scalar<long>("SELECT count(*) FROM bundles WHERE id = @bundleId", new { bundleId }) > 0)
@@ -243,7 +257,7 @@ public sealed partial class CredentialStore : IDisposable
             findings++;
         }
 
-        var (rotated, partly) = DetectRotations(bundleId, now);
+        var (rotated, partly) = Spans.Run("detect rotations", _ => DetectRotations(bundleId, now));
         scope.Commit();
         return new IngestResult(bundle.BundleId, bundle.Host.MachineName, false, findings, newCreds, reappeared, bundle.Errors.Count, rotated, partly);
     }
@@ -508,12 +522,13 @@ public sealed partial class CredentialStore : IDisposable
         return scope;
     }
 
-    private int Exec(string sql, object? param = null) => _conn.Execute(sql, param, _tx);
-    private IEnumerable<T> Query<T>(string sql, object? param = null) => _conn.Query<T>(sql, param, _tx);
-    private T? QueryFirstOrDefault<T>(string sql, object? param = null) => _conn.QueryFirstOrDefault<T>(sql, param, _tx);
+    private int Exec(string sql, object? param = null) { using var _ = Spans.Statement(sql); return _conn.Execute(sql, param, _tx); }
+    private IEnumerable<T> Query<T>(string sql, object? param = null) { using var _ = Spans.Statement(sql); return _conn.Query<T>(sql, param, _tx); }
+    private T? QueryFirstOrDefault<T>(string sql, object? param = null) { using var _ = Spans.Statement(sql); return _conn.QueryFirstOrDefault<T>(sql, param, _tx); }
 
     private T Scalar<T>(string sql, object? param = null)
     {
+        using var span = Spans.Statement(sql);
         var v = _conn.ExecuteScalar(sql, param, _tx);
         if (v is null || v is DBNull) return default!;
         var target = Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T);

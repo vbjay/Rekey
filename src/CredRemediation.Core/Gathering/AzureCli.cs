@@ -34,6 +34,7 @@ public static class AzureCli
         // Key Vault commands are built in. Skipping extensions is faster, and a broken one can't stop the run.
         psi.Environment["AZURE_EXTENSION_DIR"] = Path.Combine(AppContext.BaseDirectory, "no-az-extensions");
 
+        using var span = Logging.Spans.Start("az " + string.Join(' ', arguments.TakeWhile(a => !a.StartsWith('-'))));
         using var p = Process.Start(psi) ?? throw new InvalidOperationException("The Azure CLI did not start.");
         p.StandardInput.Close(); // never wait for a prompt
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -43,11 +44,14 @@ public static class AzureCli
             var output = ReadAsync(p.StandardOutput.BaseStream, limit.Token);
             var error = ReadAsync(p.StandardError.BaseStream, limit.Token);
             await p.WaitForExitAsync(limit.Token);
+            Logging.Spans.With(span, "ExitCode", p.ExitCode);
+            if (p.ExitCode != 0) Logging.Spans.Fail(span, "exit code " + p.ExitCode);
             return new AzureCliResult(p.ExitCode, await output, await error);
         }
         catch (OperationCanceledException)
         {
             try { p.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            Logging.Spans.Fail(span, "stopped");
             ct.ThrowIfCancellationRequested();
             return new AzureCliResult(-1, "", $"The Azure CLI did not finish within {Timeout.TotalMinutes:0} minutes.");
         }

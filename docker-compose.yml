@@ -95,6 +95,7 @@ services:
       - "${INTAKE_PORT:-8543}:8443"
       - "127.0.0.1:${GUI_PORT:-8544}:8444"
     environment:
+      CREDREM_LOG_LEVEL: "${CREDREM_LOG_LEVEL:-}"         # Debug or Verbose to see more in 'docker compose logs intake'; Seq always gets Debug
       CREDREM_GUI_PUBLISHED_PORT: "${GUI_PORT:-8544}"   # only used to print the right viewer link
     volumes:
       - ${CREDREM_DIR:-${HOME}/credrem}/secrets:/run/secrets:ro

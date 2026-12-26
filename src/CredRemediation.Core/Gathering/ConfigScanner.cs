@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using CredRemediation.Core.Analyzers;
 using CredRemediation.Core.Detection;
+using CredRemediation.Core.Logging;
 using CredRemediation.Core.Models;
 
 namespace CredRemediation.Core.Gathering;
@@ -51,13 +52,26 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
 {
     private bool _useCli;
 
-    public async Task<GatherBundle> ScanAsync(ScanOptions options, CancellationToken ct = default)
+    public Task<GatherBundle> ScanAsync(ScanOptions options, CancellationToken ct = default) => Spans.RunAsync("scan", async span =>
     {
-        var host = HostInfoCollector.Collect(options.ExtraDnsSuffixes);
+        var bundle = await ScanCoreAsync(options, ct);
+        span.With("Host", bundle.Host.MachineName).With("Files", bundle.Files.Count).With("Findings", bundle.Findings.Count).With("Errors", bundle.Errors.Count);
+        return bundle;
+    });
+
+    private async Task<GatherBundle> ScanCoreAsync(ScanOptions options, CancellationToken ct)
+    {
+        // How long each part took goes into the bundle: the gatherer's own log stays on that computer.
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var timings = new System.Text.Json.Nodes.JsonObject();
+        var lap = TimeSpan.Zero;
+        void Took(string part) { var now = clock.Elapsed; timings[part] = (long)(now - lap).TotalMilliseconds; lap = now; }
+
+        var host = Spans.Run("identify computer", _ => HostInfoCollector.Collect(options.ExtraDnsSuffixes));
         if (!string.IsNullOrWhiteSpace(options.MachineNameOverride)) host = host with { MachineName = options.MachineNameOverride.Trim() };
 
         // Pre-scan probe: is a .NET SDK here? It decides whether 'dotnet user-secrets' can be used.
-        var sdks = options.UserSecretsCli == UserSecretsCliMode.Off ? [] : EnvironmentProbe.DotnetSdks(TimeSpan.FromSeconds(20));
+        var sdks = options.UserSecretsCli == UserSecretsCliMode.Off ? [] : Spans.Run("look for .NET SDK", _ => EnvironmentProbe.DotnetSdks(TimeSpan.FromSeconds(20)));
         host = host with { DotnetSdks = sdks, Identity = MachineIdentity.Collect(), IdentityVersion = MachineIdentity.Version };
         _useCli = options.UserSecretsCli == UserSecretsCliMode.On || options.UserSecretsCli == UserSecretsCliMode.Auto && sdks.Count > 0;
         if (sdks.Count > 0) options.Log?.Information(".NET SDK found ({SdkCount}); dotnet user-secrets CLI {UserSecretsCli}", sdks.Count, _useCli ? "on" : "off");
@@ -67,10 +81,15 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
         var errors = new List<GatherError>();
         var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        options.Log?.Debug("Host {Host}, full name {Fqdn}, {Addresses} address(es), DNS suffixes {DnsSuffixes}, fingerprint of {Parts} part(s)",
+            host.MachineName, host.Fqdn, host.IpAddresses.Count, host.DnsSuffixes, host.Identity?.Count ?? 0);
+        Took("identifyComputerMs");
+        var seen = 0;
         foreach (var root in options.Roots.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (File.Exists(root))
             {
+                seen++;
                 ScanFile(root, options, host, files, findings, errors, seenFiles);
                 continue;
             }
@@ -80,21 +99,46 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
                 continue;
             }
             options.Log?.Information("Scanning {Root}", root);
+            using var span = Spans.Start("scan folder").With("Root", root);
+            var (seenBefore, filesBefore, findingsBefore) = (seen, files.Count, findings.Count);
             foreach (var file in EnumerateFiles(root, options, errors, ct))
+            {
+                seen++;
                 ScanFile(file, options, host, files, findings, errors, seenFiles);
+            }
+            span.With("FilesSeen", seen - seenBefore).With("FilesAnalyzed", files.Count - filesBefore).With("Findings", findings.Count - findingsBefore);
         }
+        Took("readFilesMs");
+        timings["filesSeen"] = seen;
 
         if (options.KeyVaults.Count > 0 || options.AllKeyVaults)
         {
             var az = options.AzureCli ?? throw new InvalidOperationException("Reading Key Vaults needs the Azure CLI.");
-            var (vaultFindings, vaultErrors) = await KeyVaultCollector.CollectAsync(az, options.KeyVaults, options.AllKeyVaults, options.AzureSubscription, host.MachineName, options.Log, ct);
+            var (vaultFindings, vaultErrors) = await Spans.RunAsync("read key vaults", async span =>
+            {
+                var r = await KeyVaultCollector.CollectAsync(az, options.KeyVaults, options.AllKeyVaults, options.AzureSubscription, host.MachineName, options.Log, ct);
+                span.With("Findings", r.Findings.Count).With("Errors", r.Errors.Count);
+                return r;
+            });
+            Took("readKeyVaultsMs");
             findings.AddRange(vaultFindings);
             errors.AddRange(vaultErrors);
         }
 
-        var dns = options.ResolveDns ? await DnsCollector.ResolveAsync(findings, host, options.DnsTimeout, ct) : [];
+        var dns = options.ResolveDns ? await Spans.RunAsync("look up server names", async span =>
+        {
+            var r = await DnsCollector.ResolveAsync(findings, host, options.DnsTimeout, ct);
+            span.With("Names", r.Count).With("NotFound", r.Count(x => x.Error is not null));
+            return r;
+        }) : [];
+        foreach (var d in dns) options.Log?.Debug("DNS: {Name} is {Addresses}{Error}", d.Name, d.Addresses, d.Error);
+        Took("lookUpNamesMs");
         var metadata = Metadata.MetadataCollector.Collect(Metadata.MetadataCollector.Discover(),
             new Metadata.MetadataContext { CommandLine = options.CommandLine, MachineName = host.MachineName, DotnetSdks = host.DotnetSdks });
+        Took("collectMetadataMs");
+        timings["totalMs"] = clock.ElapsedMilliseconds;
+        metadata["timings"] = timings;
+        foreach (var e in errors) options.Log?.Debug("Not read: {Path}: {Error}", e.Path, e.Message);
 
         return new GatherBundle
         {
@@ -117,7 +161,10 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
         var analyzers = registry.For(path).ToList();
         if (analyzers.Count == 0 || !seenFiles.Add(path)) return;
 
+        using var span = Spans.Start("read file").With("Path", path);
         var content = ReadText(path, options, errors, out var info, out var hash);
+        if (content is null) span.Fail("not readable");
+        span.With("Bytes", info is { Exists: true } ? info.Length : null).With("Analyzers", string.Join(", ", analyzers.Select(a => a.Name)));
         if (content is null) return;
 
         foreach (var analyzer in analyzers)
@@ -147,6 +194,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
                     Path = path, Analyzer = analyzer.Name, Size = info!.Length, LastWriteUtc = info.LastWriteTimeUtc, Sha256 = hash,
                     FindingCount = found.Count(f => string.Equals(f.FilePath, path, StringComparison.OrdinalIgnoreCase)),
                 });
+                if (found.Count == 0) options.Log?.Debug("{Analyzer}: nothing in {Path}", analyzer.Name, path);
                 if (found.Count > 0) options.Log?.Information("  {Findings,3} finding(s)  {Path}", found.Count, path);
             }
             catch (Exception ex) when (ex is FormatException or InvalidOperationException or ArgumentException)

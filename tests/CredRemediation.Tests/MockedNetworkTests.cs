@@ -85,7 +85,7 @@ public class MockedUploadTests
         string? Fact(Serilog.Events.LogEvent e, string name) => (e.Properties.GetValueOrDefault(name) as Serilog.Events.ScalarValue)?.Value?.ToString();
         var loaded = Assert.Single(log.Events, e => Fact(e, "Outcome") == "Loaded");
         Assert.Equal((bundle.BundleId.ToString(), "batch1"), (Fact(loaded, "BundleId"), Fact(loaded, "TokenName")));
-        Assert.Equal(4, log.Events.Count(e => Fact(e, "Outcome") == "Refused"));
+        Assert.Equal(5, log.Events.Count(e => Fact(e, "Outcome") == "Refused"));
         Assert.Equal(impostor.BundleId.ToString(), Fact(Assert.Single(log.Events, e => Fact(e, "Outcome") == "NotLoaded"), "BundleId"));
 
         // Nothing gathered, and nothing that opens anything, is in the log: neither in the text nor in the facts behind it.

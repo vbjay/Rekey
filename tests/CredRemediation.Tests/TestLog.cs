@@ -10,10 +10,10 @@ public sealed class TestLog : ILogEventSink
 {
     private readonly Action<string>? _seen;
 
-    public TestLog(Action<string>? seen = null, KnownSecrets? secrets = null)
+    public TestLog(Action<string>? seen = null, KnownSecrets? secrets = null, LogEventLevel level = LogEventLevel.Information)
     {
         _seen = seen;
-        Logger = Logs.Create("test", secrets ?? new KnownSecrets(), to => to.Sink(this));
+        Logger = Logs.Create("test", secrets ?? new KnownSecrets(), to => to.Sink(this, LevelAlias.Minimum), level);
     }
 
     public Logger Logger { get; }

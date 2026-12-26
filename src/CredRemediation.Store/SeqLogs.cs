@@ -3,6 +3,7 @@ using CredRemediation.Core.Transport;
 using Serilog;
 using Serilog.Core;
 using Serilog.Debugging;
+using Serilog.Events;
 
 namespace CredRemediation.Store;
 
@@ -14,9 +15,11 @@ public static class SeqLogs
     /// <param name="url">Seq's address as seen from this program, or null for the console only.</param>
     /// <param name="readKey">Reads the API key, which may only add events. A key that can't be read leaves the console.</param>
     /// <param name="connection">For tests: answers in Seq's place, without a network.</param>
-    public static Logger Create(string program, KnownSecrets secrets, string? url, Func<string?> readKey, HttpMessageHandler? connection = null)
+    public static Logger Create(string program, KnownSecrets secrets, string? url, Func<string?> readKey, HttpMessageHandler? connection = null,
+        LogEventLevel level = LogEventLevel.Debug, LogEventLevel consoleLevel = LogEventLevel.Information)
     {
-        var console = Logs.Create(program, secrets, to => to.Console(new Logs.OneLine()));
+        consoleLevel = Logs.ConsoleLevel(consoleLevel);
+        var console = Logs.Create(program, secrets, to => Logs.ToConsole(to, consoleLevel), consoleLevel);
         if (string.IsNullOrWhiteSpace(url)) return console;
         string? key;
         try
@@ -41,13 +44,14 @@ public static class SeqLogs
         });
         return Logs.Create(program, secrets, to =>
         {
-            to.Console(new Logs.OneLine());
-            to.Seq(url, apiKey: key, messageHandler: connection ?? new SocketsHttpHandler
+            Logs.ToConsole(to, consoleLevel);
+            to.Seq(url, restrictedToMinimumLevel: level, apiKey: key, messageHandler: connection ?? new SocketsHttpHandler
             {
+                ActivityHeadersPropagator = null, // sending logs must not be logged itself
                 AllowAutoRedirect = false, UseProxy = false, // as for uploads: logs name hosts and accounts, so they stay on the private network too
                 ConnectCallback = (c, ct) => PrivateNetwork.ConnectAsync(c.DnsEndPoint, ct),
             });
-        });
+        }, level < consoleLevel ? level : consoleLevel);
     }
 
     /// <summary>For a program outside Docker, such as the desktop viewer: the address and key file of <paramref name="configPath"/> as seen from here.</summary>
@@ -55,7 +59,7 @@ public static class SeqLogs
     {
         var cfg = IntakeConfig.Load(configPath);
         return Create(program, secrets, cfg.SeqLocalUrl ?? cfg.SeqUrl,
-            () => cfg.SeqApiKeyFile is { } f ? File.ReadAllText(IntakeConfigHost.MapPath(configPath, f)).Trim() : null);
+            () => cfg.SeqApiKeyFile is { } f ? File.ReadAllText(IntakeConfigHost.MapPath(configPath, f)).Trim() : null, level: cfg.LogLevel, consoleLevel: cfg.ConsoleLogLevel);
     }
 
     public static void CheckUrl(string url)

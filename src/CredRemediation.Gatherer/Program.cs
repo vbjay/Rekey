@@ -26,6 +26,7 @@ var noLinksOpt = new Option<bool>("--no-follow-links") { Description = "Do not f
 var analyzerOpt = new Option<string[]>("--analyzer", "-a") { Description = "Only run these analyzers (see --list-analyzers). Repeatable.", AllowMultipleArgumentsPerToken = true };
 var listOpt = new Option<bool>("--list-analyzers") { Description = "List the available analyzers and exit." };
 var maxMbOpt = new Option<int>("--max-file-mb") { Description = "Skip files larger than this many MB.", DefaultValueFactory = _ => 10 };
+var verboseOpt = new Option<bool>("--verbose", "-v") { Description = "Show every step with how long it took. Never shows secret values." };
 var quietOpt = new Option<bool>("--quiet", "-q") { Description = "Only print the summary." };
 var cliSecretsOpt = new Option<UserSecretsCliMode>("--dotnet-user-secrets")
 {
@@ -43,7 +44,7 @@ var hostNameOpt = new Option<string?>("--host-name") { Description = "Machine na
 
 var cmd = new RootCommand("credgather: collects credentials from config files on this machine into one bundle for 'credrem ingest'.")
 {
-    rootsOpt, outOpt, configOpt, keyOpt, keyIdOpt, noUploadOpt, deleteAfterOpt, noDnsOpt, suffixOpt, noLinksOpt, analyzerOpt, listOpt, maxMbOpt, quietOpt, hostNameOpt, cliSecretsOpt, vaultOpt, allVaultsOpt, subscriptionOpt,
+    rootsOpt, outOpt, configOpt, keyOpt, keyIdOpt, noUploadOpt, deleteAfterOpt, noDnsOpt, suffixOpt, noLinksOpt, analyzerOpt, listOpt, maxMbOpt, quietOpt, verboseOpt, hostNameOpt, cliSecretsOpt, vaultOpt, allVaultsOpt, subscriptionOpt,
 };
 
 cmd.SetAction(async (parse, ct) =>
@@ -123,7 +124,8 @@ cmd.SetAction(async (parse, ct) =>
     if (only.Length > 0) registry = registry.Only(only);
 
     var quiet = parse.GetValue(quietOpt);
-    using var log = CredRemediation.Core.Logging.Logs.ForGatherer(quiet);
+    using var log = CredRemediation.Core.Logging.Logs.ForGatherer(quiet, parse.GetValue(verboseOpt));
+    using var spans = parse.GetValue(verboseOpt) ? CredRemediation.Core.Logging.Spans.Listen(log) : null;
 
     var roots = (parse.GetValue(rootsOpt) ?? []).ToList();
     var vaults = (parse.GetValue(vaultOpt) ?? []).ToList();

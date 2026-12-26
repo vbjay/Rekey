@@ -35,7 +35,8 @@ public static class Program
                 exit = 2;
                 return;
             }
-            using (log) exit = BuildAvaloniaApp().StartWithClassicDesktopLifetime([]); // sends the last events on the way out
+            using (log)
+            using (Spans.Listen(log)) exit = BuildAvaloniaApp().StartWithClassicDesktopLifetime([]); // sends the last events on the way out
         });
         var rc = root.Parse(args).Invoke();
         return rc != 0 ? rc : exit;

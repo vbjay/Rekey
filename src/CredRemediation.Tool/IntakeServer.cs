@@ -72,7 +72,8 @@ internal static class IntakeServer
 
         var secrets = new KnownSecrets().Add(dbKey, keyPassword, tlsPassword);
         if (cfg.Provider != StoreProvider.Sqlite) secrets.AddConnectionString(dbTarget);
-        await using var log = SeqLogs.Create("credrem", secrets, cfg.SeqUrl, () => cfg.SeqApiKeyFile is { } f ? readSecretFile(f) : null);
+        await using var log = SeqLogs.Create("credrem", secrets, cfg.SeqUrl, () => cfg.SeqApiKeyFile is { } f ? readSecretFile(f) : null, level: cfg.LogLevel, consoleLevel: cfg.ConsoleLogLevel);
+        using var spans = WebSpans.Listen(log);
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.Logging.AddSerilog(log);
@@ -206,9 +207,10 @@ internal static class IntakeServer
             if (claimed.Length > 0 && !string.Equals(claimed, hash, StringComparison.OrdinalIgnoreCase))
                 return Results.Json(new { message = "Body does not match X-Bundle-Sha256; it changed in transit." }, statusCode: 400);
 
+            log.Debug("upload from {Remote} with token '{TokenName}': {Bytes} bytes, sha256 {Sha256}", remote, sender.Name, bytes.Length, hash);
             BundleSerializer.Envelope env;
             try { env = BundleSerializer.ReadEnvelope(bytes); }
-            catch (InvalidDataException ex) { return Results.Json(new { message = ex.Message }, statusCode: 400); }
+            catch (InvalidDataException ex) { refused.Warning("upload refused from {Remote}: malformed bundle", remote); return Results.Json(new { message = ex.Message }, statusCode: 400); }
             if (env.Encryption != BundleSerializer.EncryptionRsaAesGcm || !string.Equals(env.KeyId, expectedKeyId, StringComparison.OrdinalIgnoreCase))
                 return Results.Json(new { message = $"Bundle is not encrypted to this intake's key ({expectedKeyId})." }, statusCode: 422);
 
@@ -227,6 +229,7 @@ internal static class IntakeServer
                 return Results.Json(new { message = wrongDate }, statusCode: 422);
             }
 
+            System.Diagnostics.Activity.Current?.With("BundleId", env.BundleId).With("Host", machine).With("TokenName", sender.Name).With("Bytes", bytes.Length);
             var name = $"{env.BundleId}.credbundle";
             var dest = Path.Combine(inbox, name);
             if (File.Exists(dest) || File.Exists(Path.Combine(inbox, "processed", name)))
