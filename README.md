@@ -55,6 +55,7 @@ upload-token list, `docker-compose.yml` and `.env`.
 # With Docker only, from this source folder (Linux or WSL). The first time it builds the image and sets up ~/credrem with defaults:
 # SQLite, a default gatherer, and an intake that only this computer can reach (set CREDREM_PUBLIC_HOST for others, CREDREM_DIR for another folder).
 scripts/docker-up.sh                             # builds, starts and shows the web viewer's link; use it again after code changes
+scripts/docker-up.sh --open                      # the same, then opens the web viewer, the log viewer and the desktop viewer
 # The same by hand:
 docker compose up -d --build
 docker compose exec intake get-viewer            # the web viewer's link (it changes on every start), and how to run the desktop viewer in WSL
