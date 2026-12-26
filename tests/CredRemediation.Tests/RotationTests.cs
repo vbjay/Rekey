@@ -178,12 +178,17 @@ public class RotationTests
     }
 
     [Fact]
-    public void A_vault_secret_is_the_same_place_from_any_machine()
+    public void A_vault_change_reported_by_another_machine_waits_for_a_person()
     {
         using var db = new TestDb(StoreProvider.Sqlite);
         using var s = db.Open();
         const string path = "https://v.vault.azure.net/secrets/K";
         s.Ingest(B(1, "PC1", F("old-value", path)));
-        Assert.Equal(1, s.Ingest(B(2, "PC2", F("new-value", path))).Rotated);
+        var r = s.Ingest(B(2, "PC2", F("new-value", path)));
+        Assert.Equal((0, 1), (r.Rotated, r.PartlyRotated));
+        Assert.Equal((CredentialStatus.InProgress, CredentialStatus.NeedsRotation), (Of(s, "old-value").Status, Of(s, "new-value").Status));
+        Assert.Contains("PC2", Of(s, "old-value").StatusNote);
+        // The same reader seeing its own value change is enough.
+        Assert.Equal(1, s.Ingest(B(3, "PC2", F("newer-value", path))).Rotated);
     }
 }

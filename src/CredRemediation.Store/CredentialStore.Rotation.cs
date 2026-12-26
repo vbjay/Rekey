@@ -67,11 +67,18 @@ public sealed partial class CredentialStore
             // The value only moved, e.g. entries in a JSON array changed order.
             if (current.Any(s => s.BundleId == @new.BundleId && s.Host == @new.Host && s.FilePath == @new.FilePath)) continue;
 
-            Replace(@new.CredentialId, old, now);
+            // A vault secret is one place for every machine, so this machine may be speaking for a secret only another one has read. A person confirms that.
+            var otherReader = !string.Equals(old.Host, @new.Host, StringComparison.OrdinalIgnoreCase);
+            if (!otherReader) Replace(@new.CredentialId, old, now);
             var status = IdentityOf(id).Status;
             if (status is not (CredentialStatus.NeedsRotation or CredentialStatus.InProgress or CredentialStatus.Current)) continue;
             var where = $"{@new.FilePath} on {@new.Host} (gathered {@new.GatheredAt})";
-            if (current.Count == 0)
+            if (otherReader)
+            {
+                SetStatusCore(id, CredentialStatus.InProgress, $"{@new.Host} reports a new value, #{@new.CredentialId}, in {@new.FilePath} (gathered {@new.GatheredAt}), but the old value was read by {old.Host}. Check the vault, then set both statuses.", now);
+                partly++;
+            }
+            else if (current.Count == 0)
             {
                 SetStatusCore(id, CredentialStatus.Rotated, $"Value changed in {where}, now #{@new.CredentialId}. Old value no longer found anywhere.", now);
                 // Date it from the gather, so a later gather that still finds the old value reopens it.
