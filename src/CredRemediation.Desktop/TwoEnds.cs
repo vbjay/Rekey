@@ -24,8 +24,9 @@ public sealed class TwoEnds : Panel
         var (a, b) = (Children[0].DesiredSize, Children[1].DesiredSize);
         if (OneLine(final.Width))
         {
-            Children[0].Arrange(new Rect(0, 0, a.Width, final.Height));
-            Children[1].Arrange(new Rect(final.Width - b.Width, 0, b.Width, final.Height));
+            // Both in the middle of the line: the parts put their own contents at the top.
+            Children[0].Arrange(new Rect(0, (final.Height - a.Height) / 2, a.Width, a.Height));
+            Children[1].Arrange(new Rect(final.Width - b.Width, (final.Height - b.Height) / 2, b.Width, b.Height));
         }
         else
         {

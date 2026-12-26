@@ -98,6 +98,7 @@ public class DesktopViewerTests
             await Wait();
             await Shot($"desktop-top-{width}.png");
             var bar = window.GetVisualDescendants().OfType<TwoEnds>().Single();
+            if (bar.Children[1].Bounds.X > 0) Assert.Equal(bar.Children[0].Bounds.Center.Y, bar.Children[1].Bounds.Center.Y, 1.0); // on one line: level with each other
             var parts = bar.Children.OfType<Panel>().SelectMany(p => p.Children).SelectMany(c => c is StackPanel chips ? chips.Children : [c]).Where(c => c.IsVisible)
                 .Select(c => new Rect(c.TranslatePoint(default, bar)!.Value, c.Bounds.Size)).ToList();
             Assert.True(parts.Count >= 10, $"{parts.Count} parts");
