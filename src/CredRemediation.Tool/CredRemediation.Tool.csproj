@@ -4,6 +4,7 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>credrem</AssemblyName>
     <RootNamespace>CredRemediation.Tool</RootNamespace>
+    <ApplicationIcon>credrem.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Serilog.Extensions.Logging" Version="11.0.1" />

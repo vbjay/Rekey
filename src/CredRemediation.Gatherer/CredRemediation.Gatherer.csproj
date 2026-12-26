@@ -5,6 +5,7 @@
     <AssemblyName>credgather</AssemblyName>
     <RootNamespace>CredRemediation.Gatherer</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <ApplicationIcon>credgather.ico</ApplicationIcon>
   </PropertyGroup>
   <!-- credrem build-gatherer: a signed config inside the exe. Own build folders, because these hold the upload token and are deleted afterwards. -->
   <PropertyGroup Condition="'$(BuiltInConfig)' != ''">
