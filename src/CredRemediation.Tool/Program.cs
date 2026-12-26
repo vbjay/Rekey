@@ -66,7 +66,8 @@ keygen.SetAction(p =>
     var pair = BundleKeys.Generate(pw);
     File.WriteAllText(pub, pair.PublicKeyPem);
     File.WriteAllText(priv, pair.PrivateKeyPem);
-    if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(priv, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+    if (OperatingSystem.IsWindows()) FolderAccess.LockFile(priv);
+    else File.SetUnixFileMode(priv, UnixFileMode.UserRead | UnixFileMode.UserWrite);
     Console.WriteLine($"Public key:  {Path.GetFullPath(pub)}  (copy to the machines you gather from)");
     Console.WriteLine($"Private key: {Path.GetFullPath(priv)}  (keep on this workstation{(pw is null ? ", UNPROTECTED" : ", password protected")})");
     Console.WriteLine($"Key id:      {pair.KeyId}");
@@ -222,7 +223,12 @@ var noValuesOpt = new Option<bool>("--no-store-values") { Description = "Store o
 var autoLinkOpt = new Option<bool>("--auto-link") { Description = "Link matches by DNS and by same secret after ingest without asking. By default they are only counted, for you to approve in a viewer." };
 var noAutoLinkOpt = new Option<bool>("--no-auto-link") { Description = "Now the default; still accepted so older scripts keep working.", Hidden = true };
 var expectHashOpt = new Option<string?>("--sha256") { Description = "Expected SHA-256 printed by credgather (single bundle only). Ingest stops if the file differs." };
+var acceptOpt = new Option<bool>("--accept") { Description = "Load bundles that would be held (not signed with a token the intake issued, or from a different computer than before) and remember their computers." };
+var tokensOpt = new Option<string?>("--upload-tokens") { Description = "The intake's upload-tokens.json (config folder), to check that bundles were signed with a token it issued. Without it, signatures are not checked." };
+Func<IReadOnlyList<UploadToken>>? TokensFrom(ParseResult p) => p.GetValue(tokensOpt) is not { } f ? null
+    : File.Exists(f) ? () => UploadToken.Load(f) : throw new FileNotFoundException($"No upload tokens file at {f}.", f);
 ingest.Arguments.Add(bundlesArg);
+ingest.Options.Add(acceptOpt); ingest.Options.Add(tokensOpt);
 ingest.Options.Add(privKeyOpt); ingest.Options.Add(privKeyPwFile); ingest.Options.Add(noValuesOpt); ingest.Options.Add(autoLinkOpt); ingest.Options.Add(noAutoLinkOpt); ingest.Options.Add(expectHashOpt);
 Func<RSA> PrivateKeyLoader(ParseResult p) => () =>
 {
@@ -241,10 +247,10 @@ ingest.SetAction(async (p, ct) =>
     var expected = p.GetValue(expectHashOpt);
     if (expected is not null && files.Count != 1) throw new ArgumentException("--sha256 checks a single bundle; give one file.");
     using var s = OpenStore(p, create: true);
-    var intake = new Intake(s, PrivateKeyLoader(p), !p.GetValue(noValuesOpt));
+    var intake = new Intake(s, PrivateKeyLoader(p), !p.GetValue(noValuesOpt), TokensFrom(p));
     try
     {
-        foreach (var file in files) Console.WriteLine(intake.IngestFile(file, expected));
+        foreach (var file in files) Console.WriteLine(intake.IngestFile(file, expected, p.GetValue(acceptOpt)));
         if (await intake.MatchAsync(p.GetValue(autoLinkOpt) && !p.GetValue(noAutoLinkOpt), ct) is { } matches) Console.WriteLine(matches);
         var sum = s.Summary();
         Console.WriteLine($"Database: {sum.Credentials} credential(s), {sum.NeedsRotation} to rotate, {sum.Rotated} rotated, {sum.Hosts} host(s), {sum.Groups} linked group(s).");
@@ -261,12 +267,12 @@ var watch = DbCommand("watch", "Keep running: ingest every bundle dropped in an 
 var inboxOpt = new Option<string>("--inbox", "-i") { Description = "Folder to watch.", Required = true };
 var intervalOpt = new Option<int>("--interval") { Description = "Seconds between checks.", DefaultValueFactory = _ => 10 };
 var onceOpt = new Option<bool>("--once") { Description = "Process what is there now, then exit." };
-foreach (var o in new Option[] { inboxOpt, intervalOpt, onceOpt, privKeyOpt, privKeyPwFile, noValuesOpt, autoLinkOpt, noAutoLinkOpt }) watch.Options.Add(o);
+foreach (var o in new Option[] { inboxOpt, intervalOpt, onceOpt, tokensOpt, privKeyOpt, privKeyPwFile, noValuesOpt, autoLinkOpt, noAutoLinkOpt }) watch.Options.Add(o);
 watch.SetAction(async (p, ct) =>
 {
     RequireDb(p);
     using var s = OpenStore(p, create: true);
-    var intake = new Intake(s, PrivateKeyLoader(p), !p.GetValue(noValuesOpt));
+    var intake = new Intake(s, PrivateKeyLoader(p), !p.GetValue(noValuesOpt), TokensFrom(p));
     await using var log = SeqLogs.Create("credrem", new CredRemediation.Core.Logging.KnownSecrets(), null, () => null);
     try
     {
@@ -533,18 +539,34 @@ export.SetAction(async (p, ct) =>
 // ------------------------------------------------------------------ deployment: setup / serve / gatherer-config / token
 var dirOpt = new Option<string>("--dir") { Description = "Deployment folder (secrets, keys, tls, config, inbox, data).", DefaultValueFactory = _ => "." };
 
-var setup = new Command("setup", "Create a deployment: database choice, keys, secrets, intake TLS certificate, intake config and docker compose files.");
-var setupProvider = new Option<StoreProvider?>("--provider", "-p") { Description = "Sqlite, Postgres or SqlServer. Asked interactively when omitted." };
+var setup = new Command("setup", "Create a deployment (database, keys, secrets, intake certificate and config) and a gatherer for it. Needs no options; run again, it keeps what was chosen before.");
+var setupProvider = new Option<StoreProvider?>("--provider", "-p") { Description = "Sqlite (default), Postgres or SqlServer." };
 var sqlConnFile = new Option<string?>("--sqlserver-connection-file") { Description = "File holding the SQL Server connection string (Provider SqlServer)." };
 var pgConnFile = new Option<string?>("--postgres-connection-file") { Description = "File holding a connection string to an existing PostgreSQL server (Provider Postgres), instead of the bundled container." };
-var hostOpt2 = new Option<string[]>("--public-host") { Description = "Name or IP gatherers will use to reach the intake (repeatable). Goes in the TLS certificate.", AllowMultipleArgumentsPerToken = true };
-var portOpt = new Option<int>("--port") { Description = "Intake HTTPS port.", DefaultValueFactory = _ => 8443 };
-var modeOpt = new Option<string>("--mode") { Description = "docker (paths for docker compose) or local (paths on this machine, for 'credrem serve').", DefaultValueFactory = _ => "docker" };
+var hostOpt2 = new Option<string[]>("--public-host") { Description = "Name or IP gatherers will use to reach the intake (repeatable). Goes in the TLS certificate. Default: this computer's name.", AllowMultipleArgumentsPerToken = true };
+var portOpt = new Option<int?>("--port") { Description = "Intake HTTPS port. Default: 8443, or the next one that works on this computer; 8543 with --mode docker." };
+var setupGuiPort = new Option<int?>("--gui-port") { Description = "Web viewer port. Default: 8444, or 8544 with --mode docker; the next one if the intake has it." };
+var seqPortOpt = new Option<int?>("--seq-port") { Description = "With --mode docker: port of the bundled Seq log viewer. Default: 8545, or the next free one of the three." };
+var noSeqOpt = new Option<bool>("--no-seq") { Description = "Don't run Seq; logs go to the console only." };
+var seqUrlOpt = new Option<string?>("--seq-url") { Description = "Send logs to a Seq you already have on your private network, instead of the bundled one." };
+var seqKeyOpt = new Option<string?>("--seq-api-key-file") { Description = "File holding an API key for --seq-url. It only needs permission to ingest." };
+var modeOpt = new Option<string?>("--mode") { Description = "local (default: paths on this machine, for 'credrem serve') or docker (paths for docker compose)." };
+var setupDir = new Option<string?>("--dir") { Description = "Deployment folder. Default: the current folder if it is empty or already a deployment, otherwise 'credrem' in it." };
+var noGathererOpt = new Option<bool>("--no-gatherer") { Description = "Don't make the default gatherer." };
+var sourceOpt = new Option<string?>("--source") { Description = "Folder with the credrem source code, needed to build a gatherer. Default: where this credrem was built." };
 var setupSuffix = new Option<string[]>("--dns-suffix") { Description = "DNS suffix gatherers should try for short server names (repeatable).", AllowMultipleArgumentsPerToken = true };
 var forceOpt = new Option<bool>("--force") { Description = "Rewrite the certificate, compose file and generated secrets. Never replaces db_key, key_password or the key pair." };
-foreach (var o in new Option[] { dirOpt, setupProvider, sqlConnFile, pgConnFile, hostOpt2, portOpt, modeOpt, setupSuffix, forceOpt }) setup.Options.Add(o);
-setup.SetAction(p => Setup.Run(new Setup.Options(p.GetValue(dirOpt)!, p.GetValue(setupProvider), p.GetValue(sqlConnFile),
-    p.GetValue(hostOpt2) ?? [], p.GetValue(portOpt), p.GetValue(modeOpt)!, p.GetValue(setupSuffix) ?? [], p.GetValue(forceOpt), p.GetValue(pgConnFile))));
+foreach (var o in new Option[] { setupDir, setupProvider, sqlConnFile, pgConnFile, hostOpt2, portOpt, setupGuiPort, modeOpt, setupSuffix, forceOpt, noGathererOpt, sourceOpt, seqPortOpt, noSeqOpt, seqUrlOpt, seqKeyOpt }) setup.Options.Add(o);
+setup.SetAction(p =>
+{
+    var dir = p.GetValue(setupDir) ?? SetupDefaults.Folder(Environment.CurrentDirectory);
+    var before = SetupDefaults.Before(new Deployment(dir));
+    var hosts = p.GetValue(hostOpt2) ?? [];
+    var options = SetupDefaults.Options(dir, before, p.GetValue(setupProvider), p.GetValue(sqlConnFile), hosts, p.GetValue(portOpt), p.GetValue(modeOpt), p.GetValue(setupSuffix) ?? [],
+        p.GetValue(forceOpt), p.GetValue(pgConnFile), guiPort: p.GetValue(setupGuiPort),
+        seqPort: p.GetValue(seqPortOpt), noSeq: p.GetValue(noSeqOpt), seqUrl: p.GetValue(seqUrlOpt), seqKeyFile: p.GetValue(seqKeyOpt));
+    return SetupDefaults.Run(options, before, hosts.Length > 0, p.GetValue(noGathererOpt), p.GetValue(sourceOpt));
+});
 root.Subcommands.Add(setup);
 
 var serve = new Command("serve", "Run the intake: HTTPS upload endpoint for gatherers, plus ingesting everything that lands in the inbox.");
@@ -564,20 +586,47 @@ serve.SetAction(async (p, ct) =>
 {
     var configPath = Path.GetFullPath(p.GetValue(serveConfig)!);
     var cfg = IntakeConfig.Load(configPath);
+    var deployment = new Deployment(Path.GetDirectoryName(Path.GetDirectoryName(configPath)) ?? ".");
+    if (File.Exists(deployment.Info) && Setup.OpenFolders(deployment) is { Count: > 0 } open)
+    {
+        Console.Error.WriteLine($"WARNING: other accounts on this computer can open {open.Count} of this deployment's folders and key files, for example {open[0]}.");
+        Console.Error.WriteLine($"  Fix it from an administrator terminal: credrem protect --dir \"{deployment.Dir}\"");
+    }
     // A bare --gui means web; no --gui means whatever intake.json says.
     var guiResult = p.GetResult(guiOpt);
     var gui = guiResult is null ? cfg.Gui : p.GetValue(guiOpt) ?? "web";
     cfg = cfg with { GuiPort = p.GetValue(guiPortOpt) ?? cfg.GuiPort, GuiBind = p.GetValue(guiBindOpt) ?? cfg.GuiBind };
-    Action? onReady = null;
-    if (gui == "desktop")
+    string OpenDesktop()
     {
         var exe = DesktopLauncher.Find(p.GetValue(desktopPathOpt));
-        if (exe is null) Console.Error.WriteLine("--gui desktop: credrem-desktop not found. Build src/CredRemediation.Desktop (or scripts/publish) or pass --desktop-path.");
-        else onReady = () => { DesktopLauncher.Start(exe, configPath); Console.WriteLine($"Opened the desktop viewer ({exe})."); };
+        if (exe is null) return "credrem-desktop not found. Build src/CredRemediation.Desktop (or scripts/publish) or start with --desktop-path.";
+        DesktopLauncher.Start(exe, configPath);
+        return $"Opened the desktop viewer ({exe}).";
     }
-    return await IntakeServer.RunAsync(cfg, f => File.ReadAllText(f).Trim(), ct, onReady, webGui: gui == "web", openBrowser: !p.GetValue(noBrowserOpt));
+    Action? onReady = gui == "desktop" ? () => Console.WriteLine(OpenDesktop()) : null;
+    return await IntakeServer.RunAsync(cfg, f => File.ReadAllText(f).Trim(), ct, onReady, webGui: gui == "web", openBrowser: !p.GetValue(noBrowserOpt), deployment: File.Exists(deployment.Info) ? deployment : null);
 });
 root.Subcommands.Add(serve);
+
+var getViewer = new Command("get-viewer", "In the intake container: show the web viewer's current link, the log viewer, and how to run the desktop viewer in WSL (docker compose exec intake get-viewer).");
+getViewer.SetAction(async (_, ct) =>
+{
+    var rc = 0;
+    try { Console.WriteLine("Web viewer:\n  " + await ViewerLink.ReadAsync(ViewerLink.DefaultFile, TimeSpan.FromSeconds(30), ct)); }
+    catch (InvalidOperationException ex) { Console.Error.WriteLine("error: " + ex.Message); rc = 1; }
+    if (File.Exists("/config/intake.json") && ViewerLink.LogViewer(IntakeConfig.Load("/config/intake.json")) is { } logs) Console.WriteLine(logs);
+    if (GathererBuilder.InContainer) Console.WriteLine(ViewerLink.DesktopHelp);
+    return rc;
+});
+root.Subcommands.Add(getViewer);
+
+var seqKey = new Command("seq-key", "Used by docker compose: gives the bundled Seq the API key that setup made.") { Hidden = true };
+var seqConfig = new Option<string>("--config") { Description = "intake.json.", Required = true };
+var seqPassword = new Option<string>("--password-file") { Description = "File holding Seq's admin password.", Required = true };
+seqKey.Options.Add(seqConfig);
+seqKey.Options.Add(seqPassword);
+seqKey.SetAction((p, ct) => SeqKey.RunAsync(p.GetValue(seqConfig)!, p.GetValue(seqPassword)!, ct));
+root.Subcommands.Add(seqKey);
 
 var gcfg = new Command("gatherer-config", "Make a gatherer.json: public key, intake URL, pinned intake certificate and a new upload-only token.");
 var gName = new Option<string>("--name", "-n") { Description = "Label for this config and its token (engagement, batch, site...).", DefaultValueFactory = _ => "default" };
@@ -587,6 +636,91 @@ var gOffline = new Option<bool>("--offline") { Description = "No intake upload: 
 foreach (var o in new Option[] { dirOpt, gName, gUrl, gOut, gOffline }) gcfg.Options.Add(o);
 gcfg.SetAction(p => Setup.GathererConfigCommand(p.GetValue(dirOpt)!, p.GetValue(gName)!, p.GetValue(gUrl), p.GetValue(gOut), p.GetValue(gOffline)));
 root.Subcommands.Add(gcfg);
+
+var build = new Command("build-gatherer", "Build a credgather with a config inside: copy that one file to a server and run it. Needs the .NET SDK and the source code.") { dirOpt };
+var buildName = new Option<string>("--name", "-n") { Description = "Name given to 'credrem gatherer-config'.", DefaultValueFactory = _ => SetupDefaults.GathererName };
+var buildRuntime = new Option<string?>("--runtime") { Description = "System it is for, such as win-x64 or linux-x64. Default: this one (win-x64 in a container)." };
+var buildOut = new Option<string?>("--out", "-o") { Description = "Folder for the program. Default: gatherers/<name> in the deployment." };
+var buildCurrent = new Option<bool>("--current") { Description = "First make the config, or bring it up to date with the intake's present address, certificate and time server (what 'Get gatherer' in the viewers does)." };
+var buildHost = new Option<string?>("--host") { Description = "Name or IP address gatherers use to reach this computer, instead of localhost for example. Implies --current. It is remembered for later gatherers." };
+foreach (var o in new Option[] { buildName, buildHost, buildRuntime, buildOut, sourceOpt, buildCurrent }) build.Options.Add(o);
+build.SetAction(p =>
+{
+    var (d, name) = (new Deployment(p.GetValue(dirOpt)!), p.GetValue(buildName)!);
+    if (p.GetValue(buildCurrent) || p.GetValue(buildHost) is not null)
+    {
+        if (p.GetValue(buildOut) is not null) throw new ArgumentException("--out can't be used with --current or --host.");
+        var known = File.Exists(d.Info);
+        var made = new GathererMaker(known ? d : null, known ? IntakeConfig.Load(d.IntakeConfig) : null, known ? File.ReadAllText(d.CertificateHash).Trim() : null).Make(name, p.GetValue(sourceOpt), p.GetValue(buildRuntime), p.GetValue(buildHost));
+        if (made.File is null) throw new InvalidOperationException(made.Message);
+        Console.WriteLine(made.Message);
+        return 0;
+    }
+    return GathererBuilder.Build(d, name, p.GetValue(sourceOpt), p.GetValue(buildRuntime), p.GetValue(buildOut)) is { } problem ? throw new InvalidOperationException($"No gatherer was built: {problem}") : 0;
+});
+root.Subcommands.Add(build);
+
+var analyzers = new Command("analyzers", "Choose the analyzers built into credgather: add some from a DLL or a NuGet package, or leave out ones it comes with. For the next gatherer that is built.");
+var anFrom = new Argument<string[]>("from") { Description = "DLL files (with the DLLs they need, in one command), one NuGet package name, or one of credgather's own packs to put back.", Arity = ArgumentArity.OneOrMore };
+var anVersion = new Option<string?>("--version") { Description = "The exact version of the NuGet package." };
+var anAdd = new Command("add", "Add a pack. Its code will run inside credgather, on every server you scan, and sees the files it reads: add only what you trust. A DLL is also loaded here, to list its analyzers.") { dirOpt, anFrom, anVersion };
+anAdd.SetAction(p =>
+{
+    var (packs, from, version) = (new AnalyzerPacks(Setup.Existing(p.GetValue(dirOpt)!)), p.GetValue(anFrom)!, p.GetValue(anVersion));
+    if (version is not null)
+    {
+        if (from.Length != 1) throw new ArgumentException("Give one package name with --version.");
+        var added = packs.AddPackage(from[0], version);
+        Console.WriteLine($"Added the package {added.Name} {added.Version}. It is downloaded when a gatherer is built; 'credgather --list-analyzers' then shows what it has.");
+    }
+    else if (from is [var own] && packs.PutBack(own)) Console.WriteLine($"{own} is built in again.");
+    else
+    {
+        if (from.FirstOrDefault(f => !File.Exists(f)) is { } missing) throw new FileNotFoundException($"{missing} doesn't exist. For a NuGet package, give --version too.", missing);
+        foreach (var a in packs.AddDlls(from)) Console.WriteLine($"Added {a.Name}: {(a.Analyzers.Count > 0 ? string.Join(", ", a.Analyzers) : "no analyzers, used by the others")}");
+    }
+    Console.WriteLine("Build the gatherers again to use it: credrem build-gatherer");
+    return 0;
+});
+var anList = new Command("list", "List the packs that go into credgather.") { dirOpt };
+anList.SetAction(p =>
+{
+    var added = new AnalyzerPacks(Setup.Existing(p.GetValue(dirOpt)!)).List();
+    foreach (var own in AnalyzerPacks.Own) Console.WriteLine($"{own}  {(added.Any(a => a.LeftOut && a.Name == own) ? "left out" : "comes with credgather")}");
+    foreach (var a in added.Where(a => !a.LeftOut)) Console.WriteLine(a.Version is null ? $"{a.Name}  DLL, SHA-256 {a.Sha256}  {string.Join(", ", a.Analyzers)}" : $"{a.Name}  NuGet package {a.Version}");
+    return 0;
+});
+var anName = new Argument<string>("name");
+var anRemove = new Command("remove", "Remove an added pack, or leave out one credgather comes with. Gatherers built before keep it.") { dirOpt, anName };
+anRemove.SetAction(p => { new AnalyzerPacks(Setup.Existing(p.GetValue(dirOpt)!)).Remove(p.GetValue(anName)!); Console.WriteLine("Removed. Build the gatherers again."); return 0; });
+foreach (var c in new[] { anAdd, anList, anRemove }) analyzers.Subcommands.Add(c);
+root.Subcommands.Add(analyzers);
+
+var signConfig = new Command("sign-config", "Sign a gatherer config so it can be built into credgather. 'credrem build-gatherer' does this for you.") { dirOpt };
+var signName = new Option<string>("--name", "-n") { Description = "Name given to 'credrem gatherer-config'.", Required = true };
+signConfig.Options.Add(signName);
+signConfig.SetAction(p => Setup.SignConfig(p.GetValue(dirOpt)!, p.GetValue(signName)!));
+root.Subcommands.Add(signConfig);
+
+var protect = new Command("protect", "Windows: let only you, Administrators and SYSTEM open a deployment's keys, secrets and data. 'credrem setup' already does this for new ones.") { dirOpt };
+var allowOpt = new Option<string[]>("--allow") { Description = "Another account that needs access, such as the one that runs the intake (DOMAIN\\name). Repeatable." };
+protect.Options.Add(allowOpt);
+protect.SetAction(p => Setup.Protect(p.GetValue(dirOpt)!, p.GetValue(allowOpt) ?? []));
+root.Subcommands.Add(protect);
+
+var accept = new Command("accept", "Load a bundle the intake held: not signed with a token it issued, or from a computer that doesn't match the one seen before under that name.") { dirOpt };
+var acceptArg = new Argument<string>("bundle") { Description = "Bundle id from the intake's message, or the bundle file." };
+accept.Arguments.Add(acceptArg);
+accept.SetAction(p => Setup.Accept(p.GetValue(dirOpt)!, p.GetValue(acceptArg)!));
+root.Subcommands.Add(accept);
+
+var timestamp = new Command("timestamp", "Show or set the time server (RFC 3161) that confirms the date of bundles carried by hand. It must be on a private network.") { dirOpt };
+var tsUrl = new Option<string?>("--url") { Description = "Address of the time server, e.g. http://time.corp.example.com/tsa. Asks it for a timestamp and trusts the certificate it signs with." };
+var tsCert = new Option<string?>("--certificate-sha256") { Description = "The certificate you expect. Nothing is changed if the server uses another." };
+var tsOff = new Option<bool>("--off") { Description = "Stop using a time server." };
+foreach (var o in new Option[] { tsUrl, tsCert, tsOff }) timestamp.Options.Add(o);
+timestamp.SetAction((p, ct) => Setup.Timestamp(p.GetValue(dirOpt)!, p.GetValue(tsUrl), p.GetValue(tsCert), p.GetValue(tsOff), ct));
+root.Subcommands.Add(timestamp);
 
 var token = new Command("token", "List or revoke gatherer upload tokens.");
 var tList = new Command("list", "List upload tokens.") { dirOpt };

@@ -6,6 +6,16 @@
     <RootNamespace>CredRemediation.Gatherer</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
+  <!-- credrem build-gatherer: a signed config inside the exe. Own build folders, because these hold the upload token and are deleted afterwards. -->
+  <PropertyGroup Condition="'$(BuiltInConfig)' != ''">
+    <DefineConstants>$(DefineConstants);BUILTIN_CONFIG</DefineConstants>
+    <IntermediateOutputPath>obj/builtin/</IntermediateOutputPath>
+    <OutputPath>bin/builtin/</OutputPath>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(BuiltInConfig)' != ''">
+    <EmbeddedResource Include="$(BuiltInConfig)" LogicalName="credgather.config" />
+    <EmbeddedResource Include="$(BuiltInConfigKey)" LogicalName="credgather.config-key" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="System.CommandLine" Version="2.0.16" />
   </ItemGroup>
@@ -13,7 +23,7 @@
     <ProjectReference Include="..\CredRemediation.Core\CredRemediation.Core.csproj" />
   </ItemGroup>
 
-  <!-- Analyzer packs: those that come with it, then what a build adds or leaves out (the file in AnalyzerPacks). Each becomes an
+  <!-- Analyzer packs: those that come with it, then what a deployment added or left out ('credrem analyzers'; build-gatherer writes that file). Each becomes an
        assembly attribute, and credgather composes exactly those. -->
   <ItemGroup>
     <AnalyzerPack Include="CredRemediation.Analyzers.AppSettings" />

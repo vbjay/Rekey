@@ -23,11 +23,18 @@ internal sealed class Deployment(string dir)
     public string Secret(string name) => Path.Combine(Secrets, name + ".txt");
     public string PublicKey => Path.Combine(Keys, "credrem.pub.pem");
     public string PrivateKey => Path.Combine(Keys, "credrem.key.pem");
+    public string ConfigSigningKey => Path.Combine(Keys, "config-signing.key.pem");
+    public string ConfigSigningPublicKey => Path.Combine(Keys, "config-signing.pub.pem");
     public string Certificate => Path.Combine(Tls, "intake.pfx");
     public string CertificateHash => Path.Combine(Tls, "intake.sha256");
     public string IntakeConfig => Path.Combine(Config, "intake.json");
     public string Tokens => Path.Combine(Config, "upload-tokens.json");
     public string Info => Path.Combine(Config, "deployment.json");
+    public string[] Folders => [Secrets, Keys, Tls, Config, Inbox, Data, Gatherers];
+
+    /// <summary>True when the folder holds a deployment and nothing else, so its own permissions can be changed too. Never for a source tree or a drive.</summary>
+    public bool IsDedicated => Path.GetPathRoot(Dir) != Dir && Directory.EnumerateFileSystemEntries(Dir).All(e =>
+        Folders.Contains(e, StringComparer.OrdinalIgnoreCase) || Path.GetFileName(e).ToLowerInvariant() is "docker-compose.yml" or "docker-compose.yml.old" or ".env" or "outbox" or "bundles");
 }
 
 internal sealed record DeploymentInfo
@@ -36,28 +43,68 @@ internal sealed record DeploymentInfo
     public string Mode { get; init; } = "docker";
     public List<string> PublicHosts { get; init; } = [];
     public int Port { get; init; } = 8443;
+    /// <summary>The viewer port given to setup, or null when it follows from the intake's port.</summary>
+    public int? GuiPort { get; init; }
     public List<string> DnsSuffixes { get; init; } = [];
+    /// <summary>Where logs go besides the console: one of <see cref="SeqChoice"/>. Null in a deployment made before there was a choice.</summary>
+    public string? Seq { get; init; }
+    /// <summary>The Seq port given to setup, or null when it follows from the other two.</summary>
+    public int? SeqPort { get; init; }
     public DateTimeOffset CreatedAtUtc { get; init; } = DateTimeOffset.UtcNow;
+}
+
+internal static class SeqChoice
+{
+    /// <summary>The Seq that Compose runs beside the intake.</summary>
+    public const string Docker = "docker";
+    /// <summary>A Seq that runs somewhere else.</summary>
+    public const string External = "external";
+    public const string None = "none";
 }
 
 internal static class Setup
 {
     public sealed record Options(string Dir, StoreProvider? Provider, string? SqlServerConnectionFile, IReadOnlyList<string> PublicHosts, int Port,
-        string Mode, IReadOnlyList<string> DnsSuffixes, bool Force, string? PostgresConnectionFile = null);
+        string Mode, IReadOnlyList<string> DnsSuffixes, bool Force, string? PostgresConnectionFile = null, int? GuiPort = null,
+        string? Seq = null, int? SeqPort = null, string? SeqUrl = null, string? SeqApiKeyFile = null)
+    {
+        /// <summary>The port people open the web viewer on.</summary>
+        public int ViewerPort => GuiPort ?? (Mode == "docker" ? IntakeConfig.DockerGuiPortBeside(Port, SeqPort) : IntakeConfig.GuiPortBeside(Port));
+        /// <summary>With Docker, Seq comes along unless something else was chosen.</summary>
+        public bool HasOwnSeq => (Seq ?? (Mode == "docker" ? SeqChoice.Docker : SeqChoice.None)) == SeqChoice.Docker;
+        /// <summary>The port people open the bundled Seq on.</summary>
+        public int LogPort => SeqPort ?? IntakeConfig.DockerSeqPortBeside(Port, ViewerPort);
+    }
 
     public static int Run(Options o)
     {
         var d = new Deployment(o.Dir);
-        var provider = o.Provider ?? AskProvider();
+        var provider = o.Provider ?? StoreProvider.Sqlite;
         if (o.Mode is not ("docker" or "local")) throw new ArgumentException("--mode must be docker or local.");
+        if (o.Port is < 1 or > 65535 || o.ViewerPort is < 1 or > 65535) throw new ArgumentException("Ports go from 1 to 65535.");
+        if (o.ViewerPort == o.Port) throw new ArgumentException($"The web viewer and the intake can't both use port {o.Port}. Give one of them another: --port or --gui-port.");
+        if (o.HasOwnSeq)
+        {
+            if (o.Mode != "docker") throw new ArgumentException("credrem only runs its own Seq with --mode docker. For a Seq you already have: --seq-url.");
+            if (o.LogPort is < 1 or > 65535) throw new ArgumentException("Ports go from 1 to 65535.");
+            if (o.LogPort == o.Port || o.LogPort == o.ViewerPort) throw new ArgumentException($"Seq can't use port {o.LogPort} too: the {(o.LogPort == o.Port ? "intake" : "web viewer")} has it. Give one of them another: --port, --gui-port or --seq-port.");
+        }
+        if (o.SeqUrl is not null)
+        {
+            SeqLogs.CheckUrl(o.SeqUrl);
+            var seqHost = new Uri(o.SeqUrl).IdnHost;
+            if (o.Mode == "docker" && (seqHost == "localhost" || IPAddress.TryParse(seqHost, out var ip) && IPAddress.IsLoopback(ip)))
+                throw new ArgumentException("In a container, localhost is the container itself. Give --seq-url this computer's name or network address.");
+            PrivateNetwork.CheckHostAsync(seqHost).GetAwaiter().GetResult();
+        }
         if (provider == StoreProvider.SqlServer && o.SqlServerConnectionFile is null && !File.Exists(d.Secret("db_connection")) && Console.IsInputRedirected)
             throw new ArgumentException("SQL Server needs --sqlserver-connection-file (a file holding the connection string).");
 
         foreach (var dir in new[] { d.Dir, d.Keys, d.Tls, d.Config, d.Inbox, d.Data, d.Gatherers }) Directory.CreateDirectory(dir);
         Directory.CreateDirectory(d.Secrets);
-        Restrict(d.Secrets, directory: true);
-        Restrict(d.Keys, directory: true);
-        Restrict(d.Tls, directory: true);
+        // Before any key is written.
+        if (OperatingSystem.IsWindows()) LockFolders(d, []);
+        else foreach (var dir in new[] { d.Secrets, d.Keys, d.Tls }) Restrict(dir, directory: true);
 
         var created = new List<string>();
         string EnsureSecret(string name, Func<string> make)
@@ -78,8 +125,35 @@ internal static class Setup
         var tlsPassword = EnsureSecret("tls_password", RandomSecret);
         var pgPassword = EnsureSecret("postgres_password", RandomSecret);
 
+        var ownSeqFolder = Path.Combine(d.Secrets, "seq"); // on its own, so Seq's container gets these and no other secret
+        void EnsureSeqSecret(string name, Func<string> make)
+        {
+            var path = Path.Combine(ownSeqFolder, name + ".txt");
+            Directory.CreateDirectory(ownSeqFolder);
+            Restrict(ownSeqFolder, directory: true);
+            if (File.Exists(path)) return; // also with --force: Seq has them in its data, where setup can't change them
+            File.WriteAllText(path, make());
+            Restrict(path);
+            created.Add($"secrets/seq/{name}.txt");
+        }
+        if (o.HasOwnSeq)
+        {
+            EnsureSeqSecret("admin_password", RandomSecret);
+            EnsureSeqSecret("api_key", () => RandomNumberGenerator.GetString("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", 40));
+        }
+        if (o.SeqUrl is not null)
+        {
+            var path = Path.Combine(ownSeqFolder, "external_api_key.txt");
+            File.Delete(Directory.Exists(ownSeqFolder) ? path : d.Secret("none")); // the key of an earlier address
+            if (o.SeqApiKeyFile is not null) EnsureSeqSecret("external_api_key", () => File.ReadAllText(o.SeqApiKeyFile).Trim());
+        }
+
+        // Run again without a connection file: keep the one given before.
+        var keepConnection = !o.Force && o.PostgresConnectionFile is null && provider == StoreProvider.Postgres && File.Exists(d.Secret("db_connection"))
+            && SetupDefaults.Before(d) is { } was && (was.Provider, was.Mode) == (provider, o.Mode);
         var dbConnection = provider switch
         {
+            _ when keepConnection => File.ReadAllText(d.Secret("db_connection")).Trim(),
             StoreProvider.Sqlite => o.Mode == "docker" ? "/data/findings.db" : Path.Combine(d.Data, "findings.db"),
             StoreProvider.Postgres when o.PostgresConnectionFile is not null => File.ReadAllText(o.PostgresConnectionFile).Trim(),
             StoreProvider.Postgres => o.Mode == "docker"
@@ -109,6 +183,10 @@ internal static class Setup
             keyId = BundleKeys.KeyId(pub);
         }
 
+        if (!File.Exists(d.ConfigSigningKey)) created.Add("keys/config-signing.key.pem");
+        string signingId;
+        using (var signing = ConfigSigningKey(d)) signingId = SignedConfig.KeyId(signing);
+
         // Intake TLS certificate (self-signed; gatherers pin its SHA-256, so no CA is involved).
         var hosts = o.PublicHosts.Count > 0 ? o.PublicHosts.ToList() : [Dns.GetHostName()];
         if (!File.Exists(d.Certificate) || o.Force)
@@ -123,52 +201,84 @@ internal static class Setup
 
         var docker = o.Mode == "docker";
         string P(string container, string host) => docker ? container : host;
-        new IntakeConfig
+        var before = File.Exists(d.IntakeConfig) ? IntakeConfig.Load(d.IntakeConfig) : null;
+        var fresh = new IntakeConfig
         {
             Provider = provider,
-            Database = "file:" + P("/run/secrets/db_connection", d.Secret("db_connection")),
-            DatabaseKeyFile = P("/run/secrets/db_key", d.Secret("db_key")),
+            Database = "file:" + P("/run/secrets/db_connection.txt", d.Secret("db_connection")),
+            DatabaseKeyFile = P("/run/secrets/db_key.txt", d.Secret("db_key")),
             PrivateKey = P("/keys/credrem.key.pem", d.PrivateKey),
-            PrivateKeyPasswordFile = P("/run/secrets/key_password", d.Secret("key_password")),
+            PrivateKeyPasswordFile = P("/run/secrets/key_password.txt", d.Secret("key_password")),
             PublicKey = P("/keys/credrem.pub.pem", d.PublicKey),
             Inbox = P("/inbox", d.Inbox),
-            Port = docker ? 8443 : o.Port,
+            Port = docker ? 8443 : o.Port, GuiPort = docker ? IntakeConfig.DefaultGuiPort : o.ViewerPort,
             TlsCertificate = P("/tls/intake.pfx", d.Certificate),
-            TlsCertificatePasswordFile = P("/run/secrets/tls_password", d.Secret("tls_password")),
+            TlsCertificatePasswordFile = P("/run/secrets/tls_password.txt", d.Secret("tls_password")),
             UploadTokensFile = P("/config/upload-tokens.json", d.Tokens),
-        }.Save(d.IntakeConfig);
-        if (!File.Exists(d.Tokens)) UploadToken.Save(d.Tokens, []);
-
-        File.WriteAllText(d.Info, JsonSerializer.Serialize(new DeploymentInfo
+        };
+        fresh = WithSeq(fresh, before);
+        // Everything setup doesn't decide (time server, size limit, automatic linking, ...) stays as it was.
+        (before is null ? fresh : before with
         {
-            Provider = provider, Mode = o.Mode, PublicHosts = hosts, Port = o.Port, DnsSuffixes = o.DnsSuffixes.ToList(),
-        }, IntakeConfig.Json));
+            Provider = fresh.Provider, Database = fresh.Database, DatabaseKeyFile = fresh.DatabaseKeyFile, PrivateKey = fresh.PrivateKey,
+            PrivateKeyPasswordFile = fresh.PrivateKeyPasswordFile, PublicKey = fresh.PublicKey, Inbox = fresh.Inbox, Port = fresh.Port, GuiPort = fresh.GuiPort,
+            TlsCertificate = fresh.TlsCertificate, TlsCertificatePasswordFile = fresh.TlsCertificatePasswordFile, UploadTokensFile = fresh.UploadTokensFile,
+            SeqUrl = fresh.SeqUrl, SeqLocalUrl = fresh.SeqLocalUrl, SeqApiKeyFile = fresh.SeqApiKeyFile,
+        }).Save(d.IntakeConfig);
+
+        IntakeConfig WithSeq(IntakeConfig c, IntakeConfig? was)
+        {
+            string Key(string name) => P($"/run/secrets/seq/{name}.txt", Path.Combine(ownSeqFolder, name + ".txt"));
+            if (o.HasOwnSeq) return c with { SeqUrl = IntakeConfig.DockerSeqUrl, SeqLocalUrl = $"http://localhost:{o.LogPort}", SeqApiKeyFile = Key("api_key") };
+            if (o.SeqUrl is not null) return c with { SeqUrl = o.SeqUrl, SeqApiKeyFile = o.SeqApiKeyFile is null ? null : Key("external_api_key") };
+            return o.Seq == SeqChoice.None || was?.SeqUrl == IntakeConfig.DockerSeqUrl ? c : c with { SeqUrl = was?.SeqUrl, SeqLocalUrl = was?.SeqLocalUrl, SeqApiKeyFile = was?.SeqApiKeyFile };
+        }
+        if (!File.Exists(d.Tokens)) UploadToken.Save(d.Tokens, []);
 
         if (docker)
         {
             var compose = Path.Combine(d.Dir, "docker-compose.yml");
-            if (!File.Exists(compose) || o.Force)
+            using var res = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("docker-compose.yml")!);
+            var current = res.ReadToEnd().ReplaceLineEndings("\n");
+            if (!File.Exists(compose) || File.ReadAllText(compose).ReplaceLineEndings("\n") != current)
             {
-                using var res = Assembly.GetExecutingAssembly().GetManifestResourceStream("docker-compose.yml")!;
-                using var fs = File.Create(compose);
-                res.CopyTo(fs);
+                // The config written above fits this version of the file.
+                if (File.Exists(compose)) { File.Move(compose, compose + ".old", overwrite: true); Console.WriteLine("docker-compose.yml was replaced by this version's; yours is kept as docker-compose.yml.old."); }
+                File.WriteAllText(compose, current);
                 created.Add("docker-compose.yml");
             }
-            var env = new List<string> { $"INTAKE_PORT={o.Port}", "GUI_PORT=8444", "INTAKE_GUI=web" };
+            var env = new List<string> { $"INTAKE_PORT={o.Port}", $"GUI_PORT={o.ViewerPort}", "INTAKE_GUI=web", "CREDREM_DIR=.", $"SEQ_PORT={o.LogPort}", $"SEQ_REPLICAS={(o.HasOwnSeq ? 1 : 0)}" };
             if (provider == StoreProvider.Postgres && o.PostgresConnectionFile is null) env.Add("COMPOSE_PROFILES=postgres");
             if (!OperatingSystem.IsWindows())
             {
                 env.Add($"CREDREM_UID={GetId("-u")}");
                 env.Add($"CREDREM_GID={GetId("-g")}");
             }
-            File.WriteAllText(Path.Combine(d.Dir, ".env"), string.Join('\n', env) + "\n");
+            // Lines somebody added, and whether the web viewer is on, stay.
+            var envFile = Path.Combine(d.Dir, ".env");
+            static string Name(string line) => line.Split('=')[0].Trim();
+            var old = File.Exists(envFile) ? File.ReadAllLines(envFile).Where(l => l.Contains('=')).ToList() : [];
+            if (old.LastOrDefault(l => Name(l) == "INTAKE_GUI") is { } gui) env[env.IndexOf("INTAKE_GUI=web")] = gui;
+            env.AddRange(old.Where(l => Name(l) != "COMPOSE_PROFILES" && env.All(e => Name(e) != Name(l))));
+            File.WriteAllText(envFile, string.Join('\n', env) + "\n");
         }
+
+        // Last, because it marks the deployment as complete: an interrupted setup is done again.
+        File.WriteAllText(d.Info, JsonSerializer.Serialize(new DeploymentInfo
+        {
+            Provider = provider, Mode = o.Mode, PublicHosts = hosts, Port = o.Port, GuiPort = o.GuiPort, DnsSuffixes = o.DnsSuffixes.ToList(),
+            Seq = o.Seq ?? (docker ? SeqChoice.Docker : null), SeqPort = o.SeqPort,
+        }, IntakeConfig.Json));
 
 
         Console.WriteLine($"Deployment ready in {d.Dir}");
         Console.WriteLine($"  Database:        {provider}{(provider == StoreProvider.Sqlite ? " (SQLCipher file)" : "")}; secret values also encrypted by credrem");
         Console.WriteLine($"  Bundle key id:   {keyId}");
+        Console.WriteLine($"  Config key id:   {signingId}  (a credgather with its config built in must show this id when it starts)");
         Console.WriteLine($"  Intake TLS:      {string.Join(", ", hosts)} port {o.Port}, certificate sha256 {certHash}");
+        Console.WriteLine($"  Web viewer:      port {o.ViewerPort}, on this computer only");
+        if (o.HasOwnSeq) Console.WriteLine($"  Log viewer:      Seq on port {o.LogPort}, on this computer only; user admin, password in secrets/seq/admin_password.txt");
+        else if (IntakeConfig.Load(d.IntakeConfig).SeqUrl is { } logs) Console.WriteLine($"  Logs also go to: {logs}");
         if (created.Count > 0) Console.WriteLine($"  Created:         {string.Join("; ", created)}");
         Console.WriteLine();
         Console.WriteLine("Next:");
@@ -176,6 +286,7 @@ internal static class Setup
         {
             if (provider == StoreProvider.Postgres) Console.WriteLine("  docker volume create credrem_pgdata     (once; 'compose down -v' can then never delete it)");
             Console.WriteLine("  docker compose up -d                    (starts the intake" + (provider == StoreProvider.Postgres ? " and PostgreSQL" : "") + ")");
+            Console.WriteLine("  docker compose exec intake get-viewer  (shows the web viewer's link; it changes on every start)");
         }
         else
         {
@@ -201,6 +312,7 @@ internal static class Setup
         {
             intakeUrl = url ?? $"https://{info.PublicHosts.First()}:{info.Port}";
             if (!Uri.TryCreate(intakeUrl, UriKind.Absolute, out var u) || u.Scheme != Uri.UriSchemeHttps) throw new ArgumentException("--url must be https://host:port.");
+            PrivateNetwork.CheckHostAsync(u.IdnHost).GetAwaiter().GetResult();
             certHash = File.ReadAllText(d.CertificateHash).Trim();
             token = UploadToken.NewToken();
             var tokens = UploadToken.Load(d.Tokens);
@@ -214,10 +326,12 @@ internal static class Setup
         {
             Name = name, IntakeUrl = intakeUrl, UploadToken = token, ServerCertificateSha256 = certHash,
             PublicKeyPem = pem, KeyId = BundleKeys.KeyId(pub), DnsSuffixes = info.DnsSuffixes,
+            TimestampUrl = IntakeConfig.Load(d.IntakeConfig).TimestampUrl,
         };
         outPath ??= Path.Combine(d.Gatherers, $"{name}.json");
         File.WriteAllText(outPath, cfg.ToJson());
-        Restrict(outPath);
+        if (!OperatingSystem.IsWindows()) Restrict(outPath);
+        else if (!Path.GetFullPath(outPath).StartsWith(d.Gatherers + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) FolderAccess.LockFile(outPath);
         Console.WriteLine($"Wrote {Path.GetFullPath(outPath)}");
         Console.WriteLine(offline
             ? "  Offline config: bundles are written locally; carry them to the intake inbox."
@@ -227,10 +341,72 @@ internal static class Setup
         return 0;
     }
 
-    private static Deployment Existing(string dir)
+    /// <summary>'credrem sign-config': signs gatherers/&lt;name&gt;.json for a credgather with its config built in ('credrem build-gatherer').</summary>
+    public static int SignConfig(string dir, string name)
+    {
+        var d = Existing(dir);
+        var source = Path.Combine(d.Gatherers, $"{name}.json");
+        if (!File.Exists(source)) throw new FileNotFoundException($"There is no gatherer config named '{name}'. Make it first: credrem gatherer-config --dir {d.Dir} --name {name}", source);
+        var json = File.ReadAllText(source);
+        GathererConfig.Parse(json, source);
+
+        using var key = ConfigSigningKey(d);
+        var target = Path.Combine(d.Gatherers, $"{name}.signed.json");
+        File.WriteAllText(target, SignedConfig.Sign(json, key));
+        if (!OperatingSystem.IsWindows()) Restrict(target);
+        Console.WriteLine($"Signed {target}");
+        Console.WriteLine($"  Config key id:   {SignedConfig.KeyId(key)}");
+        return 0;
+    }
+
+    /// <summary>The deployment's key for signing gatherer configs, made once. Its id stays the same however often credgather is rebuilt.</summary>
+    private static ECDsa ConfigSigningKey(Deployment d)
+    {
+        var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        if (File.Exists(d.ConfigSigningKey)) key.ImportFromPem(File.ReadAllText(d.ConfigSigningKey));
+        else
+        {
+            File.WriteAllText(d.ConfigSigningKey, key.ExportPkcs8PrivateKeyPem());
+            if (!OperatingSystem.IsWindows()) Restrict(d.ConfigSigningKey);
+        }
+        var pem = key.ExportSubjectPublicKeyInfoPem(); // only written when needed: the keys are read-only for the intake in Docker
+        if (!File.Exists(d.ConfigSigningPublicKey) || File.ReadAllText(d.ConfigSigningPublicKey) != pem) File.WriteAllText(d.ConfigSigningPublicKey, pem);
+        return key;
+    }
+
+    internal static Deployment Existing(string dir)
     {
         var d = new Deployment(dir);
         return File.Exists(d.Info) ? d : throw new FileNotFoundException($"{d.Dir} is not a credrem setup folder. Add --dir with the folder you gave 'credrem setup', or run 'credrem setup' first.", d.Info);
+    }
+
+    /// <summary>'credrem protect': locks a deployment made before setup did this, or adds an account that runs the intake.</summary>
+    public static int Protect(string dir, IReadOnlyList<string> allow)
+    {
+        if (!OperatingSystem.IsWindows()) { Console.WriteLine("Nothing to do: on Linux and macOS setup sets these permissions itself."); return 0; }
+        var d = Existing(dir);
+        LockFolders(d, allow.Select(FolderAccess.Account).ToList());
+        if (OpenFolders(d) is { Count: > 0 } open) { Console.Error.WriteLine($"Still open: {string.Join("; ", open)}"); return 1; }
+        Console.WriteLine($"Locked {d.Dir}{(d.IsDedicated ? "" : " (its credrem folders; the folder itself also holds other things)")}.");
+        Console.WriteLine($"  Can open it: {Environment.UserDomainName}\\{Environment.UserName}, Administrators, SYSTEM{string.Concat(allow.Select(a => ", " + a))}");
+        return 0;
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static void LockFolders(Deployment d, IReadOnlyList<System.Security.Principal.SecurityIdentifier> allow)
+    {
+        if (d.IsDedicated) FolderAccess.LockFolder(d.Dir, allow);
+        foreach (var f in d.Folders.Where(Directory.Exists)) FolderAccess.LockFolder(f, allow);
+    }
+
+    /// <summary>The deployment's folders and key files that wide groups can open, for a warning. Empty on other systems.</summary>
+    internal static IReadOnlyList<string> OpenFolders(Deployment d)
+    {
+        if (!OperatingSystem.IsWindows()) return [];
+        var result = new List<string>();
+        foreach (var p in d.Folders.Where(Directory.Exists).Concat(new[] { d.Secret("db_key"), d.Secret("key_password"), d.PrivateKey, d.IntakeConfig, d.Tokens }.Where(File.Exists)))
+            if (FolderAccess.OpenTo(p) is { Count: > 0 } who) result.Add($"{p} ({string.Join(", ", who)})");
+        return result;
     }
 
     public static int TokenList(string dir)
@@ -243,6 +419,71 @@ internal static class Setup
         return 0;
     }
 
+    /// <summary>'credrem accept': loads a bundle that was held (unsigned, or from a computer that didn't match) and remembers its computer under its name from now on.</summary>
+    public static int Accept(string dir, string bundle)
+    {
+        var d = Existing(dir);
+        var failed = Path.Combine(d.Inbox, "failed");
+        var file = File.Exists(bundle) ? Path.GetFullPath(bundle) : HeldBundle(failed, bundle) ?? throw new FileNotFoundException($"No held bundle '{bundle}' in {failed}.");
+        var cfg = IntakeConfig.Load(d.IntakeConfig);
+        var (provider, target, key) = IntakeConfigHost.Resolve(d.IntakeConfig);
+        string Host(string p) => IntakeConfigHost.MapPath(d.IntakeConfig, p);
+        using var store = CredentialStore.Open(provider, target, key, createIfMissing: false);
+        var intake = new Intake(store, () => BundleKeys.LoadPrivate(File.ReadAllText(Host(cfg.PrivateKey)), File.ReadAllText(Host(cfg.PrivateKeyPasswordFile)).Trim()), cfg.StoreSecretValues, () => UploadToken.Load(d.Tokens), cfg.TimestampCertificates);
+        try { Console.WriteLine(intake.IngestFile(file, accept: true)); }
+        finally { intake.Dispose(); }
+        if (Path.GetDirectoryName(file)!.Equals(failed, StringComparison.OrdinalIgnoreCase))
+        {
+            Intake.Move(file, Directory.CreateDirectory(Path.Combine(d.Inbox, "processed")).FullName);
+            File.Delete(file + ".error.txt");
+        }
+        Console.WriteLine("Later bundles with that name must come from the same computer.");
+        return 0;
+    }
+
+    /// <summary>'credrem timestamp': sets the time server that confirms the date of bundles carried by hand, or shows or removes it.</summary>
+    public static async Task<int> Timestamp(string dir, string? url, string? expectedCertificate, bool off, CancellationToken ct)
+    {
+        var d = Existing(dir);
+        var cfg = IntakeConfig.Load(d.IntakeConfig);
+        if (off)
+        {
+            (cfg with { TimestampUrl = null, TimestampCertificates = [] }).Save(d.IntakeConfig);
+            Console.WriteLine("Time server removed. Bundles carried by hand no longer need a timestamp. Restart the intake.");
+            return 0;
+        }
+        if (url is null)
+        {
+            Console.WriteLine(cfg.TimestampUrl is null ? "No time server is set. The dates of bundles carried by hand are not confirmed." : $"Time server: {cfg.TimestampUrl}");
+            foreach (var c in cfg.TimestampCertificates) Console.WriteLine($"  Trusted certificate SHA-256: {c}");
+            return 0;
+        }
+
+        var stamp = await BundleTimestamp.ProbeAsync(BundleTimestamp.CheckUrl(url), ct);
+        Console.WriteLine($"{url} answered.");
+        Console.WriteLine($"  Its clock:           {stamp.Time:u} (this computer: {DateTimeOffset.UtcNow:u})");
+        Console.WriteLine($"  Certificate:         {IntakeServer.OneLine(stamp.CertificateName)}, expires {stamp.CertificateExpires:yyyy-MM-dd}");
+        Console.WriteLine($"  Certificate SHA-256: {stamp.CertificateSha256}");
+        if (expectedCertificate is not null && !expectedCertificate.Replace(":", "").Trim().Equals(stamp.CertificateSha256, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("That is not the certificate you gave. Nothing was changed.");
+        (cfg with { TimestampUrl = url, TimestampCertificates = cfg.TimestampCertificates.Append(stamp.CertificateSha256).Distinct(StringComparer.OrdinalIgnoreCase).ToList() }).Save(d.IntakeConfig);
+        Console.WriteLine("Saved. Bundles carried by hand now need a timestamp from it, or 'credrem accept'.");
+        if (expectedCertificate is null) Console.WriteLine("  Check with whoever runs the time server that this is its certificate.");
+        Console.WriteLine("  Restart the intake, and make new gatherer configs: existing ones don't know the time server.");
+        return 0;
+    }
+
+    /// <summary>Finds a held bundle by the id inside it: one copied in by hand keeps whatever file name it had.</summary>
+    private static string? HeldBundle(string failed, string id)
+    {
+        if (!Guid.TryParse(id, out var wanted) || !Directory.Exists(failed)) return null;
+        return Directory.EnumerateFiles(failed, "*.credbundle").FirstOrDefault(f =>
+        {
+            try { return BundleSerializer.ReadEnvelope(File.ReadAllBytes(f)).BundleId == wanted; }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException) { return false; }
+        });
+    }
+
     public static int TokenRevoke(string dir, string name)
     {
         var d = Existing(dir);
@@ -250,25 +491,10 @@ internal static class Setup
         var hits = tokens.Where(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase) && t.RevokedAtUtc is null).ToList();
         foreach (var t in hits) t.RevokedAtUtc = DateTimeOffset.UtcNow;
         UploadToken.Save(d.Tokens, tokens);
-        Console.WriteLine(hits.Count == 0 ? $"No live token named '{name}'." : $"Revoked '{name}'. The intake refuses it from the next upload.");
+        Console.WriteLine(hits.Count == 0 ? $"No live token named '{name}'." : $"Revoked '{name}'. The intake refuses bundles signed with it from now on, uploaded or copied into the inbox.");
         return hits.Count == 0 ? 1 : 0;
     }
 
-    private static StoreProvider AskProvider()
-    {
-        if (Console.IsInputRedirected) return StoreProvider.Sqlite;
-        Console.Error.WriteLine("Where should findings be stored?");
-        Console.Error.WriteLine("  1) SQLite   - one encrypted file (SQLCipher); simplest");
-        Console.Error.WriteLine("  2) Postgres - a PostgreSQL container started by docker compose");
-        Console.Error.WriteLine("  3) SqlServer - an existing SQL Server you give a connection string for");
-        Console.Error.Write("Choice [1]: ");
-        return Console.ReadLine()?.Trim() switch
-        {
-            "2" or "postgres" or "Postgres" => StoreProvider.Postgres,
-            "3" or "sqlserver" or "SqlServer" => StoreProvider.SqlServer,
-            _ => StoreProvider.Sqlite,
-        };
-    }
 
     internal static (byte[] Pfx, string Sha256) MakeCertificate(IReadOnlyList<string> hosts, string password)
     {
@@ -293,7 +519,7 @@ internal static class Setup
 
     private static void Restrict(string path, bool directory = false)
     {
-        if (OperatingSystem.IsWindows()) return; // inherits the folder ACL; init-secrets.ps1 shows how to lock it down
+        if (OperatingSystem.IsWindows()) return; // follows its folder, locked by LockFolders
         File.SetUnixFileMode(path, directory
             ? UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
             : UnixFileMode.UserRead | UnixFileMode.UserWrite);
@@ -301,9 +527,11 @@ internal static class Setup
 
     private static string GetId(string flag)
     {
+        // Compose's setup service is root and says whose files these will be.
+        if (GathererBuilder.InContainer && Environment.GetEnvironmentVariable(flag == "-u" ? "CREDREM_UID" : "CREDREM_GID") is { Length: > 0 } given) return given;
         try
         {
-            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("id", flag) { RedirectStandardOutput = true })!;
+            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(CredRemediation.Core.Gathering.ToolFinder.Find("id") ?? "/usr/bin/id", flag) { RedirectStandardOutput = true })!;
             var s = p.StandardOutput.ReadToEnd().Trim();
             p.WaitForExit();
             return s.Length > 0 ? s : "1654";

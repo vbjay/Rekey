@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using CredRemediation.Core.Analyzers;
 using CredRemediation.Core.Bundles;
 using CredRemediation.Core.Gathering;
+using CredRemediation.Core.Models;
 using CredRemediation.Core.Transport;
 using CredRemediation.Store;
 using CredRemediation.Tool;
@@ -52,6 +53,7 @@ public class UserSecretsTests
     }
 
     [Fact]
+    [Trait("Category", "Integration")]
     public async Task Cli_mode_reads_through_dotnet_user_secrets()
     {
         if (!OperatingSystem.IsLinux()) return;
@@ -92,7 +94,7 @@ public class UserSecretsTests
     }
 }
 
-[Collection("environment")]
+[Collection("environment"), Trait("Category", "Integration")]
 public class IntakeEndToEndTests
 {
     private static int FreePort()
@@ -122,11 +124,15 @@ public class IntakeEndToEndTests
 
         var bundle = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false });
         using var pub = BundleKeys.LoadPublic(config.PublicKeyPem);
-        var bytes = BundleSerializer.Write(bundle, pub);
+        var bytes = BundleSerializer.Write(bundle, pub, config.UploadToken);
 
         var ok = await BundleUploader.UploadAsync(config, bytes, "t.credbundle", null, attempts: 1);
         Assert.True(ok.Ok, ok.Message);
         Assert.Equal(202, ok.StatusCode);
+        Assert.Equal((BundleState.Loaded, null), await BundleUploader.WaitForResultAsync(config, bundle.BundleId, TimeSpan.FromSeconds(60)));
+        Assert.Null((await BundleUploader.WaitForResultAsync(config with { UploadToken = "crt_wrong" }, bundle.BundleId, TimeSpan.Zero)).State);
+        Assert.Null((await BundleUploader.WaitForResultAsync(config, Guid.NewGuid(), TimeSpan.Zero)).State);
+        Assert.Null(HeldUploads.StateOf(deploy.Inbox, bundle.BundleId, UploadToken.Load(deploy.Tokens)[0] with { Sha256 = new string('0', 64) })); // another sender's bundle
 
         // Wrong token, wrong pin, wrong key are all refused.
         Assert.Equal(401, (await BundleUploader.UploadAsync(config with { UploadToken = "crt_wrong" }, bytes, "t", null, 1)).StatusCode);
@@ -136,10 +142,77 @@ public class IntakeEndToEndTests
         using var other = BundleKeys.LoadPublic(BundleKeys.Generate(null).PublicKeyPem);
         Assert.Equal(422, (await BundleUploader.UploadAsync(config, BundleSerializer.Write(bundle with { BundleId = Guid.NewGuid() }, other), "t", null, 1)).StatusCode);
 
+        // Uploads are about now, and the encrypted contents can't say something else than the header.
+        GatherBundle Forged(string machine, DateTimeOffset at) => bundle with { BundleId = Guid.NewGuid(), GatheredAtUtc = at, Host = bundle.Host with { MachineName = machine } };
+        async Task<int> Send(byte[] b) => (await BundleUploader.UploadAsync(config, b, "t", null, 1)).StatusCode;
+        var now = DateTimeOffset.UtcNow;
+        Assert.Equal(422, await Send(BundleSerializer.Write(Forged(Environment.MachineName, now.AddYears(70)), pub, config.UploadToken)));
+        Assert.Equal(422, await Send(BundleSerializer.Write(Forged(Environment.MachineName, now.AddDays(-2)), pub, config.UploadToken)));
+        Assert.Equal(422, await Send(BundleSerializer.Write(Forged(Environment.MachineName, now.AddMinutes(-20)), pub, config.UploadToken)));
+        var (lyingHost, lyingDate) = (Forged("SQL01", now), Forged(Environment.MachineName, now.AddYears(70)));
+        Assert.Equal(202, await Send(BundleSerializer.Write(lyingHost, pub, Environment.MachineName, now, config.UploadToken))); // can't be seen until it is decrypted...
+        Assert.Equal(202, await Send(BundleSerializer.Write(lyingDate, pub, Environment.MachineName, now, config.UploadToken)));
+        foreach (var id in new[] { lyingHost.BundleId, lyingDate.BundleId }) // ...and is then refused
+            while (!File.Exists(Path.Combine(deploy.Inbox, "failed", $"{id}.credbundle.error.txt"))) await Task.Delay(250, cts.Token);
+
+        // Another computer using this one's name is held, whatever its token; a person can accept it.
+        while (!File.Exists(Path.Combine(deploy.Inbox, "processed", $"{bundle.BundleId}.credbundle"))) await Task.Delay(250, cts.Token);
+        var impostor = Forged(Environment.MachineName, now) with { Findings = [], Host = bundle.Host with { Identity = [MachineIdentity.Item("os", "other")] } };
+        Assert.Equal(202, await Send(BundleSerializer.Write(impostor, pub, config.UploadToken)));
+        var held = Path.Combine(deploy.Inbox, "failed", $"{impostor.BundleId}.credbundle");
+        while (!File.Exists(held + ".error.txt")) await Task.Delay(250, cts.Token);
+        Assert.Contains($"credrem accept {impostor.BundleId}", File.ReadAllText(held + ".error.txt"));
+        var answer = await BundleUploader.WaitForResultAsync(config, impostor.BundleId, TimeSpan.FromSeconds(30));
+        Assert.Equal(BundleState.Held, answer.State);
+        Assert.Contains("a different computer", answer.Reason);
+        Assert.Equal(0, Setup.Accept(dir.Path, impostor.BundleId.ToString()));
+        Assert.False(File.Exists(held) || File.Exists(held + ".error.txt"));
+
+        // An upload must be signed with the token that sends it.
+        Assert.Equal(422, await Send(BundleSerializer.Write(Forged(Environment.MachineName, now), pub)));
+        Assert.Equal(422, await Send(BundleSerializer.Write(Forged(Environment.MachineName, now), pub, "crt_other")));
+
+        // A copy put in the inbox by hand is held when it isn't signed.
+        var carried = Forged(Environment.MachineName, now) with { Findings = [], Host = impostor.Host };
+        File.WriteAllBytes(Path.Combine(deploy.Inbox, "from-usb.credbundle"), BundleSerializer.Write(carried, pub));
+        var heldCopy = Path.Combine(deploy.Inbox, "failed", "from-usb.credbundle.error.txt");
+        while (!File.Exists(heldCopy)) await Task.Delay(250, cts.Token);
+        Assert.Contains("isn't signed", File.ReadAllText(heldCopy));
+        Assert.Equal(0, Setup.Accept(dir.Path, carried.BundleId.ToString()));
+        Assert.True(File.Exists(Path.Combine(deploy.Inbox, "processed", "from-usb.credbundle")) && !File.Exists(heldCopy));
+        Assert.Throws<FileNotFoundException>(() => Setup.Accept(dir.Path, Guid.NewGuid().ToString()));
+
+        // Malformed uploads are refused, and one that only shows its fault once decrypted doesn't stop the intake.
+        var good = System.Text.Json.Nodes.JsonNode.Parse(bytes)!.AsObject();
+        foreach (var (field, bad) in new[] { ("encryptedKey", null), ("nonce", "AAAA"), ("tag", "not base64!"), ("payload", ""), ("host", (string?)null) })
+        {
+            var broken = good.DeepClone().AsObject();
+            broken[field] = bad;
+            broken["bundleId"] = Guid.NewGuid().ToString();
+            Assert.Equal(400, await Send(System.Text.Encoding.UTF8.GetBytes(broken.ToJsonString())));
+        }
+        var hollow = Forged(Environment.MachineName, now) with { Findings = [null!] };
+        Assert.Equal(202, await Send(BundleSerializer.Write(hollow, pub, config.UploadToken)));
+        while (!File.Exists(Path.Combine(deploy.Inbox, "failed", $"{hollow.BundleId}.credbundle.error.txt"))) await Task.Delay(250, cts.Token);
+        var after = Forged(Environment.MachineName, now) with { Findings = [] };
+        Assert.Equal(202, await Send(BundleSerializer.Write(after with { Host = after.Host with { Identity = impostor.Host.Identity } }, pub, config.UploadToken)));
+        while (!File.Exists(Path.Combine(deploy.Inbox, "processed", $"{after.BundleId}.credbundle"))) await Task.Delay(250, cts.Token);
+        Assert.False(server.IsCompleted);
+
         // Revoked token is refused from the next upload.
         Assert.Contains("--dir", Assert.Throws<FileNotFoundException>(() => Setup.TokenList(Path.Combine(dir.Path, "elsewhere"))).Message); // not an empty table
+        var justBefore = Forged(Environment.MachineName, now) with { Findings = [], Host = impostor.Host };
+        Assert.Equal(202, await Send(BundleSerializer.Write(justBefore, pub, config.UploadToken)));
         Setup.TokenRevoke(dir.Path, "batch1");
+        while (!File.Exists(Path.Combine(deploy.Inbox, "processed", $"{justBefore.BundleId}.credbundle"))) await Task.Delay(250, cts.Token);
         Assert.Equal(401, (await BundleUploader.UploadAsync(config, bytes, "t", null, 1)).StatusCode);
+        // ...and the inbox is no way around that.
+        var late = Forged(Environment.MachineName, now) with { Findings = [], Host = impostor.Host };
+        File.WriteAllBytes(Path.Combine(deploy.Inbox, "late.credbundle"), BundleSerializer.Write(late, pub, config.UploadToken));
+        var lateError = Path.Combine(deploy.Inbox, "failed", "late.credbundle.error.txt");
+        while (!File.Exists(lateError)) await Task.Delay(250, cts.Token);
+        Assert.Contains("was revoked", File.ReadAllText(lateError));
+        Assert.Throws<InvalidDataException>(() => Setup.Accept(dir.Path, late.BundleId.ToString()));
 
         // The watcher ingests the accepted bundle.
         var processed = Path.Combine(deploy.Inbox, "processed", $"{bundle.BundleId}.credbundle");

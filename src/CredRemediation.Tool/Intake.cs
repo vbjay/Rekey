@@ -4,16 +4,33 @@ using CredRemediation.Store;
 
 namespace CredRemediation.Tool;
 
+/// <summary>What became of a bundle that was loaded: the line to show, and the facts for the log.</summary>
+internal sealed record IngestOutcome(string Summary, IngestResult Result, string? TokenName);
+
 /// <summary>Decrypts and loads bundle files; shared by 'ingest' and the long-running 'watch' intake.</summary>
-internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool storeSecretValues)
+/// <param name="timestampCertificates">Time servers trusted to confirm dates. When there are any, bundles that weren't uploaded need a timestamp.</param>
+/// <param name="tokens">The intake's upload tokens, to check signatures with. Null when there is no deployment to take them from: signatures are then not checked.</param>
+internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool storeSecretValues, Func<IReadOnlyList<UploadToken>>? tokens = null,
+    IReadOnlyCollection<string>? timestampCertificates = null)
 {
+    private const int MaxAttempts = 5;
     private RSA? _rsa;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _uploaded = new();
+
+    /// <summary>The server checked this file's token when it arrived. Kept in memory only, so a file dropped in the inbox can't claim it.</summary>
+    public void Uploaded(string fileHash) => _uploaded[fileHash] = true;
+
+    /// <summary>How far ahead a gatherer's clock may be. A bundle from the future would outrank every real gather after it.</summary>
+    public static readonly TimeSpan ClockAllowance = TimeSpan.FromMinutes(10);
 
     /// <summary>
     /// Loads one bundle. Checks its SHA-256 against <paramref name="expectedSha256"/> and against a "&lt;file&gt;.sha256"
     /// sidecar written by credgather, when either is present. Returns a one-line summary.
+    /// <paramref name="accept"/>: a person checked where the bundle came from, so load it although it would be held, and remember its computer.
     /// </summary>
-    public string IngestFile(string file, string? expectedSha256 = null)
+    public string IngestFile(string file, string? expectedSha256 = null, bool accept = false) => Load(file, expectedSha256, accept).Summary;
+
+    private IngestOutcome Load(string file, string? expectedSha256 = null, bool accept = false)
     {
         var bytes = File.ReadAllBytes(file);
         var hash = BundleSerializer.FileHash(bytes);
@@ -28,16 +45,75 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
         if (expectedSha256 is not null && !string.Equals(expectedSha256.Trim(), hash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException($"{Path.GetFileName(file)}: SHA-256 is {hash}, expected {expectedSha256}. The file changed in transit; not ingested.");
 
-        BundleSerializer.ReadEnvelope(bytes);
+        var env = BundleSerializer.ReadEnvelope(bytes);
         _rsa ??= privateKey();
         var bundle = BundleSerializer.Read(bytes, _rsa);
+        var (end, undated) = timestampCertificates is { Count: > 0 } ? BundleTimestamp.Check(env, timestampCertificates) : (null, null);
+        BundleTimestamp.Stamp? start = null;
+        if (end is not null)
+        {
+            bundle = bundle with { GatheredAtUtc = end.Time };
+            (start, undated) = BundleTimestamp.CheckStart(bundle, end.Time, timestampCertificates!);
+        }
+        var (startStamped, stamped) = (start?.Time, end?.Time);
+        var began = startStamped ?? bundle.StartedAtUtc;
+        var details = bundle.Metadata?.DeepClone().AsObject() ?? [];
+        var dates = new System.Text.Json.Nodes.JsonObject // written here, so it says what this intake checked and not what the bundle claims
+        {
+            ["readingStarted"] = began?.ToUniversalTime().ToString("u"), ["startConfirmed"] = startStamped is not null,
+            ["finished"] = bundle.GatheredAtUtc.ToUniversalTime().ToString("u"), ["finishConfirmed"] = stamped is not null,
+            // Whoever signed the timestamps, from the certificate itself. Normally one server for both.
+            ["timeServers"] = new System.Text.Json.Nodes.JsonArray([.. new[] { start, end }.OfType<BundleTimestamp.Stamp>().DistinctBy(x => x.CertificateSha256).Select(x => new System.Text.Json.Nodes.JsonObject
+            {
+                ["name"] = x.CertificateName, ["certificateSha256"] = x.CertificateSha256, ["certificateExpires"] = x.CertificateExpires.ToString("u"),
+            })]),
+        };
+        if (startStamped is null || stamped is null)
+            dates["notConfirmedBecause"] = undated ?? "no trusted time server was set when this bundle was loaded; these times come from the scanned computer's own clock";
+        details["dates"] = dates;
+        bundle = bundle with { Metadata = details };
+        if (bundle.GatheredAtUtc > DateTimeOffset.UtcNow + ClockAllowance)
+            throw new InvalidDataException($"{Path.GetFileName(file)}: dated {bundle.GatheredAtUtc:u}, which is in the future; not ingested. Check the clock on the machine it came from and gather again.");
+        var name = bundle.Host.MachineName;
+        var identity = bundle.Host.Identity ?? [];
+        var version = bundle.Host.IdentityVersion;
+        if (identity.Count > 0 && !Core.Gathering.MachineIdentity.IsKnownVersion(version))
+            throw new InvalidDataException($"NOT LOADED: this bundle for {IntakeServer.Printable(name)} uses machine fingerprint version {version}, which this credrem doesn't know. Update credrem, then ingest it again.");
+        var (signer, tokenName, held) = CheckSignature(env, hash);
+        var reasons = new List<string>();
+        if (held is not null) reasons.Add(held);
+        // An upload without a timestamp had its date checked against this computer's clock when it arrived.
+        if (undated is not null && !_uploaded.ContainsKey(hash)) reasons.Add($"its date isn't confirmed: {undated}");
+        if (identity.Count == 0) reasons.Add("it doesn't say which computer it came from (made by an older credgather)");
+        else if (store.MachineDifferences(name, identity, version) is { Count: > 0 } differs)
+            reasons.Add($"it comes from a different computer than the {IntakeServer.Printable(name)} seen before (other {string.Join(", ", differs)})");
+        if (reasons.Count > 0 && !accept)
+            throw new InvalidDataException($"NOT LOADED: this bundle for {IntakeServer.Printable(name)} is held because {string.Join(", and ", reasons)}. " +
+                $"If you know where it came from, accept it: credrem accept {bundle.BundleId} --dir <setup folder>");
         var r = store.Ingest(bundle, Path.GetFullPath(file), storeSecretValues, hash);
-        return r.AlreadyIngested
+        store.RememberMachine(name, identity, version, replace: accept);
+        _uploaded.TryRemove(hash, out _);
+        return new(r.AlreadyIngested
             ? $"{Path.GetFileName(file)}: already ingested (bundle {r.BundleId})"
-            : $"{Path.GetFileName(file)} (sha256 {hash[..16]}…, {(expectedSha256 is null ? "not verified" : "verified")}): host {r.Host}, " +
+            : $"{Path.GetFileName(file)} (sha256 {hash[..16]}…, {(expectedSha256 is null ? "not verified" : "verified")}, {signer}{(stamped is null ? "" : startStamped is null ? $", timestamped {stamped:u}, start not confirmed" : $", read from {startStamped:u} to {stamped:u}")}): host {r.Host}, " +
               $"{r.Findings} finding(s), {r.NewCredentials} new credential(s)" +
               (r.Rotated > 0 ? $", {r.Rotated} rotated (value changed)" : "") + (r.PartlyRotated > 0 ? $", {r.PartlyRotated} partly rotated (old value still elsewhere)" : "") +
-              (r.Reappeared > 0 ? $", {r.Reappeared} SEEN AGAIN AFTER ROTATION" : "") + (r.Errors > 0 ? $", {r.Errors} gather error(s)" : "");
+              (r.Reappeared > 0 ? $", {r.Reappeared} SEEN AGAIN AFTER ROTATION" : "") + (r.Errors > 0 ? $", {r.Errors} gather error(s)" : "") + (reasons.Count > 0 ? $"; accepted although {string.Join(", and ", reasons)}" : ""), r, tokenName);
+    }
+
+    /// <summary>Who signed the bundle, and why it should be held, if it should. A wrong signature (changed or forged file) or a revoked token is never loaded.</summary>
+    private (string Signer, string? TokenName, string? Held) CheckSignature(BundleSerializer.Envelope env, string fileHash)
+    {
+        if (tokens is null) return ("signature not checked", null, null);
+        if (env.Signature is null || env.TokenId is null) return ("not signed", null, "it isn't signed with an upload token");
+        var token = tokens().FirstOrDefault(t => BundleSignature.TokenId(t.Sha256) == env.TokenId);
+        if (token is null) return ("signed by an unknown token", null, "it was signed with a token this intake didn't issue");
+        if (!BundleSignature.Verify(env, token.Sha256))
+            throw new InvalidDataException($"NOT LOADED: the signature is wrong for token '{token.Name}'. The file was changed or forged; gather again.");
+        // Same rule as an upload, and nobody can wave it through. An upload that arrived before the token was revoked was allowed, so it still loads.
+        if (token.RevokedAtUtc is not null && !_uploaded.ContainsKey(fileHash))
+            throw new InvalidDataException($"NOT LOADED: token '{token.Name}', which signed this bundle, was revoked. Gather again with a new config.");
+        return ($"signed with token '{token.Name}'", token.Name, null);
     }
 
     /// <summary>
@@ -64,40 +140,80 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
     {
         var processed = Directory.CreateDirectory(Path.Combine(inbox, "processed")).FullName;
         var failed = Directory.CreateDirectory(Path.Combine(inbox, "failed")).FullName;
+        var attempts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         log.Information("Watching {Inbox} every {Seconds:0}s for *.credbundle", Path.GetFullPath(inbox), interval.TotalSeconds);
         while (!ct.IsCancellationRequested)
         {
-            var ingested = 0;
-            foreach (var file in Directory.GetFiles(inbox, "*.credbundle").OrderBy(f => f, StringComparer.Ordinal))
+            // Whatever goes wrong with one bundle or one round, the intake keeps running for the others.
+            try
             {
-                // Skip files still being written.
-                if (!once && DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < TimeSpan.FromSeconds(5)) continue;
-                try
+                var ingested = 0;
+                foreach (var file in Directory.GetFiles(inbox, "*.credbundle").OrderBy(f => f, StringComparer.Ordinal))
                 {
-                    log.Information("{Summary}", IngestFile(file));
-                    Move(file, processed);
-                    ingested++;
+                    // Skip files still being written.
+                    if (!once && DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < TimeSpan.FromSeconds(5)) continue;
+                    if (Process(file)) ingested++;
                 }
-                catch (Exception ex) when (ex is InvalidDataException or CryptographicException or IOException or FormatException or System.Text.Json.JsonException)
+                if (ingested > 0 && await MatchAsync(autoLink, ct) is { } matches) log.Information("{Matches}", matches);
+                if (ingested > 0)
                 {
-                    log.Warning("{File}: FAILED - {Reason}", Path.GetFileName(file), ex.Message);
-                    Move(file, failed);
-                    await File.WriteAllTextAsync(Path.Combine(failed, Path.GetFileName(file) + ".error.txt"), ex.Message + Environment.NewLine, ct);
+                    var sum = store.Summary();
+                    log.Information("Database: {Credentials} credential(s), {NeedsRotation} to rotate, {Rotated} rotated, {Hosts} host(s), {Groups} linked group(s).",
+                        sum.Credentials, sum.NeedsRotation, sum.Rotated, sum.Hosts, sum.Groups);
                 }
             }
-            if (ingested > 0 && await MatchAsync(autoLink, ct) is { } matches) log.Information("{Matches}", matches);
-            if (ingested > 0)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                var sum = store.Summary();
-                log.Information("Database: {Credentials} credential(s), {NeedsRotation} to rotate, {Rotated} rotated, {Hosts} host(s), {Groups} linked group(s).",
-                    sum.Credentials, sum.NeedsRotation, sum.Rotated, sum.Hosts, sum.Groups);
+                log.Error("The inbox check stopped early and will run again: {ErrorType}: {Error}", ex.GetType().Name, ex.Message);
             }
             if (once) return;
             try { await Task.Delay(interval, ct); } catch (OperationCanceledException) { return; }
         }
+
+        bool Process(string file)
+        {
+            var name = Path.GetFileName(file);
+            var about = Guid.TryParse(Path.GetFileNameWithoutExtension(file), out var id) ? log.ForContext("BundleId", id) : log; // uploads are named after their bundle
+            try
+            {
+                var loaded = Load(file);
+                var r = loaded.Result;
+                log.ForContext("BundleId", r.BundleId).ForContext("Host", r.Host).ForContext("TokenName", loaded.TokenName)
+                    .ForContext("Findings", r.Findings).ForContext("NewCredentials", r.NewCredentials).ForContext("Rotated", r.Rotated)
+                    .ForContext("Reappeared", r.Reappeared).ForContext("GatherErrors", r.Errors).ForContext("Outcome", r.AlreadyIngested ? "AlreadyLoaded" : "Loaded")
+                    .Information("{Summary}", loaded.Summary);
+                Move(file, processed);
+                attempts.Remove(file);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                // A busy file or database is not the bundle's fault: try again before giving up on it.
+                var tries = attempts[file] = attempts.GetValueOrDefault(file) + 1;
+                if (ex is IOException or UnauthorizedAccessException or System.Data.Common.DbException && tries < MaxAttempts && !once)
+                {
+                    about.ForContext("Outcome", "Retry").Warning("{File}: not loaded yet, will try again ({Attempt} of {MaxAttempts}) - {Error}", name, tries, MaxAttempts, ex.Message);
+                    return false;
+                }
+                var reason = ex is InvalidDataException or CryptographicException or IOException or FormatException or UnauthorizedAccessException or System.Data.Common.DbException
+                    ? ex.Message : $"The bundle's contents are malformed ({ex.GetType().Name}: {ex.Message})";
+                about.ForContext("Outcome", reason.StartsWith("NOT LOADED", StringComparison.Ordinal) ? "NotLoaded" : "Failed").Warning("{File}: FAILED - {Reason}", name, reason);
+                try
+                {
+                    Move(file, failed);
+                    File.WriteAllText(Path.Combine(failed, name + ".error.txt"), reason + Environment.NewLine);
+                    attempts.Remove(file);
+                }
+                catch (Exception move) when (move is IOException or UnauthorizedAccessException)
+                {
+                    about.Error("{File}: could not be moved to failed/ - {Error}", name, move.Message);
+                }
+                return false;
+            }
+        }
     }
 
-    private static void Move(string file, string folder)
+    internal static void Move(string file, string folder)
     {
         foreach (var f in new[] { file, file + ".sha256" }.Where(File.Exists))
         {

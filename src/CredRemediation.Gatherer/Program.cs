@@ -55,9 +55,33 @@ cmd.SetAction(async (parse, ct) =>
         return 0;
     }
 
+#if BUILTIN_CONFIG
+    // This copy only ever uses the config built into it.
+    GathererConfig? config;
+    string? keyPath = null;
+    try
+    {
+        static string Resource(string name)
+        {
+            using var s = typeof(DefaultRoots).Assembly.GetManifestResourceStream(name) ?? throw new System.Security.Cryptography.CryptographicException("The built-in config is missing.");
+            return new StreamReader(s).ReadToEnd();
+        }
+        (config, var signer) = SignedConfig.Read(Resource(SignedConfig.ConfigResource), Resource(SignedConfig.KeyResource));
+        Console.Error.WriteLine($"Config:    built in, '{config.Name}', sends to {config.IntakeUrl ?? "nowhere (carry the bundle by hand)"}");
+        Console.Error.WriteLine($"Config key id: {signer}  (compare with the one 'credrem setup' shows)");
+    }
+    catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or InvalidDataException)
+    {
+        Console.Error.WriteLine($"Stopping, nothing was gathered: {ex.Message} Get a new copy of credgather.");
+        return 8;
+    }
+    if (parse.GetValue(configOpt) is not null || parse.GetValue(keyOpt) is not null || parse.GetValue(keyIdOpt) is not null)
+        Console.Error.WriteLine("WARNING: --config, --public-key and --key-id are ignored: this copy uses its built-in config.");
+#else
     var configPath = parse.GetValue(configOpt) ?? Environment.GetEnvironmentVariable("CREDGATHER_CONFIG");
     var config = configPath is null ? null : GathererConfig.Load(configPath);
     var keyPath = parse.GetValue(keyOpt);
+#endif
     if (config is null && keyPath is null)
     {
         Console.Error.WriteLine("Give --config <gatherer.json> or --public-key <credrem.pub.pem>. Both come from 'credrem' on the analyst side.");
@@ -66,7 +90,11 @@ cmd.SetAction(async (parse, ct) =>
     // Load and check the key before scanning, so a bad key never leaves secrets gathered in memory for nothing.
     using var rsa = BundleKeys.LoadPublic(config?.PublicKeyPem ?? await File.ReadAllTextAsync(keyPath!, ct));
     var keyId = BundleKeys.KeyId(rsa);
+#if BUILTIN_CONFIG
+    var expectedKeyId = config!.KeyId;
+#else
     var expectedKeyId = parse.GetValue(keyIdOpt) ?? config?.KeyId;
+#endif
     if (expectedKeyId is not null && !string.Equals(expectedKeyId.Trim(), keyId, StringComparison.OrdinalIgnoreCase))
     {
         Console.Error.WriteLine($"Public key id {keyId} does not match the expected {expectedKeyId}. Stopping: the key file may have been replaced.");
@@ -76,6 +104,19 @@ cmd.SetAction(async (parse, ct) =>
     {
         Console.Error.WriteLine("The public key is smaller than RSA 3072 bits. Use a key from 'credrem keygen'.");
         return 3;
+    }
+
+    // Before reading a single file: nothing is gathered for an intake on the internet, and no bundle is written to another computer.
+    try { if (config?.IntakeUrl is { } intake && !parse.GetValue(noUploadOpt)) await PrivateNetwork.CheckHostAsync(new Uri(intake).IdnHost, ct); }
+    catch (InternetAddressException ex)
+    {
+        Console.Error.WriteLine($"Stopping, nothing was gathered: {ex.Message}");
+        return 7;
+    }
+    if (parse.GetValue(outOpt) is { } outTo && PrivateNetwork.IsNetworkPath(Path.GetFullPath(outTo)))
+    {
+        Console.Error.WriteLine("Stopping, nothing was gathered: --out must be a folder on this machine, not a network path.");
+        return 7;
     }
 
     var only = parse.GetValue(analyzerOpt) ?? [];
@@ -117,9 +158,44 @@ cmd.SetAction(async (parse, ct) =>
         Log = log,
     };
 
-    var bundle = await new ConfigScanner(registry).ScanAsync(options, ct);
+    // One timestamp before anything is read and one when the bundle is finished.
+    var bundleId = Guid.NewGuid();
+    var started = DateTimeOffset.UtcNow;
+    string? startTimestamp = null;
+    DateTimeOffset? startConfirmed = null;
+    if (config?.TimestampUrl is { } startServer)
+    {
+        try
+        {
+            (startTimestamp, var stamp) = await BundleTimestamp.StartAsync(bundleId, startServer, ct);
+            startConfirmed = stamp.Time;
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or System.Security.Cryptography.CryptographicException)
+        {
+            Console.Error.WriteLine($"WARNING: no timestamp for the start from {startServer}: {ex.Message}");
+        }
+    }
 
-    var bytes = BundleSerializer.Write(bundle, rsa);
+    var bundle = await new ConfigScanner(registry).ScanAsync(options, ct) with { BundleId = bundleId, StartedAtUtc = started, StartTimestamp = startTimestamp };
+
+    var bytes = BundleSerializer.Write(bundle, rsa, config?.UploadToken);
+    string? dated = null;
+    if (config?.TimestampUrl is { } timeServer)
+    {
+        try
+        {
+            (bytes, var stamp) = await BundleTimestamp.AddAsync(bytes, timeServer, ct);
+            dated = startConfirmed is { } s ? $"read from {s:u} to {stamp.Time:u}, confirmed by the time server"
+                : $"finished {stamp.Time:u}, confirmed by the time server; the start is not, so the intake holds the bundle if you carry it by hand";
+            if ((stamp.Time - DateTimeOffset.UtcNow).Duration() > TimeSpan.FromMinutes(5))
+                Console.Error.WriteLine($"WARNING: this computer's clock is wrong; the intake uses the time server's time. It says {DateTimeOffset.UtcNow:u}; the time server says {stamp.Time:u}.");
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or System.Security.Cryptography.CryptographicException)
+        {
+            dated = "not confirmed; the intake holds the bundle if you carry it by hand";
+            Console.Error.WriteLine($"WARNING: no timestamp from {timeServer}: {ex.Message}");
+        }
+    }
     var outPath = parse.GetValue(outOpt)
                   ?? Path.Combine("bundles", $"credgather-{bundle.Host.MachineName}-{bundle.GatheredAtUtc:yyyyMMddTHHmmssZ}.credbundle");
     Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outPath))!);
@@ -141,6 +217,8 @@ cmd.SetAction(async (parse, ct) =>
     Console.WriteLine($"DNS:       {bundle.DnsResolutions.Count(d => d.Addresses.Count > 0)}/{bundle.DnsResolutions.Count} names resolved");
     Console.WriteLine($"Bundle:    {Path.GetFullPath(outPath)}");
     Console.WriteLine($"Key id:    {keyId} (encrypted; only the matching private key can read it)");
+    Console.WriteLine(config?.UploadToken is null ? "Signed:    no, this config has no token; the intake holds the bundle until someone accepts it" : $"Signed:    with the token of config '{config.Name}'");
+    if (dated is not null) Console.WriteLine($"Date:      {dated}");
     Console.WriteLine($"SHA-256:   {hash}  (also in {Path.GetFileName(outPath)}.sha256; send it separately to verify on intake)");
 
     if (config?.IntakeUrl is null || parse.GetValue(noUploadOpt)) return done;
@@ -152,7 +230,15 @@ cmd.SetAction(async (parse, ct) =>
         Console.Error.WriteLine($"The encrypted bundle is still at {Path.GetFullPath(outPath)}; copy it to the intake inbox by hand.");
         return 4;
     }
-    Console.WriteLine($"Uploaded:  intake accepted it ({result.Message})");
+    Console.WriteLine("Uploaded:  the intake received it and is checking it ...");
+    var (state, reason) = await BundleUploader.WaitForResultAsync(config, bundle.BundleId, TimeSpan.FromSeconds(30), ct);
+    if (state == BundleState.Held)
+    {
+        Console.Error.WriteLine($"HELD:      the intake received it but did not load it. {string.Concat((reason ?? "").Replace("NOT LOADED: ", "").Select(c => char.IsControl(c) ? ' ' : c))}");
+        return 9; // the local copy stays, even with --delete-after-upload
+    }
+    Console.WriteLine(state == BundleState.Loaded ? "Loaded:    the findings are in the intake's database."
+        : "           It hasn't said yet whether it loaded it. If it doesn't, the viewer shows why.");
     if (parse.GetValue(deleteAfterOpt))
     {
         File.Delete(outPath);

@@ -207,7 +207,7 @@ public sealed partial class CredentialStore : IDisposable
                 if (status == CredentialStatus.Rotated && rotatedAt is not null && string.CompareOrdinal(gatheredAt, rotatedAt) > 0)
                 {
                     SetStatusCore(credId.Value, CredentialStatus.NeedsRotation,
-                        $"Still present on {bundle.Host.MachineName} in {f.FilePath} (gathered {gatheredAt}) after being marked rotated {rotatedAt}", now);
+                        $"{StillPresent}{bundle.Host.MachineName} in {f.FilePath} (gathered {gatheredAt}) after being marked rotated {rotatedAt}", now);
                     reappeared++;
                 }
                 Exec("""

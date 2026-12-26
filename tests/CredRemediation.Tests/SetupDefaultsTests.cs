@@ -1,0 +1,185 @@
+using CredRemediation.Core.Transport;
+using CredRemediation.Store;
+using CredRemediation.Tool;
+
+namespace CredRemediation.Tests;
+
+public class SetupDefaultsTests
+{
+    private static Setup.Options Plain(string dir, DeploymentInfo? before = null, Func<int, bool>? usable = null) =>
+        SetupDefaults.Options(dir, before, null, null, [], null, null, [], false, null, usable ?? (_ => true));
+
+    [Fact]
+    public void Without_options_it_is_sqlite_on_this_computer_on_a_port_that_works()
+    {
+        var o = Plain("x");
+        Assert.Equal((StoreProvider.Sqlite, "local", 8443), (o.Provider, o.Mode, o.Port));
+        Assert.Equal(8444, Plain("x", usable: p => p != 8443).Port);
+        Assert.Equal(8443, Plain("x", usable: _ => false).Port);
+        Assert.Equal(StoreProvider.Postgres, SetupDefaults.Options("x", null, null, null, [], null, null, [], false, "pg.txt", _ => true).Provider);
+    }
+
+    [Fact]
+    public void Run_again_it_keeps_earlier_choices_unless_told_otherwise()
+    {
+        var before = new DeploymentInfo { Provider = StoreProvider.Postgres, Mode = "docker", PublicHosts = ["intake.example.test"], Port = 9000, DnsSuffixes = ["example.test"] };
+        var o = Plain("x", before, _ => throw new InvalidOperationException("a chosen port is not probed"));
+        Assert.Equal((StoreProvider.Postgres, "docker", 9000, "intake.example.test", "example.test"), (o.Provider, o.Mode, o.Port, o.PublicHosts.Single(), o.DnsSuffixes.Single()));
+        o = SetupDefaults.Options("x", before, StoreProvider.Sqlite, null, ["b"], 9001, "local", [], false, null);
+        Assert.Equal((StoreProvider.Sqlite, "local", 9001, "b"), (o.Provider, o.Mode, o.Port, o.PublicHosts.Single()));
+    }
+
+    [Fact]
+    public void Folder_is_never_one_with_other_files_in_it()
+    {
+        using var dir = new TempDir();
+        Assert.Equal(dir.Path, SetupDefaults.Folder(dir.Path));
+        File.WriteAllText(dir.File("other.txt"), "x");
+        Assert.Equal(Path.Combine(dir.Path, "credrem"), SetupDefaults.Folder(dir.Path));
+    }
+
+    [Fact]
+    public void Default_config_is_made_once_and_follows_setup_with_the_same_token()
+    {
+        using var dir = new TempDir();
+        var d = new Deployment(dir.Path);
+        var file = Path.Combine(d.Gatherers, "default.json");
+        var first = new Setup.Options(dir.Path, StoreProvider.Sqlite, null, ["localhost"], 18443, "local", [], false);
+        Setup.Run(first);
+        Assert.Null(SetupDefaults.MakeConfig(d, null));
+        var one = GathererConfig.Load(file);
+
+        var before = SetupDefaults.Before(d);
+        Setup.Run(first with { Port = 18444 });
+        Assert.Null(SetupDefaults.MakeConfig(d, before));
+        var two = GathererConfig.Load(file);
+        Assert.Equal((one.UploadToken, "https://localhost:18444"), (two.UploadToken, two.IntakeUrl));
+        Assert.Single(UploadToken.Load(d.Tokens));
+
+        Setup.Run(first with { Port = 18445 }); // moved without making a gatherer; the next setup catches up
+        Assert.Null(SetupDefaults.MakeConfig(d, SetupDefaults.Before(d)));
+        Assert.Equal("https://localhost:18445", GathererConfig.Load(file).IntakeUrl);
+        File.WriteAllText(file, (two with { IntakeUrl = "https://proxy.example.test:443" }).ToJson());
+        Assert.Null(SetupDefaults.MakeConfig(d, SetupDefaults.Before(d)));
+        Assert.Equal("https://proxy.example.test", GathererConfig.Load(file).IntakeUrl!.Replace(":443", "")); // chosen on purpose
+
+        File.Delete(file); // the token is only stored as a hash, so the config can't be made again
+        Assert.Contains("token revoke default", SetupDefaults.MakeConfig(d, SetupDefaults.Before(d)));
+    }
+
+    [Fact]
+    public void Source_is_found_only_from_where_a_build_puts_the_program()
+    {
+        using var dir = new TempDir();
+        void Touch(string f) { var p = Path.Combine(dir.Path, f); Directory.CreateDirectory(Path.GetDirectoryName(p)!); File.WriteAllText(p, ""); }
+        Touch("CredentialRemediation.slnx");
+        Assert.Null(GathererBuilder.FindSource(Path.Combine(dir.Path, "dist", "win-x64"))); // no gatherer project
+        Touch("src/CredRemediation.Gatherer/CredRemediation.Gatherer.csproj");
+        Assert.Equal(dir.Path, GathererBuilder.FindSource(Path.Combine(dir.Path, "dist", "win-x64")));
+        Assert.Equal(dir.Path, GathererBuilder.FindSource(Path.Combine(dir.Path, "src", "CredRemediation.Tool", "bin", "Debug", "net10.0")));
+        Assert.Null(GathererBuilder.FindSource(Path.Combine(dir.Path, "tools")));
+    }
+
+    [Fact]
+    public async Task Build_leftovers_are_removed_once_nothing_holds_them()
+    {
+        using var dir = new TempDir();
+        var folder = Path.Combine(dir.Path, "builtin");
+        Directory.CreateDirectory(folder);
+        var held = new FileStream(Path.Combine(folder, "a.txt"), FileMode.Create, FileAccess.Write, FileShare.None);
+        if (OperatingSystem.IsWindows()) Assert.NotEmpty(GathererBuilder.Remove(folder, attempts: 1)); // elsewhere open files can be deleted
+        var release = Task.Run(async () => { await Task.Delay(400); held.Dispose(); });
+        Assert.Empty(GathererBuilder.Remove(folder));
+        Assert.False(Directory.Exists(folder));
+        await release;
+    }
+
+    [Fact]
+    public void Only_leftovers_that_may_hold_the_token_are_reported()
+    {
+        if (!OperatingSystem.IsWindows()) return; // elsewhere open files can be deleted
+        using var dir = new TempDir();
+        List<string> Left(string name, string text)
+        {
+            var folder = Directory.CreateDirectory(dir.File(Guid.NewGuid().ToString("N"))).FullName;
+            File.WriteAllText(Path.Combine(folder, name), text);
+            using var held = new FileStream(Path.Combine(folder, name), FileMode.Open, FileAccess.Read, FileShare.Read);
+            return GathererBuilder.Remove(folder, attempts: 1);
+        }
+        Assert.Empty(Left("list.txt", "a.dll"));
+        Assert.Single(Left("list.txt", "crt_abc"));
+        Assert.Single(Left("credgather.dll", "a"));
+    }
+
+    [Fact]
+    public void Program_is_the_one_for_the_chosen_system_and_source_copies_leave_out_build_folders()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(dir.File("credgather.exe"), "");
+        Assert.Null(GathererBuilder.ProgramIn(dir.Path, "linux-x64"));
+        File.WriteAllText(dir.File("credgather"), "");
+        Assert.Equal("credgather", Path.GetFileName(GathererBuilder.ProgramIn(dir.Path, "linux-x64")));
+        Assert.Equal("credgather.exe", Path.GetFileName(GathererBuilder.ProgramIn(dir.Path, "win-x64")));
+
+        foreach (var f in new[] { "s/a/x.cs", "s/a/obj/y.cs", "s/bin/z.dll" }) { Directory.CreateDirectory(Path.GetDirectoryName(dir.File(f))!); File.WriteAllText(dir.File(f), ""); }
+        GathererBuilder.CopySource(dir.File("s"), dir.File("t"));
+        Assert.Equal("x.cs", Path.GetFileName(Assert.Single(Directory.GetFiles(dir.File("t"), "*", SearchOption.AllDirectories))));
+    }
+
+    [Theory]
+    [InlineData("site-a", true)]
+    [InlineData("..", false)]
+    [InlineData("a/b", false)]
+    [InlineData("a\\b", false)]
+    [InlineData("-x", false)]
+    [InlineData("a.signed", false)]
+    [InlineData("", false)]
+    public void Gatherer_names_are_plain(string name, bool ok) => Assert.Equal(ok, GathererMaker.IsName(name));
+
+    [Fact]
+    public void Get_gatherer_uses_the_running_intake_and_keeps_the_token()
+    {
+        using var dir = new TempDir();
+        var d = new Deployment(dir.Path);
+        Setup.Run(new Setup.Options(dir.Path, StoreProvider.Sqlite, null, ["localhost", "127.0.0.1", "10.1.2.3", "10.1.2.4"], 18443, "local", [], false));
+        // A source that doesn't exist stops it after the config, before any build.
+        GathererConfig Get(IntakeConfig running, string cert, string name = "a")
+        {
+            var made = new GathererMaker(d, running, cert).Make(name, source: dir.File("none"));
+            Assert.Null(made.File);
+            Assert.Contains("not the credrem source folder", made.Message);
+            return GathererConfig.Load(Path.Combine(d.Gatherers, name + ".json"));
+        }
+        var cfg = IntakeConfig.Load(d.IntakeConfig);
+        var one = Get(cfg, new string('a', 64));
+        Assert.Equal(("https://10.1.2.3:18443", new string('a', 64), null), (one.IntakeUrl, one.ServerCertificateSha256, one.TimestampUrl)); // not localhost: that is the scanned computer
+        var two = Get(cfg with { Port = 19000, TimestampUrl = "http://10.1.2.9/tsa" }, new string('b', 64));
+        Assert.Equal(("https://10.1.2.3:19000", new string('b', 64), "http://10.1.2.9/tsa", one.UploadToken), (two.IntakeUrl, two.ServerCertificateSha256, two.TimestampUrl, two.UploadToken));
+
+        Setup.GathererConfigCommand(dir.Path, "other", "https://10.1.2.4:18443", null, offline: false);
+        Assert.Equal("https://10.1.2.4:18443", Get(cfg, new string('a', 64), "other").IntakeUrl); // another of this intake's names
+        Setup.GathererConfigCommand(dir.Path, "off", null, null, offline: true);
+        Assert.Null(Get(cfg, new string('a', 64), "off").IntakeUrl);
+
+        Assert.Null(new GathererMaker(d, cfg, "").Make("../x").File);
+
+        // A host name given to the builder is used, remembered for later gatherers, and kept when built again without one.
+        var pin = File.ReadAllText(d.CertificateHash).Trim();
+        string Sent(string name, string? host)
+        {
+            new GathererMaker(d, cfg, pin).Make(name, source: dir.File("none"), host: host);
+            return GathererConfig.Load(Path.Combine(d.Gatherers, name + ".json")).IntakeUrl!;
+        }
+        var port = new Uri(new GathererMaker(d, cfg, pin).Address).Port;
+        Assert.Equal($"https://10.1.2.3:{port}", Sent("hosted", " 10.1.2.3 "));
+        Assert.Contains("10.1.2.3", SetupDefaults.Before(d)!.PublicHosts);
+        Assert.Equal($"https://10.1.2.3:{port}", Sent("hosted", ""));
+        Assert.Equal($"https://10.1.2.4:{port}", Sent("hosted", "10.1.2.4"));
+        foreach (var bad in new[] { "https://10.1.2.3", "10.1.2.3:99", "a b", "0.0.0.0" })
+            Assert.Contains("isn't a host name", new GathererMaker(d, cfg, pin).Make("hosted", source: dir.File("none"), host: bad).Message);
+        Assert.Null(new GathererMaker(d, cfg, pin).Make("hosted", source: dir.File("none"), host: "8.8.8.8").File); // never the internet
+        Assert.Equal($"https://10.1.2.4:{port}", Sent("hosted", null));
+        Assert.DoesNotContain("8.8.8.8", SetupDefaults.Before(d)!.PublicHosts);
+        Assert.NotNull(new GathererMaker(null, null, null).Unavailable);
+    }
+}

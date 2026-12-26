@@ -17,6 +17,7 @@ public sealed record IntakeConfig
     public required string PrivateKeyPasswordFile { get; init; }
     public required string PublicKey { get; init; }
     public required string Inbox { get; init; }
+    /// <summary>Where gatherers upload. Never the same as <see cref="GuiPort"/>.</summary>
     public int Port { get; init; } = 8443;
     public required string TlsCertificate { get; init; }
     public required string TlsCertificatePasswordFile { get; init; }
@@ -28,7 +29,19 @@ public sealed record IntakeConfig
     public bool AutoLink { get; init; }
     /// <summary>Viewer to start with 'credrem serve': "none", "web" (Blazor, in the browser) or "desktop" (Avalonia). --gui overrides.</summary>
     public string Gui { get; init; } = "none";
-    public int GuiPort { get; init; } = 8444;
+    public int GuiPort { get; init; } = DefaultGuiPort;
+    public const int DefaultGuiPort = 8444;
+    /// <summary>The web viewer's port for an intake on <paramref name="intakePort"/>: the usual one, or the next if the intake has it.</summary>
+    public static int GuiPortBeside(int intakePort) => intakePort == DefaultGuiPort ? DefaultGuiPort + 1 : DefaultGuiPort;
+    /// <summary>What Docker publishes on this computer. Not the ports used without Docker, so both can run side by side.</summary>
+    public const int DockerPort = 8543, DockerGuiPort = 8544;
+    public static int DockerGuiPortBeside(int intakePort, int? seqPort = null) => Free(DockerGuiPort, intakePort, seqPort);
+    /// <summary>What Docker publishes the bundled Seq on. Not Seq's own 5341, which a Seq installed on this computer uses.</summary>
+    public const int DockerSeqPort = 8545;
+    public static int DockerSeqPortBeside(int intakePort, int guiPort) => Free(DockerSeqPort, intakePort, guiPort);
+    /// <summary>The bundled Seq as other containers see it.</summary>
+    public const string DockerSeqUrl = "http://seq";
+    private static int Free(int first, params int?[] taken) => Enumerable.Range(first, taken.Length + 1).First(p => !taken.Contains(p));
     /// <summary>Address the web viewer listens on. Keep 127.0.0.1 unless in a container that publishes the port to 127.0.0.1 only.</summary>
     public string GuiBind { get; init; } = "127.0.0.1";
 
@@ -38,6 +51,11 @@ public sealed record IntakeConfig
     public string? SeqLocalUrl { get; init; }
     /// <summary>File holding the Seq API key, which can only add events. Never the key itself.</summary>
     public string? SeqApiKeyFile { get; init; }
+
+    /// <summary>Time server put into new gatherer configs. Set by 'credrem timestamp'.</summary>
+    public string? TimestampUrl { get; init; }
+    /// <summary>SHA-256 of the certificates trusted to sign timestamps. When there are any, a bundle that wasn't uploaded needs a timestamp.</summary>
+    public List<string> TimestampCertificates { get; init; } = [];
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -59,7 +77,7 @@ public sealed record UploadToken
     public DateTimeOffset CreatedAtUtc { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? RevokedAtUtc { get; set; }
 
-    public static string Hash(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant();
+    public static string Hash(string token) => Core.Bundles.BundleSignature.TokenHash(token);
 
     public static string NewToken() => "crt_" + Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
@@ -73,14 +91,14 @@ public sealed record UploadToken
         File.Move(tmp, path, overwrite: true);
     }
 
-    /// <summary>Returns the name of the live token matching <paramref name="presented"/>, or null.</summary>
-    public static string? Match(IEnumerable<UploadToken> tokens, string presented)
+    /// <summary>Returns the live token matching <paramref name="presented"/>, or null.</summary>
+    public static UploadToken? Match(IEnumerable<UploadToken> tokens, string presented)
     {
         var hash = Convert.FromHexString(Hash(presented));
-        string? match = null;
+        UploadToken? match = null;
         foreach (var t in tokens)
             if (t.RevokedAtUtc is null && CryptographicOperations.FixedTimeEquals(Convert.FromHexString(t.Sha256), hash))
-                match = t.Name;
+                match = t;
         return match;
     }
 }

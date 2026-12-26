@@ -5,6 +5,7 @@ using System.Text;
 using CredRemediation.Store;
 using CredRemediation.Tool.Components;
 using Microsoft.AspNetCore.DataProtection;
+using Serilog;
 
 namespace CredRemediation.Tool;
 
@@ -20,7 +21,7 @@ internal static class WebUiHost
     public static string NewToken() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(24)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     public static async Task<(WebApplication App, string Url)> StartAsync(FindingsViewer viewer, IPAddress bind, int port, X509Certificate2? httpsCertificate,
-        string token, CancellationToken ct)
+        string token, CancellationToken ct, GathererMaker? gatherer = null, Serilog.ILogger? log = null, Action<IWebHostBuilder>? listener = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -31,16 +32,21 @@ internal static class WebUiHost
         });
         builder.WebHost.UseStaticWebAssets(); // serves _framework files and wwwroot when run from the build folder too
         builder.Logging.ClearProviders();
-        builder.Logging.AddSimpleConsole(o => { o.SingleLine = true; o.UseUtcTimestamp = true; o.TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss.fffffff'Z' "; });
+        if (log is not null) builder.Logging.AddSerilog(log);
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
         builder.WebHost.ConfigureKestrel(k =>
         {
             k.AddServerHeader = false;
-            k.Listen(bind, port, l => { if (httpsCertificate is not null) l.UseHttps(httpsCertificate); });
+            k.Listen(bind, port, l => { l.OnlyPrivateNetworks(); if (httpsCertificate is not null) l.UseHttps(httpsCertificate); });
         });
+        listener?.Invoke(builder.WebHost); // tests: in memory instead of a port
+        gatherer ??= new GathererMaker(null, null, null);
         builder.Services.AddSingleton(viewer);
+        builder.Services.AddSingleton(gatherer);
         // Keys only protect live viewer sessions in this process: keep them in memory (nothing written, works on a read-only container).
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        var formCookie = $"credrem_form_{port}"; // browsers share cookies between the ports of a computer
+        builder.Services.AddAntiforgery(o => o.Cookie.Name = formCookie);
         builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 
         var app = builder.Build();
@@ -68,6 +74,7 @@ internal static class WebUiHost
                 {
                     HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = secure, Path = "/", IsEssential = true,
                 });
+                ctx.Response.Cookies.Delete(formCookie); // one from an earlier run can't be read with this run's keys
                 ctx.Response.Redirect("/"); // drop the token from the address bar and history
                 return;
             }
@@ -81,6 +88,8 @@ internal static class WebUiHost
             ctx.Response.Headers.ContentDisposition = $"attachment; filename=\"credential-report-{DateTime.UtcNow:yyyyMMdd-HHmm}.md\"";
             return Results.Text(md, "text/markdown; charset=utf-8");
         });
+        app.MapGet("/gatherer/{name}", (string name, string? runtime) => gatherer.FileFor(name, runtime) is { } file
+            ? Results.File(file, "application/octet-stream", Path.GetFileName(file)) : Results.NotFound());
         app.UseAntiforgery();
         app.MapStaticAssets();
         app.MapRazorComponents<App>().AddInteractiveServerRenderMode(o => o.ContentSecurityFrameAncestorsPolicy = null); // our own CSP already says frame-ancestors none
@@ -105,8 +114,8 @@ internal static class WebUiHost
         try
         {
             if (OperatingSystem.IsWindows()) System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
-            else if (OperatingSystem.IsMacOS()) System.Diagnostics.Process.Start("open", url);
-            else System.Diagnostics.Process.Start("xdg-open", url);
+            else if (OperatingSystem.IsMacOS()) System.Diagnostics.Process.Start("/usr/bin/open", url);
+            else if (CredRemediation.Core.Gathering.ToolFinder.Find("xdg-open") is { } opener) System.Diagnostics.Process.Start(opener, url);
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
     }
@@ -131,11 +140,17 @@ internal static class DesktopLauncher
         return null;
     }
 
+    /// <summary>Tells it which credrem to use for "Get gatherer": this one.</summary>
     public static void Start(string exe, string configPath)
     {
         var psi = new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = false };
         psi.ArgumentList.Add("--config");
         psi.ArgumentList.Add(configPath);
+        if (Environment.ProcessPath is { } self && Path.GetFileNameWithoutExtension(self) == "credrem")
+        {
+            psi.ArgumentList.Add("--credrem");
+            psi.ArgumentList.Add(self);
+        }
         System.Diagnostics.Process.Start(psi);
     }
 }

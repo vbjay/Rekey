@@ -3,6 +3,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Threading.RateLimiting;
 using CredRemediation.Core.Bundles;
 using CredRemediation.Core.Logging;
+using CredRemediation.Core.Transport;
 using CredRemediation.Store;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -22,9 +23,34 @@ namespace CredRemediation.Tool;
 /// </summary>
 internal static class IntakeServer
 {
-    public static async Task<int> RunAsync(IntakeConfig cfg, Func<string, string> readSecretFile, CancellationToken ct, Action? onDatabaseReady = null,
-        bool webGui = false, bool openBrowser = true)
+    /// <summary>For uploads without a timestamp. credgather uploads as soon as it has gathered, so the time of arrival confirms the bundle's date.</summary>
+    private static readonly TimeSpan MaxUploadAge = TimeSpan.FromMinutes(15);
+
+    /// <summary>Why an upload's date can't be right, or null. With a trusted timestamp it doesn't matter when the bundle arrives.</summary>
+    internal static string? DateProblem(BundleSerializer.Envelope env, IReadOnlyCollection<string> timestampCertificates)
     {
+        var now = DateTimeOffset.UtcNow;
+        if (timestampCertificates.Count > 0 && BundleTimestamp.Check(env, timestampCertificates).Stamp is not null) return null;
+        return env.GatheredAtUtc <= now + Intake.ClockAllowance && env.GatheredAtUtc >= now - MaxUploadAge ? null
+            : $"The bundle is dated {env.GatheredAtUtc:u}, but the intake's clock says {now:u}, and it has no trusted timestamp. Check both clocks, or gather again.";
+    }
+
+    internal static string OneLine(string s) => string.Concat(s.Select(c => char.IsControl(c) ? ' ' : c));
+
+    /// <summary>Text from an uploader, safe for one line of a log or terminal.</summary>
+    internal static string Printable(string? s) =>
+        string.Concat((s ?? "").Take(64).Select(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' ? c : '?'));
+
+    private static void CheckGuiPort(IntakeConfig cfg)
+    {
+        if (cfg.GuiPort == cfg.Port)
+            throw new ArgumentException($"The web viewer and the intake can't both use port {cfg.Port}. Give the viewer another one: --gui-port {IntakeConfig.GuiPortBeside(cfg.Port)}, or guiPort in intake.json.");
+    }
+
+    public static async Task<int> RunAsync(IntakeConfig cfg, Func<string, string> readSecretFile, CancellationToken ct, Action? onDatabaseReady = null,
+        bool webGui = false, bool openBrowser = true, Deployment? deployment = null)
+    {
+        if (webGui) CheckGuiPort(cfg);
         var dbKey = readSecretFile(cfg.DatabaseKeyFile);
         var keyPassword = readSecretFile(cfg.PrivateKeyPasswordFile);
         var tlsPassword = readSecretFile(cfg.TlsCertificatePasswordFile);
@@ -41,7 +67,7 @@ internal static class IntakeServer
         using var store = CredentialStore.Open(cfg.Provider, dbTarget, dbKey, createIfMissing: true);
         var pem = File.ReadAllText(cfg.PrivateKey);
         BundleKeys.LoadPrivate(pem, keyPassword).Dispose();
-        var intake = new Intake(store, () => BundleKeys.LoadPrivate(pem, keyPassword), cfg.StoreSecretValues);
+        var intake = new Intake(store, () => BundleKeys.LoadPrivate(pem, keyPassword), cfg.StoreSecretValues, () => UploadToken.Load(cfg.UploadTokensFile), cfg.TimestampCertificates);
 
         var secrets = new KnownSecrets().Add(dbKey, keyPassword, tlsPassword);
         if (cfg.Provider != StoreProvider.Sqlite) secrets.AddConnectionString(dbTarget);
@@ -57,31 +83,110 @@ internal static class IntakeServer
             k.Listen(IPAddress.Any, cfg.Port, l =>
             {
                 l.Protocols = HttpProtocols.Http1AndHttp2;
+                l.OnlyPrivateNetworks(log.ForContext("Outcome", "Refused"));
                 l.UseHttps(cert);
             });
         });
-        builder.Services.AddRateLimiter(o =>
+        AddLimits(builder.Services);
+
+        var app = builder.Build();
+        MapEndpoints(app, cfg, inbox, expectedKeyId, intake.Uploaded, log);
+
+        PrintConnectionInfo(cfg, cert, expectedKeyId);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        WebApplication? viewerApp = null;
+        FindingsViewer? viewer = null;
+        CredentialStore? viewerStore = null;
+        var viewerToken = WebUiHost.NewToken();
+        secrets.Add(viewerToken);
+        string? viewerUrl = null;
+        var inContainer = GathererBuilder.InContainer;
+        async Task<string> StartViewerAsync()
+        {
+            if (viewerUrl is not null) return viewerUrl;
+            CheckGuiPort(cfg);
+            // The viewer gets its own connection so it never waits on an ingest in progress.
+            var ownStore = CredentialStore.Open(cfg.Provider, dbTarget, dbKey, createIfMissing: false);
+            var ownViewer = new FindingsViewer(ownStore, log.ForContext(Logs.Area, "viewer"), cfg.Inbox);
+            try
+            {
+                var bind = IPAddress.Parse(cfg.GuiBind);
+                // Plain HTTP only on loopback (or in a container whose port compose publishes to 127.0.0.1); HTTPS otherwise.
+                var tlsForViewer = IPAddress.IsLoopback(bind) || inContainer ? null : cert;
+                (viewerApp, var url) = await WebUiHost.StartAsync(ownViewer, bind, cfg.GuiPort, tlsForViewer, viewerToken, cts.Token,
+                    new GathererMaker(deployment, cfg, cert.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256).ToLowerInvariant()), log);
+                if (inContainer) url = url.Replace($":{cfg.GuiPort}/", $":{Environment.GetEnvironmentVariable("CREDREM_GUI_PUBLISHED_PORT") ?? "<published port>"}/");
+                (viewer, viewerStore) = (ownViewer, ownStore);
+                return viewerUrl = url;
+            }
+            catch { ownViewer.Dispose(); ownStore.Dispose(); throw; }
+        }
+        static string LinkText(string url) => $"Findings viewer (this link holds a one-time access token; it changes on every start):\n  {url}";
+
+        if (webGui)
+        {
+            var url = await StartViewerAsync();
+            Console.WriteLine(LinkText(url));
+            if (inContainer) ViewerLink.Save(ViewerLink.DefaultFile, url);
+            if (openBrowser && !inContainer) WebUiHost.TryOpenBrowser(url);
+        }
+        else if (inContainer) ViewerLink.Save(ViewerLink.DefaultFile, null);
+        onDatabaseReady?.Invoke();
+        var web = app.RunAsync(cts.Token);
+        var watcher = intake.WatchAsync(inbox, TimeSpan.FromSeconds(Math.Max(1, cfg.WatchIntervalSeconds)), once: false, autoLink: cfg.AutoLink, log, cts.Token);
+        await Task.WhenAny(web, watcher);
+        await cts.CancelAsync();
+        try { await Task.WhenAll(web, watcher); } catch (OperationCanceledException) { }
+        if (viewerApp is not null) { await viewerApp.StopAsync(); await viewerApp.DisposeAsync(); }
+        viewer?.Dispose();
+        viewerStore?.Dispose();
+        intake.Dispose();
+        return 0;
+    }
+
+    internal static void AddLimits(IServiceCollection services)
+    {
+        services.AddRateLimiter(o =>
         {
             o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
             o.AddPolicy("upload", ctx => RateLimitPartition.GetFixedWindowLimiter(
                 ctx.Connection.RemoteIpAddress?.ToString() ?? "?",
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) }));
+            o.AddPolicy("status", ctx => RateLimitPartition.GetFixedWindowLimiter(
+                ctx.Connection.RemoteIpAddress?.ToString() ?? "?",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 240, Window = TimeSpan.FromMinutes(1) }));
         });
+    }
 
-        var app = builder.Build();
+    /// <summary>What gatherers talk to. Kept apart from the listener, so tests can call it without opening a port.</summary>
+    /// <param name="uploaded">Told the hash of each file accepted here, before the watcher can see the file.</param>
+    internal static void MapEndpoints(WebApplication app, IntakeConfig cfg, string inbox, string expectedKeyId, Action<string> uploaded, Serilog.ILogger log)
+    {
+        var refused = log.ForContext("Outcome", "Refused");
         app.UseRateLimiter();
 
         app.MapGet("/api/v1/health", () => Results.Text("ok"));
 
+        UploadToken? Sender(HttpContext http)
+        {
+            var auth = http.Request.Headers.Authorization.ToString();
+            var token = auth.StartsWith("Bearer ", StringComparison.Ordinal) ? auth[7..].Trim() : "";
+            return token.Length == 0 ? null : UploadToken.Match(UploadToken.Load(cfg.UploadTokensFile), token);
+        }
+
+        // The gatherer asks this after uploading, to tell whoever ran it when the bundle was held.
+        app.MapGet("/api/v1/bundles/{id:guid}", (Guid id, HttpContext http) =>
+            Sender(http) is not { } sender ? Results.Json(new { message = "Unknown or revoked upload token." }, statusCode: 401)
+            : HeldUploads.StateOf(inbox, id, sender) is not { } s ? Results.Json(new { message = "No such bundle from this token." }, statusCode: 404)
+            : Results.Json(new { state = s.State, reason = s.Reason })).RequireRateLimiting("status");
+
         app.MapPost("/api/v1/bundles", async (HttpContext http) =>
         {
             var remote = http.Connection.RemoteIpAddress?.ToString() ?? "?";
-            var auth = http.Request.Headers.Authorization.ToString();
-            var token = auth.StartsWith("Bearer ", StringComparison.Ordinal) ? auth[7..].Trim() : "";
-            var tokenName = token.Length == 0 ? null : UploadToken.Match(UploadToken.Load(cfg.UploadTokensFile), token);
-            if (tokenName is null)
+            var sender = Sender(http);
+            if (sender is null)
             {
-                log.Warning("upload refused from {Remote}: missing, unknown or revoked token", remote);
+                refused.Warning("upload refused from {Remote}: missing, unknown or revoked token", remote);
                 return Results.Json(new { message = "Unknown or revoked upload token." }, statusCode: 401);
             }
 
@@ -99,6 +204,21 @@ internal static class IntakeServer
             if (env.Encryption != BundleSerializer.EncryptionRsaAesGcm || !string.Equals(env.KeyId, expectedKeyId, StringComparison.OrdinalIgnoreCase))
                 return Results.Json(new { message = $"Bundle is not encrypted to this intake's key ({expectedKeyId})." }, statusCode: 422);
 
+            if (!BundleSignature.Verify(env, sender.Sha256))
+            {
+                refused.Warning("upload refused from {Remote}: bundle not signed with token '{TokenName}'", remote, sender.Name);
+                return Results.Json(new { message = env.Signature is null ? "The bundle is not signed. Gather again with the current credgather and this config."
+                    : "The bundle's signature doesn't match this config's token. Gather again with this config." }, statusCode: 422);
+            }
+
+            // Whether it really is that machine is checked when the bundle is decrypted (Intake.IngestFile).
+            var machine = Printable(env.Host);
+            if (DateProblem(env, cfg.TimestampCertificates) is { } wrongDate)
+            {
+                refused.Warning("upload refused from {Remote}: bundle for '{Host}' is dated {GatheredAt:u}", remote, machine, env.GatheredAtUtc);
+                return Results.Json(new { message = wrongDate }, statusCode: 422);
+            }
+
             var name = $"{env.BundleId}.credbundle";
             var dest = Path.Combine(inbox, name);
             if (File.Exists(dest) || File.Exists(Path.Combine(inbox, "processed", name)))
@@ -108,44 +228,13 @@ internal static class IntakeServer
             var tmp = Path.Combine(inbox, $".{name}.{Guid.NewGuid():N}.partial");
             await File.WriteAllBytesAsync(tmp, bytes, http.RequestAborted);
             await File.WriteAllTextAsync(dest + ".sha256", $"{hash}  {name}\n", http.RequestAborted);
+            uploaded(hash);
             File.Move(tmp, dest);
             File.SetLastWriteTimeUtc(dest, DateTime.UtcNow.AddMinutes(-1)); // complete: let the watcher take it at once
-            log.Information("received bundle {BundleId} from {Remote} (host {Host}, token '{TokenName}', {Bytes} bytes, sha256 {Sha256Start}…)",
-                env.BundleId, remote, env.Host, tokenName, bytes.Length, hash[..16]);
-            return Results.Json(new { message = "Accepted.", bundleId = env.BundleId, sha256 = hash }, statusCode: 202);
+            log.ForContext("Outcome", "Received").Information("received bundle {BundleId} from {Remote} (host {Host}, token '{TokenName}', {Bytes} bytes, sha256 {Sha256Start}…)",
+                env.BundleId, remote, machine, sender.Name, bytes.Length, hash[..16]);
+            return Results.Json(new { message = "Received.", bundleId = env.BundleId, sha256 = hash }, statusCode: 202);
         }).RequireRateLimiting("upload");
-
-        PrintConnectionInfo(cfg, cert, expectedKeyId);
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        WebApplication? viewerApp = null;
-        FindingsViewer? viewer = null;
-        CredentialStore? viewerStore = null;
-        if (webGui)
-        {
-            // The viewer gets its own connection so it never waits on an ingest in progress.
-            viewerStore = CredentialStore.Open(cfg.Provider, dbTarget, dbKey, createIfMissing: false);
-            viewer = new FindingsViewer(viewerStore, log.ForContext(Logs.Area, "viewer"));
-            var bind = IPAddress.Parse(cfg.GuiBind);
-            var inContainer = Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true";
-            // Plain HTTP only on loopback (or in a container whose port compose publishes to 127.0.0.1); HTTPS otherwise.
-            var tlsForViewer = IPAddress.IsLoopback(bind) || inContainer ? null : cert;
-            (viewerApp, var url) = await WebUiHost.StartAsync(viewer, bind, cfg.GuiPort, tlsForViewer, WebUiHost.NewToken(), cts.Token);
-            if (inContainer) url = url.Replace($":{cfg.GuiPort}/", $":{Environment.GetEnvironmentVariable("CREDREM_GUI_PUBLISHED_PORT") ?? "<published port>"}/");
-            Console.WriteLine("Findings viewer (this link holds a one-time access token; it changes on every start):");
-            Console.WriteLine("  " + url);
-            if (openBrowser && !inContainer) WebUiHost.TryOpenBrowser(url);
-        }
-        onDatabaseReady?.Invoke();
-        var web = app.RunAsync(cts.Token);
-        var watcher = intake.WatchAsync(inbox, TimeSpan.FromSeconds(Math.Max(1, cfg.WatchIntervalSeconds)), once: false, autoLink: cfg.AutoLink, log, cts.Token);
-        await Task.WhenAny(web, watcher);
-        await cts.CancelAsync();
-        try { await Task.WhenAll(web, watcher); } catch (OperationCanceledException) { }
-        if (viewerApp is not null) { await viewerApp.StopAsync(); await viewerApp.DisposeAsync(); }
-        viewer?.Dispose();
-        viewerStore?.Dispose();
-        intake.Dispose();
-        return 0;
     }
 
     /// <summary>Shown at start-up: everything needed to point gatherers at this intake.</summary>
@@ -163,7 +252,7 @@ internal static class IntakeServer
             addresses.AddRange(System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
                 .Where(n => n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up)
                 .SelectMany(n => n.GetIPProperties().UnicastAddresses)
-                .Where(a => !IPAddress.IsLoopback(a.Address) && a.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                .Where(a => !IPAddress.IsLoopback(a.Address) && PrivateNetwork.IsPrivate(a.Address) && a.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
                 .Select(a => a.Address.ToString()));
         }
         var urls = addresses.Concat(certNames.Where(n => n is not ("localhost" or "intake" or "127.0.0.1")))
@@ -171,14 +260,15 @@ internal static class IntakeServer
 
         var lines = new List<string>
         {
-            "credrem intake is running. Gatherers connect with:",
+            "credrem intake is running, for private networks only (connections from internet addresses are dropped). Gatherers connect with:",
             $"  Port:                {cfg.Port} (HTTPS){(inContainer ? " inside the container; use the published host port" : "")}",
         };
         lines.AddRange(urls.Select((u, i) => (i == 0 ? "  Address:             " : "                       ") + u));
         lines.Add($"  Certificate names:   {string.Join(", ", certNames)} (an address not listed here still works: gatherers pin the fingerprint, not the name)");
         lines.Add($"  Certificate SHA-256: {certHash}");
         lines.Add($"  Bundle key id:       {keyId}");
-        lines.Add($"  Live upload tokens:  {UploadToken.Load(cfg.UploadTokensFile).Count(t => t.RevokedAtUtc is null)}");
+        var live = UploadToken.Load(cfg.UploadTokensFile).Where(t => t.RevokedAtUtc is null).ToList();
+        lines.Add($"  Live upload tokens:  {live.Count}");
         lines.Add("Make a gatherer config (in the deployment folder; adds an upload token):");
         lines.Add($"  credrem gatherer-config --dir <deployment> --name <batch> --url {urls.FirstOrDefault() ?? $"https://<this host>:{cfg.Port}"}");
         lines.Add("Then on each target:");
@@ -186,4 +276,17 @@ internal static class IntakeServer
         lines.Add($"Bundles can also be copied into {cfg.Inbox} by hand. Press Ctrl+C to stop.");
         foreach (var l in lines) Console.WriteLine(l);
     }
+}
+
+internal static class PrivateListener
+{
+    /// <summary>Drops connections from internet addresses before TLS, so nothing on the internet can talk to this port.</summary>
+    public static void OnlyPrivateNetworks(this Microsoft.AspNetCore.Connections.IConnectionBuilder listen, Serilog.ILogger? log = null) =>
+        listen.Use(next => async c =>
+        {
+            var from = (c.RemoteEndPoint as IPEndPoint)?.Address;
+            if (PrivateNetwork.IsPrivate(from)) { await next(c); return; }
+            log?.Warning("connection dropped: {Remote} is not on a private network", from?.ToString() ?? "unknown address");
+            c.Abort();
+        });
 }
