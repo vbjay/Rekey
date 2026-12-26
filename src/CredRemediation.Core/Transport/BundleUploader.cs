@@ -33,18 +33,10 @@ public static class BundleUploader
     public static HttpClient CreateClient(string pinnedSha256, TimeSpan timeout)
     {
         var pin = pinnedSha256.Replace(":", "").Trim();
-        var handler = new SocketsHttpHandler
-        {
-            SslOptions =
-            {
-                RemoteCertificateValidationCallback = (_, cert, _, _) =>
-                    cert is not null && CryptographicOperations.FixedTimeEquals(Convert.FromHexString(pin), cert.GetCertHash(HashAlgorithmName.SHA256))
-                        ? true : throw new AuthenticationException(WrongCertificate(cert?.Subject, cert?.Issuer)),
-            },
-            AllowAutoRedirect = false,
-            UseProxy = false, // a proxy could carry the upload out to the internet, where the address can't be checked
-            ConnectCallback = (c, ct) => PrivateNetwork.ConnectAsync(c.DnsEndPoint, ct),
-        };
+        var handler = PrivateNetwork.CreateHandler();
+        handler.SslOptions.RemoteCertificateValidationCallback = (_, cert, _, _) =>
+            cert is not null && CryptographicOperations.FixedTimeEquals(Convert.FromHexString(pin), cert.GetCertHash(HashAlgorithmName.SHA256))
+                ? true : throw new AuthenticationException(WrongCertificate(cert?.Subject, cert?.Issuer));
         return new HttpClient(handler) { Timeout = timeout };
     }
 

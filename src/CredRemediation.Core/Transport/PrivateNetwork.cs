@@ -60,6 +60,15 @@ public static class PrivateNetwork
         }
     }
 
+    /// <summary>
+    /// For every connection credrem makes itself: private addresses only, no redirects to somewhere else, and no proxy, which could carry
+    /// it out to the internet where the address can't be checked.
+    /// </summary>
+    public static SocketsHttpHandler CreateHandler() => new()
+    {
+        AllowAutoRedirect = false, UseProxy = false, ConnectCallback = (c, ct) => ConnectAsync(c.DnsEndPoint, ct),
+    };
+
     /// <summary>\\server\share, //server/share and \\?\UNC\... paths: reading or writing one contacts another computer.</summary>
     public static bool IsNetworkPath(string path)
     {

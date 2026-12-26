@@ -18,7 +18,7 @@ internal static class SeqKey
     {
         var cfg = IntakeConfig.Load(configPath);
         if (cfg.SeqUrl != IntakeConfig.DockerSeqUrl || cfg.SeqApiKeyFile is null) { Console.WriteLine("This deployment doesn't use the bundled Seq."); return 0; }
-        using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false, ConnectCallback = (c, t) => PrivateNetwork.ConnectAsync(c.DnsEndPoint, t) })
+        using var http = new HttpClient(PrivateNetwork.CreateHandler())
         {
             BaseAddress = new Uri(cfg.SeqUrl), Timeout = TimeSpan.FromSeconds(15),
         };

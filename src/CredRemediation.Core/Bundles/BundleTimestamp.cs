@@ -80,7 +80,7 @@ public static class BundleTimestamp
         using var span = Spans.Start("ask time server", System.Diagnostics.ActivityKind.Client);
         var request = Rfc3161TimestampRequest.CreateFromHash(hash, HashAlgorithmName.SHA256, nonce: RandomNumberGenerator.GetBytes(16), requestSignerCertificates: true);
         // Plain http is normal here: the answer is signed, and the intake checks by whom.
-        using var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false, ConnectCallback = (c, x) => PrivateNetwork.ConnectAsync(c.DnsEndPoint, x) })
+        using var client = new HttpClient(PrivateNetwork.CreateHandler())
         {
             Timeout = TimeSpan.FromSeconds(20), MaxResponseContentBufferSize = 1 << 20,
         };

@@ -45,12 +45,9 @@ public static class SeqLogs
         return Logs.Create(program, secrets, to =>
         {
             Logs.ToConsole(to, consoleLevel);
-            to.Seq(url, restrictedToMinimumLevel: level, apiKey: key, messageHandler: connection ?? new SocketsHttpHandler
-            {
-                ActivityHeadersPropagator = null, // sending logs must not be logged itself
-                AllowAutoRedirect = false, UseProxy = false, // as for uploads: logs name hosts and accounts, so they stay on the private network too
-                ConnectCallback = (c, ct) => PrivateNetwork.ConnectAsync(c.DnsEndPoint, ct),
-            });
+            var handler = PrivateNetwork.CreateHandler(); // logs name hosts and accounts, so they stay on the private network too
+            handler.ActivityHeadersPropagator = null; // sending logs must not be logged itself
+            to.Seq(url, restrictedToMinimumLevel: level, apiKey: key, messageHandler: connection ?? handler);
         }, level < consoleLevel ? level : consoleLevel);
     }
 
