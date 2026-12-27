@@ -1,0 +1,78 @@
+# Credential Remediation Gatherer
+
+This program finds the passwords and keys on a computer that must be changed after a break-in. If you found it on a computer and wonder what it
+is, this page is for you. Its file is normally named credgather.
+
+## The goal
+
+When a computer may have been broken into, every password and key stored on it has to be treated as known to the attacker. Cleaning the computer
+isn't enough: the stolen logins keep working until they are changed.
+
+Credential remediation means finding all of those credentials, replacing each one, and keeping track until none is left:
+
+1. Find: the gatherer lists the credentials in the configuration files of a computer.
+2. Collect: the results go, encrypted, to the intake. That is a private server that whoever is handling the break-in set up to receive the
+   results from every computer checked.
+3. Link: the results show which computers share a login, so changing it doesn't break one that was forgotten.
+4. Replace: each credential gets a new value, and the places that use it are updated.
+5. Check: running the gatherer again shows which values really changed.
+
+The aim is to make stolen credentials worthless. It isn't to collect credentials for use.
+
+## What this program does
+
+- Reads configuration files, scripts and similar files, and picks out passwords, keys and connection strings.
+- Records facts about the computer that help the cleanup, such as its name, its open ports, and who ran this program.
+- Looks up the server names it found in DNS, unless told not to (--no-dns).
+- Reads Azure Key Vaults only when asked to, with the login of the person running it.
+- Writes one encrypted file, the bundle. Only the holder of the private key can read it; this computer can't.
+- Sends the bundle to the intake if its config names one.
+
+## What it doesn't do
+
+- It doesn't try out the credentials it finds.
+- It doesn't change the files it reads, and it doesn't change any password.
+- It doesn't send bundles to internet addresses. The intake has to be on a private network. If its config asks for a public time server,
+  that server gets a hash, never the findings.
+- It doesn't keep running. It scans once and ends.
+
+## How the bundle is made
+
+Everything found is encrypted before it is written to disk, so this computer never holds a readable copy of the results.
+
+1. Check: before reading any file, it checks the public key, the signature of a built-in config, and that the intake is on a private network.
+   If something is wrong, it stops.
+2. Timestamp: if a time server is set up, it confirms when the scan started.
+3. Scan: it reads the configuration files, looks up server names, and records facts about the computer, including a fingerprint of its hardware.
+4. Encrypt: the results are compressed and encrypted with a new random key (AES-256). That key is encrypted with the public key
+   (RSA) that was made by whoever is handling the break-in. Only the matching private key opens the bundle, and the gatherer never has it.
+5. Sign: the upload token in the config signs the bundle, which shows which config it came from.
+6. Timestamp: if a time server is set up, it confirms when the bundle was finished.
+7. Save: the bundle goes into the "bundles" folder under the current folder, or where --out says, with its SHA-256 in a file beside it.
+
+The computer's name, the time, and the ids of the bundle, key and token stay readable in the file. Everything found is encrypted.
+
+## How it is sent
+
+1. Connect: it uses HTTPS and accepts only the intake's own certificate, which the config names. If anything on the way opens the connection,
+   such as a proxy or antivirus, nothing is sent.
+2. Upload: it sends the encrypted bundle with the upload token and the SHA-256. If the connection fails, it tries up to 3 times.
+3. Arrival: the intake checks the token, SHA-256, key, signature and date before it takes the bundle.
+4. Load: the intake decrypts the bundle and checks that it really is about this computer. It loads the findings into an encrypted database,
+   or holds the bundle until a person accepts it.
+5. Result: the gatherer waits up to 30 seconds and says whether the bundle was loaded, or held and why.
+
+The encrypted bundle also stays on this computer, unless --delete-after-upload is used and the intake accepted it.
+
+Without an intake, or with --no-upload, nothing is sent. Someone then carries the bundle and its .sha256 file by hand to the computer that
+holds the private key, and it gets its checks when it is loaded there.
+
+## Using it responsibly
+
+Run it only on computers you are responsible for, or with permission from whoever is. A bundle holds real credentials: keep it as safe as the
+private key that opens it, and delete it when the work is done.
+
+If you didn't expect to find this program here, don't run it. Tell whoever is responsible for security where you work, and show them the
+file and where it was. A program can be renamed or altered, so this text alone doesn't prove that a copy is genuine.
+
+Options: credgather --help

@@ -79,6 +79,15 @@ public class AnalyzerPackTests
         Assert.DoesNotContain(bundle.Errors, e => e.ToString().Contains("hunter2"));
     }
 
+    [Fact]
+    public void The_gatherer_carries_a_readme_that_explains_its_goal()
+    {
+        using var readme = new StreamReader(Assembly.Load("credgather").GetManifestResourceStream("README.md")!);
+        var text = readme.ReadToEnd();
+        Assert.Contains("## The goal", text);
+        Assert.All(text, c => Assert.True(c < 128)); // any console can show it
+    }
+
     /// <summary>The whole way with a real build: an analyzer in its own class library, added to a deployment, built into credgather and used by it.</summary>
     [Fact, Trait("Category", "Integration")]
     public void An_added_analyzer_is_built_into_the_gatherer()

@@ -17,6 +17,10 @@
     <EmbeddedResource Include="$(BuiltInConfig)" LogicalName="credgather.config" />
     <EmbeddedResource Include="$(BuiltInConfigKey)" LogicalName="credgather.config-key" />
   </ItemGroup>
+  <!-- What this program is for, for whoever finds it on a server: the about option shows it -->
+  <ItemGroup>
+    <EmbeddedResource Include="README.md" LogicalName="README.md" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="System.CommandLine" Version="2.0.16" />
   </ItemGroup>

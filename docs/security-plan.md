@@ -17,7 +17,7 @@ The gatherer runs on machines that may still have an attacker on them, so nothin
 | Private key | Analyst side only | Theft opens every bundle | Password-protected PKCS#8 (AES-256, PBKDF2-SHA256, 600,000 rounds), readable by its owner only, never copied to targets. |
 | Findings database | Analyst side | Disk theft, backups, shared drives | SQLite: the whole file is encrypted with SQLCipher. Every engine: secret values are encrypted by credrem under a data key that only the database key unlocks. |
 | Secrets on screen, in exports and logs | Analyst session | Shoulder-surfing, tickets, log servers | Masked by default. Values are never logged, at any level. CSV export is masked unless asked and guards against formula injection. |
-| Gatherer config | Inside `credgather` | Someone redirects the bundles | The config is signed with the deployment's key and checked at every start. |
+| Gatherer config | Inside the gatherer | Someone redirects the bundles | The config is signed with the deployment's key and checked at every start. |
 | The tool itself | Anywhere | Used to harvest secrets over the internet | Private networks only, with no option to turn that off. The one exception carries only hashes: public time servers, if you choose them. |
 | Attacker-made config files | Target machine | Hostile XML or JSON aimed at the tools | No DTDs or external entities, size limits, no opening of files on other computers, errors recorded and never fatal. |
 
@@ -28,7 +28,7 @@ An attacker who controls a target can still make it report anything about *itsel
 ```mermaid
 flowchart LR
   subgraph target[Target machine]
-    files[Config files] --> gather[credgather]
+    files[Config files] --> gather[Gatherer]
   end
   gather -- "encrypted, signed bundle<br/>HTTPS, pinned certificate" --> upload[Intake: upload endpoint]
   gather -. "by hand" .-> inbox[(Inbox)]
@@ -48,15 +48,15 @@ Only the inbox watcher decrypts. The upload endpoint, the transfer and the targe
 * **No plaintext mode.** The bundle format has no unencrypted variant, and the intake refuses bundles for any other key.
 * **Read-only.** Files are opened for reading only. Files over 2 GB are skipped by default, and junctions, symlinks and links to other computers are not followed.
 * **Private addresses only.** The intake's address is checked before the scan starts, and again when connecting. Proxies are not used. Allowed: 10/8, 172.16/12, 192.168/16, 100.64/10 (VPN overlays), loopback, link-local and IPv6 fc00::/7. The intake and the web viewer drop connections from any other address.
-* **One optional exception.** After `credrem timestamp --public`, `credgather` asks DigiCert, GlobalSign or Sectigo for two timestamps, whichever answers first. It sends hashes only, but they see your network's public address and when you scan. The list is built in; no other internet address can be set.
+* **One optional exception.** After `credrem timestamp --public`, the gatherer asks DigiCert, GlobalSign or Sectigo for two timestamps, whichever answers first. It sends hashes only, but they see your network's public address and when you scan. The list is built in; no other internet address can be set.
   The intake then trusts any timestamp signer that an authority in its system's list vouches for, so whoever can add an authority to the intake's computer could fake a date. With `--url`, only that server's own certificate is trusted.
 * **Output stays on the machine.** `--out` must be a local folder. Each bundle's SHA-256 is printed and written beside it, and checked when it is loaded.
-* **Nothing is tried out.** `credgather` never uses a key or password it finds, and never contacts the service it belongs to. It has no database drivers.
+* **Nothing is tried out.** The gatherer never uses a key or password it finds, and never contacts the service it belongs to. It has no database drivers.
 * **Hostile files.** XML is read without DTDs, YAML aliases aren't expanded, nesting and layers of encoding have limits, every search pattern has a time limit, and large files are read in pieces.
-* **Trusted programs.** `dotnet` and `az` run by full path from a system folder, never from the current folder or from beside `credgather`. `dotnet user-secrets` is used by id only, so no project code runs.
-* **Chosen analyzers only.** Analyzer packs are fixed when `credgather` is built. A DLL put beside it is not loaded. An added pack's code sees every file it reads: add only what you trust.
+* **Trusted programs.** `dotnet` and `az` run by full path from a system folder, never from the current folder or from beside the gatherer. `dotnet user-secrets` is used by id only, so no project code runs.
+* **Chosen analyzers only.** Analyzer packs are fixed when the gatherer is built. A DLL put beside it is not loaded. An added pack's code sees every file it reads: add only what you trust.
 * **Nothing secret in metadata.** Names, OS, network settings, arguments, times. No environment variables. Fingerprint parts are sent as hashes, inside the encrypted bundle.
-* **Its log stays there.** `credgather` never learns where the logs are kept. `--verbose` shows steps and times, not values.
+* **Its log stays there.** The gatherer never learns where the logs are kept. `--verbose` shows steps and times, not values.
 
 ## Moving bundles
 
@@ -98,7 +98,7 @@ At the intake:
 - [ ] Copy `secrets/` and `keys/` to encrypted offline storage. Losing `db_key.txt`, `key_password.txt` or `credrem.key.pem` makes everything unreadable.
 - [ ] Keep a firewall in front of the intake, and never publish its port to the internet.
 - [ ] Make one gatherer config per batch or site, and revoke its token when that batch is done.
-- [ ] Note the config key id that setup shows, and check that `credgather` shows the same one on each server.
+- [ ] Note the config key id that setup shows, and check that the gatherer shows the same one on each server.
 - [ ] Run the gatherer as administrator or root, so every profile, site and program behind a web port is readable. The viewers warn about a host where it wasn't.
 - [ ] Look at held bundles before accepting them: is there a reason that computer changed?
 - [ ] Review with secrets masked. Share the Markdown report, not a CSV with secrets.
@@ -116,5 +116,5 @@ At the intake:
 * **Secrets in memory.** They are held until the bundle is encrypted, and .NET can't guarantee they are wiped.
 * **Metadata in clear on server databases.** Use SQLite or server-side encryption if host names and logins matter.
 * **SQLCipher** comes from a community build; Zetetic's supported package is the safer choice for production.
-* **Names in gatherers.** The config inside `credgather` names who made it and on which computer (user, machine, FQDN), so anyone who can read that file on a target sees them. These names are for tracing, not proof.
+* **Names in gatherers.** The config inside the gatherer names who made it and on which computer (user, machine, FQDN), so anyone who can read that file on a target sees them. These names are for tracing, not proof.
 * **Self-signed intake certificate.** Safe because gatherers pin it. After replacing it, build the gatherers again.

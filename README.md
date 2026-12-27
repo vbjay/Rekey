@@ -6,12 +6,13 @@ Finds every credential on a compromised system that needs rotating, and tracks e
 
 | Program | Runs on | Does |
 | --- | --- | --- |
-| `credgather` | Each machine under investigation | Scans config files, extracts connection strings, API keys, passwords and `machineKey` values, resolves the server names it found with that machine's DNS, and writes one **encrypted** `.credbundle` (plus a `.sha256`). |
+| **Gatherer** (`credgather`) | Each machine under investigation | Scans config files, extracts connection strings, API keys, passwords and `machineKey` values, resolves the server names it found with that machine's DNS, and writes one **encrypted** `.credbundle` (plus a `.sha256`). |
 | `credrem` | The analyst workstation (or the Docker intake) | Decrypts bundles, stores findings in an encrypted database (SQLite/SQLCipher, PostgreSQL or SQL Server), de-duplicates across machines, links findings that are the same login, tracks rotation status. |
 
 Both programs parse arguments with **System.CommandLine** (`--help` on any command).
 
 Guides: [running with Docker](docs/docker.md) and the [security plan](docs/security-plan.md).
+The [gatherer's own README](src/CredRemediation.Gatherer/README.md) explains the goal to whoever finds it on a server. It is built into the program; `credgather --about` shows it.
 
 ## Quick start (command line)
 
@@ -73,7 +74,7 @@ One command sets up and starts everything, in Linux or WSL. The [Docker guide](d
 ### Logs and Seq
 
 `credrem` and both viewers log to the console, with timed steps (traces) when asked. Docker Compose also runs [Seq](https://datalust.co/seq) to search them: see [Logs and traces](docs/docker.md#logs-and-traces).
-Gathered secrets, tokens and keys are never logged. `credgather` logs to its own console only.
+Gathered secrets, tokens and keys are never logged. The gatherer logs to its own console only.
 
 Without Docker, a Seq you already have on the private network can be used:
 
@@ -111,7 +112,7 @@ scripts/credrem.sh token list                                # or: credrem token
 scripts/credrem.sh token revoke site-a
 ```
 
-One config can serve many machines. `credgather` identifies each computer by its hardware id, operating system id, system drive serial number and network cards' built-in addresses
+One config can serve many machines. The gatherer identifies each computer by its hardware id, operating system id, system drive serial number and network cards' built-in addresses
 (sent as hashes inside the encrypted bundle). The intake remembers them the first time it sees a computer name. A later bundle with that name but other values, or with none, is not loaded:
 it goes to `inbox/failed/` and the log says what differs. After a reinstall or new hardware, accept it with `credrem accept <bundle id> --dir <setup folder>`.
 The `fingerprint` section of the host metadata lists the version and the parts used, without values. If a later version uses other parts, computers already remembered are compared on the parts both versions share, so updating doesn't hold their bundles.
@@ -119,8 +120,8 @@ This stops another server from using a known name. It can't stop someone who has
 
 Bundles are also signed with the config's upload token, over the whole encrypted file. The header holds a token id, not the token. An upload must be signed with the token that sends it, and bundles copied into the inbox by hand are checked the same way.
 Unsigned bundles (`--offline` configs, or `--public-key` without a config) and bundles signed with a token this intake didn't issue are held in `inbox/failed/` until you run `credrem accept`; a wrong signature is never accepted.
-Both viewers have a warnings panel, urgent ones first: rotated secrets that a later scan still found, bundles that were not loaded (with the reason), hosts whose latest scan had errors, and hosts whose latest scan ran without administrator or root rights. Close a card with its ×. For a bundle that was not loaded, that **deletes the bundle** (it asks first, and it can't be undone); the others are only hidden, for everyone, until it happens again. `credgather` waits up to 30 seconds after uploading to say whether its bundle was loaded or held, and why (exit code 9 when held; the local copy is kept).
-WSL has the same host name as Windows, so `credgather` adds the distro there: `PC01-WSL-Ubuntu`. `--host-name` sets another name.
+Both viewers have a warnings panel, urgent ones first: rotated secrets that a later scan still found, bundles that were not loaded (with the reason), hosts whose latest scan had errors, and hosts whose latest scan ran without administrator or root rights. Close a card with its ×. For a bundle that was not loaded, that **deletes the bundle** (it asks first, and it can't be undone); the others are only hidden, for everyone, until it happens again. The gatherer waits up to 30 seconds after uploading to say whether its bundle was loaded or held, and why (exit code 9 when held; the local copy is kept).
+WSL has the same host name as Windows, so the gatherer adds the distro there: `PC01-WSL-Ubuntu`. `--host-name` sets another name.
 Revoking a token blocks both routes: uploads with it are refused, bundles it signed are not loaded from the inbox, and `credrem accept` can't override that. Gather again with a new config. Uploads received before the token was revoked still load.
 `credrem ingest` and `credrem watch` check signatures when given `--upload-tokens <setup folder>/config/upload-tokens.json`.
 
@@ -133,12 +134,12 @@ credrem timestamp --dir . --public                                   # or DigiCe
 credrem gatherer-config --dir . --name site-b                        # new configs include the time server; restart the intake too
 ```
 
-`credgather` then gets two timestamps: one for the bundle's id before it reads the first file, and one over the finished bundle. The intake uses the second as the bundle's date, whatever the scanned machine's clock said and however late the bundle arrives. A hand-carried bundle without both, valid and from that server, is held. The `dates` section of the host metadata shows both times, whether they were confirmed, the name and certificate of the time server that did, and otherwise the reason (`notConfirmedBecause`).
-`--public` is the one exception to the private-network rule, works the same on Windows, Linux and WSL, and is off unless you choose it. `credgather` asks DigiCert first, then GlobalSign, then Sectigo, until one answers.
+The gatherer then gets two timestamps: one for the bundle's id before it reads the first file, and one over the finished bundle. The intake uses the second as the bundle's date, whatever the scanned machine's clock said and however late the bundle arrives. A hand-carried bundle without both, valid and from that server, is held. The `dates` section of the host metadata shows both times, whether they were confirmed, the name and certificate of the time server that did, and otherwise the reason (`notConfirmedBecause`).
+`--public` is the one exception to the private-network rule, works the same on Windows, Linux and WSL, and is off unless you choose it. The gatherer asks DigiCert first, then GlobalSign, then Sectigo, until one answers.
 They get two hashes per scan and see your network's public address; bundles, logs and uploads never go there. The intake accepts a timestamp when an authority its own system trusts vouches for the signer, as browsers do, so their yearly new certificates need no care.
 Scanned computers must be able to reach one of them on port 80 without a proxy. Those that can't still gather and upload, but their hand-carried bundles are held. All other internet addresses stay refused.
 (Ubuntu's own time service, like Windows', only sets the clock. Its answers aren't signed proof that the intake could check later.)
-The time server sees only hashes. The two times show that the bundle was made between them; someone who changes `credgather` could still put in files read earlier. Without a time server, the dates of hand-carried bundles are not confirmed.
+The time server sees only hashes. The two times show that the bundle was made between them; someone who changes the gatherer could still put in files read earlier. Without a time server, the dates of hand-carried bundles are not confirmed.
 
 On a target: `credgather --config site-a.json` scans, encrypts, uploads, and keeps the local copy unless
 `--delete-after-upload`. If the upload fails the bundle stays on disk (exit code 4) for carrying by hand.
@@ -152,7 +153,7 @@ GATHER_CONFIG=./gatherers/site-a.json SCAN_PATH=/var/www GATHER_HOST=$(hostname)
 
 IIS servers are Windows: use the single-file `credgather.exe` (`scripts/publish.ps1`) with the same `--config`.
 
-#### A credgather with its config built in
+#### A gatherer with its config built in
 
 ```powershell
 credrem gatherer-config --dir C:\credrem --name site-a
@@ -164,9 +165,9 @@ credrem build-gatherer --dir C:\credrem --name site-a      # needs the .NET SDK 
 Enter a host name there (or `credrem build-gatherer --host intake.corp.example.com`) when the scanned computers reach the intake under another name than the present one, such as `localhost`. The name is kept for later gatherers; it must be on a private network, and the port stays the same.
 
 That copy needs no `gatherer.json` and ignores `--config`, `--public-key`, `--key-id` and `CREDGATHER_CONFIG`. The config is signed with the deployment's own key
-(`keys/config-signing.key.pem`), and `credgather` stops before reading anything if the config was changed, such as where bundles are sent.
+(`keys/config-signing.key.pem`), and the gatherer stops before reading anything if the config was changed, such as where bundles are sent.
 `credrem setup` shows the signing key's id ("Config key id"), and each copy shows the id of the key that signed its config when it starts. Compare the two: the id stays the same
-however often you rebuild `credgather`. It shows the config came from your setup, not that the program is unmodified: a rebuilt fake could print any id. `build-gatherer` also prints the SHA-256 of that one build.
+however often you rebuild the gatherer. It shows the config came from your setup, not that the program is unmodified: a rebuilt fake could print any id. `build-gatherer` also prints the SHA-256 of that one build.
 The upload token can still be read out of the exe: treat the exe like the config file, and revoke the token if a copy leaks.
 
 ### Who can open the deployment folder (Windows)
@@ -205,7 +206,7 @@ Ports: a missing port means the service default (1433 for SQL Server). Named ins
 
 ## Azure Key Vault
 
-`credgather` can read Key Vault secrets through the Azure CLI, using the sign-in `az` already has (`az login`, a service principal or a managed identity). It never handles Azure credentials itself.
+The gatherer can read Key Vault secrets through the Azure CLI, using the sign-in `az` already has (`az login`, a service principal or a managed identity). It never handles Azure credentials itself.
 
 ```sh
 az login
@@ -294,7 +295,7 @@ credrem project import --db data/findings.db Contoso-20260105-101500.credproj
 
 ## Analyzers
 
-Each analyzer finds credentials in one kind of file and knows only `CredRemediation.Core`, not the other analyzers or the rest of credgather. The ones it
+Each analyzer finds credentials in one kind of file and knows only `CredRemediation.Core`, not the other analyzers or the rest of the gatherer. The ones it
 comes with are separate projects (`src/CredRemediation.Analyzers.*`), and MEF (`System.Composition`) loads them the same way as any you add.
 
 To add one, make a class library that references `CredRemediation.Core` (the project or its DLL) and implement `IFileAnalyzer` in a public class.
@@ -322,8 +323,8 @@ credrem build-gatherer --dir <setup folder>
 credgather --list-analyzers                                                 # what this copy has, and from which pack
 ```
 
-* **They are compiled into credgather**, never picked up from a folder on the scanned server: someone who can put a DLL there gets nothing run.
-* **Add only what you trust.** An analyzer runs with credgather's rights on every server and sees the files it reads.
+* **They are compiled into the gatherer**, never picked up from a folder on the scanned server: someone who can put a DLL there gets nothing run.
+* **Add only what you trust.** An analyzer runs with the gatherer's rights on every server and sees the files it reads.
 * A DLL is copied to `config/analyzers` with its SHA-256; the build stops if it was changed since.
 * The gatherer config is signed, the added code is not. A NuGet package is downloaded from the sources set up for the computer that builds, so the intake container needs internet access for one; a DLL works offline.
 
@@ -359,11 +360,11 @@ How they decide:
   up to four pieces are analyzed at once, on at most half of the processors. JSON, XML and YAML need their structure: over 10 MB they are only searched for
   `name: "value"` pairs and known formats, and the file is listed under the errors. Files over 2 GB are skipped (`--max-file-mb`), and listed too.
 * **Encodings:** UTF-8, UTF-16 and UTF-32 with or without a byte order mark, and the computer's older ("ANSI") encoding.
-* **Nothing is tried out.** credgather never uses a key or password it finds, and sends nothing to the service it belongs to.
+* **Nothing is tried out.** The gatherer never uses a key or password it finds, and sends nothing to the service it belongs to.
 
 ### Where it looks
 
-Without `--root`, credgather scans what this computer has:
+Without `--root`, the gatherer scans what this computer has:
 
 | | Windows | Linux |
 |---|---|---|
@@ -373,7 +374,7 @@ Without `--root`, credgather scans what this computer has:
 | By port | Programs that listen on a usual web port (80, 443, 3000, 5000, 8000-8999 and similar), if they are one of those web servers or have .NET settings beside them | The folder such a program works in, and the scripts on its command line |
 
 * **Ports** are read from the system's own list. Nothing is connected to, and only programs running at that moment are seen.
-* **Run it as administrator or root.** Without that, other accounts' files and programs can be out of reach. credgather says so, and the viewers show a warning for that host.
+* **Run it as administrator or root.** Without that, other accounts' files and programs can be out of reach. The gatherer says so, and the viewers show a warning for that host.
 * A folder such as `/`, `/etc`, `/opt` or someone's whole home folder is never scanned because a configuration names it.
 * On Linux, the current folder is scanned when no website or service is found.
 * For scripts and SQL files elsewhere, name the folder with `--root`. That replaces everything above.
@@ -461,7 +462,7 @@ The [security plan](docs/security-plan.md) has the threat model, every protectio
 src/CredRemediation.Core       models, scanner, bundle encryption, what analyzers build on
 src/CredRemediation.Analyzers.* one project per analyzer
 src/CredRemediation.Store      Dapper storage: SQLite/SQLCipher, PostgreSQL, SQL Server; linking
-src/CredRemediation.Gatherer   credgather
+src/CredRemediation.Gatherer   the gatherer (credgather)
 src/CredRemediation.Tool       credrem (CLI, setup, HTTPS intake, Blazor web viewer)
 src/CredRemediation.Desktop    credrem-desktop (Avalonia desktop viewer)
 tests/CredRemediation.Tests    xUnit tests (all secrets are fake). Change the files in Samples as you like: no test expects a value from them

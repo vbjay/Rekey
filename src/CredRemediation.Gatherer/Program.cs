@@ -26,6 +26,7 @@ var suffixOpt = new Option<string[]>("--dns-suffix")
 var noLinksOpt = new Option<bool>("--no-follow-links") { Description = "Do not follow web.config configSource / appSettings file links." };
 var analyzerOpt = new Option<string[]>("--analyzer", "-a") { Description = "Only run these analyzers (see --list-analyzers). Repeatable.", AllowMultipleArgumentsPerToken = true };
 var listOpt = new Option<bool>("--list-analyzers") { Description = "List the available analyzers and exit." };
+var aboutOpt = new Option<bool>("--about") { Description = "Explain what this program is for and what it does and doesn't do, and exit. Nothing is scanned." };
 var maxMbOpt = new Option<int>("--max-file-mb") { Description = "Skip files larger than this many MB. Files over 10 MB are read in pieces, so memory use stays low.", DefaultValueFactory = _ => 2048 };
 var verboseOpt = new Option<bool>("--verbose", "-v") { Description = "Show every step with how long it took. Never shows secret values." };
 var quietOpt = new Option<bool>("--quiet", "-q") { Description = "Only print the summary." };
@@ -43,13 +44,19 @@ var allVaultsOpt = new Option<bool>("--all-key-vaults") { Description = "Read ev
 var subscriptionOpt = new Option<string?>("--azure-subscription") { Description = "Azure subscription name or id for the Key Vaults. Default: the Azure CLI's current one." };
 var hostNameOpt = new Option<string?>("--host-name") { Description = "Machine name to record (default: this machine's). Set it when running in a container so findings name the real host." };
 
-var cmd = new RootCommand("credgather: collects credentials from config files on this machine into one bundle for 'credrem ingest'.")
+var cmd = new RootCommand("Credential Remediation Gatherer: finds the credentials in this machine's config files that need changing, and puts them in one encrypted bundle for 'credrem ingest'. --about explains more.")
 {
-    rootsOpt, outOpt, configOpt, keyOpt, keyIdOpt, noUploadOpt, deleteAfterOpt, noDnsOpt, suffixOpt, noLinksOpt, analyzerOpt, listOpt, maxMbOpt, quietOpt, verboseOpt, hostNameOpt, cliSecretsOpt, vaultOpt, allVaultsOpt, subscriptionOpt,
+    rootsOpt, outOpt, configOpt, keyOpt, keyIdOpt, noUploadOpt, deleteAfterOpt, noDnsOpt, suffixOpt, noLinksOpt, analyzerOpt, listOpt, aboutOpt, maxMbOpt, quietOpt, verboseOpt, hostNameOpt, cliSecretsOpt, vaultOpt, allVaultsOpt, subscriptionOpt,
 };
 
 cmd.SetAction(async (parse, ct) =>
 {
+    if (parse.GetValue(aboutOpt))
+    {
+        using var readme = new StreamReader(typeof(DefaultRoots).Assembly.GetManifestResourceStream("README.md")!);
+        Console.WriteLine(await readme.ReadToEndAsync(ct));
+        return 0;
+    }
     var registry = AnalyzerRegistry.BuiltInto(typeof(DefaultRoots).Assembly);
     if (parse.GetValue(listOpt))
     {
