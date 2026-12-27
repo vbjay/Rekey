@@ -217,6 +217,54 @@ public class IntakeEndToEndTests
         Assert.Empty(store.ListGroups()); // matches wait for approval
     }
 
+    [Fact]
+    public async Task The_local_bundle_is_deleted_once_the_intake_has_loaded_it()
+    {
+        using var dir = new TempDir();
+        var port = TestSetup.FreePort();
+        TestSetup.Run(dir.Path, port);
+        Setup.GathererConfigCommand(dir.Path, "batch1", $"https://localhost:{port}", null, offline: false);
+        var deploy = new Deployment(dir.Path);
+        var configFile = Path.Combine(deploy.Gatherers, "batch1.json");
+        var config = GathererConfig.Load(configFile);
+        File.WriteAllText(dir.File("appsettings.json"), """{ "ApiKey": "q8Zr2Lw0xVn5Tb7Kd3" }""");
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var server = IntakeServer.RunAsync(IntakeConfig.Load(deploy.IntakeConfig), f => File.ReadAllText(f).Trim(), cts.Token);
+        await WaitForPort(port, cts.Token);
+
+        async Task<(int Exit, string Output, string[] Left)> Gather(string host, params string[] more)
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+            var outDir = dir.File("out-" + Guid.NewGuid().ToString("N"));
+            using var p = System.Diagnostics.Process.Start(ToolFinder.Dotnet([Path.Combine(AppContext.BaseDirectory, "credgather.dll"), "--config", configFile,
+                "--root", dir.File("appsettings.json"), "--host-name", host, "--no-dns", "--dotnet-user-secrets", "Off", "--out", Path.Combine(outDir, "x.credbundle"), .. more])!)!;
+            var (o, e) = (p.StandardOutput.ReadToEndAsync(limit.Token), p.StandardError.ReadToEndAsync(limit.Token));
+            await p.WaitForExitAsync(limit.Token);
+            return (p.ExitCode, await o + await e, Directory.GetFiles(outDir).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal).ToArray());
+        }
+        string[] both = ["x.credbundle", "x.credbundle.sha256"];
+        void Check((int Exit, string Output, string[] Left) run, int exit, string[] left)
+        {
+            Assert.True(run.Exit == exit, run.Output);
+            Assert.Equal(left, run.Left);
+        }
+        Check(await Gather("WEB01"), 0, []);
+        Check(await Gather("WEB01", "--no-delete-after-upload"), 0, both);
+        Check(await Gather("WEB01", "--no-upload"), 0, both);
+
+        // Another computer was known by this name first, so the intake holds this one's bundle.
+        var other = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [dir.File("appsettings.json")], ResolveDns = false });
+        other = other with { Host = other.Host with { MachineName = "WEB02", Identity = [MachineIdentity.Item("os", "other")] } };
+        using var pub = BundleKeys.LoadPublic(config.PublicKeyPem);
+        Assert.True((await BundleUploader.UploadAsync(config, BundleSerializer.Write(other, pub, config.UploadToken), "t", null, 1)).Ok);
+        Assert.Equal(BundleState.Loaded, (await BundleUploader.WaitForResultAsync(config, other.BundleId, TimeSpan.FromSeconds(30))).State);
+        Check(await Gather("WEB02"), 9, both);
+
+        await cts.CancelAsync();
+        try { await server; } catch (OperationCanceledException) { }
+        Check(await Gather("WEB01"), 4, both); // nobody answers
+    }
+
     private static async Task WaitForPort(int port, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)

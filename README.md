@@ -141,8 +141,8 @@ Scanned computers must be able to reach one of them on port 80 without a proxy. 
 (Ubuntu's own time service, like Windows', only sets the clock. Its answers aren't signed proof that the intake could check later.)
 The time server sees only hashes. The two times show that the bundle was made between them; someone who changes the gatherer could still put in files read earlier. Without a time server, the dates of hand-carried bundles are not confirmed.
 
-On a target: `credgather --config site-a.json` scans, encrypts, uploads, and keeps the local copy unless
-`--delete-after-upload`. If the upload fails the bundle stays on disk (exit code 4) for carrying by hand.
+On a target: `credgather --config site-a.json` scans, encrypts and uploads. Once the intake has loaded the bundle, the local copy is deleted; `--no-delete-after-upload` keeps it.
+It also stays when the intake hasn't said within 30 seconds that it loaded it, when the intake holds it (exit code 9), and when the upload fails (exit code 4), for carrying by hand.
 `--offline` makes a config with only the public key; its bundles are unsigned, so each needs `credrem accept`.
 
 With Docker on a Linux target:

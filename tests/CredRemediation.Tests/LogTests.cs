@@ -93,7 +93,7 @@ public class LogTests
         using var seq = new FakeSeq();
         var (output, secrets, bundle) = await RunIntake(dir, seq.Url);
         var events = seq.All.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => System.Text.Json.Nodes.JsonNode.Parse(l)!.AsObject()).ToList();
-        var loaded = Assert.Single(events, e => (string?)e["Outcome"] == "Loaded");
+        var loaded = Assert.Single(events, e => (string?)e["Outcome"] == "Loaded" && e["@st"] is null); // the span around it says so too
         Assert.Equal(bundle.ToString(), (string?)loaded["BundleId"]);
         Assert.Equal("batch1", (string?)loaded["TokenName"]);
         Assert.Equal("credrem", (string?)loaded["Program"]);

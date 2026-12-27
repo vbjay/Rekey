@@ -62,7 +62,8 @@ The computer's name, the time, and the ids of the bundle, key and token stay rea
    or holds the bundle until a person accepts it.
 5. Result: the gatherer waits up to 30 seconds and says whether the bundle was loaded, or held and why.
 
-The encrypted bundle also stays on this computer, unless --delete-after-upload is used and the intake accepted it.
+Once the intake has loaded the bundle, its copy on this computer is deleted, unless --no-delete-after-upload is used. If it wasn't sent, or the
+intake holds it or hasn't said what became of it, the encrypted copy stays.
 
 Without an intake, or with --no-upload, nothing is sent. Someone then carries the bundle and its .sha256 file by hand to the computer that
 holds the private key, and it gets its checks when it is loaded there.

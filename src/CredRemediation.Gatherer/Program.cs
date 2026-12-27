@@ -15,7 +15,7 @@ var outOpt = new Option<string?>("--out", "-o") { Description = "Output bundle p
 var configOpt = new Option<string?>("--config", "-c") { Description = "gatherer.json from 'credrem gatherer-config': holds the public key and, if set up, the intake to upload to." };
 var keyOpt = new Option<string?>("--public-key", "-k") { Description = "Analyst public key (PEM) from 'credrem keygen', when not using --config. The bundle is encrypted to it and cannot be read on this machine." };
 var noUploadOpt = new Option<bool>("--no-upload") { Description = "With --config: write the bundle locally but do not send it to the intake." };
-var deleteAfterOpt = new Option<bool>("--delete-after-upload") { Description = "Delete the local bundle once the intake has accepted it." };
+var keepOpt = new Option<bool>("--no-delete-after-upload") { Description = "Keep the local bundle after the intake has loaded it. Normally it is deleted then; it always stays when it wasn't sent, or the intake holds it or hasn't said." };
 var keyIdOpt = new Option<string?>("--key-id") { Description = "Expected key id printed by 'credrem keygen'. The run stops if the public key file does not match (protects against a swapped key file on this machine)." };
 var noDnsOpt = new Option<bool>("--no-dns") { Description = "Do not resolve server names found in the configs." };
 var suffixOpt = new Option<string[]>("--dns-suffix")
@@ -46,7 +46,7 @@ var hostNameOpt = new Option<string?>("--host-name") { Description = "Machine na
 
 var cmd = new RootCommand("Credential Remediation Gatherer: finds the credentials in this machine's config files that need changing, and puts them in one encrypted bundle for 'credrem ingest'. --about explains more.")
 {
-    rootsOpt, outOpt, configOpt, keyOpt, keyIdOpt, noUploadOpt, deleteAfterOpt, noDnsOpt, suffixOpt, noLinksOpt, analyzerOpt, listOpt, aboutOpt, maxMbOpt, quietOpt, verboseOpt, hostNameOpt, cliSecretsOpt, vaultOpt, allVaultsOpt, subscriptionOpt,
+    rootsOpt, outOpt, configOpt, keyOpt, keyIdOpt, noUploadOpt, keepOpt, noDnsOpt, suffixOpt, noLinksOpt, analyzerOpt, listOpt, aboutOpt, maxMbOpt, quietOpt, verboseOpt, hostNameOpt, cliSecretsOpt, vaultOpt, allVaultsOpt, subscriptionOpt,
 };
 
 cmd.SetAction(async (parse, ct) =>
@@ -252,15 +252,24 @@ cmd.SetAction(async (parse, ct) =>
     if (state == BundleState.Held)
     {
         Console.Error.WriteLine($"HELD:      the intake received it but did not load it. {PlainText.OneLine((reason ?? "").Replace("NOT LOADED: ", ""))}");
-        return 9; // the local copy stays, even with --delete-after-upload
+        return 9; // the local copy stays
     }
     Console.WriteLine(state == BundleState.Loaded ? "Loaded:    the findings are in the intake's database."
         : "           It hasn't said yet whether it loaded it. If it doesn't, the viewer shows why.");
-    if (parse.GetValue(deleteAfterOpt))
+    if (parse.GetValue(keepOpt) || state != BundleState.Loaded)
+    {
+        Console.WriteLine($"Kept:      {Path.GetFullPath(outPath)}");
+        return done;
+    }
+    try
     {
         File.Delete(outPath);
         File.Delete(outPath + ".sha256");
-        Console.WriteLine("Local copy deleted.");
+        Console.WriteLine("Deleted:   the local copy, since the intake has it (--no-delete-after-upload keeps it)");
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"WARNING: the bundle was loaded, but its local copy couldn't be deleted: {ex.Message}");
     }
     return done;
 });

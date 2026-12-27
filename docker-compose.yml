@@ -11,7 +11,7 @@
 #
 # Gather on a Linux host with Docker:
 #   GATHER_CONFIG=./gatherers/batch1.json SCAN_PATH=/var/www GATHER_HOST=$(hostname) docker compose --profile gather run --rm gatherer
-# The bundle is uploaded to the intake over pinned TLS; a local copy stays in ./outbox unless upload succeeds with --delete-after-upload.
+# The bundle is uploaded to the intake over pinned TLS; the local copy in ./outbox is deleted once the intake has loaded it (--no-delete-after-upload keeps it).
 #
 # Nothing that matters lives only inside Docker: keys (./keys), secrets (./secrets), TLS (./tls), config (./config),
 # SQLite data (./data) are host folders and PostgreSQL uses the external volume credrem_pgdata, so
