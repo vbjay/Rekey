@@ -250,16 +250,32 @@ A bundle carried by hand goes in `inbox/`. Copy it under another name and rename
 
 ## Updating
 
-After getting new source code, run `scripts/docker-up.sh` again. It rebuilds the image, brings the deployment's files up to date, gets the newest Seq and restarts. By hand:
+After getting new source code, run `scripts/docker-up.sh` again. It rebuilds the image, brings the deployment's files up to date, and restarts. By hand:
 
 ```sh
 docker compose build intake                          # in the source folder
-docker compose pull seq && docker compose up -d      # in the deployment folder
+docker compose up -d                                 # in the deployment folder
 ```
 
-`--build` rebuilds only credrem; Seq needs the `pull`. Build gatherers again when you want them to have the new version too.
+`up` also looks for the newest Seq and the newest PostgreSQL 19 once a day (`pull_policy: daily`), and restarts them when there is one. To look right now, use `docker compose up -d --pull always`. When that look is due and you are offline, plain `up` stops with an error: add `--pull missing`. `scripts/docker-up.sh` does that by itself.
 
-A deployment from before Seq gets it on the next `scripts/docker-up.sh`, or after running `docker compose up -d` twice. `setup --force` makes a new certificate and compose file, but never new keys or passwords for your data.
+ Build gatherers again when you want them to have the new version too.
+
+An older deployment gets this version's compose file on the next `scripts/docker-up.sh`, or after running `docker compose up -d` twice; yours is kept as `docker-compose.yml.old`. `setup --force` makes a new certificate and compose file, but never new keys or passwords for your data.
+
+### A newer PostgreSQL
+
+Fixes for version 19 come by themselves. A new major version can't open the data of an older one: the `db` container then stops, changes nothing, and says so in `docker compose logs db`.
+Move the data once, with the earlier compose file that setup kept:
+
+```sh
+cd ~/credrem && docker compose down
+docker compose -f docker-compose.yml.old --profile postgres up -d --wait db
+(umask 077; docker compose -f docker-compose.yml.old exec -T db pg_dump -U credrem credrem > credrem.sql)
+docker compose -f docker-compose.yml.old --profile postgres down
+```
+
+Check that `credrem.sql` ends with `PostgreSQL database dump complete`. Only then delete the old data with `docker volume rm credrem_pgdata`, and load the file as in [Backup and restore](#backup-and-restore).
 
 Behind a proxy that opens HTTPS, give the build its certificate: `docker build --secret id=extra_ca,src=proxy-ca.crt --target intake -t credrem/intake:latest .`
 
@@ -289,7 +305,9 @@ Then run `scripts/docker-up.sh` in the source folder.
 ## Starting over
 
 `docker compose down -v` removes the containers and Seq's logs. It does **not** touch the deployment folder or the Postgres volume, so your findings and keys survive it.
-That holds in the deployment folder only: in the source folder, `down -v` deletes the PostgreSQL volume too.
+One exception: when the first start was a plain `docker compose up` instead of `scripts/docker-up.sh`, `down -v` in the source folder deletes the PostgreSQL volume too.
+
+`scripts/docker-up.sh` never replaces a database that is there. Only when the volume is missing does it make an empty one, and it says so; keys, settings and gatherers stay the same.
 
 To delete everything, as if it had never run:
 
@@ -324,6 +342,8 @@ Start with `docker compose ps -a` and `docker compose logs setup intake`.
 | `port is already allocated` | Another program has it. Choose another port with `scripts/setup.sh`, see above. |
 | The viewer says 401 | The link is from an earlier start. Get the new one with `get-viewer`. |
 | `The intake has not started its web viewer` | It is still starting or has stopped: `docker compose logs intake`. |
+| `external volume "credrem_pgdata" not found` | The database's volume was deleted. `scripts/docker-up.sh` makes an empty one; or restore a [backup](#backup-and-restore). |
+| `this database was made with PostgreSQL ...` | See [A newer PostgreSQL](#a-newer-postgresql). |
 | `password authentication failed for user "credrem"`, or `Docker still has the database of an earlier one` | The volume `credrem_pgdata` is from an earlier deployment. Put that one's folder back, or start over with `scripts/docker-reset.sh`. |
 | `Seq doesn't accept the password` | Seq still has data from an earlier setup. The message says which volume to remove. |
 | Logs only on the console | `docker compose logs seq seq-key`. The intake works without Seq. |

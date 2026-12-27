@@ -22,11 +22,11 @@ if [ -f "$info" ]; then
   [ "$owner" = "$uid" ] || die "$CREDREM_DIR belongs to user $owner, not $uid. Run docker compose in that folder, or set CREDREM_UID and CREDREM_GID."
   port="$(sed -n 's/^ *"port": *\([0-9][0-9]*\).*/\1/p' "$info")"
   [ "$port" = "$INTAKE_PORT" ] || die "$CREDREM_DIR was set up for port $port, not $INTAKE_PORT. Run docker compose in that folder, where .env has its ports."
-  if ! grep -q '^ *"seq": *"' "$info"; then
-    echo "Adding the Seq log viewer to $CREDREM_DIR. Its ports, database, addresses and tokens stay."
+  if ! grep -q '^ *"seq": *"' "$info" || ! grep -qs 'pull_policy: daily' "$d/docker-compose.yml"; then
+    echo "Bringing docker-compose.yml in $CREDREM_DIR up to date. Its ports, database, addresses and tokens stay."
     trap hand_over EXIT
     dotnet /app/credrem.dll setup --dir "$d" --mode docker --no-gatherer
-    echo "If Seq doesn't start this time, run 'docker compose up -d' once more: the new docker-compose.yml starts it."
+    echo "If you ran 'docker compose up' yourself, run it once more: only then is the new docker-compose.yml used."
     exit 0
   fi
   if [ "${SEQ_REPLICAS:-0}" = 1 ]; then # not set by a compose file from before Seq

@@ -2,7 +2,7 @@
 #
 #   docker compose up -d                                   # first time: sets up ~/credrem with defaults (PostgreSQL in Docker, this computer only)
 #   docker compose exec intake get-viewer                 # after up -d: the web viewer's link, and where to read the logs
-#   docker compose pull seq && docker compose up -d        # newest Seq; '--build' only rebuilds credrem
+# 'up' looks for a newer Seq and PostgreSQL 19 once a day. Offline when that is due: docker compose up -d --pull missing
 # Or choose for yourself first:
 #   scripts/setup.sh ~/credrem --public-host intake.example.com        # or scripts\setup.ps1; both run setup in the image
 #   docker compose up -d                                   # intake (HTTPS :8543), PostgreSQL and Seq
@@ -14,7 +14,7 @@
 #
 # Nothing that matters lives only inside Docker: keys (./keys), secrets (./secrets), TLS (./tls), config (./config),
 # SQLite data (./data) are host folders. PostgreSQL's data, the findings, is in the volume credrem_pgdata.
-# In the deployment folder 'docker compose down' (even with -v) loses none of them. In the source folder, 'down -v' would delete that volume.
+# In the deployment folder 'docker compose down' (even with -v) loses none of them. In the source folder, 'down -v' would delete that volume, unless scripts/docker-up.sh made it.
 # Back up ./secrets and ./keys off this machine.
 
 name: credrem
@@ -38,7 +38,21 @@ volumes:
 services:
   # Turned off (DB_REPLICAS=0 in .env) when setup got another database: --provider Sqlite, SqlServer, or --postgres-connection-file.
   db:
-    image: postgres:16-alpine
+    # The major version stays fixed: a newer one can't open the data of an older one. To move, see 'A newer PostgreSQL' in docs/docker.md.
+    image: postgres:19-alpine
+    pull_policy: daily      # the newest 19.x
+    # Without this check, a newer version would start with an empty database beside the older one, and the findings would seem gone.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        for f in /var/lib/postgresql/PG_VERSION /var/lib/postgresql/*/docker/PG_VERSION; do
+          if [ -f "$$f" ] && [ "$$(cat "$$f")" != "$$PG_MAJOR" ]; then
+            echo "error: this database was made with PostgreSQL $$(cat "$$f"), and this is PostgreSQL $$PG_MAJOR. Nothing was changed. See 'A newer PostgreSQL' in docs/docker.md." >&2
+            exit 1
+          fi
+        done
+        exec docker-entrypoint.sh postgres
     scale: ${DB_REPLICAS:-1}
     depends_on:
       setup: { condition: service_completed_successfully }   # makes the password
@@ -51,7 +65,7 @@ services:
       - "127.0.0.1:${DB_PORT:-8550}:5432"
     volumes:
       - ${CREDREM_DIR:-${HOME}/credrem}/secrets/postgres:/run/secrets:ro
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql
     networks: [backend, dbport]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U credrem -d credrem"]   # not the socket: that also answers while the database is still being made
@@ -131,6 +145,7 @@ services:
   # ACCEPT_EULA accepts Seq's license, https://datalust.co/doc/eula-current.pdf (the free one is for one user).
   seq:
     image: datalust/seq:latest
+    pull_policy: daily
     scale: ${SEQ_REPLICAS:-1}
     depends_on:
       setup: { condition: service_completed_successfully }

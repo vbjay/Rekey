@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rebuilds the image if the source changed, gets the newest Seq, starts everything in the background and shows the links of the web viewer and the log viewer.
+# Rebuilds the image if the source changed, starts everything (Compose gets newer versions of Seq and PostgreSQL once a day) in the background and shows the links of the web viewer and the log viewer.
 # The first time it also sets up ~/credrem with defaults (CREDREM_DIR=<folder> for another one). Extra options go to 'docker compose up'.
 # Usage: scripts/docker-up.sh            start and show the links
 #        scripts/docker-up.sh --open     then open them all: web viewer and log viewer in the browser, and the desktop viewer
@@ -26,21 +26,29 @@ export CREDREM_HOST_USER="${CREDREM_HOST_USER:-$(id -un)}"
 export CREDREM_HOST_NAME="${CREDREM_HOST_NAME:-$(hostname -f 2>/dev/null || hostname)}"
 
 docker compose build intake
+# The findings. Made here and only when it is missing: 'docker compose down -v' deletes a volume that Compose made, but not this one.
+pgdata="${COMPOSE_PROJECT_NAME:-credrem}_pgdata"
 # An existing deployment has its own ports and database settings in .env, which Compose reads from the folder it runs in.
 if [ -f "$CREDREM_DIR/docker-compose.yml" ] && [ -f "$CREDREM_DIR/.env" ]; then
   cd "$CREDREM_DIR"
   docker compose run --rm setup # brings an older deployment up to date first, so 'up' below reads its new files
+  if grep -q '^DB_VOLUME_EXTERNAL=true' .env && grep -q '^DB_REPLICAS=1' .env && ! docker volume inspect "$pgdata" >/dev/null 2>&1; then
+    docker volume create "$pgdata" >/dev/null
+    echo "WARNING: this deployment's database (volume $pgdata) was gone, so it starts with an empty one. Keys, settings and gatherers stay. To load a backup, see 'Backup and restore' in docs/docker.md." >&2
+  fi
 elif [ ! -e "$CREDREM_DIR/config/deployment.json" ] && [ ! -e "$CREDREM_DIR/secrets" ]; then
   # A new setup gets a new password, which a database from an earlier one doesn't take. Its findings can't be decrypted without the earlier keys anyway.
-  pgdata="${COMPOSE_PROJECT_NAME:-credrem}_pgdata"
   if docker volume inspect "$pgdata" >/dev/null 2>&1 && [ -n "$(docker run --rm --user 0 --network none -v "$pgdata:/v:ro" --entrypoint ls credrem/intake:latest -A /v)" ]; then
     echo "error: there is no deployment in $CREDREM_DIR, but Docker still has the database of an earlier one (volume $pgdata). Put that folder back, or delete the rest too with scripts/docker-reset.sh." >&2
     exit 1
   fi
 fi
-# The newest Seq. Nothing is lost without it, so being offline doesn't stop the start.
-if ! grep -qs '^SEQ_REPLICAS=0' .env; then docker compose pull seq || echo "Couldn't get the newest Seq; using the one that is here." >&2; fi
-docker compose up -d ${args[@]+"${args[@]}"}
+if [ ! -e "$CREDREM_DIR/config/deployment.json" ] && ! docker volume inspect "$pgdata" >/dev/null 2>&1; then docker volume create "$pgdata" >/dev/null; fi
+# Compose looks for a newer Seq and PostgreSQL once a day. It stops when that fails, though nothing is lost without them.
+docker compose up -d ${args[@]+"${args[@]}"} || {
+  echo "That didn't work. Trying again with the images that are here, in case only the look for newer ones failed (offline?)." >&2
+  docker compose up -d --pull missing ${args[@]+"${args[@]}"}
+}
 echo
 if ! $open; then exec docker compose exec -T intake get-viewer; fi
 
