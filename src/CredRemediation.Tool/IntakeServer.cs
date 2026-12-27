@@ -113,7 +113,7 @@ internal static class IntakeServer
                 var tlsForViewer = IPAddress.IsLoopback(bind) || inContainer ? null : cert;
                 (viewerApp, var url) = await WebUiHost.StartAsync(ownViewer, bind, cfg.GuiPort, tlsForViewer, viewerToken, cts.Token,
                     new GathererMaker(deployment, cfg, cert.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256).ToLowerInvariant()), log, relaunch: Relaunch.Current(cfg.Gui == "web"));
-                if (inContainer) url = url.Replace($":{cfg.GuiPort}/", $":{Environment.GetEnvironmentVariable("CREDREM_GUI_PUBLISHED_PORT") ?? "<published port>"}/");
+                if (inContainer && !GathererBuilder.Alone) url = url.Replace($":{cfg.GuiPort}/", $":{Environment.GetEnvironmentVariable("CREDREM_GUI_PUBLISHED_PORT") ?? "<published port>"}/");
                 (viewer, viewerStore) = (ownViewer, ownStore);
                 return viewerUrl = url;
             }

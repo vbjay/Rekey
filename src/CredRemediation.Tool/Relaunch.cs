@@ -7,6 +7,7 @@ public sealed record Relaunch(string? Command)
     /// <param name="webInConfig">The config already starts the web viewer.</param>
     public static Relaunch Current(bool webInConfig)
     {
+        if (GathererBuilder.Alone) return new($"docker start {Environment.MachineName} && docker exec {Environment.MachineName} get-viewer"); // a container's name for itself is its id
         if (GathererBuilder.InContainer) return new("docker compose up -d && docker compose exec intake get-viewer");
         var all = Environment.GetCommandLineArgs();
         if (Environment.ProcessPath is not { } program || all.Length < 2 || all[1] != "serve") return new((string?)null);

@@ -55,7 +55,7 @@ public static class SeqLogs
     public static Logger ForDeployment(string program, KnownSecrets secrets, string configPath)
     {
         var cfg = IntakeConfig.Load(configPath);
-        return Create(program, secrets, cfg.SeqLocalUrl ?? cfg.SeqUrl,
+        return Create(program, secrets, IntakeConfigHost.InContainer ? cfg.SeqUrl : cfg.SeqLocalUrl ?? cfg.SeqUrl,
             () => cfg.SeqApiKeyFile is { } f ? File.ReadAllText(IntakeConfigHost.MapPath(configPath, f)).Trim() : null, level: cfg.LogLevel, consoleLevel: cfg.ConsoleLogLevel);
     }
 

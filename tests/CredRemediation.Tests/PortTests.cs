@@ -46,7 +46,7 @@ public class PortTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         var compose = File.ReadAllText(dir.File("docker-compose.yml"));
         Assert.Contains($":{c.Port}\"", compose);
         Assert.Contains($":{c.GuiPort}\"", compose);
-        Assert.Contains("CREDREM_DIR=.", env);
+        Assert.Contains("- ./keys:/keys:ro", compose); // it uses the folder it is in, not a volume
 
         // An older compose file is replaced, because the config belongs to the new one, and kept beside it.
         File.WriteAllText(dir.File("docker-compose.yml"), "old");

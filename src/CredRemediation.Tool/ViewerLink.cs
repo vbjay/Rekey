@@ -10,8 +10,7 @@ internal static class ViewerLink
 {
     public static string DefaultFile => Path.Combine(Path.GetTempPath(), "credrem-viewer-link");
 
-    /// <summary>The container doesn't know where its folders are on the computer around it, so this names the script's default.</summary>
-    public const string DesktopHelp = "Desktop viewer in WSL (run it there, from the source folder):\n  bash scripts/desktop-wsl.sh\n  It opens ~/credrem. For another deployment, put CREDREM_DIR=<folder> in front.";
+    public const string DesktopHelp = "Desktop viewer in WSL (run it there, from the source folder):\n  bash scripts/desktop-wsl.sh\n  For a deployment in a folder, put CREDREM_DIR=<folder> in front.";
 
     /// <summary>Where to read the logs, or null when they only go to the console. </summary>
     /// <param name="passwordFile">Holds the bundled Seq's admin password, which is shown. For the terminal only, never for a log.</param>
@@ -23,7 +22,7 @@ internal static class ViewerLink
     private static string Password(string file)
     {
         try { return File.ReadAllText(file).Trim(); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return "in secrets/seq/admin_password.txt in the deployment folder (it can't be read from here)"; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return "in secrets/seq/admin_password.txt of the deployment (it can't be read from here)"; }
     }
 
     /// <summary>Null when the web viewer is off.</summary>
@@ -42,8 +41,8 @@ internal static class ViewerLink
     public static async Task<string> ReadAsync(string file, TimeSpan wait, CancellationToken ct = default)
     {
         for (var until = DateTime.UtcNow + wait; !File.Exists(file); await Task.Delay(250, ct))
-            if (DateTime.UtcNow >= until) throw new InvalidOperationException("The intake has not started its web viewer. See 'docker compose logs intake'. This command is for the intake container; without Docker, 'credrem serve' shows the link.");
+            if (DateTime.UtcNow >= until) throw new InvalidOperationException("The intake has not started its web viewer. See its log ('docker compose logs intake'). This command is for the intake container; without Docker, 'credrem serve' shows the link.");
         var link = (await File.ReadAllTextAsync(file, ct)).Trim();
-        return link != "off" ? link : throw new InvalidOperationException("The web viewer is off. Set INTAKE_GUI=web in .env and run 'docker compose up -d' again.");
+        return link != "off" ? link : throw new InvalidOperationException("The web viewer is off. Set INTAKE_GUI=web (for compose in .env) and start the container again.");
     }
 }

@@ -1,5 +1,6 @@
 using System.CommandLine;
 using Avalonia;
+using Avalonia.Dialogs;
 using CredRemediation.Core.Logging;
 using CredRemediation.Store;
 
@@ -43,9 +44,15 @@ public static class Program
     }
 
 #pragma warning disable AVALONIA_X11_CSD // Marked experimental: try the title bar's buttons in WSL after updating Avalonia.
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont().LogToTrace()
-        .With(new X11PlatformOptions { EnableDrawnDecorations = TitleBar.Own });
+    public static AppBuilder BuildAvaloniaApp()
+    {
+        var app = AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont().LogToTrace().With(new X11PlatformOptions { EnableDrawnDecorations = TitleBar.Own });
+        return InContainer && OperatingSystem.IsLinux() ? app.UseManagedSystemDialogs() : app; // no desktop around it whose file dialogs it could use
+    }
 #pragma warning restore AVALONIA_X11_CSD
+
+    /// <summary>scripts/desktop-wsl.sh runs it in a container, where the keys are. Only the home folder is shared with the computer around it.</summary>
+    internal static bool InContainer => Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true";
 
     public static FindingsViewer OpenViewer(string? config, StoreProvider provider, string? db, string? keyFile, out string title, out Serilog.Core.Logger log)
     {
@@ -61,7 +68,7 @@ public static class Program
             if (prov != StoreProvider.Sqlite) secrets.AddConnectionString(target);
             log = SeqLogs.ForDeployment("credrem-desktop", secrets, config);
             inbox = IntakeConfigHost.MapPath(config, IntakeConfig.Load(config).Inbox);
-            title = $"Credential Remediation - {Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(config))) ?? "")}";
+            title = InContainer ? "Credential Remediation" : $"Credential Remediation - {Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(config))) ?? "")}";
         }
         else
         {

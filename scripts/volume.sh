@@ -1,0 +1,43 @@
+# For the other scripts, which read this in from the source folder: where a deployment in a Docker volume keeps its settings on this computer.
+# The volume holds keys, secrets and config. Compose needs the ports and the user before it starts, so those are also in .env beside docker-compose.yml.
+project="${COMPOSE_PROJECT_NAME:-credrem}"
+configvol="${project}_config"; pgdata="${project}_pgdata"
+
+env_value() { sed -n "s/^$1=//p" .env 2>/dev/null | tail -n 1; }
+has_volume() { docker volume inspect "$1" >/dev/null 2>&1; }
+
+# Once a day, gets the newest .NET images that the Dockerfile builds on: a build otherwise keeps using the ones that are here. (Compose does this for Seq and PostgreSQL.)
+newest_dotnet() {
+  local stamp="${XDG_STATE_HOME:-$HOME/.local/state}/credrem/dotnet-checked" image
+  if [ -n "$(find "$stamp" -mmin -1440 2>/dev/null)" ]; then return 0; fi
+  echo "Looking for newer .NET images (once a day)..."
+  for image in $(sed -n 's/^FROM \([^ ]*:[^ ]*\).*/\1/p' Dockerfile | sort -u); do
+    docker pull -q "$image" >/dev/null || { echo "That didn't work (offline?). Going on with the images that are here; the next start tries again." >&2; return 0; }
+  done
+  mkdir -p "$(dirname "$stamp")" && touch "$stamp" || true
+}
+
+# Who the containers run as, when neither .env nor the caller says: you.
+use_my_ids() {
+  if [ -z "${CREDREM_UID:-}" ] && [ -z "$(env_value CREDREM_UID)" ]; then CREDREM_UID="$(id -u)"; CREDREM_GID="$(id -g)"; export CREDREM_UID CREDREM_GID; fi
+}
+
+# Only for a deployment in a folder, whose keys outlive 'docker compose down -v': that deletes a volume Compose made, but not this one. Made only when it is missing.
+keep_database() {
+  local on="${DB_REPLICAS:-$(env_value DB_REPLICAS)}"
+  [ "${on:-1}" = 1 ] || return 0
+  has_volume "$pgdata" || docker volume create "$pgdata" >/dev/null
+  export DB_VOLUME_EXTERNAL=true
+}
+
+# Copies the settings that setup chose from the volume to .env. Lines you added stay, and so does whether the web viewer is on.
+save_env() {
+  local new; new="$(docker compose run --rm -T --no-deps --entrypoint cat setup /deploy/.env)" || return 0 # not set up yet
+  new="${new//$'\r'/}"
+  if grep -q '^INTAKE_GUI=' .env 2>/dev/null; then new="$(grep -v '^INTAKE_GUI=' <<< "$new")"; fi
+  { echo "# Settings of the deployment in the Docker volume $configvol, written by scripts/docker-up.sh and scripts/setup.sh. No secrets."
+    printf '%s\n' "$new"
+    if [ -f .env ]; then awk -F= 'NR == FNR { seen[$1]; next } !/^# Settings of the deployment/ && !($1 in seen)' <(printf '%s\n' "$new") .env; fi
+  } > .env.new
+  mv .env.new .env
+}

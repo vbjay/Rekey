@@ -222,9 +222,18 @@ public class SetupDefaultsTests
         Assert.Contains("FROM mcr.microsoft.com/dotnet/sdk:10.0 AS intake", docker);
         Assert.Contains("CREDREM_SOURCE=", docker);
         var compose = File.ReadAllText(Path.Combine(root, "docker-compose.yml"));
-        Assert.Contains("/gatherers:/gatherers", compose);
-        Assert.DoesNotContain("/config:/config:ro", compose);
-        Assert.Contains("/keys:/keys:ro", compose);
+        // In the source folder everything is in a volume; in a deployment folder the same file uses that folder.
+        Assert.Contains("source: config, target: /keys, read_only: true", compose);
+        Assert.DoesNotContain("target: /config, read_only", compose);
+        var folder = Setup.ComposeForFolder(compose.ReplaceLineEndings("\n"));
+        Assert.Contains("- ./gatherers:/gatherers", folder);
+        Assert.Contains("- ./config:/config ", folder);
+        Assert.Contains("- ./keys:/keys:ro", folder);
+        Assert.Contains("- ./:/deploy", folder);
+        Assert.Contains("- ./secrets/seq:/run/secrets:ro", folder);
+        Assert.Contains("- ./gatherers/${GATHER_NAME:-default}.json:/config/gatherer.json:ro", folder);
+        Assert.DoesNotContain("source: config", folder);
+        Assert.DoesNotContain("CREDREM_IN_VOLUME", folder);
         Assert.Contains("setup: { condition: service_completed_successfully }", compose); // 'up' alone sets up a new deployment
         Assert.DoesNotContain("\nsecrets:", compose.ReplaceLineEndings("\n")); // Compose won't start when a secret file is missing
         Assert.Contains("first-run.sh", docker);

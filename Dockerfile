@@ -2,7 +2,7 @@
 # Builds both programs from source. Targets:
 #   intake   - credrem (the main tool; runs 'serve' in docker compose, also 'setup' and every other command)
 #   gatherer - credgather (Linux container; on Windows/IIS servers use the single-file .exe instead, see README)
-#   desktop  - credrem-desktop for Linux and WSL, as one file to copy out (scripts/desktop-wsl.sh does)
+#   desktop  - credrem-desktop for WSL and Linux desktops, shown in a window there (scripts/desktop-wsl.sh opens it)
 #
 # Behind a TLS-inspecting proxy, pass its CA so 'dotnet restore' can reach NuGet:
 #   docker build --secret id=extra_ca,src=proxy-ca.crt ...
@@ -39,24 +39,36 @@ LABEL org.opencontainers.image.title="credrem intake" \
 WORKDIR /app
 COPY --from=build /out/credrem/ ./
 COPY --from=gatherer-kit /kit/ /kit/
-COPY docker/first-run.sh ./
+COPY docker/first-run.sh docker/start.sh ./
+COPY --chmod=755 docker/credrem.sh /usr/local/bin/credrem
 COPY --chmod=755 docker/get-viewer.sh /usr/local/bin/get-viewer
 # The container's own disk is read-only: builds work on a copy in /tmp.
 ENV CREDREM_SOURCE=/kit/src NUGET_PACKAGES=/kit/packages NuGetAudit=false \
     DOTNET_CLI_HOME=/tmp/dotnet HOME=/tmp DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 # credrem serve binds its own HTTPS port; switch off the image's default HTTP listener.
 ENV ASPNETCORE_HTTP_PORTS=
-# Non-root user that ships with the .NET images (compose overrides it with the owner of the folders).
+# The deployment when this image runs alone: docker run -v credrem:/deploy ... A new volume gets this owner.
+RUN install -d -m 700 -o 1654 -g 1654 /deploy
+# Non-root user that ships with the .NET images (compose overrides it with the owner of the files).
 USER 1654
-ENTRYPOINT ["dotnet", "/app/credrem.dll"]
-CMD ["--help"]
+# Without arguments: sets up /deploy the first time, then serves. With arguments: that credrem command.
+ENTRYPOINT ["/bin/sh", "/app/start.sh"]
+CMD []
 
 FROM build AS desktop-build
 RUN AVALONIA_TELEMETRY_OPTOUT=1 dotnet publish src/CredRemediation.Desktop/CredRemediation.Desktop.csproj -c Release --use-current-runtime --self-contained \
-      -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o /out/desktop && ls -l /out/desktop
+      -p:PublishSingleFile=false -p:DebugType=none -o /out/desktop
 
-FROM scratch AS desktop
-COPY --from=desktop-build /out/desktop/credrem-desktop /
+# On top of the intake, whose credrem builds gatherers for it.
+FROM intake AS desktop
+LABEL org.opencontainers.image.title="credrem desktop viewer"
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends libx11-6 libice6 libsm6 libxext6 libxi6 libxrandr2 libxcursor1 libfontconfig1 fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
+COPY --from=desktop-build /out/desktop/ /desktop/
+RUN ln -s /usr/local/bin/credrem /desktop/credrem   # for "Get gatherer"
+USER 1654
+ENTRYPOINT ["/desktop/credrem-desktop"]
+CMD []
 
 FROM mcr.microsoft.com/dotnet/runtime:10.0 AS gatherer
 LABEL org.opencontainers.image.title="credgather" \

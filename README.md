@@ -57,7 +57,7 @@ them you still get the config. It creates random secrets, the bundle key pair, a
 upload-token list, `docker-compose.yml` and `.env`.
 
 ```sh
-scripts/docker-up.sh                 # Docker: builds, sets up ~/credrem with defaults, starts, and shows the viewer's link
+scripts/docker-up.sh                 # Docker: builds, sets up a Docker volume with defaults, starts, and shows the viewer's link
 scripts/docker-reset.sh              # Docker: deletes all of that again, keys and findings too, to start over
 credrem setup --dir C:\credrem       # no Docker: then 'credrem serve --config C:\credrem\config\intake.json'
 ```
@@ -70,7 +70,7 @@ database or the private key. Bundles copied into `./inbox` by hand are ingested 
 
 ### Docker
 
-One command sets up and starts everything, in Linux or WSL. The [Docker guide](docs/docker.md) has the first start, ports and settings, updates, backup, starting over and troubleshooting.
+One command sets up and starts everything, in Linux or WSL. The image also works alone, with `docker run`: each person who starts it gets their own keys and config. The [Docker guide](docs/docker.md) has the first start, ports and settings, updates, backup, starting over and troubleshooting.
 
 ### Logs and Seq
 
@@ -134,7 +134,7 @@ That choice is the default for the gatherers. For one run, `credgather --no-time
 
 ```sh
 credrem timestamp --dir . --url http://time.corp.example.com/tsa     # shows and trusts its certificate; --certificate-sha256 to insist on one, --off to stop
-credrem timestamp --dir . --public                                   # the public ones, for a setup from before they were the default; in Docker: docker compose exec intake dotnet /app/credrem.dll timestamp --dir / --public
+credrem timestamp --dir . --public                                   # the public ones, for a setup from before they were the default; in Docker: docker compose exec intake credrem timestamp --dir / --public
 credrem gatherer-config --dir . --name site-b                        # new configs include the time server; restart the intake too
 ```
 
@@ -149,11 +149,7 @@ On a target: `credgather --config site-a.json` scans, encrypts and uploads. Once
 It also stays when the intake hasn't said within 30 seconds that it loaded it, when the intake holds it (exit code 9), and when the upload fails (exit code 4), for carrying by hand.
 `--offline` makes a config with only the public key; its bundles are unsigned, so each needs `credrem accept`.
 
-With Docker on a Linux target:
-
-```sh
-GATHER_CONFIG=./gatherers/site-a.json SCAN_PATH=/var/www GATHER_HOST=$(hostname) docker compose --profile gather run --rm gatherer
-```
+A Linux target can also run it in a container: see [Gatherers](docs/docker.md#gatherers).
 
 IIS servers are Windows: use the single-file `credgather.exe` (`scripts/publish.ps1`) with the same `--config`.
 
@@ -187,7 +183,7 @@ credrem protect --dir C:\credrem --allow DOMAIN\svc-credrem   # when another acc
 ### Backing up keys
 
 **Back up `secrets/` and `keys/` off the machine.** Without `db_key`, `key_password` and the private key nothing can be decrypted.
-`setup --force` makes a new certificate and compose file, but never a new `db_key`, `key_password` or key pair. `docker compose down` touches none of them ([more](docs/docker.md#backup-and-restore)).
+`setup --force` makes a new certificate and compose file, but never a new `db_key`, `key_password` or key pair. `docker compose down` touches none of them, but `down -v` deletes them all ([more](docs/docker.md#backup-and-restore)).
 
 `credrem setup --port <intake> --gui-port <viewer>` changes the ports; running setup again keeps them. Gatherers have the intake's port built in: build them again after changing it.
 

@@ -32,6 +32,9 @@ internal static class GathererBuilder
 
     internal static bool InContainer => Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true";
 
+    /// <summary>The image runs by itself, with 'docker run' and its deployment in /deploy. Compose's intake doesn't get that folder.</summary>
+    internal static bool Alone => InContainer && File.Exists("/deploy/config/deployment.json");
+
     /// <summary>Systems to choose from in the viewers. A container is Linux, but the servers to scan are mostly Windows.</summary>
     public static IReadOnlyList<string> Runtimes => [.. new[] { DefaultRuntime, "win-x64", "linux-x64" }.Distinct()];
     public static string DefaultRuntime => InContainer ? "win-x64" : RuntimeInformation.RuntimeIdentifier;

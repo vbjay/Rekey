@@ -1,16 +1,25 @@
-#!/usr/bin/env sh
-# Runs 'credrem setup' from the intake image, so the deployment machine needs only Docker.
-# Usage: scripts/setup.sh [deploy-dir] [credrem setup options...]
-#   e.g. scripts/setup.sh /opt/credrem --provider Sqlite --public-host intake.example.com
-set -eu
-DIR="${1:-.}"; [ $# -gt 0 ] && shift
+#!/usr/bin/env bash
+# Runs 'credrem setup' from the intake image, so this computer needs only Docker. Again later, it changes what you give and keeps the rest.
+# Usage: scripts/setup.sh [credrem setup options...]                 for the deployment in the Docker volume
+#        scripts/setup.sh <folder> [credrem setup options...]        for one in a folder
+#   e.g. scripts/setup.sh --public-host intake.example.com
+set -euo pipefail
+. "$(dirname "$0")/volume.sh"
+if [ $# -eq 0 ] || [ "${1#-}" != "$1" ]; then
+  cd "$(dirname "$0")/.."
+  if [ ! -f .env ] && has_volume "$configvol"; then save_env; fi
+  use_my_ids
+  docker compose run --rm --no-deps setup setup "$@"
+  save_env
+  echo "Then, in $PWD: docker compose up -d --force-recreate && docker compose exec intake get-viewer"
+  exit 0
+fi
+DIR="$1"; shift
 mkdir -p "$DIR"
 DIR="$(cd "$DIR" && pwd)"
-docker run --rm -it --user "$(id -u):$(id -g)" -v "$DIR:/deploy" credrem/intake:latest setup --dir /deploy --mode docker "$@"
-# The container cannot see host user ids; write them for compose.
-grep -q '^CREDREM_UID=' "$DIR/.env" 2>/dev/null || printf 'CREDREM_UID=%s\nCREDREM_GID=%s\n' "$(id -u)" "$(id -g)" >> "$DIR/.env"
-if grep -q '^DB_REPLICAS=1' "$DIR/.env"; then
-  pgdata="${COMPOSE_PROJECT_NAME:-credrem}_pgdata"
-  docker volume inspect "$pgdata" >/dev/null 2>&1 || docker volume create "$pgdata" >/dev/null
-fi
+tty=(); if [ -t 0 ]; then tty=(-it); fi
+docker run --rm ${tty[@]+"${tty[@]}"} --user "$(id -u):$(id -g)" -e CREDREM_UID="$(id -u)" -e CREDREM_GID="$(id -g)" -e CREDREM_HOST_USER -e CREDREM_HOST_NAME \
+  -v "$DIR:/deploy" credrem/intake:latest setup --dir /deploy --mode docker "$@"
+cd "$DIR"
+keep_database
 echo "Then: cd $DIR && docker compose up -d && docker compose exec intake get-viewer"

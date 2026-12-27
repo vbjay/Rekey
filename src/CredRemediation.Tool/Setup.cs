@@ -274,17 +274,19 @@ internal static class Setup
         if (docker)
         {
             var compose = Path.Combine(d.Dir, "docker-compose.yml");
+            var inVolume = InVolume;
             using var res = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("docker-compose.yml")!);
-            var current = res.ReadToEnd().ReplaceLineEndings("\n");
-            if (!File.Exists(compose) || File.ReadAllText(compose).ReplaceLineEndings("\n") != current)
+            var current = ComposeForFolder(res.ReadToEnd().ReplaceLineEndings("\n"));
+            if (!inVolume && (!File.Exists(compose) || File.ReadAllText(compose).ReplaceLineEndings("\n") != current))
             {
                 // The config written above fits this version of the file.
                 if (File.Exists(compose)) { File.Move(compose, compose + ".old", overwrite: true); Console.WriteLine("docker-compose.yml was replaced by this version's; yours is kept as docker-compose.yml.old."); }
                 File.WriteAllText(compose, current);
                 created.Add("docker-compose.yml");
             }
-            var env = new List<string> { $"INTAKE_PORT={o.Port}", $"GUI_PORT={o.ViewerPort}", "INTAKE_GUI=web", "CREDREM_DIR=.", $"SEQ_PORT={o.LogPort}", $"SEQ_REPLICAS={(o.HasOwnSeq ? 1 : 0)}", $"DB_REPLICAS={(ownPostgres ? 1 : 0)}" };
-            if (ownPostgres) env.AddRange([$"DB_PORT={o.DatabasePort}", "DB_VOLUME_EXTERNAL=true"]); // with the second, 'down -v' here never deletes the findings
+            var env = new List<string> { $"INTAKE_PORT={o.Port}", $"GUI_PORT={o.ViewerPort}", "INTAKE_GUI=web", $"SEQ_PORT={o.LogPort}", $"SEQ_REPLICAS={(o.HasOwnSeq ? 1 : 0)}", $"DB_REPLICAS={(ownPostgres ? 1 : 0)}" };
+            if (ownPostgres) env.Add($"DB_PORT={o.DatabasePort}");
+            if (ownPostgres && !inVolume) env.Add("DB_VOLUME_EXTERNAL=true"); // 'down -v' in this folder never deletes the findings
             if (!OperatingSystem.IsWindows())
             {
                 env.Add($"CREDREM_UID={GetId("-u")}");
@@ -295,7 +297,7 @@ internal static class Setup
             static string Name(string line) => line.Split('=')[0].Trim();
             var old = File.Exists(envFile) ? File.ReadAllLines(envFile).Where(l => l.Contains('=')).ToList() : [];
             if (old.LastOrDefault(l => Name(l) == "INTAKE_GUI") is { } gui) env[env.IndexOf("INTAKE_GUI=web")] = gui;
-            env.AddRange(old.Where(l => Name(l) != "COMPOSE_PROFILES" && env.All(e => Name(e) != Name(l))));
+            env.AddRange(old.Where(l => Name(l) is not ("COMPOSE_PROFILES" or "CREDREM_DIR") && env.All(e => Name(e) != Name(l))));
             File.WriteAllText(envFile, string.Join('\n', env) + "\n");
         }
 
@@ -307,7 +309,7 @@ internal static class Setup
         }, IntakeConfig.Json));
 
 
-        Console.WriteLine($"Deployment ready in {d.Dir}");
+        Console.WriteLine($"Deployment ready in {(InVolume && docker ? "the Docker volume" : d.Dir)}");
         Console.WriteLine($"  Database:        {provider}{(provider == StoreProvider.Sqlite ? " (SQLCipher file)" : "")}; secret values also encrypted by credrem");
         if (ownPostgres) Console.WriteLine($"                   PostgreSQL runs in Docker; on this computer only, port {o.DatabasePort} reaches it (for the desktop viewer)");
         Console.WriteLine($"  Bundle key id:   {keyId}");
@@ -327,7 +329,7 @@ internal static class Setup
         Console.WriteLine("Next:");
         if (docker)
         {
-            if (ownPostgres) Console.WriteLine("  docker volume create credrem_pgdata     (once, if it isn't there; 'compose down -v' in this folder never deletes it)");
+            if (ownPostgres && !InVolume) Console.WriteLine("  docker volume create credrem_pgdata     (once, if it isn't there; 'compose down -v' in this folder never deletes it)");
             Console.WriteLine("  docker compose up -d                    (starts the intake" + (ownPostgres ? " and PostgreSQL" : "") + ")");
             Console.WriteLine("  docker compose exec intake get-viewer  (shows the web viewer's link; it changes on every start)");
         }
@@ -335,12 +337,30 @@ internal static class Setup
         {
             if (provider == StoreProvider.Postgres && o.PostgresConnectionFile is null)
                 Console.WriteLine("  Create PostgreSQL database 'credrem' and user 'credrem' with the password in secrets/postgres/password.txt (or rerun with --postgres-connection-file).");
-            Console.WriteLine($"  credrem serve --config {d.IntakeConfig}          (runs while the window is open; prints how gatherers connect)");
+            if (GathererBuilder.Alone)
+            {
+                Console.WriteLine($"  docker run -d --name credrem -p {o.Port}:{o.Port} -p 127.0.0.1:{o.ViewerPort}:{o.ViewerPort} -v <this volume>:/deploy <this image>");
+                Console.WriteLine("  docker exec credrem get-viewer          (shows the web viewer's link; it changes on every start)");
+            }
+            else Console.WriteLine($"  credrem serve --config {d.IntakeConfig}          (runs while the window is open; prints how gatherers connect)");
         }
-        Console.WriteLine($"  credrem gatherer-config --dir {o.Dir} --name <batch>    (makes gatherers/<batch>.json for credgather --config)");
+        if (InVolume && docker) Console.WriteLine("  docker compose cp intake:/gatherers/default .    (gets the gatherer that was made, to copy to a server)");
+        else Console.WriteLine($"  credrem gatherer-config --dir {o.Dir} --name <batch>    (makes gatherers/<batch>.json for credgather --config)");
         Console.WriteLine();
-        Console.WriteLine($"BACK UP {d.Secrets} and {d.Keys} somewhere off this machine. Without db_key, key_password and the private key, nothing can be decrypted.");
+        Console.WriteLine($"BACK UP {(InVolume && docker ? "the volume with the keys (see 'Backup and restore' in docs/docker.md)" : $"{d.Secrets} and {d.Keys}")} somewhere off this machine. Without db_key, key_password and the private key, nothing can be decrypted.");
         return 0;
+    }
+
+    /// <summary>Set by docker-compose.yml: the deployment is a Docker volume, and the compose file is somewhere on the computer around it.</summary>
+    internal static bool InVolume => Environment.GetEnvironmentVariable("CREDREM_IN_VOLUME") == "1";
+
+    /// <summary>docker-compose.yml keeps the deployment in a volume. In a deployment folder, the same file with that folder's own parts instead.</summary>
+    internal static string ComposeForFolder(string compose)
+    {
+        compose = System.Text.RegularExpressions.Regex.Replace(compose,
+            @"- \{ type: volume, source: config, target: (?<target>[^,]+), (?<ro>read_only: true, )?volume: \{ (subpath: (?<part>[^,]+), )?nocopy: true \} \}",
+            m => $"- ./{m.Groups["part"].Value.Trim('"')}:{m.Groups["target"].Value}{(m.Groups["ro"].Success ? ":ro" : "")}");
+        return System.Text.RegularExpressions.Regex.Replace(compose, @"(?m)^(  config: \{\}.*|      CREDREM_IN_VOLUME: .*)\n", "");
     }
 
     public static int GathererConfigCommand(string dir, string name, string? url, string? outPath, bool offline)

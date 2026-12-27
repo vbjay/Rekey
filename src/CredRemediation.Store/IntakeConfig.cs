@@ -131,11 +131,14 @@ public static class IntakeConfigHost
 
         var target = DatabaseTarget.Read(cfg.Database, Map);
         if (cfg.Provider == StoreProvider.Sqlite) target = Map(target);
-        else if (cfg.DatabaseLocalPort is { } port && !(inContainer ?? Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true"))
+        else if (cfg.DatabaseLocalPort is { } port && !(inContainer ?? InContainer))
             target = new Npgsql.NpgsqlConnectionStringBuilder(target) { Host = "127.0.0.1", Port = port }.ConnectionString;
         var key = File.ReadAllText(Map(cfg.DatabaseKeyFile)).Trim();
         return (cfg.Provider, target, key);
     }
+
+    /// <summary>In a container, the names of the other containers work, and localhost is the container itself.</summary>
+    internal static bool InContainer => Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true";
 
     /// <summary>The host-side path of a file named in an intake.json that may have been written for Docker.</summary>
     public static string MapPath(string configPath, string p)

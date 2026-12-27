@@ -261,10 +261,24 @@ public sealed class MainWindow : Window
     {
         if (_makeGatherer is null) return Card("Get gatherer", new TextBlock { Text = "This viewer wasn't opened from a credrem setup folder.", Foreground = Look.Muted, TextWrapping = TextWrapping.Wrap });
         _buildGatherer = Wide(Btn("Build gatherer", BuildGathererAsync, accent: true));
-        _openGatherer = Wide(Btn("Open its folder", async () => { if (_gathererFile is not null) await Avalonia.Platform.Storage.LauncherExtensions.LaunchDirectoryInfoAsync(Launcher, new DirectoryInfo(Path.GetDirectoryName(_gathererFile)!)); }));
+        _openGatherer = Wide(Program.InContainer ? Btn("Save a copy...", SaveGathererAsync) : Btn("Open its folder", async () => { if (_gathererFile is not null) await Avalonia.Platform.Storage.LauncherExtensions.LaunchDirectoryInfoAsync(Launcher, new DirectoryInfo(Path.GetDirectoryName(_gathererFile)!)); }));
         _openGatherer.IsVisible = false;
         return Card("Get gatherer", _gathererName, _gathererHost, _gathererRuntime, _buildGatherer, _gathererResult, _openGatherer,
             new TextBlock { Text = "Builds a credgather that sends to this setup's intake. Enter a host name if the scanned computers reach it under another one than now; it is then kept. An existing name keeps its upload token; a new name gets its own. The file holds that token, so keep it private.", Foreground = Look.Muted, TextWrapping = TextWrapping.Wrap });
+    }
+
+    /// <summary>In a container its folder is in a Docker volume, so it has to be copied out.</summary>
+    private async Task SaveGathererAsync()
+    {
+        if (_gathererFile is null) return;
+        var picked = await StorageProvider.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions { Title = "Save the gatherer (it holds an upload token)", SuggestedFileName = Path.GetFileName(_gathererFile) });
+        if (picked is null || Avalonia.Platform.Storage.StorageProviderExtensions.TryGetLocalPath(picked) is not { } to) return;
+        try
+        {
+            File.Copy(_gathererFile, to, overwrite: true); // keeps that only this user can read it
+            _gathererResult.Text = $"Saved as {to}";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _gathererResult.Text = ex.Message; }
     }
 
     private async Task BuildGathererAsync()
