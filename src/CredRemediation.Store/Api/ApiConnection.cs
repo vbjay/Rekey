@@ -44,6 +44,7 @@ public sealed class ApiConnection : IDisposable
     }
 
     public string Address => _address;
+    public ViewerConfig Config => _config;
 
     private async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext c, CancellationToken ct)
     {

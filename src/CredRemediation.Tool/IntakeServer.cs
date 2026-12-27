@@ -189,6 +189,16 @@ internal static class IntakeServer
             return viewerUrl = Published(url, cfg.GuiPort);
         }
 
+        WebApplication? helpApp = null;
+        string? helpUrl = null;
+        async Task<string> OpenApiHelpAsync()
+        {
+            if (connection is null) return "The API is off here (--no-api).";
+            if (helpUrl is null) (helpApp, helpUrl) = await ApiHelp.StartAsync(connection.Config, cts.Token);
+            if (openBrowser) WebUiHost.TryOpenBrowser(helpUrl);
+            return $"API help, on this computer only (the link changes on every start). Trying a call needs the token of a viewer config:\n  {helpUrl}";
+        }
+
         if (webGui)
         {
             var url = await StartViewerAsync();
@@ -202,7 +212,7 @@ internal static class IntakeServer
         {
             Console.WriteLine("Type ? for commands, such as 'gui' to open the viewer.");
             var commands = new ServeCommands(async () => { var url = await StartViewerAsync(); if (openBrowser) WebUiHost.TryOpenBrowser(url); return LinkText(url); },
-                openDesktop ?? (() => "The desktop viewer can't be opened from here."));
+                openDesktop ?? (() => "The desktop viewer can't be opened from here."), OpenApiHelpAsync);
             _ = commands.RunAsync(Console.In, Console.Out, cts.Token); // not awaited: it may be waiting for a line that never comes
         }
         var web = app.RunAsync(cts.Token);
@@ -211,6 +221,7 @@ internal static class IntakeServer
         await cts.CancelAsync();
         try { await Task.WhenAll(web, watcher); } catch (OperationCanceledException) { }
         if (viewerApp is not null) { await viewerApp.StopAsync(); await viewerApp.DisposeAsync(); }
+        if (helpApp is not null) { await helpApp.StopAsync(); await helpApp.DisposeAsync(); }
         if (api is not null) await api.StopAsync();
         intake.Dispose();
         return 0;

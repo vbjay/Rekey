@@ -5,12 +5,14 @@ namespace CredRemediation.Tool;
 /// <summary>What can be typed in the window of a running 'credrem serve'.</summary>
 /// <param name="openWeb">Starts the web viewer if it isn't running, opens it, and says so.</param>
 /// <param name="openDesktop">The same for the desktop viewer.</param>
-internal sealed class ServeCommands(Func<Task<string>> openWeb, Func<string> openDesktop)
+/// <param name="openApiHelp">The same for the page about the API.</param>
+internal sealed class ServeCommands(Func<Task<string>> openWeb, Func<string> openDesktop, Func<Task<string>> openApiHelp)
 {
     public const string Help = """
         Commands:
           gui           open the web viewer in your browser (starts it if needed)
           gui desktop   open the desktop viewer
+          api help      open a page about the API to try its calls, for developers
           ?             show this list
           Ctrl+C        stop the intake
         """;
@@ -27,10 +29,11 @@ internal sealed class ServeCommands(Func<Task<string>> openWeb, Func<string> ope
                 ["?"] or ["help"] => Help,
                 ["gui"] or ["gui", "web"] => await openWeb(),
                 ["gui", "desktop"] => openDesktop(),
+                ["api"] or ["api", "help"] => await openApiHelp(),
                 _ => $"Unknown command: {PlainText.OneLine(line.Trim())}. Type ? for the list.",
             };
         }
-        catch (Exception ex) when (ex is not OperationCanceledException) { return $"That viewer couldn't be opened: {ex.Message}"; }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return $"That couldn't be opened: {ex.Message}"; }
     }
 
     /// <summary>Answers until the input ends or the intake stops. Reading a line can't be cancelled, so nothing should wait for this.</summary>

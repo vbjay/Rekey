@@ -10,6 +10,7 @@
     <IsTransformWebConfigDisabled>true</IsTransformWebConfigDisabled>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Scalar.AspNetCore" Version="3.6.0" />
     <PackageReference Include="Serilog.Extensions.Logging" Version="11.0.1" />
     <PackageReference Include="SerilogTracing.Instrumentation.AspNetCore" Version="2.5.1" />
     <PackageReference Include="System.CommandLine" Version="2.0.16" />

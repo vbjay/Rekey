@@ -65,6 +65,8 @@ internal sealed class TestApi : IAsyncDisposable
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => new HttpMessageInvoker(api._app.GetTestServer().CreateHandler()).SendAsync(request, ct);
     }
 
+    public HttpMessageHandler Handler => new Current(this);
+
     public ApiConnection Connect(ViewerConfig config)
     {
         var c = new ApiConnection(config, _listens ? null : new Current(this));
@@ -276,6 +278,59 @@ public class ApiTests
         await File.WriteAllTextAsync(api.Gatherers.File, "program");
         await using (var g = await viewer.OpenGathererAsync("x", null)) Assert.True(g.ReadByte() >= 0);
         await Assert.ThrowsAsync<KeyNotFoundException>(() => viewer.OpenGathererAsync("y", null));
+    }
+
+    /// <summary>'api help': a browser gets in only by its link, and a call only with a token of its own.</summary>
+    [Fact]
+    public async Task The_help_page_passes_calls_on_but_never_lends_a_token()
+    {
+        await using var api = await TestApi.StartAsync();
+        var config = api.Config("dev");
+        var (app, url) = await ApiHelp.StartAsync(config, CancellationToken.None, h => h.UseTestServer(), api.Handler);
+        await using var _ = app;
+        using var browser = app.GetTestServer().CreateClient();
+        browser.BaseAddress = new Uri("http://localhost");
+        foreach (var path in new[] { "/api", "/openapi.json", "/api/v1/Summary", "/?token=wrong" }) Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync(path)).StatusCode);
+
+        var entered = await browser.GetAsync("/?token=" + url.Split("token=")[1]);
+        var cookie = entered.Headers.GetValues("Set-Cookie").Single();
+        Assert.Contains("httponly", cookie);
+        Assert.Contains("samesite=strict", cookie);
+        browser.DefaultRequestHeaders.Add("Cookie", cookie.Split(';')[0]);
+
+        var page = await browser.GetAsync("/api/");
+        var html = await page.Content.ReadAsStringAsync();
+        Assert.True(page.IsSuccessStatusCode, html);
+        Assert.DoesNotContain(config.Token, html);
+        Assert.DoesNotContain("https://", html); // nothing from elsewhere, and the policy says so too
+        Assert.Contains("connect-src 'self'", page.Headers.GetValues("Content-Security-Policy").Single());
+
+        Task<HttpResponseMessage> Call(string? token, string call = "Summary", string? origin = null)
+        {
+            var r = new HttpRequestMessage(HttpMethod.Post, ApiContract.Path + call) { Content = new StringContent("{}", Encoding.UTF8, "application/json") };
+            if (token is not null) r.Headers.Authorization = new("Bearer", token);
+            if (origin is not null) r.Headers.Add("Origin", origin);
+            return browser.SendAsync(r);
+        }
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Call(null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Call("cra_wrong")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Call(config.Token, origin: "https://evil.example")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Call(config.Token, "Dispose")).StatusCode);
+        var good = await Call(config.Token, origin: "http://localhost");
+        Assert.True((await good.Content.ReadFromJsonAsync<SummaryView>(ApiContract.Json))!.Credentials > 0);
+        Assert.True(good.Headers.Contains(ApiContract.StateHeader));
+        api.Tokens.Single().RevokedAtUtc = DateTimeOffset.UtcNow;
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Call(config.Token)).StatusCode);
+    }
+
+    [Fact]
+    public void Every_call_is_described()
+    {
+        var paths = ApiHelp.Describe()["paths"]!.AsObject();
+        Assert.Equal(ApiContract.Calls.Count, paths.Count);
+        Assert.All(paths, p => Assert.False(string.IsNullOrEmpty((string?)p.Value!["post"]!["description"]) || p.Value["post"]!["tags"]![0] is null, p.Key));
+        Assert.DoesNotContain("$ref", paths.ToJsonString()); // it would point into the wrong place
+        Assert.Equal(["ids", "status", "wholeGroup"], paths[ApiContract.Path + "SetStatus"]!["post"]!["requestBody"]!["content"]!["application/json"]!["schema"]!["required"]!.AsArray().Select(r => (string)r!));
     }
 
     [Fact]
