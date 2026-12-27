@@ -345,10 +345,10 @@ public sealed partial class CredentialStore
     {
         var hostsByCred = Query<(long CredentialId, long HostId)>("SELECT credential_id, host_id FROM findings")
             .GroupBy(x => x.CredentialId).ToDictionary(g => g.Key, g => (IReadOnlyList<long>)g.Select(x => x.HostId).Distinct().ToList());
-        return Query<(long Id, string Host, long? Port, string? Instance, string Login, long IsLocal, long? GroupId)>("""
+        return Query<(long Id, string Host, long? Port, string? Instance, string Login, long IsLocal, long? GroupId)>($"""
                 SELECT id, endpoint_host, endpoint_port, endpoint_instance, endpoint_login, endpoint_is_local, group_id
-                FROM credentials
-                WHERE endpoint_host IS NOT NULL AND endpoint_host <> '(unspecified)' AND endpoint_login IS NOT NULL
+                FROM credentials c
+                WHERE endpoint_host IS NOT NULL AND endpoint_host <> '(unspecified)' AND endpoint_login IS NOT NULL AND NOT {IsReplacement}
                 """)
             .Select(r => new EndpointCred(r.Id, NormalizeName(r.Host), (int?)r.Port, r.Instance, r.Login, r.IsLocal != 0,
                 hostsByCred.GetValueOrDefault(r.Id) ?? [], r.GroupId))

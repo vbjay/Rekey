@@ -195,7 +195,8 @@ public sealed partial class CredentialStore : IDisposable
                     new { name, a, hostId, bundleId, gatheredAt });
         }
 
-        int newCreds = 0, reappeared = 0, findings = 0;
+        int reappeared = 0, findings = 0;
+        HashSet<long> created = [];
         foreach (var f in bundle.Findings)
         {
             var value = f.Value;
@@ -223,7 +224,7 @@ public sealed partial class CredentialStore : IDisposable
                     });
                 AddHistory(credId.Value, null, CredentialStatus.NeedsRotation, $"First seen on {bundle.Host.MachineName} in {f.FilePath}", now);
                 if (splitFrom is { } from) CopyStatusIfSplit(from, credId.Value, bundle.Host.MachineName, f, now);
-                newCreds++;
+                created.Add(credId.Value);
             }
             else
             {
@@ -267,9 +268,11 @@ public sealed partial class CredentialStore : IDisposable
             findings++;
         }
 
-        var (rotated, partly) = Spans.Run("detect rotations", _ => DetectRotations(bundleId, now));
+        var (rotated, partly, replacements) = Spans.Run("detect rotations", _ => DetectRotations(bundleId, now));
         scope.Commit();
-        return new IngestResult(bundle.BundleId, bundle.Host.MachineName, false, findings, newCreds, reappeared, bundle.Errors.Count, rotated, partly) { Changes = [.. _changes] };
+        created.ExceptWith(replacements);
+        _changes.RemoveAll(c => replacements.Contains(c.CredentialId));
+        return new IngestResult(bundle.BundleId, bundle.Host.MachineName, false, findings, created.Count, reappeared, bundle.Errors.Count, rotated, partly) { Changes = [.. _changes] };
     }
 
     /// <summary>
@@ -427,6 +430,8 @@ public sealed partial class CredentialStore : IDisposable
             var kind = Enum.TryParse<CredentialKind>(filter.Kind, ignoreCase: true, out var k) ? k.ToString() : filter.Kind;
             where.Add("c.kind = @kind"); p.Add("kind", kind);
         }
+        // Asked for by status or group, they are what somebody wants to see.
+        if (!filter.Replacements && filter.GroupId is null && filter.Status?.Trim().ToLowerInvariant() != CredentialStatus.Current) where.Add($"NOT {IsReplacement}");
         if (filter.GroupId is not null) { where.Add("c.group_id = @group"); p.Add("group", filter.GroupId); }
         if (filter.Host is not null)
         {
@@ -470,7 +475,7 @@ public sealed partial class CredentialStore : IDisposable
     }
 
     public CredentialRow GetCredential(long id) =>
-        ListCredentials().FirstOrDefault(c => c.Id == id) ?? throw new KeyNotFoundException($"No credential with id {id}.");
+        ListCredentials(new() { Replacements = true }).FirstOrDefault(c => c.Id == id) ?? throw new KeyNotFoundException($"No credential with id {id}.");
 
     public IReadOnlyList<FindingRow> FindingsFor(long credentialId) =>
         Query<(long Id, string Host, string FilePath, string Location, string Name, string Analyzer, string Kind, string Metadata, string? Note,
@@ -506,9 +511,9 @@ public sealed partial class CredentialStore : IDisposable
 
     public (int Credentials, int NeedsRotation, int Rotated, int Hosts, int Bundles, int Groups) Summary() =>
     (
-        (int)Scalar<long>("SELECT count(*) FROM credentials"),
+        (int)Scalar<long>($"SELECT count(*) FROM credentials c WHERE NOT {IsReplacement}"),
         (int)Scalar<long>("SELECT count(*) FROM credentials WHERE status IN ('needs_rotation','in_progress')"),
-        (int)Scalar<long>("SELECT count(*) FROM credentials WHERE status = 'rotated'"),
+        (int)Scalar<long>($"SELECT count(*) FROM credentials c WHERE status = 'rotated' AND NOT {IsReplacement}"),
         (int)Scalar<long>("SELECT count(*) FROM hosts"),
         (int)Scalar<long>("SELECT count(*) FROM bundles"),
         ListGroups().Count

@@ -223,12 +223,14 @@ credgather --config gatherer.json --all-key-vaults --azure-subscription "Product
 
 Run the gatherer again and ingest the new bundle. Each place (file and setting, or vault secret) is compared with the previous gather of the same place:
 
-| What the new gather shows | Old value | New value |
-|---|---|---|
-| New value, and the old one is found nowhere else | `rotated` | `current` |
-| New value, but another place was last seen with the old one | `in_progress`, naming the hosts | `current` |
-| A value already marked `rotated` is found again | `needs_rotation` | |
+| What the new gather shows | The credential becomes |
+|---|---|
+| New value, and the old one is found nowhere else | `rotated` |
+| New value, but another place was last seen with the old one | `in_progress`, naming the hosts |
+| A value already marked `rotated` is found again | `needs_rotation` |
 
+* The new value gets no entry in the list and isn't counted. It is stored, encrypted, so that the next change is noticed; the credential's **Value changes** lead to it, and the status filter `current` lists such values.
+* A new value that was already known as another finding keeps that entry, and still needs rotation.
 * The comparison happens at ingest. Gatherers leave no secrets or hashes behind on the target.
 * A Key Vault secret whose new value was read by a different machine than the old one becomes `in_progress` until you confirm it.
 * A different server or login is a repointed setting, not a rotation. A setting that was deleted is not treated as rotated either.

@@ -15,17 +15,21 @@ public class RotationTests
     private static GatherBundle B(int day, string host, params Finding[] findings) =>
         new() { GatheredAtUtc = Day.AddDays(day), Host = new HostInfo { MachineName = host }, Findings = [.. findings] };
 
-    private static CredentialRow Of(CredentialStore s, string value) => s.ListCredentials().Single(c => c.SecretValue == value);
+    private static CredentialRow Of(CredentialStore s, string value) => s.ListCredentials(new() { Replacements = true }).Single(c => c.SecretValue == value);
 
     [Theory]
     [MemberData(nameof(TestDb.Providers), MemberType = typeof(TestDb))]
-    public void Changed_value_marks_the_old_one_rotated_and_the_new_one_current(StoreProvider provider)
+    public void Changed_value_marks_the_credential_rotated_without_a_new_entry(StoreProvider provider)
     {
         using var db = new TestDb(provider);
         using var s = db.Open();
         s.Ingest(B(1, "WEB01", F("old-value")));
         var r = s.Ingest(B(2, "WEB01", F("new-value")));
-        Assert.Equal((1, 0), (r.Rotated, r.PartlyRotated));
+        Assert.Equal((1, 0, 0), (r.Rotated, r.PartlyRotated, r.NewCredentials));
+        Assert.Equal(CredentialStatus.Rotated, Assert.Single(r.Changes).To);
+        Assert.Equal("old-value", Assert.Single(s.ListCredentials()).SecretValue);
+        Assert.Equal((1, 0, 1), (s.Summary().Credentials, s.Summary().NeedsRotation, s.Summary().Rotated));
+        Assert.Equal("new-value", Assert.Single(s.ListCredentials(new() { Status = CredentialStatus.Current })).SecretValue);
         var (old, @new) = (Of(s, "old-value"), Of(s, "new-value"));
         Assert.Equal(CredentialStatus.Rotated, old.Status);
         Assert.Contains($"#{@new.Id}", old.StatusNote);
@@ -41,6 +45,33 @@ public class RotationTests
         s.Ingest(B(4, "WEB01", F("third-value")));
         Assert.Equal(CredentialStatus.Rotated, Of(s, "new-value").Status);
         Assert.Equal(CredentialStatus.Current, Of(s, "third-value").Status);
+        Assert.Equal("old-value", Assert.Single(s.ListCredentials()).SecretValue);
+
+        // Found again after it was replaced itself: now it is a finding.
+        s.Ingest(B(5, "WEB02", F("new-value")));
+        Assert.Equal(["new-value", "old-value"], s.ListCredentials().Select(c => c.SecretValue!).Order());
+    }
+
+    [Fact]
+    public void New_value_can_look_like_another_kind_of_secret()
+    {
+        const string Key = "CMSAzureSharedKey"; // not a common name, so both files hold the same credential
+        using var db = new TestDb(StoreProvider.Sqlite);
+        using var s = db.Open();
+        s.Ingest(B(1, "WEB01", F("old-value", location: Key) with { Kind = CredentialKind.StorageAccountKey }, F("old-value", "bin/app.json", Key) with { Kind = CredentialKind.StorageAccountKey }));
+        var r = s.Ingest(B(2, "WEB01", F("new-value", location: Key), F("new-value", "bin/app.json", Key)));
+        Assert.Equal((1, 0, 0), (r.Rotated, r.PartlyRotated, r.NewCredentials));
+        Assert.Equal(("old-value", CredentialStatus.Rotated), (s.ListCredentials().Single().SecretValue, s.ListCredentials().Single().Status));
+    }
+
+    [Fact]
+    public void Two_kinds_of_secret_in_one_place_are_followed_one_by_one()
+    {
+        using var db = new TestDb(StoreProvider.Sqlite);
+        using var s = db.Open();
+        s.Ingest(B(1, "WEB01", F("key-1"), F("pw-1") with { Kind = CredentialKind.Password }));
+        s.Ingest(B(2, "WEB01", F("key-1"), F("pw-2") with { Kind = CredentialKind.Password }));
+        Assert.Equal((CredentialStatus.NeedsRotation, CredentialStatus.Rotated), (Of(s, "key-1").Status, Of(s, "pw-1").Status));
     }
 
     [Theory]

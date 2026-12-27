@@ -105,7 +105,7 @@ public sealed partial class CredentialStore
 
     private (RemediationPlan Plan, Dictionary<long, string?> Old) Remediation(IReadOnlyCollection<long> ids, bool wholeGroup)
     {
-        var all = ListCredentials();
+        var all = ListCredentials(new() { Replacements = true });
         var picked = all.Where(c => ids.Contains(c.Id)).ToList();
         if (picked.Count == 0) return (RemediationPlan.None, []);
         if (wholeGroup)
@@ -197,7 +197,7 @@ public sealed partial class CredentialStore
     private (RemediationPlan Plan, Dictionary<long, string?> Old, Dictionary<long, string?> Values) Checked(IReadOnlyList<RemediationEntry> entries)
     {
         if (entries.Count == 0) throw new ArgumentException("Enter at least one new value.");
-        var all = ListCredentials().ToDictionary(c => c.Id);
+        var all = ListCredentials(new() { Replacements = true }).ToDictionary(c => c.Id);
         var rows = entries.Select(e => (Entry: e, Rows: e.CredentialIds.Where(all.ContainsKey).Order().Select(id => all[id]).ToList())).Where(x => x.Rows.Count > 0).OrderBy(x => x.Rows[0].Id).ToList();
         var (plan, old) = Build(rows.Select(x => x.Rows).ToList());
         var values = rows.ToDictionary(x => x.Rows[0].Id, x => x.Entry.Value);

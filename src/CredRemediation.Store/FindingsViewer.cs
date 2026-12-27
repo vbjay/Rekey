@@ -137,7 +137,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
                 .Select(m => new MemberView(CredentialView.From(m), reasons.GetValueOrDefault(m.Id, ""))).ToList();
         }
         // Same value but not linked: possible reuse, for a person to judge.
-        var sameValue = c.SecretValue is null && c.Masked.Length == 0 ? [] : store.ListCredentials()
+        var sameValue = c.SecretValue is null && c.Masked.Length == 0 ? [] : store.ListCredentials(new() { Replacements = true })
             .Where(o => o.Id != id && o.ValueFingerprint == c.ValueFingerprint && (o.GroupId is null || o.GroupId != c.GroupId)).Select(CredentialView.From).ToList();
         return new CredentialDetail(CredentialView.From(c), c.SecretValue is not null, store.FindingsFor(id), store.HistoryFor(id), members, store.ValueChangesFor(id), sameValue);
     });

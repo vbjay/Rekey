@@ -141,7 +141,7 @@ public sealed partial class CredentialStore
                 using var source = Open(temp, key, createIfMissing: false);
                 if (source.Meta("schema_version") is var v && v != Schema.Version.ToString())
                     throw new InvalidOperationException($"{Path.GetFileName(file)} was made by a different version of credrem (format {v}, this one uses {Schema.Version}).");
-                source.ListCredentials(); // decrypts every stored value, so a damaged file is refused before anything is replaced
+                source.ListCredentials(new() { Replacements = true }); // decrypts every stored value, so a damaged file is refused before anything is replaced
                 wrapped = KeyVault.Rewrap(key, _key, LoadWrapped(source._conn, null));
                 name = source.ProjectName;
                 counts = source.Counts();

@@ -71,6 +71,8 @@ public sealed record CredentialFilter
     public string? Kind { get; init; }
     public long? GroupId { get; init; }
     public string? Search { get; init; }
+    /// <summary>Also the new values of rotated credentials. They aren't findings of their own.</summary>
+    public bool Replacements { get; init; }
 }
 
 /// <summary>A proposed or applied link between credentials that are the same account.</summary>

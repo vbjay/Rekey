@@ -13,10 +13,22 @@ public sealed partial class CredentialStore
 {
     private sealed record Sighting(long Id, long CredentialId, string BundleId, string Host, string FilePath, string Location, string Kind, string GatheredAt)
     {
-        /// <summary>Where it was seen. A Key Vault secret is one place whichever machine read it.</summary>
-        public (string, string, string, string) Place =>
-            (KeyVaultCollector.IsVaultPath(FilePath) ? "" : Host.ToLowerInvariant(), FilePath.ToLowerInvariant(), Location, Kind);
+        /// <summary>
+        /// Where it was seen. A Key Vault secret is one place whichever machine read it. The kind isn't part of it: that is judged by the value, so a new value can be of another one.
+        /// </summary>
+        public (string, string, string) Place => (KeyVaultCollector.IsVaultPath(FilePath) ? "" : Host.ToLowerInvariant(), FilePath.ToLowerInvariant(), Location);
     }
+
+    private const string Replaced = "Replaced #";
+
+    /// <summary>
+    /// A value that took the place of a known one, for a query on credentials c. It is kept to notice the next change, but it isn't a finding of its own: the old value's entry
+    /// says that it was rotated. It becomes one when it turns up after it was replaced itself, and when somebody links it.
+    /// </summary>
+    private const string IsReplacement = $"""
+        (c.group_id IS NULL AND c.status IN ('{CredentialStatus.Current}', '{CredentialStatus.Rotated}', '{CredentialStatus.FalsePositive}')
+         AND EXISTS (SELECT 1 FROM status_history r WHERE r.credential_id = c.id AND r.note LIKE '{Replaced}%'))
+        """;
 
     private sealed record Identity(string Scope, string ValueFingerprint, string FirstSeen, string Status);
 
@@ -26,6 +38,8 @@ public sealed partial class CredentialStore
                 "SELECT f.id, f.credential_id, f.bundle_id, h.machine_name, f.file_path, f.location, f.kind, f.gathered_at FROM findings f JOIN hosts h ON h.id = f.host_id")
             .Select(x => new Sighting(x.Id, x.CredentialId, x.BundleId, x.Host, x.FilePath, x.Location, x.Kind, x.GatheredAt))
             .GroupBy(s => s.Place)
+            // One scan can find several secrets of different kinds in one place. Those are then followed one by one.
+            .SelectMany(g => g.GroupBy(s => s.BundleId).All(b => b.Count() == 1) ? [g] : g.GroupBy(s => s.Kind).Select(IEnumerable<Sighting> (k) => k))
             .Select(g => g.OrderBy(s => s.GatheredAt, StringComparer.Ordinal).ThenBy(s => s.Id).ToList());
         return (bundleFilter is null ? places : places.Where(p => p.Any(bundleFilter))).ToList();
     }
@@ -42,9 +56,9 @@ public sealed partial class CredentialStore
 
     /// <summary>
     /// Compares the places in a just-ingested bundle with earlier (and, for bundles loaded out of order, later) gathers.
-    /// An old value found nowhere any more becomes rotated; one still in use elsewhere becomes in_progress. Returns how many of each.
+    /// An old value found nowhere any more becomes rotated; one still in use elsewhere becomes in_progress. Returns how many of each, and the values that took their place.
     /// </summary>
-    private (int Rotated, int Partly) DetectRotations(string bundleId, string now)
+    private (int Rotated, int Partly, HashSet<long> Replacements) DetectRotations(string bundleId, string now)
     {
         var all = Timelines();
         var changes = new Dictionary<long, (Sighting Old, Sighting New)>();
@@ -61,6 +75,7 @@ public sealed partial class CredentialStore
         }
 
         int rotated = 0, partly = 0;
+        HashSet<long> replacements = [];
         foreach (var (id, (old, @new)) in changes)
         {
             var current = all.Select(p => p[^1]).Where(s => s.CredentialId == id).ToList();
@@ -69,7 +84,7 @@ public sealed partial class CredentialStore
 
             // A vault secret is one place for every machine, so this machine may be speaking for a secret only another one has read. A person confirms that.
             var otherReader = !string.Equals(old.Host, @new.Host, StringComparison.OrdinalIgnoreCase);
-            if (!otherReader) Replace(@new.CredentialId, old, now);
+            if (!otherReader && Replace(@new.CredentialId, old, now)) replacements.Add(@new.CredentialId);
             var status = IdentityOf(id).Status;
             if (status is not (CredentialStatus.NeedsRotation or CredentialStatus.InProgress or CredentialStatus.Current)) continue;
             var where = $"{@new.FilePath} on {@new.Host} (gathered {@new.GatheredAt})";
@@ -92,20 +107,21 @@ public sealed partial class CredentialStore
                 partly++;
             }
         }
-        return (rotated, partly);
+        return (rotated, partly, replacements);
     }
 
     /// <summary>
     /// Marks the new value as current. Only when it is really new: not a value that was already known before the change
     /// (for example another exposed secret being reused), and nobody has set its status.
     /// </summary>
-    private void Replace(long newId, Sighting old, string now)
+    private bool Replace(long newId, Sighting old, string now)
     {
         var (n, o) = (IdentityOf(newId), IdentityOf(old.CredentialId));
-        if (n.Status != CredentialStatus.NeedsRotation || string.CompareOrdinal(n.FirstSeen, old.GatheredAt) <= 0) return;
-        if (Scalar<long>("SELECT count(*) FROM status_history WHERE credential_id = @newId", new { newId }) > 1) return;
+        if (n.Status != CredentialStatus.NeedsRotation || string.CompareOrdinal(n.FirstSeen, old.GatheredAt) <= 0) return false;
+        if (Scalar<long>("SELECT count(*) FROM status_history WHERE credential_id = @newId", new { newId }) > 1) return false;
         SetStatusCore(newId, o.Status == CredentialStatus.FalsePositive ? CredentialStatus.FalsePositive : CredentialStatus.Current,
-            $"Replaced #{old.CredentialId} in {old.FilePath} on {old.Host}", now);
+            $"{Replaced}{old.CredentialId} in {old.FilePath} on {old.Host}", now);
+        return true;
     }
 
     /// <summary>Turns a credential into the value-only form older versions stored, so tests can cover the upgrade.</summary>
