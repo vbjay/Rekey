@@ -10,6 +10,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using CredRemediation.Core.Logging;
 using CredRemediation.Core.Models;
 using CredRemediation.Store;
 
@@ -962,6 +963,7 @@ public sealed class MainWindow : Window
         await using var stream = await file.OpenWriteAsync();
         await using var w = new StreamWriter(stream);
         await w.WriteAsync(md);
+        App.Log?.Audit("Report").Information("report of all findings saved from the desktop viewer to {File}", file.Name);
         _refreshed.Text = $"report saved: {file.Name}";
     }
 

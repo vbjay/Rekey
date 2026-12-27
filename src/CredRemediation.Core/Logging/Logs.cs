@@ -13,15 +13,12 @@ namespace CredRemediation.Core.Logging;
 /// </summary>
 public static class Logs
 {
-    /// <summary>Which part of a program wrote the event, e.g. "viewer". Shown in front of the message on the console.</summary>
-    public const string Area = "Area";
-
     /// <summary>The gatherer's log: the console only. It runs on servers that may be compromised, so it never learns where the logs are kept.</summary>
     public static Logger ForGatherer(bool quiet, bool verbose = false) => Create("credgather", new KnownSecrets(), to =>
     {
         if (verbose) to.Console(new OneLine(), standardErrorFromLevel: LogEventLevel.Verbose);
         else if (!quiet) to.Console(new OneLine(timestamps: false), standardErrorFromLevel: LogEventLevel.Verbose);
-    }, verbose ? LogEventLevel.Debug : LogEventLevel.Information);
+    }, verbose ? LogEventLevel.Debug : LogEventLevel.Information, Parts.Gatherer);
 
     /// <summary>Set to e.g. Debug to see more on the console of any program here, whatever its config says.</summary>
     public const string LevelVariable = "CREDREM_LOG_LEVEL";
@@ -37,11 +34,13 @@ public static class Logs
     public static LogEventLevel ConsoleLevel(LogEventLevel configured) =>
         Enum.TryParse<LogEventLevel>(Environment.GetEnvironmentVariable(LevelVariable), ignoreCase: true, out var level) && Enum.IsDefined(level) ? level : configured;
 
-    public static Logger Create(string program, KnownSecrets secrets, Action<LoggerSinkConfiguration> sinks, LogEventLevel level = LogEventLevel.Information) => new LoggerConfiguration()
+    /// <param name="part">One of <see cref="Parts"/>, for entries that don't belong to another part in the same process.</param>
+    public static Logger Create(string program, KnownSecrets secrets, Action<LoggerSinkConfiguration> sinks, LogEventLevel level = LogEventLevel.Information, string part = Parts.Intake) => new LoggerConfiguration()
         .MinimumLevel.Is(level)
         .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
         .MinimumLevel.Override("System", LogEventLevel.Warning)
         .MinimumLevel.Override("Microsoft.AspNetCore.DataProtection", LogEventLevel.Error) // warns about storing keys, but the viewer keeps them in memory
+        .Enrich.With(new LogContext.Enricher(part))
         .Enrich.WithProperty("Program", program)
         .WriteTo.Sink(new MaskingSink(new LoggerConfiguration().MinimumLevel.Verbose().WriteTo.Logger(c => sinks(c.WriteTo)).CreateLogger(), secrets))
         .CreateLogger();
@@ -56,7 +55,7 @@ public static class Logs
             using var text = new StringWriter();
             if (timestamps) text.Write($"{e.Timestamp.UtcDateTime:O} ");
             if (timestamps && e.Level >= LogEventLevel.Warning) text.Write(e.Level == LogEventLevel.Warning ? "WARNING " : "ERROR ");
-            if (e.Properties.TryGetValue(Area, out var area) && area is ScalarValue { Value: string name }) text.Write(name + ": ");
+            if (e.Properties.TryGetValue(LogContext.Part, out var part) && part is ScalarValue { Value: string name and not (Parts.Intake or Parts.Gatherer) }) text.Write(name + ": ");
             Message.Format(e, text);
             if (Spans.Took(e) is { } took) text.Write($" ({string.Join(", ", Tags(e).Prepend($"{took.TotalMilliseconds:0.0} ms"))})");
             if (e.Exception is not null) text.Write($" {e.Exception}");
@@ -64,6 +63,6 @@ public static class Logs
         }
 
         private static IEnumerable<string> Tags(LogEvent e) => e.Properties
-            .Where(p => p.Key is not (Area or "Program" or "SpanStartTimestamp" or "ParentSpanId" or "SpanKind" or "SourceContext" or "ActivitySource")).Select(p => $"{p.Key}: {p.Value}");
+            .Where(p => p.Key is not (LogContext.Part or "Program" or "SpanStartTimestamp" or "ParentSpanId" or "SpanKind" or "SourceContext" or "ActivitySource")).Select(p => $"{p.Key}: {p.Value}");
     }
 }

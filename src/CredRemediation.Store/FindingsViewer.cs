@@ -55,6 +55,16 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     /// <param name="call">As in the API: without Async.</param>
     public static bool IsRead(string call) => Reads.Contains(call + "Async");
 
+    private readonly Dictionary<long, DateTime> _lookedAt = [];
+
+    /// <summary>For an entry that says who did what, for reading back later. Names of credentials are in it, values and notes never.</summary>
+    /// <param name="ids">The credentials it is about. Only inside <see cref="Run{T}(Func{Task{T}}, string)"/>, because their names are looked up.</param>
+    private Serilog.ILogger? Audit(IEnumerable<long>? ids = null, [System.Runtime.CompilerServices.CallerMemberName] string name = "")
+    {
+        var log = audit?.Audit(name.Replace("Async", "")).ForContext("Viewer", who);
+        return log is null || ids is null ? log : log.ForContext("Credentials", store.CredentialNames(ids.Take(500)).Select(c => $"#{c.Key} {c.Value}").ToArray());
+    }
+
     private async Task<T> Run<T>(Func<Task<T>> f, [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
         var step = "viewer: " + name.Replace("Async", "");
@@ -63,7 +73,12 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         await _gate.WaitAsync();
         span.With("WaitedMs", waited.ElapsedMilliseconds);
         try { return await f(); }
-        catch (Exception ex) { span.Fail(ex); throw; }
+        catch (Exception ex)
+        {
+            span.Fail(ex);
+            if (!Reads.Contains(name)) Audit(name: name)?.ForContext("Outcome", "Failed").Warning("{Viewer} tried {Call}, but it didn't work ({ErrorType})", who, name.Replace("Async", ""), ex.GetType().Name);
+            throw;
+        }
         finally { _gate.Release(); }
     }
 
@@ -84,12 +99,13 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         if (!w.CanClose) throw new ArgumentException("This warning can't be closed.");
         if (w is HeldUploadWarning { Upload: var u })
         {
+            using var step = Spans.Start("delete held upload").With("File", u.File);
             await Task.Run(() => HeldUploads.Delete(inbox ?? throw new InvalidOperationException("This viewer doesn't know the inbox."), u));
-            audit?.Warning("deleted {File}, which was not loaded (from {Host}; {Reason})", u.File, u.Host ?? "unknown host", u.Reason);
+            Audit()?.Warning("deleted {File}, which was not loaded (from {Host}; {Reason})", u.File, u.Host ?? "unknown host", u.Reason);
             return true;
         }
         await Run(() => { store.CloseWarning(w); return true; });
-        audit?.Information("warning {Warning} closed", w.Key);
+        Audit()?.Information("warning {Warning} closed", w.Key);
         return true;
     }
 
@@ -106,6 +122,12 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     public Task<CredentialDetail> DetailAsync(long id) => Run(() =>
     {
         var c = store.GetCredential(id);
+        // The viewer asks again every few seconds while a credential is open.
+        if (!_lookedAt.TryGetValue(id, out var last) || DateTime.UtcNow - last > TimeSpan.FromHours(1))
+        {
+            _lookedAt[id] = DateTime.UtcNow;
+            Audit([id])?.Information("{Viewer} opened credential #{CredentialId} {Name}", who, id, c.DisplayName);
+        }
         var members = new List<MemberView>();
         if (c.GroupId is { } g)
         {
@@ -125,7 +147,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     {
         CheckProject();
         var value = store.GetCredential(id).SecretValue;
-        audit?.Information("secret of credential #{CredentialId} revealed in {Viewer}", id, who);
+        Audit([id])?.Information("secret of credential #{CredentialId} revealed in {Viewer}", id, who);
         return value;
     });
 
@@ -133,11 +155,16 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     {
         CheckProject();
         var changed = store.SetStatus(ids, status, string.IsNullOrWhiteSpace(note) ? null : note.Trim(), wholeGroup);
-        audit?.Information("status {Status} set on {CredentialIds}", CredentialStatus.Normalize(status), changed);
+        Audit(changed)?.Information("status {Status} set on {CredentialIds}", CredentialStatus.Normalize(status), changed);
         return changed;
     });
 
-    public Task<RemediationPlan> PlanRemediationAsync(IReadOnlyCollection<long> ids, bool wholeGroup) => Run(() => store.PlanRemediation(ids, wholeGroup));
+    public Task<RemediationPlan> PlanRemediationAsync(IReadOnlyCollection<long> ids, bool wholeGroup) => Run(() =>
+    {
+        var plan = store.PlanRemediation(ids, wholeGroup);
+        Audit(ids)?.Debug("remediation of {CredentialIds} looked at", ids);
+        return plan;
+    });
 
     public Task<bool> CheckRemediationAsync(IReadOnlyList<RemediationEntry> entries) => Run(() => { CheckProject(); store.CheckRemediation(entries); return true; });
 
@@ -146,7 +173,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     {
         CheckProject();
         var scripts = store.MakeRemediation(entries);
-        audit?.Information("remediation scripts made for {CredentialIds} on {Hosts}", entries.SelectMany(e => e.CredentialIds).ToList(), scripts.Select(s => s.Host).ToList());
+        Audit(entries.SelectMany(e => e.CredentialIds))?.Information("remediation scripts made for {CredentialIds} on {Hosts}", entries.SelectMany(e => e.CredentialIds).ToList(), scripts.Select(s => s.Host).ToList());
         return scripts;
     });
 
@@ -184,7 +211,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         _undo.RemoveAt(_undo.Count - 1); // also when refused: it can't succeed later, and it would block the older ones
         NextUndo = _undo.Count > 0 ? _undo[^1].What : null;
         store.UndoLinkChange(before, after);
-        audit?.Information("undone: {Change}", what);
+        Audit()?.Information("undone: {Change}", what);
         return what;
     });
 
@@ -195,7 +222,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     public Task<bool> RenameGroupAsync(long groupId, string? name) => Run(() => Undoable(() =>
     {
         store.RenameGroup(groupId, name);
-        audit?.Information("group {GroupId} renamed", groupId);
+        Audit()?.Information("group {GroupId} renamed to {GroupName}", groupId, name);
         return true;
     }, _ => $"rename group {groupId}"));
 
@@ -205,14 +232,14 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         if (groupIds.Count < 2) throw new ArgumentException("Pick at least two groups to merge.");
         var from = string.Join(", ", groupIds.Order());
         var g = store.Link(groupIds.Select(id => store.GroupMembers(id)[0]).ToList(), "manual", $"merged groups {from}");
-        audit?.Information("merged groups {GroupIds} into {GroupId}", groupIds.Order().ToList(), g);
+        Audit()?.Information("merged groups {GroupIds} into {GroupId}", groupIds.Order().ToList(), g);
         return g;
     }, _ => $"merge groups {string.Join(", ", groupIds.Order())}"));
 
     public Task<IReadOnlyList<long>> DissolveGroupAsync(long groupId) => Run(() => Undoable(() =>
     {
         var ids = store.DissolveGroup(groupId);
-        audit?.Information("group {GroupId} dissolved ({CredentialIds})", groupId, ids);
+        Audit(ids)?.Information("group {GroupId} dissolved ({CredentialIds})", groupId, ids);
         return ids;
     }, _ => $"dissolve group {groupId}"));
 
@@ -221,21 +248,21 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     {
         CheckProject();
         var changed = store.SetGroupStatus(groupId, status, string.IsNullOrWhiteSpace(note) ? null : note.Trim());
-        audit?.Information("status {Status} set on group {GroupId} ({CredentialIds})", CredentialStatus.Normalize(status), groupId, changed);
+        Audit(changed)?.Information("status {Status} set on group {GroupId} ({CredentialIds})", CredentialStatus.Normalize(status), groupId, changed);
         return changed;
     });
 
     public Task<long> LinkAsync(IReadOnlyCollection<long> ids, string? note) => Run(() => Undoable(() =>
     {
         var g = store.Link(ids, "manual", string.IsNullOrWhiteSpace(note) ? "linked in the viewer" : note.Trim());
-        audit?.Information("linked {CredentialIds} into group {GroupId}", ids, g);
+        Audit(ids)?.Information("linked {CredentialIds} into group {GroupId}", ids, g);
         return g;
     }, g => $"link {ids.Count} credentials (group {g})"));
 
     public Task<bool> UnlinkAsync(IReadOnlyCollection<long> ids) => Run(() => Undoable(() =>
     {
         store.Unlink(ids);
-        audit?.Information("unlinked {CredentialIds}", ids);
+        Audit(ids)?.Information("unlinked {CredentialIds}", ids);
         return true;
     }, _ => ids.Count == 1 ? $"unlink #{ids.First()}" : $"unlink {ids.Count} credentials"));
 
@@ -257,10 +284,10 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     public Task<IReadOnlyList<ResolutionView>> ResolutionsAsync() => Run<IReadOnlyList<ResolutionView>>(() =>
         store.ListResolutions().Select(r => new ResolutionView(r.Name, r.Address, r.Error, r.Source, r.Host)).ToList());
 
-    public Task<bool> AddSuffixAsync(string suffix) => Run(() => { store.AddDnsSuffix(suffix); return true; });
-    public Task<bool> RemoveSuffixAsync(string suffix) => Run(() => store.RemoveDnsSuffix(suffix));
-    public Task<bool> AddAliasAsync(string name, string target) => Run(() => { store.AddAlias(name, target); return true; });
-    public Task<bool> RemoveAliasAsync(string name) => Run(() => store.RemoveAlias(name));
+    public Task<bool> AddSuffixAsync(string suffix) => Run(() => { store.AddDnsSuffix(suffix); Audit()?.Information("DNS suffix {Suffix} added", suffix); return true; });
+    public Task<bool> RemoveSuffixAsync(string suffix) => Run(() => { var gone = store.RemoveDnsSuffix(suffix); Audit()?.Information("DNS suffix {Suffix} removed", suffix); return gone; });
+    public Task<bool> AddAliasAsync(string name, string target) => Run(() => { store.AddAlias(name, target); Audit()?.Information("alias {Alias} for {Server} added", name, target); return true; });
+    public Task<bool> RemoveAliasAsync(string name) => Run(() => { var gone = store.RemoveAlias(name); Audit()?.Information("alias {Alias} removed", name); return gone; });
 
     private readonly Dictionary<string, IReadOnlyList<string>> _liveLookups = new(StringComparer.OrdinalIgnoreCase); // from the latest DNS preview
 
@@ -274,7 +301,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
             foreach (var (name, addresses) in _liveLookups) store.SaveLiveLookup(name, addresses);
             _liveLookups.Clear();
         }
-        audit?.Information("applied {LinkCount} proposed link(s): {CredentialIds}", chosen.Count, chosen.Select(p => p.CredentialIds).ToList());
+        Audit(chosen.SelectMany(p => p.CredentialIds))?.Information("applied {LinkCount} proposed link(s): {CredentialIds}", chosen.Count, chosen.Select(p => p.CredentialIds).ToList());
         return chosen.Count;
     }, n => $"apply {n} proposed link(s)"));
 
@@ -295,14 +322,14 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
                 }
                 : null,
         });
-        if (apply) audit?.Information("link by DNS applied");
+        if (apply) Audit(proposals.Where(p => !p.AlreadyLinked).SelectMany(p => p.CredentialIds))?.Information("link by DNS applied: {LinkCount} new", proposals.Count(p => !p.AlreadyLinked && p.Method != "reuse"));
         return Describe(proposals, apply);
     }, _ => "link by DNS"));
 
     public Task<IReadOnlyList<ProposalView>> LinkBySecretAsync(bool apply) => Run(() => Undoable(() =>
     {
         var proposals = store.LinkBySecret(!apply);
-        if (apply) audit?.Information("link by same secret applied");
+        if (apply) Audit(proposals.Where(p => !p.AlreadyLinked && p.Method != "reuse").SelectMany(p => p.CredentialIds))?.Information("link by same secret applied: {LinkCount} new", proposals.Count(p => !p.AlreadyLinked && p.Method != "reuse"));
         return Describe(proposals, apply);
     }, _ => "link by same secret"));
 
@@ -339,6 +366,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         _undo.Clear();
         NextUndo = null;
         _liveLookups.Clear();
+        _lookedAt.Clear(); // the numbers start over
         Generation++;
     }
 
@@ -353,7 +381,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     {
         CheckProject();
         store.RenameProject(name);
-        audit?.Information("project renamed");
+        Audit()?.Information("project renamed to {Project}", name);
         return true;
     });
 
@@ -363,7 +391,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         CheckProject();
         if ((password ?? "") != (repeat ?? "")) throw new ArgumentException("The two passwords don't match.");
         var path = store.ExportProject(null, string.IsNullOrEmpty(password) ? null : password);
-        audit?.Information("project exported to {File}", path);
+        Audit()?.Information("project, with its secrets, exported to {File} ({Protection})", path, string.IsNullOrEmpty(password) ? "opens with this database's key" : "with a password");
         return path;
     });
 
@@ -381,7 +409,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     public Task<Stream> OpenProjectFileAsync(string name) => Run<Stream>(() =>
     {
         var file = File.OpenRead(Known(name).Path);
-        audit?.Information("project file {File} downloaded by {Viewer}", name, who);
+        Audit()?.Information("project file {File} downloaded by {Viewer}", name, who);
         return file;
     });
 
@@ -391,6 +419,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         var stem = string.Concat(Path.GetFileNameWithoutExtension(name.Replace('\\', '/')).Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' or ' ' ? c : '-')).Trim();
         if (stem.Length is 0 or > 100) throw new ArgumentException("Give the project file a shorter, plain name.");
         Directory.CreateDirectory(folder);
+        using var step = Spans.Start("save project file");
         var partial = Path.Combine(folder, $".{Guid.NewGuid():N}.partial");
         try
         {
@@ -398,7 +427,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
             var file = stem + CredentialStore.ProjectExtension;
             for (var n = 2; File.Exists(Path.Combine(folder, file)); n++) file = $"{stem}-{n}{CredentialStore.ProjectExtension}";
             File.Move(partial, Path.Combine(folder, file));
-            audit?.Information("project file {File} added by {Viewer}", file, who);
+            Audit()?.Information("project file {File} added by {Viewer}", file, who);
             return file;
         }
         finally { File.Delete(partial); }
@@ -413,20 +442,25 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     public async Task<GathererMade> MakeGathererAsync(string name, string? runtime, string? host)
     {
         if (gatherers is null) return new(null, (await GathererAsync()).Unavailable!);
+        using var step = Spans.Start("make gatherer").With("Gatherer", name).With("Runtime", runtime);
         await Building.WaitAsync();
         try
         {
             var made = await Task.Run(() => gatherers.Make(name, runtime, host));
-            audit?.Information("gatherer {Gatherer} asked for by {Viewer}: {Result}", name, who, made.Message);
+            Audit()?.Information("gatherer {Gatherer} asked for by {Viewer}: {Result}", name, who, made.Message);
             return made;
         }
         finally { Building.Release(); }
     }
 
-    public Task<Stream> OpenGathererAsync(string name, string? runtime) => gatherers?.FileFor(name, runtime) is { } file
-        ? Task.FromResult<Stream>(File.OpenRead(file)) : throw new KeyNotFoundException("There is no such gatherer. Build it first.");
+    public Task<Stream> OpenGathererAsync(string name, string? runtime)
+    {
+        var file = File.OpenRead(gatherers?.FileFor(name, runtime) ?? throw new KeyNotFoundException("There is no such gatherer. Build it first."));
+        Audit()?.Information("gatherer {Gatherer} for {Runtime} downloaded by {Viewer}", name, runtime ?? "this computer's system", who); // it holds an upload token
+        return Task.FromResult<Stream>(file);
+    }
 
-    private Task<ProjectChange> ReplaceProject(ProjectOptions options, string? typed, string what, Func<ProjectChange> replace) => Run(() =>
+    private Task<ProjectChange> ReplaceProject(ProjectOptions options, string? typed, string what, Func<ProjectChange> replace, [System.Runtime.CompilerServices.CallerMemberName] string caller = "") => Run(() =>
     {
         CheckProject();
         var hadData = store.ProjectHasData;
@@ -434,7 +468,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
             throw new ArgumentException($"Type {CredentialStore.DiscardWord} to replace the current project without saving it.");
         var r = replace();
         FollowProject();
-        audit?.Information("{Change}; previous project {Previous}", what, r.SavedTo is { } f ? $"saved to {f}" : hadData ? "NOT saved" : "was empty");
+        Audit(name: caller)?.Information("{Change}; previous project {Previous}", what, r.SavedTo is { } f ? $"saved to {f}" : hadData ? "NOT saved" : "was empty");
         return r;
     });
 

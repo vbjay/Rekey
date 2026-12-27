@@ -150,7 +150,7 @@ public class LogTests
     public void One_event_is_one_line_and_says_how_serious_it_is()
     {
         var at = new LogEvent(DateTimeOffset.UnixEpoch, LogEventLevel.Warning, new Exception("a\nb"), new Serilog.Parsing.MessageTemplateParser().Parse("from {Host}"),
-            [new LogEventProperty("Host", new ScalarValue("x\r\n2026 FAKE\u001b[31m")), new LogEventProperty(Logs.Area, new ScalarValue("viewer"))]);
+            [new LogEventProperty("Host", new ScalarValue("x\r\n2026 FAKE\u001b[31m")), new LogEventProperty(LogContext.Part, new ScalarValue("viewer"))]);
         var text = new StringWriter();
         new Logs.OneLine().Format(at, text);
         Assert.StartsWith("1970-01-01T00:00:00.0000000Z WARNING viewer: from x  2026 FAKE", text.ToString());

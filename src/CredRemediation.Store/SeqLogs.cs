@@ -16,10 +16,10 @@ public static class SeqLogs
     /// <param name="readKey">Reads the API key, which may only add events. A key that can't be read leaves the console.</param>
     /// <param name="connection">For tests: answers in Seq's place, without a network.</param>
     public static Logger Create(string program, KnownSecrets secrets, string? url, Func<string?> readKey, HttpMessageHandler? connection = null,
-        LogEventLevel level = LogEventLevel.Debug, LogEventLevel consoleLevel = LogEventLevel.Information)
+        LogEventLevel level = LogEventLevel.Debug, LogEventLevel consoleLevel = LogEventLevel.Information, string part = Parts.Intake)
     {
         consoleLevel = Logs.ConsoleLevel(consoleLevel);
-        var console = Logs.Create(program, secrets, to => Logs.ToConsole(to, consoleLevel), consoleLevel);
+        var console = Logs.Create(program, secrets, to => Logs.ToConsole(to, consoleLevel), consoleLevel, part);
         if (string.IsNullOrWhiteSpace(url)) return console;
         string? key;
         try
@@ -48,15 +48,15 @@ public static class SeqLogs
             var handler = PrivateNetwork.CreateHandler(); // logs name hosts and accounts, so they stay on the private network too
             handler.ActivityHeadersPropagator = null; // sending logs must not be logged itself
             to.Seq(url, restrictedToMinimumLevel: level, apiKey: key, messageHandler: connection ?? handler);
-        }, level < consoleLevel ? level : consoleLevel);
+        }, level < consoleLevel ? level : consoleLevel, part);
     }
 
-    /// <summary>For a program outside Docker, such as the desktop viewer: the address and key file of <paramref name="configPath"/> as seen from here.</summary>
-    public static Logger ForDeployment(string program, KnownSecrets secrets, string configPath)
+    /// <summary>For a command run beside the intake: the address and key file of <paramref name="configPath"/> as seen from here.</summary>
+    public static Logger ForDeployment(string program, string part, KnownSecrets secrets, string configPath)
     {
         var cfg = IntakeConfig.Load(configPath);
         return Create(program, secrets, IntakeConfigHost.InContainer ? cfg.SeqUrl : cfg.SeqLocalUrl ?? cfg.SeqUrl,
-            () => cfg.SeqApiKeyFile is { } f ? File.ReadAllText(IntakeConfigHost.MapPath(configPath, f)).Trim() : null, level: cfg.LogLevel, consoleLevel: cfg.ConsoleLogLevel);
+            () => cfg.SeqApiKeyFile is { } f ? File.ReadAllText(IntakeConfigHost.MapPath(configPath, f)).Trim() : null, level: cfg.LogLevel, consoleLevel: Serilog.Events.LogEventLevel.Error, part: part);
     }
 
     public static void CheckUrl(string url)

@@ -20,7 +20,14 @@ public static class CredentialStatus
 }
 
 public sealed record IngestResult(Guid BundleId, string Host, bool AlreadyIngested, int Findings, int NewCredentials, int Reappeared, int Errors,
-    int Rotated = 0, int PartlyRotated = 0);
+    int Rotated = 0, int PartlyRotated = 0)
+{
+    /// <summary>What loading did to the status of credentials, new ones included.</summary>
+    public IReadOnlyList<StatusChange> Changes { get; init; } = [];
+}
+
+/// <param name="From">Null for a credential that was new.</param>
+public sealed record StatusChange(long CredentialId, string? From, string To);
 
 public sealed record CredentialRow
 {

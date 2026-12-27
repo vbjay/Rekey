@@ -1,12 +1,13 @@
 using System.Security.Cryptography;
 using CredRemediation.Core.Bundles;
 using CredRemediation.Core.Logging;
+using CredRemediation.Core.Models;
 using CredRemediation.Store;
 
 namespace CredRemediation.Tool;
 
 /// <summary>What became of a bundle that was loaded: the line to show, and the facts for the log.</summary>
-internal sealed record IngestOutcome(string Summary, IngestResult Result, string? TokenName);
+internal sealed record IngestOutcome(string Summary, IngestResult Result, string? TokenName, GatherBundle Bundle);
 
 /// <summary>Decrypts and loads bundle files; shared by 'ingest' and the long-running 'watch' intake.</summary>
 /// <param name="timestampCertificates">Time servers trusted to confirm dates. When there are any, bundles that weren't uploaded need a timestamp.</param>
@@ -90,7 +91,7 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
         var version = bundle.Host.IdentityVersion;
         if (identity.Count > 0 && !Core.Gathering.MachineIdentity.IsKnownVersion(version))
             throw new InvalidDataException($"NOT LOADED: this bundle for {IntakeServer.Printable(name)} uses machine fingerprint version {version}, which this credrem doesn't know. Update credrem, then ingest it again.");
-        var (signer, tokenName, held) = CheckSignature(env, hash);
+        var (signer, tokenName, held) = Spans.Run("check signature", _ => CheckSignature(env, hash));
         var reasons = new List<string>();
         if (held is not null) reasons.Add(held);
         // An upload without a timestamp had its date checked against this computer's clock when it arrived.
@@ -111,7 +112,7 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
             : $"{Path.GetFileName(file)} (sha256 {hash[..16]}…, {(expectedSha256 is null ? "not verified" : "verified")}, {signer}{(stamped is null ? "" : startStamped is null ? $", timestamped {stamped:u}, start not confirmed" : $", read from {startStamped:u} to {stamped:u}")}): host {r.Host}, " +
               $"{r.Findings} finding(s), {r.NewCredentials} new credential(s)" +
               (r.Rotated > 0 ? $", {r.Rotated} rotated (value changed)" : "") + (r.PartlyRotated > 0 ? $", {r.PartlyRotated} partly rotated (old value still elsewhere)" : "") +
-              (r.Reappeared > 0 ? $", {r.Reappeared} SEEN AGAIN AFTER ROTATION" : "") + (r.Errors > 0 ? $", {r.Errors} gather error(s)" : "") + (reasons.Count > 0 ? $"; accepted although {string.Join(", and ", reasons)}" : ""), r, tokenName);
+              (r.Reappeared > 0 ? $", {r.Reappeared} SEEN AGAIN AFTER ROTATION" : "") + (r.Errors > 0 ? $", {r.Errors} gather error(s)" : "") + (reasons.Count > 0 ? $"; accepted although {string.Join(", and ", reasons)}" : ""), r, tokenName, bundle);
     }
 
     /// <summary>Who signed the bundle, and why it should be held, if it should. A wrong signature (changed or forged file) or a revoked token is never loaded.</summary>
@@ -199,7 +200,8 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
                 var loaded = Load(file, bytes, hash);
                 span.With("Outcome", loaded.Result.AlreadyIngested ? "AlreadyLoaded" : "Loaded");
                 var r = loaded.Result;
-                log.ForContext("BundleId", r.BundleId).ForContext("Host", r.Host).ForContext("TokenName", loaded.TokenName)
+                Details(log, r, loaded.Bundle);
+                log.Audit("Load").ForContext("BundleId", r.BundleId).ForContext("Host", r.Host).ForContext("TokenName", loaded.TokenName)
                     .ForContext("Findings", r.Findings).ForContext("NewCredentials", r.NewCredentials).ForContext("Rotated", r.Rotated)
                     .ForContext("Reappeared", r.Reappeared).ForContext("GatherErrors", r.Errors).ForContext("Outcome", r.AlreadyIngested ? "AlreadyLoaded" : "Loaded")
                     .Information("{Summary}", loaded.Summary);
@@ -219,7 +221,7 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
                 }
                 var reason = ex is InvalidDataException or CryptographicException or IOException or FormatException or UnauthorizedAccessException or System.Data.Common.DbException
                     ? ex.Message : $"The bundle's contents are malformed ({ex.GetType().Name}: {ex.Message})";
-                about.ForContext("Outcome", reason.StartsWith("NOT LOADED", StringComparison.Ordinal) ? "NotLoaded" : "Failed").Warning("{File}: FAILED - {Reason}", name, reason);
+                about.Audit("Load").ForContext("Outcome", reason.StartsWith("NOT LOADED", StringComparison.Ordinal) ? "NotLoaded" : "Failed").Warning("{File}: FAILED - {Reason}", name, reason);
                 try
                 {
                     Move(file, failed);
@@ -234,6 +236,27 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
             }
             finally { span?.Dispose(); }
         }
+    }
+
+    private const int MostDetails = 2000;
+
+    /// <summary>What the bundle held and did, one entry for each finding, status and problem: which analyzer, which setting, where. Never a value.</summary>
+    private void Details(Serilog.ILogger log, IngestResult r, GatherBundle bundle)
+    {
+        if (r.AlreadyIngested) return;
+        var about = log.ForContext("BundleId", r.BundleId).ForContext("Host", r.Host);
+        foreach (var a in bundle.Findings.GroupBy(f => f.Analyzer).OrderBy(a => a.Key))
+            about.ForContext(LogContext.Analyzer, a.Key).Information("{Analyzer} found {Findings} credential(s) in {Files} file(s) on {Host}", a.Key, a.Count(), a.Select(f => f.FilePath).Distinct().Count(), r.Host);
+        foreach (var f in bundle.Findings.Take(MostDetails))
+            about.ForContext(LogContext.Analyzer, f.Analyzer).ForContext("Kind", f.Kind.ToString()).Debug("{Analyzer} found {Name} at {Location} in {Path} on {Host}", f.Analyzer, f.Name, f.Location, f.FilePath, r.Host);
+        // The message can quote the file, so it stays in the viewers.
+        foreach (var e in bundle.Errors.Take(MostDetails))
+            about.Warning("{Analyzer} had a problem with {Path} on {Host}; the host's details say which", e.Analyzer ?? "the gatherer", e.Path, r.Host);
+        var names = store.CredentialNames(r.Changes.Select(c => c.CredentialId).Distinct().Take(MostDetails));
+        foreach (var c in r.Changes.Take(MostDetails))
+            if (c.From is null) about.Audit("NewCredential").Information("new credential #{CredentialId} {Name} on {Host}", c.CredentialId, names.GetValueOrDefault(c.CredentialId), r.Host);
+            else about.Audit("StatusByGathering").Information("status of #{CredentialId} {Name} went from {OldStatus} to {Status}, because of what was gathered on {Host}", c.CredentialId, names.GetValueOrDefault(c.CredentialId), c.From, c.To, r.Host);
+        if (bundle.Findings.Count > MostDetails || bundle.Errors.Count > MostDetails || r.Changes.Count > MostDetails) about.Warning("Only the first {Most} of each kind are logged one by one", MostDetails);
     }
 
     internal static void Move(string file, string folder)

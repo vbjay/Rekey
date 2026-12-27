@@ -416,6 +416,8 @@ To stop that, add `https://127.0.0.1:8546` to its exceptions. Gatherers never ac
 
 The web viewer runs in Docker, and its link also works in a browser in Windows.
 
+In WSL the desktop viewer runs in a container and shares only your home folder: save files there. Its "Open its folder" buttons then open that folder in Windows Explorer, or in the file manager of a Linux desktop.
+
 `scripts/docker-up.sh --open` opens all three. When one can't open, the others still do, and the script ends with exit code 1.
 
 ## Logs and traces
@@ -430,18 +432,31 @@ through decrypting and storing to finding rotated secrets. Useful searches:
 
 | Search | Finds |
 | --- | --- |
+| `Audit = true` | who did what: uploads, loaded and held bundles, new credentials, secrets shown, status and link changes, scripts, exports, gatherers, refusals |
+| `Audit = true and Viewer = 'laptop'` | what was done with one viewer config |
+| `Action = 'Reveal'` | every secret that was shown, and to whom |
+| `Credentials[?] like '%sql01%'` | what was done with credentials of that name or server |
+| `Part = 'web viewer'` | one part: `intake`, `API`, `web viewer`, `desktop viewer` or `command line` |
+| `Analyzer = 'web.config'` | what one analyzer found or had trouble with, in loaded bundles |
 | `BundleId = '<id>'` | everything about one bundle |
 | `Outcome = 'Refused'` | uploads and connections that were turned away |
 | `Outcome = 'NotLoaded'` | held bundles, with the reason |
 | `@Level = 'Error'` | failed steps |
 | `has(@Start) and @Elapsed > 1s` | slow steps |
 
+**Who** is the name of the viewer config (`Viewer`), which the API takes from its token. The web viewer has one config for everybody who uses it, so give each person a config of their own (`credrem viewer-config`) when you need to tell people apart.
+`credrem` commands are recorded with the user and computer that ran them, and only with arguments that can't be secret. Setup commands aren't recorded.
+
+The viewers can't reach Seq. They hand their logs to the API, which passes them on and writes the part and the config's name itself. So an entry whose part is a viewer is what that viewer said; what the API did is under `Part = 'API'`.
+
+Seq is a log, not a vault: its administrator can delete entries. For an audit trail that must last, keep a copy elsewhere.
+
 How much is kept is set in `config/intake.json`; restart the intake afterwards:
 
 * `logLevel` for Seq: `Debug` by default. `Verbose` adds every viewer refresh and every SQL statement (without its values), which is a lot.
 * `consoleLogLevel` for the console: `Information` by default. `CREDREM_LOG_LEVEL` in `.env` wins over it.
 
-Gathered secrets, tokens and keys are never logged, at any level. The gatherer never talks to Seq, because it runs on servers that may be compromised. Use `credgather --verbose` to see its steps; how long each part of a scan took is
+Gathered secrets, tokens and keys are never logged, at any level. Names of settings, servers, logins and files are. Notes that people type are left out, because they could hold a password. The gatherer never talks to Seq, because it runs on servers that may be compromised. Use `credgather --verbose` to see its steps; how long each part of a scan took is
 in the host's metadata under `timings`.
 
 To do without Seq: `scripts/setup.sh --no-seq`. To use one you already have on your private network, add `--seq-url http://seq.corp.example:5341 --seq-api-key-file key.txt` instead.

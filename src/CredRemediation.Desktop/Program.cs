@@ -35,9 +35,11 @@ public static class Program
                 return;
             }
             using (connection)
-            using (var log = SeqLogs.Create("credrem-desktop", secrets, null, () => null))
+            using (var log = ViewerLog.Create("credrem-desktop", Parts.DesktopViewer, secrets, connection))
             using (Spans.Listen(log))
             {
+                App.Log = log;
+                log.Audit("OpenViewer").Information("desktop viewer opened by {User} on {Computer}", Environment.UserName, Environment.MachineName);
                 (App.Viewer, App.Title) = (FindingsClient.Create(connection), InContainer ? "Credential Remediation" : $"Credential Remediation - {new Uri(connection.Address).Authority}");
                 exit = BuildAvaloniaApp().StartWithClassicDesktopLifetime([]);
             }

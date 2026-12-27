@@ -67,7 +67,7 @@ internal static class IntakeServer
         var secrets = new KnownSecrets().Add(dbKey);
         if (cfg.Provider != StoreProvider.Sqlite) secrets.AddConnectionString(dbTarget);
         using var certificate = ApiCertificateOf(cfg, readSecretFile, secrets);
-        await using var log = SeqLogs.Create("credrem-api", secrets, cfg.SeqUrl, () => cfg.SeqApiKeyFile is { } f ? readSecretFile(f) : null, level: cfg.LogLevel, consoleLevel: cfg.ConsoleLogLevel);
+        await using var log = SeqLogs.Create("credrem-api", secrets, cfg.SeqUrl, () => cfg.SeqApiKeyFile is { } f ? readSecretFile(f) : null, level: cfg.LogLevel, consoleLevel: cfg.ConsoleLogLevel, part: Parts.Api);
         using var spans = WebSpans.Listen(log);
         await using var app = await StartApiAsync(cfg, bind, dbTarget, dbKey, deployment, File.ReadAllText(deployment.CertificateHash).Trim(), certificate, [], log, ct);
         Console.WriteLine($"credrem API for the viewers: port {cfg.ApiPortInUse} (HTTPS){(cfg.ApiLocalPort is { } p ? $" inside the container, https://127.0.0.1:{p} on this computer" : "")}. Viewers need a config from {deployment.Viewers} or 'credrem viewer-config'.");
@@ -90,9 +90,9 @@ internal static class IntakeServer
             return 0;
         }
         var token = WebUiHost.NewToken();
-        await using var log = SeqLogs.Create("credrem-web", new KnownSecrets().Add(config.Token, token), null, () => null);
-        using var spans = WebSpans.Listen(log);
         using var api = new ApiConnection(config);
+        await using var log = ViewerLog.Create("credrem-web", Parts.WebViewer, new KnownSecrets().Add(config.Token, token), api);
+        using var spans = WebSpans.Listen(log);
         var (app, url) = await WebUiHost.StartAsync(() => FindingsClient.Create(api), bind, port, null, token, ct, log, relaunch: Relaunch.Current(true));
         await using var _ = app;
         url = Published(url, port);
@@ -150,7 +150,7 @@ internal static class IntakeServer
             k.Listen(IPAddress.Any, cfg.Port, l =>
             {
                 l.Protocols = HttpProtocols.Http1AndHttp2;
-                l.OnlyPrivateNetworks(log.ForContext("Outcome", "Refused"));
+                l.OnlyPrivateNetworks(log.Audit("Refuse").ForContext("Outcome", "Refused"));
                 l.UseHttps(cert);
             });
         });
@@ -245,7 +245,13 @@ internal static class IntakeServer
     /// <param name="uploaded">Told the hash of each file accepted here, before the watcher can see the file.</param>
     internal static void MapEndpoints(WebApplication app, IntakeConfig cfg, string inbox, string expectedKeyId, Action<string> uploaded, Serilog.ILogger log)
     {
-        var refused = log.ForContext("Outcome", "Refused");
+        var refused = log.Audit("Refuse").ForContext("Outcome", "Refused");
+        app.Use(async (http, next) =>
+        {
+            using var part = LogContext.InPart(Parts.Intake);
+            await next();
+            if (http.Response.StatusCode == StatusCodes.Status429TooManyRequests) refused.Warning("{Remote} asks too often, so it has to wait", http.Connection.RemoteIpAddress?.ToString() ?? "?");
+        });
         app.UseRateLimiter();
 
         app.MapGet("/api/v1/health", () => Results.Text("ok"));
@@ -279,14 +285,20 @@ internal static class IntakeServer
             var hash = BundleSerializer.FileHash(bytes);
             var claimed = http.Request.Headers["X-Bundle-Sha256"].ToString();
             if (claimed.Length > 0 && !string.Equals(claimed, hash, StringComparison.OrdinalIgnoreCase))
+            {
+                refused.Warning("upload refused from {Remote} with token '{TokenName}': it changed on the way", remote, sender.Name);
                 return Results.Json(new { message = "Body does not match X-Bundle-Sha256; it changed in transit." }, statusCode: 400);
+            }
 
             log.Debug("upload from {Remote} with token '{TokenName}': {Bytes} bytes, sha256 {Sha256}", remote, sender.Name, bytes.Length, hash);
             BundleSerializer.Envelope env;
             try { env = BundleSerializer.ReadEnvelope(bytes); }
             catch (InvalidDataException ex) { refused.Warning("upload refused from {Remote}: malformed bundle", remote); return Results.Json(new { message = ex.Message }, statusCode: 400); }
             if (env.Encryption != BundleSerializer.EncryptionRsaAesGcm || !string.Equals(env.KeyId, expectedKeyId, StringComparison.OrdinalIgnoreCase))
+            {
+                refused.Warning("upload refused from {Remote} with token '{TokenName}': not encrypted to this intake's key", remote, sender.Name);
                 return Results.Json(new { message = $"Bundle is not encrypted to this intake's key ({expectedKeyId})." }, statusCode: 422);
+            }
 
             if (!BundleSignature.Verify(env, sender.Sha256))
             {
@@ -307,8 +319,12 @@ internal static class IntakeServer
             var name = $"{env.BundleId}.credbundle";
             var dest = Path.Combine(inbox, name);
             if (File.Exists(dest) || File.Exists(Path.Combine(inbox, "processed", name)))
+            {
+                log.Audit("Upload").ForContext("Outcome", "AlreadyReceived").Information("bundle {BundleId} from {Remote} (host {Host}, token '{TokenName}') was already here", env.BundleId, remote, machine, sender.Name);
                 return Results.Json(new { message = "Already received.", bundleId = env.BundleId, sha256 = hash }, statusCode: 200);
+            }
 
+            using var saving = Spans.Start("save upload").With("Bytes", bytes.Length);
             // Write under a temporary name, then rename, so the watcher never sees a partial file.
             var tmp = Path.Combine(inbox, $".{name}.{Guid.NewGuid():N}.partial");
             await File.WriteAllBytesAsync(tmp, bytes, http.RequestAborted);
@@ -316,7 +332,7 @@ internal static class IntakeServer
             uploaded(hash);
             File.Move(tmp, dest);
             File.SetLastWriteTimeUtc(dest, DateTime.UtcNow.AddMinutes(-1)); // complete: let the watcher take it at once
-            log.ForContext("Outcome", "Received").Information("received bundle {BundleId} from {Remote} (host {Host}, token '{TokenName}', {Bytes} bytes, sha256 {Sha256Start}…)",
+            log.Audit("Upload").ForContext("Outcome", "Received").Information("received bundle {BundleId} from {Remote} (host {Host}, token '{TokenName}', {Bytes} bytes, sha256 {Sha256Start}…)",
                 env.BundleId, remote, machine, sender.Name, bytes.Length, hash[..16]);
             return Results.Json(new { message = "Received.", bundleId = env.BundleId, sha256 = hash }, statusCode: 202);
         }).RequireRateLimiting("upload");

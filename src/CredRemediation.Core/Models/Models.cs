@@ -163,7 +163,11 @@ public sealed record ScannedFile
     public int FindingCount { get; init; }
 }
 
-public sealed record GatherError(string Path, string Message);
+public sealed record GatherError(string Path, string Message)
+{
+    /// <summary>The analyzer that ran into it. Null when the file couldn't be read at all.</summary>
+    public string? Analyzer { get; init; }
+}
 
 /// <summary>A DNS lookup done on the gathered machine, so later linking uses that machine's view of DNS.</summary>
 public sealed record DnsResolution

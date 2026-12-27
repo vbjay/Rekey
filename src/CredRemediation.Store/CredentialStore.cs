@@ -155,6 +155,7 @@ public sealed partial class CredentialStore : IDisposable
         if (Scalar<long>("SELECT count(*) FROM bundles WHERE id = @bundleId", new { bundleId }) > 0)
             return new IngestResult(bundle.BundleId, bundle.Host.MachineName, true, 0, 0, 0, 0);
 
+        _changes.Clear();
         using var scope = Begin();
         var now = Now();
         var gatheredAt = Iso(bundle.GatheredAtUtc);
@@ -268,7 +269,7 @@ public sealed partial class CredentialStore : IDisposable
 
         var (rotated, partly) = Spans.Run("detect rotations", _ => DetectRotations(bundleId, now));
         scope.Commit();
-        return new IngestResult(bundle.BundleId, bundle.Host.MachineName, false, findings, newCreds, reappeared, bundle.Errors.Count, rotated, partly);
+        return new IngestResult(bundle.BundleId, bundle.Host.MachineName, false, findings, newCreds, reappeared, bundle.Errors.Count, rotated, partly) { Changes = [.. _changes] };
     }
 
     /// <summary>
@@ -369,9 +370,24 @@ public sealed partial class CredentialStore : IDisposable
         AddHistory(id, old, status, note, now);
     }
 
-    private void AddHistory(long credentialId, string? oldStatus, string newStatus, string? note, string now) =>
+    /// <summary>What the present <see cref="Ingest"/> did, for the log.</summary>
+    private readonly List<StatusChange> _changes = [];
+
+    /// <summary>What credentials are called, for the log: the setting and where it leads, never the value. Unknown numbers are left out.</summary>
+    public IReadOnlyDictionary<long, string> CredentialNames(IEnumerable<long> ids)
+    {
+        var names = new Dictionary<long, string>();
+        foreach (var id in ids.Distinct())
+            if (Scalar<string>("SELECT display_name FROM credentials WHERE id = @id", new { id }) is { } name) names[id] = name;
+        return names;
+    }
+
+    private void AddHistory(long credentialId, string? oldStatus, string newStatus, string? note, string now)
+    {
+        _changes.Add(new(credentialId, oldStatus, newStatus));
         Exec("INSERT INTO status_history (credential_id, old_status, new_status, note, changed_at) VALUES (@credentialId, @oldStatus, @newStatus, @note, @now)",
             new { credentialId, oldStatus, newStatus, note, now });
+    }
 
     // ---------------------------------------------------------------- queries
 

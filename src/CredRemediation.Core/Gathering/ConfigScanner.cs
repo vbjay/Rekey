@@ -201,9 +201,12 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
                     }
                     : null,
             };
+            using var named = LogContext.InAnalyzer(analyzer.Name);
+            using var step = Spans.Start("analyze").With("Path", path).With(LogContext.Analyzer, analyzer.Name);
             try
             {
                 var found = analyzer.Analyze(ctx).ToList();
+                step.With("Findings", found.Count);
                 findings.AddRange(found);
                 if (found.Count > 0 || !analyzer.IsFallback) files.Add(new ScannedFile
                 {
@@ -211,18 +214,27 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
                     FindingCount = found.Count(f => SamePath.Equals(f.FilePath, path)),
                 });
                 if (found.Count == 0) options.Log?.Debug("{Analyzer}: nothing in {Path}", analyzer.Name, path);
+                foreach (var f in found) options.Log?.Debug("{Analyzer}: found {Name} at {Location} in {Path}", analyzer.Name, f.Name, f.Location, f.FilePath);
                 if (found.Count > 0) options.Log?.Information("  {Findings,3} finding(s)  {Path}", found.Count, path);
             }
             catch (Exception ex) when (ex is FormatException or InvalidOperationException or ArgumentException)
             {
-                errors.Add(new GatherError(path, $"{analyzer.Name}: {ex.Message}"));
+                errors.Add(new GatherError(path, $"{analyzer.Name}: {ex.Message}") { Analyzer = analyzer.Name });
+                Failed(options, analyzer, path, ex, step);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // One analyzer's bug doesn't stop the others. Its message may quote the file, so only the kind of error is kept.
-                errors.Add(new GatherError(path, $"{analyzer.Name}: failed with {ex.GetType().Name}"));
+                errors.Add(new GatherError(path, $"{analyzer.Name}: failed with {ex.GetType().Name}") { Analyzer = analyzer.Name });
+                Failed(options, analyzer, path, ex, step);
             }
         }
+    }
+
+    private static void Failed(ScanOptions options, IFileAnalyzer analyzer, string path, Exception ex, System.Diagnostics.Activity? step)
+    {
+        step.Fail(ex);
+        options.Log?.Warning("{Analyzer}: couldn't read all of {Path} ({ErrorType})", analyzer.Name, path, ex.GetType().Name); // the message may quote the file
     }
 
     private static long? Length(string path)
@@ -242,10 +254,16 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
             foreach (var (analyzer, found, binary, error) in results)
             {
                 if (binary) continue;
-                if (error is not null) errors.Add(new GatherError(path, $"{analyzer.Name}: failed with {error.GetType().Name}")); // its message may quote the file
+                using var named = LogContext.InAnalyzer(analyzer.Name);
+                if (error is not null)
+                {
+                    errors.Add(new GatherError(path, $"{analyzer.Name}: failed with {error.GetType().Name}") { Analyzer = analyzer.Name }); // its message may quote the file
+                    Failed(options, analyzer, path, error, null);
+                }
+                foreach (var f in found) options.Log?.Debug("{Analyzer}: found {Name} at {Location} in {Path}", analyzer.Name, f.Name, f.Location, f.FilePath);
                 findings.AddRange(found);
                 if (found.Count > 0 || !analyzer.IsFallback) files.Add(new ScannedFile { Path = path, Analyzer = analyzer.Name, Size = info.Length, LastWriteUtc = info.LastWriteTimeUtc, Sha256 = hash.Length > 0 ? hash : null, FindingCount = found.Count });
-                if (!analyzer.ReadsPieces) errors.Add(new GatherError(path, $"{analyzer.Name}: too large to read as a whole, so it was only searched for what can be recognized in any text. Check its other settings by hand."));
+                if (!analyzer.ReadsPieces) errors.Add(new GatherError(path, $"{analyzer.Name}: too large to read as a whole, so it was only searched for what can be recognized in any text. Check its other settings by hand.") { Analyzer = analyzer.Name });
                 if (found.Count > 0) options.Log?.Information("  {Findings,3} finding(s)  {Path}", found.Count, path);
             }
         }

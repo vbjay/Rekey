@@ -25,8 +25,8 @@ internal static class ApiHost
     {
         if (!IPAddress.IsLoopback(o.Bind) && !GathererBuilder.InContainer)
             throw new ArgumentException($"The API can't listen on {o.Bind}: it is for viewers on this computer only (127.0.0.1).");
-        var log = o.Log.ForContext(Logs.Area, "api");
-        var refused = log.ForContext("Outcome", "Refused");
+        var log = o.Log.ForContext(LogContext.Part, Parts.Api);
+        var refused = log.Audit("Refuse").ForContext("Outcome", "Refused");
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.Logging.AddSerilog(o.Log);
@@ -44,6 +44,7 @@ internal static class ApiHost
 
         app.Run(async ctx =>
         {
+            using var part = LogContext.InPart(Parts.Api);
             var (request, remote) = (ctx.Request, ctx.Connection.RemoteIpAddress?.ToString() ?? "?");
             ctx.Response.Headers.CacheControl = "no-store";
             ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
@@ -77,10 +78,22 @@ internal static class ApiHost
             }
             if (request.Headers[ApiContract.VersionHeader] != ApiContract.Version)
             {
+                refused.Warning("API call of {Viewer} refused: the viewer is of another version", client.Name);
                 await Answer(426, "api", "This viewer and the API are from different versions of credrem. Update the older one.");
                 return;
             }
+            System.Diagnostics.Activity.Current?.With("Viewer", client.Name).With("Remote", remote);
             var path = request.Path.Value ?? "";
+            if (path == ViewerLog.Path && request.Method == "POST")
+            {
+                List<ViewerLogEntry>? entries;
+                try { entries = await JsonSerializer.DeserializeAsync<List<ViewerLogEntry>>(request.Body, ApiContract.Json, ctx.RequestAborted); }
+                catch (JsonException) { entries = null; }
+                if (entries is not { Count: <= ViewerLog.MostEntries } || entries.Any(e => e is not { Text: not null, Facts: not null })) { await Answer(400, "argument", "These aren't log entries."); return; }
+                foreach (var e in entries) o.Log.Write(ViewerLog.Read(e, request.Headers[ViewerLog.PartHeader], client.Name));
+                ctx.Response.StatusCode = 204;
+                return;
+            }
             if (request.Method != "POST" || !path.StartsWith(ApiContract.Path, StringComparison.Ordinal) || !ApiContract.Calls.TryGetValue(path[ApiContract.Path.Length..], out var call))
             {
                 await Answer(404, "api", "The API has no such call.");
@@ -96,6 +109,8 @@ internal static class ApiHost
             ApiWindows.Window? w = null;
             try
             {
+                System.Diagnostics.ActivityContext.TryParse(request.Headers[ApiContract.TraceHeader], null, out var asked);
+                using var step = asked == default || FindingsViewer.IsRead(ApiContract.Name(call)) ? null : Spans.Start("API: " + ApiContract.Name(call), System.Diagnostics.ActivityKind.Server, asked).With("Viewer", client.Name);
                 w = windows.Enter(client, window, known);
                 var args = await ArgumentsAsync(call, ctx);
                 var task = (Task)call.Invoke(w.Viewer, BindingFlags.DoNotWrapExceptions, null, args, null)!;
@@ -159,6 +174,7 @@ internal sealed class ApiWindows(ApiHost.Options options, Serilog.ILogger log) :
         public required CredentialStore Store { get; init; }
         public required FindingsViewer Viewer { get; init; }
         public required (string, string) Key { get; init; }
+        public required string Name { get; init; }
         public int Busy { get; set; }
         public DateTime Used { get; set; }
     }
@@ -186,11 +202,11 @@ internal sealed class ApiWindows(ApiHost.Options options, Serilog.ILogger log) :
                 var store = options.Open();
                 try
                 {
-                    w = new Window { Key = (client.Sha256, id), Store = store, Viewer = new(store, log.ForContext("Client", client.Name), options.Inbox, client.Name, project, options.Gatherers) };
+                    w = new Window { Key = (client.Sha256, id), Name = client.Name, Store = store, Viewer = new(store, log, options.Inbox, client.Name, project, options.Gatherers) };
                 }
                 catch { store.Dispose(); throw; }
                 _open.Add(w.Key, w);
-                log.Debug("viewer window of {Client} opened", client.Name);
+                log.Audit("OpenViewer").Information("{Viewer} opened a viewer window", client.Name);
             }
             (w.Busy, w.Used) = (w.Busy + 1, now);
             return w;
@@ -209,6 +225,7 @@ internal sealed class ApiWindows(ApiHost.Options options, Serilog.ILogger log) :
     private void Close(Window w)
     {
         _open.Remove(w.Key);
+        log.Debug("a viewer window of {Viewer} is closed", w.Name);
         w.Viewer.Dispose();
         w.Store.Dispose();
     }

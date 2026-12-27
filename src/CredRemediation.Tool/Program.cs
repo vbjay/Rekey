@@ -771,9 +771,11 @@ atRevoke.SetAction(p => Setup.TokenRevoke(p.GetValue(dirOpt)!, p.GetValue(atName
 apiToken.Subcommands.Add(atList); apiToken.Subcommands.Add(atRevoke);
 root.Subcommands.Add(apiToken);
 
+var parsed = root.Parse(args);
+var exitCode = 1;
 try
 {
-    return await root.Parse(args).InvokeAsync(new InvocationConfiguration { EnableDefaultExceptionHandler = false });
+    return exitCode = await parsed.InvokeAsync(new InvocationConfiguration { EnableDefaultExceptionHandler = false });
 }
 catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or CryptographicException or KeyNotFoundException
                                or ArgumentException or IOException or UnauthorizedAccessException)
@@ -781,3 +783,4 @@ catch (Exception ex) when (ex is InvalidDataException or InvalidOperationExcepti
     Console.Error.WriteLine($"error: {ex.Message}");
     return 1;
 }
+finally { if (parsed.Errors.Count == 0) CliAudit.Write(parsed, parsed.CommandResult.Command.Options.Contains(dirOpt) ? parsed.GetValue(dirOpt) : null, parsed.GetValue(dbOpt), exitCode); }

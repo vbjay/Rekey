@@ -13,7 +13,7 @@ internal static class WebSpans
         // Anyone who can reach the port can send a trace id. Taking it would let them put events into a trace of ours.
         o.IncomingTraceParent = IncomingTraceParent.Ignore;
         // What a viewer asks every few seconds isn't an event of its own.
-        o.PostSamplingFilter = r => !(r.Request.Path.Value is { } path && path.StartsWith(ApiContract.Path, StringComparison.Ordinal) && FindingsViewer.IsRead(path[ApiContract.Path.Length..]));
+        o.PostSamplingFilter = r => !(r.Request.Path.Value is { } path && (path == ViewerLog.Path || path.StartsWith(ApiContract.Path, StringComparison.Ordinal) && FindingsViewer.IsRead(path[ApiContract.Path.Length..])));
         // The path only: a query string can hold the viewer's access token.
         o.MessageTemplate = "{RequestMethod} {RequestPath}";
         o.GetRequestProperties = r => [new LogEventProperty("RequestMethod", new ScalarValue(r.Method)), new LogEventProperty("RequestPath", new ScalarValue(r.Path.Value ?? "")),

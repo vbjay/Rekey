@@ -10,6 +10,7 @@ namespace CredRemediation.Desktop;
 public sealed class App : Application
 {
     public static IFindings? Viewer { get; set; }
+    public static Serilog.ILogger? Log { get; set; }
     /// <summary>Why there is nothing to open.</summary>
     public static string? Problem { get; set; }
     public static string Title { get; set; } = "Credential Remediation";

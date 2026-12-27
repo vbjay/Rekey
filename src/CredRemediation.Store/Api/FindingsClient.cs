@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using CredRemediation.Core.Logging;
 
 namespace CredRemediation.Store;
 
@@ -40,6 +41,14 @@ public class FindingsClient : DispatchProxy
 
     private async Task<T> CallAsync<T>(MethodInfo method, object?[] args)
     {
+        var call = ApiContract.Name(method);
+        using var span = FindingsViewer.IsRead(call) ? Spans.Read("ask API: " + call) : Spans.Start("ask API: " + call);
+        try { return await SendAsync<T>(method, args, span?.Id); }
+        catch (Exception ex) { span.Fail(ex); throw; }
+    }
+
+    private async Task<T> SendAsync<T>(MethodInfo method, object?[] args, string? step)
+    {
         var parameters = method.GetParameters();
         var path = ApiContract.Path.TrimStart('/') + ApiContract.Name(method);
         HttpContent body;
@@ -58,6 +67,7 @@ public class FindingsClient : DispatchProxy
         using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = body };
         request.Headers.Add(ApiContract.SessionHeader, _session);
         if (_state is { } known) request.Headers.Add(ApiContract.ProjectHeader, "=" + known.Project);
+        if (step is not null) request.Headers.Add(ApiContract.TraceHeader, step);
         HttpResponseMessage? answer = null;
         try
         {

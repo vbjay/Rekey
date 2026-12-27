@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using CredRemediation.Core.Logging;
 using CredRemediation.Store;
 using CredRemediation.Tool.Components;
 using Microsoft.AspNetCore.DataProtection;
@@ -48,9 +49,11 @@ internal static class WebUiHost
         builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 
         var app = builder.Build();
+        var audit = log?.ForContext(LogContext.Part, Parts.WebViewer);
         var secure = httpsCertificate is not null;
         app.Use(async (ctx, next) =>
         {
+            using var part = LogContext.InPart(Parts.WebViewer);
             var h = ctx.Response.Headers;
             h["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
             h["X-Content-Type-Options"] = "nosniff";
@@ -62,12 +65,19 @@ internal static class WebUiHost
             if (origin.Length > 0 && !(Uri.TryCreate(origin, UriKind.Absolute, out var o) && string.Equals(o.Authority, ctx.Request.Host.Value, StringComparison.OrdinalIgnoreCase)))
             {
                 ctx.Response.StatusCode = 403;
+                audit?.Audit("Refuse").ForContext("Outcome", "Refused").Warning("web viewer refused a request from another website");
                 return;
             }
 
             if (ctx.Request.Query.TryGetValue("token", out var presented))
             {
-                if (!Same(presented.ToString(), token)) { await Deny(ctx); return; }
+                if (!Same(presented.ToString(), token))
+                {
+                    audit?.Audit("Refuse").ForContext("Outcome", "Refused").Warning("web viewer refused a wrong or old link from {Remote}", ctx.Connection.RemoteIpAddress?.ToString());
+                    await Deny(ctx);
+                    return;
+                }
+                audit?.Audit("OpenViewer").Information("web viewer opened with its link from {Remote}", ctx.Connection.RemoteIpAddress?.ToString());
                 ctx.Response.Cookies.Append(CookieName, token, new CookieOptions
                 {
                     HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = secure, Path = "/", IsEssential = true,
@@ -82,7 +92,8 @@ internal static class WebUiHost
         });
         app.MapGet("/report.md", async (HttpContext ctx) =>
         {
-            var md = await MarkdownReport.FullAsync(files);
+            var md = await Spans.RunAsync("make report", _ => MarkdownReport.FullAsync(files));
+            audit?.Audit("Report").Information("report of all findings downloaded from the web viewer");
             ctx.Response.Headers.ContentDisposition = $"attachment; filename=\"credential-report-{DateTime.UtcNow:yyyyMMdd-HHmm}.md\"";
             return Results.Text(md, "text/markdown; charset=utf-8");
         });

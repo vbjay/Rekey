@@ -28,6 +28,8 @@ public static class ApiContract
     /// <summary>The project that window shows, so a change never lands in another one.</summary>
     public const string ProjectHeader = "X-Credrem-Project";
     public const string VersionHeader = "X-Credrem-Version";
+    /// <summary>The viewer's present step, so the API's work on a call shows up under it in Seq.</summary>
+    public const string TraceHeader = "X-Credrem-Trace";
     public const string StateHeader = "X-Credrem-State";
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { IgnoreReadOnlyProperties = true, Converters = { new JsonStringEnumConverter() } };
