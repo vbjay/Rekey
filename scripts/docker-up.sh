@@ -30,6 +30,13 @@ docker compose build intake
 if [ -f "$CREDREM_DIR/docker-compose.yml" ] && [ -f "$CREDREM_DIR/.env" ]; then
   cd "$CREDREM_DIR"
   docker compose run --rm setup # brings an older deployment up to date first, so 'up' below reads its new files
+elif [ ! -e "$CREDREM_DIR/config/deployment.json" ] && [ ! -e "$CREDREM_DIR/secrets" ]; then
+  # A new setup gets a new password, which a database from an earlier one doesn't take. Its findings can't be decrypted without the earlier keys anyway.
+  pgdata="${COMPOSE_PROJECT_NAME:-credrem}_pgdata"
+  if docker volume inspect "$pgdata" >/dev/null 2>&1 && [ -n "$(docker run --rm --user 0 --network none -v "$pgdata:/v:ro" --entrypoint ls credrem/intake:latest -A /v)" ]; then
+    echo "error: there is no deployment in $CREDREM_DIR, but Docker still has the database of an earlier one (volume $pgdata). Put that folder back, or delete the rest too with scripts/docker-reset.sh." >&2
+    exit 1
+  fi
 fi
 # The newest Seq. Nothing is lost without it, so being offline doesn't stop the start.
 if ! grep -qs '^SEQ_REPLICAS=0' .env; then docker compose pull seq || echo "Couldn't get the newest Seq; using the one that is here." >&2; fi

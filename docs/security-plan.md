@@ -82,7 +82,7 @@ At the intake:
 | Database key | From a file, `CREDREM_DB_KEY` or a prompt; never on a command line | `secrets/db_key.txt` |
 | Data key | Random 256-bit key wrapped under the database key; `credrem rekey` wraps it again | `meta` table |
 | Secret values | AES-256-GCM, bound to their row | `credentials.secret_value`, on every engine |
-| PostgreSQL, SQL Server | DBAs and backups see only ciphertext for secrets. Host names, logins and paths are stored in clear. | your server |
+| PostgreSQL, SQL Server | DBAs and backups see only ciphertext for secrets. Host names, logins and paths are stored in clear. The PostgreSQL that Docker runs by default is published on 127.0.0.1 only, with a random password, and has no way out. | your server, or the volume `credrem_pgdata` |
 
 * **Folders.** Setup lets only you open the deployment's folders; on Windows also Administrators and SYSTEM. `credrem serve` warns when others can, and `credrem protect` fixes it.
 * **Values are optional.** `--no-store-values` keeps only fingerprints and masked previews.
@@ -115,7 +115,7 @@ At the intake:
 * **Behind NAT, a reverse proxy or Docker Desktop** the intake sees the forwarder's address, not the sender's.
 * **Not code-signed.** The built-in config is signed, but Windows can't tell who made the program. Compare the SHA-256 shown when it was built.
 * **Secrets in memory.** They are held until the bundle is encrypted, and .NET can't guarantee they are wiped.
-* **Metadata in clear on server databases.** Use SQLite or server-side encryption if host names and logins matter.
+* **Metadata in clear on server databases**, and so by default with Docker. Use SQLite (`--provider Sqlite`) or server-side encryption if host names and logins matter.
 * **SQLCipher** comes from a community build; Zetetic's supported package is the safer choice for production.
 * **Names in gatherers.** The config inside the gatherer names who made it and on which computer (user, machine, FQDN), so anyone who can read that file on a target sees them. These names are for tracing, not proof.
 * **Self-signed intake certificate.** Safe because gatherers pin it. After replacing it, build the gatherers again.

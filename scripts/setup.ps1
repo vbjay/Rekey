@@ -1,13 +1,14 @@
 # Runs 'credrem setup' from the intake image, so the deployment machine needs only Docker.
-# Usage: scripts\setup.ps1 -Dir C:\credrem -- --provider Postgres --public-host intake.example.com
+# Usage: scripts\setup.ps1 -Dir C:\credrem -- --provider Sqlite --public-host intake.example.com
 param([string]$Dir = '.', [Parameter(ValueFromRemainingArguments = $true)] [string[]]$SetupArgs)
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force -Path $Dir | Out-Null
 $full = (Resolve-Path $Dir).Path
 docker run --rm -it -v "${full}:/deploy" credrem/intake:latest setup --dir /deploy --mode docker @SetupArgs
-if (Select-String -Path (Join-Path $full '.env') -Pattern 'COMPOSE_PROFILES=postgres' -Quiet) {
-  docker volume inspect credrem_pgdata *> $null
-  if ($LASTEXITCODE -ne 0) { docker volume create credrem_pgdata | Out-Null }
+if (Select-String -Path (Join-Path $full '.env') -Pattern '^DB_REPLICAS=1' -Quiet) {
+  $pgdata = "$(if ($env:COMPOSE_PROJECT_NAME) { $env:COMPOSE_PROJECT_NAME } else { 'credrem' })_pgdata"
+  docker volume inspect $pgdata *> $null
+  if ($LASTEXITCODE -ne 0) { docker volume create $pgdata | Out-Null }
 }
 # Only you, Administrators (S-1-5-32-544) and SYSTEM (S-1-5-18) can open the deployment's folders.
 foreach ($d in 'secrets','keys','tls','config','inbox','data','gatherers') {

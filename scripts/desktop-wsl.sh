@@ -9,7 +9,9 @@ die() { echo "error: $*" >&2; exit 1; }
 [ -f "$config" ] || die "no deployment there: $config is missing. Run scripts/docker-up.sh first, or set CREDREM_DIR."
 config="$(realpath "$config")"
 [ -r "$config" ] || die "can't read $config. Run this as the user who owns the deployment."
-if grep -qi '"provider": *"postgres"' "$config"; then die "this deployment's PostgreSQL can only be reached inside Docker. Use the web viewer."; fi
+if grep -qs '^COMPOSE_PROFILES=postgres' "$(dirname "$config")/../.env"; then
+  die "this deployment was made when its PostgreSQL could only be reached inside Docker. Run scripts/setup.sh $(dirname "$(dirname "$config")") once, then 'docker compose up -d' there; or use the web viewer."
+fi
 [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || die "no display to open a window on. WSL needs WSLg: run 'wsl --update' in Windows, then 'wsl --shutdown' (that stops everything in WSL)."
 
 missing=""

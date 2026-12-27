@@ -33,6 +33,9 @@ if [ -f "$info" ]; then
     grep -q '^ *"seq": *"docker"' "$info" || die "$CREDREM_DIR was set up without the bundled Seq. Run docker compose in that folder, where .env says so."
     grep -q "\"seqLocalUrl\": *\"http://localhost:$SEQ_PORT\"" "$d/config/intake.json" || die "$CREDREM_DIR was set up with another port for Seq than $SEQ_PORT. Run docker compose in that folder, where .env has its ports."
   fi
+  if [ "${DB_REPLICAS:-0}" = 1 ]; then # not set by a compose file from before PostgreSQL was the default
+    grep -q "^ *\"databaseLocalPort\": *$DB_PORT,*\$" "$d/config/intake.json" || die "$CREDREM_DIR was set up with another database, or another port for it than $DB_PORT. Run docker compose in that folder, where .env says so."
+  fi
   echo "Already set up in $CREDREM_DIR."
   exit 0
 fi
@@ -44,7 +47,7 @@ esac
 
 echo "No deployment in $CREDREM_DIR yet: setting it up with defaults."
 trap hand_over EXIT
-dotnet /app/credrem.dll setup --dir "$d" --mode docker --public-host "$CREDREM_PUBLIC_HOST" --port "$INTAKE_PORT" --gui-port "$GUI_PORT" --seq-port "$SEQ_PORT"
+dotnet /app/credrem.dll setup --dir "$d" --mode docker --public-host "$CREDREM_PUBLIC_HOST" --port "$INTAKE_PORT" --gui-port "$GUI_PORT" --seq-port "$SEQ_PORT" --db-port "$DB_PORT"
 echo
 echo "Set up in $CREDREM_DIR. Run docker compose there from now on; 'docker compose exec intake get-viewer' shows the viewer's link. Gatherers send to '$CREDREM_PUBLIC_HOST'."
 if [ "$CREDREM_PUBLIC_HOST" = localhost ]; then echo "Only this computer can reach that. For other servers: scripts/setup.sh $CREDREM_DIR --public-host <this computer's name>"; fi

@@ -36,7 +36,7 @@ scripts/docker-up.sh           # build, set up, start, and show the links
 scripts/docker-up.sh --open    # the same, then open the web viewer, the log viewer and the desktop viewer
 ```
 
-The first run takes some minutes: it builds the image and makes a default gatherer. It creates `~/credrem` with SQLite, new keys and secrets, and an intake that only this computer can
+The first run takes some minutes: it builds the image and makes a default gatherer. It creates `~/credrem` with new keys and secrets, a PostgreSQL database in Docker, and an intake that only this computer can
 reach. **Back up `~/credrem/secrets` and `~/credrem/keys` now**; without them nothing can be decrypted.
 
 By hand it is `docker compose up -d --build`, then `docker compose exec intake get-viewer` for the links.
@@ -54,7 +54,7 @@ In WSL, keep a window open while the intake runs: Windows can shut WSL down, con
 | `intake` | always | Receives bundles over HTTPS, watches the inbox, decrypts and stores. Also serves the web viewer and builds gatherers. |
 | `seq` | always, unless turned off | [Seq](https://datalust.co/seq), to search logs and traces. |
 | `seq-key` | once per start | Gives Seq the API key that setup made. That key can only add logs. |
-| `db` | with Postgres only | PostgreSQL, on a network without a way out. |
+| `db` | always, unless another database was chosen | PostgreSQL, for the findings. It can't reach the internet. |
 | `gatherer` | when you ask for it | Scans a folder of this computer: see [Gatherers](#gatherers). |
 
 `setup` and `seq-key` showing as *exited (0)* is normal.
@@ -66,8 +66,9 @@ In WSL, keep a window open while the intake runs: Windows can shut WSL down, con
 | 8543 | intake (HTTPS) | your private network |
 | 8544 | web viewer | this computer only |
 | 8545 | Seq | this computer only |
+| 8550 | PostgreSQL, for the desktop viewer | this computer only, with its password |
 
-They differ from the ports used without Docker (8443 and 8444) and from Seq's usual 5341, so all of them can run side by side.
+They differ from the ports used without Docker (8443 and 8444) and from the usual ones of Seq (5341) and PostgreSQL (5432), so all of them can run side by side.
 
 Settings are variables. For the first run, put them in front of the command; afterwards they are in `.env` in the deployment folder.
 
@@ -76,9 +77,9 @@ Settings are variables. For the first run, put them in front of the command; aft
 | `CREDREM_DIR` | `~/credrem` | Deployment folder. A full path, not on a Windows drive (`/mnt/c`). |
 | `CREDREM_PUBLIC_HOST` | `localhost` | Name gatherers use for this computer. First run only. |
 | `CREDREM_UID`, `CREDREM_GID` | `1000` | The user the containers run as, who owns the files. |
-| `INTAKE_PORT`, `GUI_PORT`, `SEQ_PORT` | 8543, 8544, 8545 | Ports on this computer. |
+| `INTAKE_PORT`, `GUI_PORT`, `SEQ_PORT`, `DB_PORT` | 8543, 8544, 8545, 8550 | Ports on this computer. |
 | `INTAKE_GUI` | `web` | `none` turns the web viewer off. |
-| `SEQ_REPLICAS` | `1` | Set by `setup --no-seq`; don't change it by hand. |
+| `SEQ_REPLICAS`, `DB_REPLICAS` | `1` | Set by setup when Seq or PostgreSQL isn't wanted; don't change them by hand. |
 | `CREDREM_LOG_LEVEL` | (empty) | `Debug` or `Verbose` shows more in `docker compose logs`. A deployment made before this setting needs setup run again once. |
 
 ```sh
@@ -88,7 +89,7 @@ CREDREM_DIR=/opt/credrem CREDREM_PUBLIC_HOST=intake.example.com scripts/docker-u
 To change ports, database or names of an existing deployment, run setup again with only what should change; it keeps the rest. Then recreate the containers:
 
 ```sh
-scripts/setup.sh ~/credrem --port 9543 --gui-port 9544 --seq-port 9545
+scripts/setup.sh ~/credrem --port 9543 --gui-port 9544 --seq-port 9545 --db-port 9550
 cd ~/credrem && docker compose up -d --force-recreate
 ```
 
@@ -98,7 +99,7 @@ To choose everything before the first run, build the image and run setup yoursel
 
 ```sh
 docker build --target intake -t credrem/intake:latest .
-scripts/setup.sh /opt/credrem --provider Postgres --public-host intake.example.com --dns-suffix corp.example.com
+scripts/setup.sh /opt/credrem --provider Sqlite --public-host intake.example.com --dns-suffix corp.example.com
 cd /opt/credrem && docker compose up -d
 ```
 
@@ -110,17 +111,17 @@ With the .NET SDK, `credrem setup --dir /opt/credrem --mode docker` does the sam
 
 | Folder | Holds | In the intake |
 | --- | --- | --- |
-| `secrets/` | database key, key and certificate passwords, Seq's password and key | read-only |
+| `secrets/` | database key, key and certificate passwords, the passwords of PostgreSQL and Seq | read-only |
 | `keys/` | the private key that opens bundles, and the key that signs gatherer configs | read-only |
 | `tls/` | the intake's certificate | read-only |
 | `config/` | `intake.json`, upload tokens (only their hashes) | writable |
 | `inbox/` | arriving bundles, then `processed/` and `failed/` | writable |
-| `data/` | the SQLite database | writable |
+| `data/` | the SQLite database, if you chose that | writable |
 | `gatherers/` | gatherer configs and finished programs. **They hold upload tokens.** | writable |
 
 Beside them are `docker-compose.yml` and `.env`. Setup replaces the compose file when it is run again and keeps the old one as `docker-compose.yml.old`.
 
-Only two things live in Docker volumes: Seq's logs (`credrem_seqdata`) and, with Postgres, the database (`credrem_pgdata`).
+Two things live in Docker volumes instead: **the findings, in PostgreSQL (`credrem_pgdata`)**, and Seq's logs (`credrem_seqdata`).
 
 ## Letting other servers send bundles
 
@@ -165,8 +166,8 @@ scripts/desktop-wsl.sh                    # desktop viewer in WSL or on a Linux 
 
 The web viewer's link holds an access token that changes on every start. Without it, every request is refused.
 
-`desktop-wsl.sh` builds the desktop viewer in Docker, opens it and returns. It needs WSLg for the window (`wsl --update`), and says which libraries are missing. It can't open a deployment with the bundled
-PostgreSQL, which is reachable only inside Docker; use the web viewer there.
+`desktop-wsl.sh` builds the desktop viewer in Docker, opens it and returns. It needs WSLg for the window (`wsl --update`), and says which libraries are missing. It reaches the bundled
+PostgreSQL on port 8550 of this computer, so the containers must be running. A deployment with PostgreSQL from before that port existed needs `scripts/setup.sh ~/credrem` and `docker compose up -d` once.
 
 `scripts/docker-up.sh --open` opens all three. When one can't open, the others still do, and the script ends with exit code 1.
 
@@ -204,12 +205,15 @@ is for one user.
 
 | `--provider` | What runs |
 | --- | --- |
-| `Sqlite` (default) | One encrypted file, `data/findings.db`. |
-| `Postgres` | A PostgreSQL container with the external volume `credrem_pgdata`. `scripts/setup.sh` creates the volume. |
+| `Postgres` (default) | A PostgreSQL container, with its data in the volume `credrem_pgdata`. |
+| `Sqlite` | One encrypted file, `data/findings.db`. |
 | `Postgres` with `--postgres-connection-file` | A PostgreSQL server you already run. |
 | `SqlServer` with `--sqlserver-connection-file` | A SQL Server you already run. |
 
-Secret values are encrypted by credrem in all of them.
+Secret values are encrypted by credrem in all of them. With SQLite the whole file is encrypted; the others hold host names, logins and paths in clear.
+Only SQLite has the viewers' export and import of projects. A new project works with all of them; with PostgreSQL, [make a backup](#backup-and-restore) first.
+
+An existing deployment keeps its database. Running setup with another `--provider` starts an empty one: the findings are not copied.
 
 ## Everyday commands
 
@@ -245,21 +249,31 @@ Behind a proxy that opens HTTPS, give the build its certificate: `docker build -
 
 ## Backup and restore
 
-Stop the intake first, so the database file is complete:
+Stop the intake first, so nothing changes meanwhile. The database is in a Docker volume, so save it into the folder (not with SQLite, whose file is already there):
 
 ```sh
 cd ~/credrem && docker compose stop intake
+(umask 077; docker compose exec -T db pg_dump -U credrem credrem > credrem.sql)
 sudo tar czpf /safe/place/credrem-$(date +%F).tgz -C ~ credrem
 docker compose start intake
 ```
 
-That archive opens everything: store it encrypted, off this computer. With the bundled Postgres, also dump the database: `docker compose exec db pg_dump -U credrem credrem > credrem.sql`.
+That archive opens everything: store it encrypted, off this computer. Then delete `credrem.sql`.
 
-To restore, unpack it in the same place and run `scripts/docker-up.sh`.
+To restore, unpack it in the same place. With PostgreSQL, load the database before the intake starts, into a new volume:
+
+```sh
+cd ~/credrem && docker volume create credrem_pgdata
+docker compose up -d --wait db
+docker compose exec -T db psql -q -v ON_ERROR_STOP=1 -U credrem credrem < credrem.sql
+```
+
+Then run `scripts/docker-up.sh` in the source folder.
 
 ## Starting over
 
 `docker compose down -v` removes the containers and Seq's logs. It does **not** touch the deployment folder or the Postgres volume, so your findings and keys survive it.
+That holds in the deployment folder only: in the source folder, `down -v` deletes the PostgreSQL volume too.
 
 To delete everything, as if it had never run:
 
@@ -276,8 +290,8 @@ It leaves other Docker projects alone, and stops without deleting anything when 
 
 * The intake, Seq and the gatherer run with a read-only disk, without extra rights, and can't gain any. The intake and Seq run as your user, not root.
 * `setup` runs as root because Docker creates missing folders as root. It has no network, and hands what it makes to your user.
-* The web viewer and Seq are published on 127.0.0.1 only.
-* The database's network has no way out, and Seq can't reach the database.
+* The web viewer, Seq and PostgreSQL are published on 127.0.0.1 only. PostgreSQL asks for its random password there.
+* The database has no way out to other computers, and Seq can't reach the database.
 * Passwords and keys are files, not variables, so `docker inspect` doesn't show them.
 
 Anyone in the `docker` group can do whatever root can on this computer, including reading `secrets/`. The [security plan](security-plan.md) covers the rest.
@@ -294,6 +308,7 @@ Start with `docker compose ps -a` and `docker compose logs setup intake`.
 | `port is already allocated` | Another program has it. Choose another port with `scripts/setup.sh`, see above. |
 | The viewer says 401 | The link is from an earlier start. Get the new one with `get-viewer`. |
 | `The intake has not started its web viewer` | It is still starting or has stopped: `docker compose logs intake`. |
+| `password authentication failed for user "credrem"`, or `Docker still has the database of an earlier one` | The volume `credrem_pgdata` is from an earlier deployment. Put that one's folder back, or start over with `scripts/docker-reset.sh`. |
 | `Seq doesn't accept the password` | Seq still has data from an earlier setup. The message says which volume to remove. |
 | Logs only on the console | `docker compose logs seq seq-key`. The intake works without Seq. |
 | `the certificate does not match` on a gatherer | It was built before the certificate changed (build it again), or antivirus on that computer opens HTTPS (exclude the intake there). |

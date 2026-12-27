@@ -50,7 +50,7 @@ or better `--db env:VAR` / `--db file:/path` so the server password stays off th
 
 With Docker, start with the [Docker guide](docs/docker.md): first start, settings, updates, backup and troubleshooting.
 
-`credrem setup` needs no options: SQLite, no Docker, this computer's name, and port 8443 or the next one that works here. It uses the current
+`credrem setup` needs no options: no Docker, a SQLite database, this computer's name, and port 8443 or the next one that works here. It uses the current
 folder if that is empty, otherwise `credrem` in it. Run again, it keeps what was chosen before. It also makes a gatherer config named `default` and builds
 `gatherers/default/credgather` with that config inside (skip with `--no-gatherer`). Building needs the .NET SDK and the source code (`--source`); without
 them you still get the config. It creates random secrets, the bundle key pair, a self-signed TLS certificate for the intake, `config/intake.json`, an empty
@@ -62,7 +62,7 @@ scripts/docker-reset.sh              # Docker: deletes all of that again, keys a
 credrem setup --dir C:\credrem       # no Docker: then 'credrem serve --config C:\credrem\config\intake.json'
 ```
 
-The database is SQLite, a PostgreSQL container, or a PostgreSQL or SQL Server you already run: see [Choosing a database](docs/docker.md#choosing-a-database).
+The database is SQLite, or with Docker a PostgreSQL container that comes along. It can also be a PostgreSQL or SQL Server you already run: see [Choosing a database](docs/docker.md#choosing-a-database).
 
 The intake (`credrem serve`) is an HTTPS upload endpoint plus the inbox watcher. Uploads are written to `./inbox`, then
 decrypted and ingested; files move to `inbox/processed` or `inbox/failed`. The HTTP side never opens the
@@ -295,7 +295,7 @@ credrem project import --db data/findings.db Contoso-20260105-101500.credproj
 * **Not part of a project:** the database key, key pair, tokens, `config/` and bundle files (`bundles/`, `inbox/processed/`). Delete old bundle files yourself.
 * **Intake:** uploads go into whichever project is open. A bundle already in `inbox/processed/` is refused as a duplicate even in a new project; move it back to `inbox/` to load it again.
 * A new project keeps your DNS suffixes and aliases unless you untick it (`--clear-dns`). An imported one brings its own.
-* PostgreSQL and SQL Server: `new --discard-current` works; for export and import use the server's own tools.
+* PostgreSQL (the default in Docker) and SQL Server: `new --discard-current` works; for export and import use the server's own tools, see [Backup and restore](docs/docker.md#backup-and-restore).
 
 ## Analyzers
 

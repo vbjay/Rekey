@@ -13,6 +13,8 @@ public sealed record IntakeConfig
     /// <summary>File path (SQLite) or connection string; "file:" and "env:" prefixes as on the command line.</summary>
     public required string Database { get; init; }
     public required string DatabaseKeyFile { get; init; }
+    /// <summary>The bundled PostgreSQL's port on this computer, for programs outside Docker: they can't use the address in <see cref="Database"/>. Null for any other database.</summary>
+    public int? DatabaseLocalPort { get; init; }
     public required string PrivateKey { get; init; }
     public required string PrivateKeyPasswordFile { get; init; }
     public required string PublicKey { get; init; }
@@ -41,6 +43,11 @@ public sealed record IntakeConfig
     /// <summary>What Docker publishes the bundled Seq on. Not Seq's own 5341, which a Seq installed on this computer uses.</summary>
     public const int DockerSeqPort = 8545;
     public static int DockerSeqPortBeside(int intakePort, int guiPort) => Free(DockerSeqPort, intakePort, guiPort);
+    /// <summary>What Docker publishes the bundled PostgreSQL on. Not its own 5432, which a PostgreSQL installed on this computer uses.</summary>
+    public const int DockerDatabasePort = 8550;
+    public static int DockerDatabasePortBeside(params int?[] taken) => Free(DockerDatabasePort, taken);
+    /// <summary>The bundled PostgreSQL as other containers see it.</summary>
+    public const string DockerDatabaseHost = "db";
     /// <summary>The bundled Seq as other containers see it.</summary>
     public const string DockerSeqUrl = "http://seq";
     private static int Free(int first, params int?[] taken) => Enumerable.Range(first, taken.Length + 1).First(p => !taken.Contains(p));
@@ -116,13 +123,16 @@ public static class IntakeConfigHost
     /// Resolves the database target and key for an intake.json. Paths written for Docker (/run/secrets/x, /data, /keys...)
     /// are mapped to the matching folders of the deployment that holds the config.
     /// </summary>
-    public static (StoreProvider Provider, string Target, string Key) Resolve(string configPath)
+    /// <param name="inContainer">Whether this runs in a container, which reaches the bundled PostgreSQL by its name. Null: find out.</param>
+    public static (StoreProvider Provider, string Target, string Key) Resolve(string configPath, bool? inContainer = null)
     {
         var cfg = IntakeConfig.Load(configPath);
         string Map(string p) => MapPath(configPath, p);
 
         var target = DatabaseTarget.Read(cfg.Database, Map);
         if (cfg.Provider == StoreProvider.Sqlite) target = Map(target);
+        else if (cfg.DatabaseLocalPort is { } port && !(inContainer ?? Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true"))
+            target = new Npgsql.NpgsqlConnectionStringBuilder(target) { Host = "127.0.0.1", Port = port }.ConnectionString;
         var key = File.ReadAllText(Map(cfg.DatabaseKeyFile)).Trim();
         return (cfg.Provider, target, key);
     }

@@ -52,6 +52,8 @@ internal sealed record DeploymentInfo
     public string? Seq { get; init; }
     /// <summary>The Seq port given to setup, or null when it follows from the other two.</summary>
     public int? SeqPort { get; init; }
+    /// <summary>The port given to setup for the bundled PostgreSQL, or null when it is the usual one.</summary>
+    public int? DbPort { get; init; }
     public DateTimeOffset CreatedAtUtc { get; init; } = DateTimeOffset.UtcNow;
 }
 
@@ -69,7 +71,7 @@ internal static class Setup
     /// <param name="PublicTime">True: the public time servers, unless there is a time server already. False: none. Null: as it was.</param>
     public sealed record Options(string Dir, StoreProvider? Provider, string? SqlServerConnectionFile, IReadOnlyList<string> PublicHosts, int Port,
         string Mode, IReadOnlyList<string> DnsSuffixes, bool Force, string? PostgresConnectionFile = null, int? GuiPort = null,
-        string? Seq = null, int? SeqPort = null, string? SeqUrl = null, string? SeqApiKeyFile = null, bool? PublicTime = null)
+        string? Seq = null, int? SeqPort = null, string? SeqUrl = null, string? SeqApiKeyFile = null, bool? PublicTime = null, int? DbPort = null)
     {
         /// <summary>The port people open the web viewer on.</summary>
         public int ViewerPort => GuiPort ?? (Mode == "docker" ? IntakeConfig.DockerGuiPortBeside(Port, SeqPort) : IntakeConfig.GuiPortBeside(Port));
@@ -77,6 +79,8 @@ internal static class Setup
         public bool HasOwnSeq => (Seq ?? (Mode == "docker" ? SeqChoice.Docker : SeqChoice.None)) == SeqChoice.Docker;
         /// <summary>The port people open the bundled Seq on.</summary>
         public int LogPort => SeqPort ?? IntakeConfig.DockerSeqPortBeside(Port, ViewerPort);
+        /// <summary>The port programs outside Docker reach the bundled PostgreSQL on.</summary>
+        public int DatabasePort => DbPort ?? IntakeConfig.DockerDatabasePortBeside(Port, ViewerPort, HasOwnSeq ? LogPort : null);
     }
 
     public static int Run(Options o)
@@ -91,6 +95,12 @@ internal static class Setup
             if (o.Mode != "docker") throw new ArgumentException("credrem only runs its own Seq with --mode docker. For a Seq you already have: --seq-url.");
             if (o.LogPort is < 1 or > 65535) throw new ArgumentException("Ports go from 1 to 65535.");
             if (o.LogPort == o.Port || o.LogPort == o.ViewerPort) throw new ArgumentException($"Seq can't use port {o.LogPort} too: the {(o.LogPort == o.Port ? "intake" : "web viewer")} has it. Give one of them another: --port, --gui-port or --seq-port.");
+        }
+        if (o.Mode == "docker" && provider == StoreProvider.Postgres && o.PostgresConnectionFile is null)
+        {
+            if (o.DatabasePort is < 1 or > 65535) throw new ArgumentException("Ports go from 1 to 65535.");
+            if (o.DatabasePort == o.Port || o.DatabasePort == o.ViewerPort || o.HasOwnSeq && o.DatabasePort == o.LogPort)
+                throw new ArgumentException($"PostgreSQL can't use port {o.DatabasePort} too: the {(o.DatabasePort == o.Port ? "intake" : o.DatabasePort == o.ViewerPort ? "web viewer" : "log viewer")} has it. Give one of them another: --port, --gui-port, --seq-port or --db-port.");
         }
         if (o.SeqUrl is not null)
         {
@@ -122,11 +132,26 @@ internal static class Setup
             return File.ReadAllText(path).Trim();
         }
 
-        // Never regenerate these two on --force: they unlock existing data.
+        // Never regenerate db_key and key_password on --force: they unlock existing data.
         EnsureSecret("db_key", RandomSecret);
         var keyPassword = EnsureSecret("key_password", RandomSecret);
         var tlsPassword = EnsureSecret("tls_password", RandomSecret);
-        var pgPassword = EnsureSecret("postgres_password", RandomSecret);
+
+        // On its own like Seq's, so PostgreSQL's container gets this and no other secret. Kept with --force too: the database has it in its data, where setup can't change it.
+        string PostgresPassword()
+        {
+            var path = Path.Combine(d.Secrets, "postgres", "password.txt");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            Restrict(Path.GetDirectoryName(path)!, directory: true);
+            if (!File.Exists(path))
+            {
+                var earlier = d.Secret("postgres_password"); // where it was before it got its own folder
+                File.WriteAllText(path, File.Exists(earlier) ? File.ReadAllText(earlier).Trim() : RandomSecret());
+                Restrict(path);
+                created.Add("secrets/postgres/password.txt");
+            }
+            return File.ReadAllText(path).Trim();
+        }
 
         var ownSeqFolder = Path.Combine(d.Secrets, "seq"); // on its own, so Seq's container gets these and no other secret
         void EnsureSeqSecret(string name, Func<string> make)
@@ -160,14 +185,17 @@ internal static class Setup
             StoreProvider.Sqlite => o.Mode == "docker" ? "/data/findings.db" : Path.Combine(d.Data, "findings.db"),
             StoreProvider.Postgres when o.PostgresConnectionFile is not null => File.ReadAllText(o.PostgresConnectionFile).Trim(),
             StoreProvider.Postgres => o.Mode == "docker"
-                ? $"Host=db;Database=credrem;Username=credrem;Password={pgPassword};Gss Encryption Mode=Disable"
-                : $"Host=localhost;Database=credrem;Username=credrem;Password={pgPassword};Gss Encryption Mode=Disable",
+                ? $"Host={IntakeConfig.DockerDatabaseHost};Database=credrem;Username=credrem;Password={PostgresPassword()};Gss Encryption Mode=Disable"
+                : $"Host=localhost;Database=credrem;Username=credrem;Password={PostgresPassword()};Gss Encryption Mode=Disable",
             _ => o.SqlServerConnectionFile is not null ? File.ReadAllText(o.SqlServerConnectionFile).Trim()
                 : File.Exists(d.Secret("db_connection")) ? File.ReadAllText(d.Secret("db_connection")).Trim()
                 : Secrets.Prompt("SQL Server connection string: "),
         };
         File.WriteAllText(d.Secret("db_connection"), dbConnection);
         Restrict(d.Secret("db_connection"));
+        // Also when the connection was kept from before.
+        var ownPostgres = o.Mode == "docker" && provider == StoreProvider.Postgres && new Npgsql.NpgsqlConnectionStringBuilder(dbConnection).Host == IntakeConfig.DockerDatabaseHost;
+        if (ownPostgres) PostgresPassword();
 
         // Bundle key pair.
         string keyId;
@@ -209,7 +237,7 @@ internal static class Setup
         {
             Provider = provider,
             Database = "file:" + P("/run/secrets/db_connection.txt", d.Secret("db_connection")),
-            DatabaseKeyFile = P("/run/secrets/db_key.txt", d.Secret("db_key")),
+            DatabaseKeyFile = P("/run/secrets/db_key.txt", d.Secret("db_key")), DatabaseLocalPort = ownPostgres ? o.DatabasePort : null,
             PrivateKey = P("/keys/credrem.key.pem", d.PrivateKey),
             PrivateKeyPasswordFile = P("/run/secrets/key_password.txt", d.Secret("key_password")),
             PublicKey = P("/keys/credrem.pub.pem", d.PublicKey),
@@ -224,7 +252,7 @@ internal static class Setup
         // Everything setup doesn't decide (size limit, automatic linking, ...) stays as it was.
         var saved = before is null ? fresh : before with
         {
-            Provider = fresh.Provider, Database = fresh.Database, DatabaseKeyFile = fresh.DatabaseKeyFile, PrivateKey = fresh.PrivateKey,
+            Provider = fresh.Provider, Database = fresh.Database, DatabaseKeyFile = fresh.DatabaseKeyFile, DatabaseLocalPort = fresh.DatabaseLocalPort, PrivateKey = fresh.PrivateKey,
             PrivateKeyPasswordFile = fresh.PrivateKeyPasswordFile, PublicKey = fresh.PublicKey, Inbox = fresh.Inbox, Port = fresh.Port, GuiPort = fresh.GuiPort,
             TlsCertificate = fresh.TlsCertificate, TlsCertificatePasswordFile = fresh.TlsCertificatePasswordFile, UploadTokensFile = fresh.UploadTokensFile,
             SetUpBy = fresh.SetUpBy, SeqUrl = fresh.SeqUrl, SeqLocalUrl = fresh.SeqLocalUrl, SeqApiKeyFile = fresh.SeqApiKeyFile,
@@ -255,8 +283,8 @@ internal static class Setup
                 File.WriteAllText(compose, current);
                 created.Add("docker-compose.yml");
             }
-            var env = new List<string> { $"INTAKE_PORT={o.Port}", $"GUI_PORT={o.ViewerPort}", "INTAKE_GUI=web", "CREDREM_DIR=.", $"SEQ_PORT={o.LogPort}", $"SEQ_REPLICAS={(o.HasOwnSeq ? 1 : 0)}" };
-            if (provider == StoreProvider.Postgres && o.PostgresConnectionFile is null) env.Add("COMPOSE_PROFILES=postgres");
+            var env = new List<string> { $"INTAKE_PORT={o.Port}", $"GUI_PORT={o.ViewerPort}", "INTAKE_GUI=web", "CREDREM_DIR=.", $"SEQ_PORT={o.LogPort}", $"SEQ_REPLICAS={(o.HasOwnSeq ? 1 : 0)}", $"DB_REPLICAS={(ownPostgres ? 1 : 0)}" };
+            if (ownPostgres) env.AddRange([$"DB_PORT={o.DatabasePort}", "DB_VOLUME_EXTERNAL=true"]); // with the second, 'down -v' here never deletes the findings
             if (!OperatingSystem.IsWindows())
             {
                 env.Add($"CREDREM_UID={GetId("-u")}");
@@ -275,12 +303,13 @@ internal static class Setup
         File.WriteAllText(d.Info, JsonSerializer.Serialize(new DeploymentInfo
         {
             Provider = provider, Mode = o.Mode, PublicHosts = hosts, Port = o.Port, GuiPort = o.GuiPort, DnsSuffixes = o.DnsSuffixes.ToList(),
-            Seq = o.Seq ?? (docker ? SeqChoice.Docker : null), SeqPort = o.SeqPort,
+            Seq = o.Seq ?? (docker ? SeqChoice.Docker : null), SeqPort = o.SeqPort, DbPort = o.DbPort,
         }, IntakeConfig.Json));
 
 
         Console.WriteLine($"Deployment ready in {d.Dir}");
         Console.WriteLine($"  Database:        {provider}{(provider == StoreProvider.Sqlite ? " (SQLCipher file)" : "")}; secret values also encrypted by credrem");
+        if (ownPostgres) Console.WriteLine($"                   PostgreSQL runs in Docker; on this computer only, port {o.DatabasePort} reaches it (for the desktop viewer)");
         Console.WriteLine($"  Bundle key id:   {keyId}");
         Console.WriteLine($"  Config key id:   {signingId}  (a credgather with its config built in must show this id when it starts)");
         Console.WriteLine($"  Intake TLS:      {string.Join(", ", hosts)} port {o.Port}, certificate sha256 {certHash}");
@@ -298,14 +327,14 @@ internal static class Setup
         Console.WriteLine("Next:");
         if (docker)
         {
-            if (provider == StoreProvider.Postgres) Console.WriteLine("  docker volume create credrem_pgdata     (once; 'compose down -v' can then never delete it)");
-            Console.WriteLine("  docker compose up -d                    (starts the intake" + (provider == StoreProvider.Postgres ? " and PostgreSQL" : "") + ")");
+            if (ownPostgres) Console.WriteLine("  docker volume create credrem_pgdata     (once, if it isn't there; 'compose down -v' in this folder never deletes it)");
+            Console.WriteLine("  docker compose up -d                    (starts the intake" + (ownPostgres ? " and PostgreSQL" : "") + ")");
             Console.WriteLine("  docker compose exec intake get-viewer  (shows the web viewer's link; it changes on every start)");
         }
         else
         {
             if (provider == StoreProvider.Postgres && o.PostgresConnectionFile is null)
-                Console.WriteLine("  Create PostgreSQL database 'credrem' and user 'credrem' with the password in secrets/postgres_password.txt (or rerun with --postgres-connection-file).");
+                Console.WriteLine("  Create PostgreSQL database 'credrem' and user 'credrem' with the password in secrets/postgres/password.txt (or rerun with --postgres-connection-file).");
             Console.WriteLine($"  credrem serve --config {d.IntakeConfig}          (runs while the window is open; prints how gatherers connect)");
         }
         Console.WriteLine($"  credrem gatherer-config --dir {o.Dir} --name <batch>    (makes gatherers/<batch>.json for credgather --config)");

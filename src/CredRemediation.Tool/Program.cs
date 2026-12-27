@@ -533,13 +533,14 @@ export.SetAction(async (p, ct) =>
 var dirOpt = new Option<string>("--dir") { Description = "Deployment folder (secrets, keys, tls, config, inbox, data).", DefaultValueFactory = _ => "." };
 
 var setup = new Command("setup", "Create a deployment (database, keys, secrets, intake certificate and config) and a gatherer for it. Needs no options; run again, it keeps what was chosen before.");
-var setupProvider = new Option<StoreProvider?>("--provider", "-p") { Description = "Sqlite (default), Postgres or SqlServer." };
+var setupProvider = new Option<StoreProvider?>("--provider", "-p") { Description = "Sqlite (default), Postgres (default with --mode docker, which then runs it too) or SqlServer." };
 var sqlConnFile = new Option<string?>("--sqlserver-connection-file") { Description = "File holding the SQL Server connection string (Provider SqlServer)." };
 var pgConnFile = new Option<string?>("--postgres-connection-file") { Description = "File holding a connection string to an existing PostgreSQL server (Provider Postgres), instead of the bundled container." };
 var hostOpt2 = new Option<string[]>("--public-host") { Description = "Name or IP gatherers will use to reach the intake (repeatable). Goes in the TLS certificate. Default: this computer's name.", AllowMultipleArgumentsPerToken = true };
 var portOpt = new Option<int?>("--port") { Description = "Intake HTTPS port. Default: 8443, or the next one that works on this computer; 8543 with --mode docker." };
 var setupGuiPort = new Option<int?>("--gui-port") { Description = "Web viewer port. Default: 8444, or 8544 with --mode docker; the next one if the intake has it." };
 var seqPortOpt = new Option<int?>("--seq-port") { Description = "With --mode docker: port of the bundled Seq log viewer. Default: 8545, or the next free one of the three." };
+var dbPortOpt = new Option<int?>("--db-port") { Description = "With --mode docker: port of the bundled PostgreSQL on this computer, for the desktop viewer. Default: 8550." };
 var noSeqOpt = new Option<bool>("--no-seq") { Description = "Don't run Seq; logs go to the console only." };
 var seqUrlOpt = new Option<string?>("--seq-url") { Description = "Send logs to a Seq you already have on your private network, instead of the bundled one." };
 var seqKeyOpt = new Option<string?>("--seq-api-key-file") { Description = "File holding an API key for --seq-url. It only needs permission to ingest." };
@@ -550,7 +551,7 @@ var noGathererOpt = new Option<bool>("--no-gatherer") { Description = "Don't mak
 var sourceOpt = new Option<string?>("--source") { Description = "Folder with the credrem source code, needed to build a gatherer. Default: where this credrem was built." };
 var setupSuffix = new Option<string[]>("--dns-suffix") { Description = "DNS suffix gatherers should try for short server names (repeatable).", AllowMultipleArgumentsPerToken = true };
 var forceOpt = new Option<bool>("--force") { Description = "Rewrite the certificate, compose file and generated secrets. Never replaces db_key, key_password or the key pair." };
-foreach (var o in new Option[] { setupDir, setupProvider, sqlConnFile, pgConnFile, hostOpt2, portOpt, setupGuiPort, modeOpt, setupSuffix, forceOpt, noGathererOpt, sourceOpt, seqPortOpt, noSeqOpt, seqUrlOpt, seqKeyOpt, noTimeOpt }) setup.Options.Add(o);
+foreach (var o in new Option[] { setupDir, setupProvider, sqlConnFile, pgConnFile, hostOpt2, portOpt, setupGuiPort, modeOpt, setupSuffix, forceOpt, noGathererOpt, sourceOpt, seqPortOpt, noSeqOpt, seqUrlOpt, seqKeyOpt, noTimeOpt, dbPortOpt }) setup.Options.Add(o);
 setup.SetAction(p =>
 {
     var dir = p.GetValue(setupDir) ?? SetupDefaults.Folder(Environment.CurrentDirectory);
@@ -558,7 +559,7 @@ setup.SetAction(p =>
     var hosts = p.GetValue(hostOpt2) ?? [];
     var options = SetupDefaults.Options(dir, before, p.GetValue(setupProvider), p.GetValue(sqlConnFile), hosts, p.GetValue(portOpt), p.GetValue(modeOpt), p.GetValue(setupSuffix) ?? [],
         p.GetValue(forceOpt), p.GetValue(pgConnFile), guiPort: p.GetValue(setupGuiPort),
-        seqPort: p.GetValue(seqPortOpt), noSeq: p.GetValue(noSeqOpt), seqUrl: p.GetValue(seqUrlOpt), seqKeyFile: p.GetValue(seqKeyOpt), noTimestamp: p.GetValue(noTimeOpt));
+        seqPort: p.GetValue(seqPortOpt), noSeq: p.GetValue(noSeqOpt), seqUrl: p.GetValue(seqUrlOpt), seqKeyFile: p.GetValue(seqKeyOpt), noTimestamp: p.GetValue(noTimeOpt), dbPort: p.GetValue(dbPortOpt));
     return SetupDefaults.Run(options, before, hosts.Length > 0, p.GetValue(noGathererOpt), p.GetValue(sourceOpt));
 });
 root.Subcommands.Add(setup);

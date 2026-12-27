@@ -31,6 +31,68 @@ public class SetupDefaultsTests
     }
 
     [Fact]
+    public void Docker_gets_its_own_postgres_unless_something_else_was_chosen()
+    {
+        using var dir = new TempDir();
+        var d = new Deployment(dir.Path);
+        IntakeConfig Set(StoreProvider? provider = null, string? file = null, int? dbPort = null, bool force = false)
+        {
+            Setup.Run(SetupDefaults.Options(dir.Path, SetupDefaults.Before(d), provider, null, ["localhost"], null, "docker", [], force, file, _ => true, dbPort: dbPort));
+            return IntakeConfig.Load(d.IntakeConfig);
+        }
+        string[] Env() => File.ReadAllLines(dir.File(".env"));
+        string Host(bool inContainer) => IntakeConfigHost.Resolve(d.IntakeConfig, inContainer).Target;
+        var passwordFile = Path.Combine(d.Secrets, "postgres", "password.txt");
+
+        var cfg = Set();
+        var password = File.ReadAllText(passwordFile);
+        Assert.Equal((StoreProvider.Postgres, 8550), (cfg.Provider, cfg.DatabaseLocalPort));
+        Assert.Contains("DB_REPLICAS=1", Env());
+        Assert.Contains("DB_PORT=8550", Env());
+        Assert.Contains("DB_VOLUME_EXTERNAL=true", Env()); // 'down -v' leaves the findings alone
+        Assert.Contains("Host=db;", Host(true));
+        var outside = new Npgsql.NpgsqlConnectionStringBuilder(Host(false)); // as the desktop viewer opens it
+        Assert.Equal(("127.0.0.1", 8550, "credrem", password), (outside.Host, outside.Port, outside.Database, outside.Password));
+        foreach (var f in new[] { d.IntakeConfig, d.Info, dir.File(".env"), dir.File("docker-compose.yml") }) Assert.DoesNotContain(password, File.ReadAllText(f));
+
+        Assert.Equal(9550, Set(dbPort: 9550, force: true).DatabaseLocalPort);
+        Assert.Equal(9550, Set().DatabaseLocalPort); // stays
+        Assert.Equal(password, File.ReadAllText(passwordFile)); // also with --force: the database keeps the first one
+        Assert.Contains("DB_PORT=9550", Env());
+        Assert.Contains("PostgreSQL can't use port 8543", Assert.Throws<ArgumentException>(() => Set(dbPort: 8543)).Message);
+
+        File.WriteAllText(dir.File("pg.txt"), "Host=pg.example.test;Username=u;Password=FakePw1");
+        for (var i = 0; i < 2; i++) // the second time without the file: the server given before stays
+        {
+            Assert.Null(Set(StoreProvider.Postgres, i == 0 ? dir.File("pg.txt") : null).DatabaseLocalPort);
+            Assert.Contains("DB_REPLICAS=0", Env());
+            Assert.Contains("Host=pg.example.test", Host(false));
+        }
+        cfg = Set(StoreProvider.Sqlite);
+        Assert.Equal((StoreProvider.Sqlite, (int?)null), (cfg.Provider, cfg.DatabaseLocalPort));
+        Assert.Contains("DB_REPLICAS=0", Env());
+        Assert.Equal(StoreProvider.Sqlite, Set().Provider); // a deployment with SQLite keeps it
+    }
+
+    [Fact]
+    public void An_earlier_docker_postgres_keeps_its_password_when_setup_runs_again()
+    {
+        using var dir = new TempDir();
+        var d = new Deployment(dir.Path);
+        void Set() => Setup.Run(SetupDefaults.Options(dir.Path, SetupDefaults.Before(d), null, null, ["localhost"], null, "docker", [], false, null, _ => true));
+        Set();
+        // As it was before: the password beside the others, and a Compose profile.
+        var password = File.ReadAllText(Path.Combine(d.Secrets, "postgres", "password.txt"));
+        Directory.Delete(Path.Combine(d.Secrets, "postgres"), recursive: true);
+        File.WriteAllText(d.Secret("postgres_password"), password);
+        File.WriteAllText(dir.File(".env"), "INTAKE_PORT=8543\nCOMPOSE_PROFILES=postgres\n");
+        Set();
+        Assert.Equal(password, File.ReadAllText(Path.Combine(d.Secrets, "postgres", "password.txt")));
+        Assert.DoesNotContain(File.ReadAllLines(dir.File(".env")), l => l.StartsWith("COMPOSE_PROFILES"));
+        Assert.Contains("DB_REPLICAS=1", File.ReadAllLines(dir.File(".env")));
+    }
+
+    [Fact]
     public void A_new_setup_uses_the_public_time_servers_unless_told_not_to()
     {
         using var dir = new TempDir();
@@ -164,7 +226,7 @@ public class SetupDefaultsTests
         Assert.DoesNotContain("/config:/config:ro", compose);
         Assert.Contains("/keys:/keys:ro", compose);
         Assert.Contains("setup: { condition: service_completed_successfully }", compose); // 'up' alone sets up a new deployment
-        Assert.DoesNotContain("db_key.txt }", compose); // Compose won't start when a secret file is missing
+        Assert.DoesNotContain("\nsecrets:", compose.ReplaceLineEndings("\n")); // Compose won't start when a secret file is missing
         Assert.Contains("first-run.sh", docker);
     }
 
