@@ -10,7 +10,7 @@ namespace CredRemediation.Tests;
 
 internal static class ViewerFixture
 {
-    public static async Task<(TempDir Dir, FindingsViewer Viewer)> CreateAsync()
+    public static async Task<(TempDir Dir, FindingsViewer Viewer)> CreateAsync(IGatherers? gatherers = null)
     {
         var dir = new TempDir();
         var store = CredentialStore.Open(dir.File("viewer.db"), TestDb.Key);
@@ -18,7 +18,7 @@ internal static class ViewerFixture
         store.Ingest(bundle);
         store.LinkBySecret(dryRun: false);
         var audit = new TestLog();
-        return (dir, new FindingsViewer(store, audit.Logger));
+        return (dir, new FindingsViewer(store, audit.Logger, gatherers: gatherers));
     }
 }
 
@@ -44,7 +44,7 @@ public class FindingsViewerTests
         Assert.NotEmpty(detail.Findings);
         Assert.NotEmpty(detail.Members);
 
-        var secret = await viewer.Reveal(linked.Id, "test");
+        var secret = await viewer.RevealAsync(linked.Id);
         Assert.False(string.IsNullOrEmpty(secret));
         Assert.Contains(audit.Lines, a => a.Contains($"#{linked.Id}", StringComparison.Ordinal) || a.Contains(linked.Id.ToString(), StringComparison.Ordinal));
         Assert.DoesNotContain(audit.Lines, a => a.Contains(secret!, StringComparison.Ordinal)); // the audit line never holds the value
@@ -211,7 +211,7 @@ public class WebViewerTests
         for (var run = 0; run < 2; run++)
         {
             var token = WebUiHost.NewToken();
-            var (app, _) = await WebUiHost.StartAsync(viewer, IPAddress.Loopback, 1, null, token, CancellationToken.None, log: log, listener: h => h.UseTestServer());
+            var (app, _) = await WebUiHost.StartAsync(() => viewer, IPAddress.Loopback, 1, null, token, CancellationToken.None, log: log, listener: h => h.UseTestServer());
             await using var ___ = app;
             using var http = new HttpClient(new Cookies(app.GetTestServer().CreateHandler(), jar)) { BaseAddress = new Uri("http://127.0.0.1:1") };
             Assert.Equal(HttpStatusCode.Redirect, (await http.GetAsync($"/?token={token}")).StatusCode);
@@ -251,15 +251,15 @@ public class WebViewerTests
 
     private static async Task Check(bool inMemory)
     {
-        var (dir, viewer) = await ViewerFixture.CreateAsync();
+        var gatherers = new FakeGatherers();
+        var (dir, viewer) = await ViewerFixture.CreateAsync(gatherers);
         using var _ = dir;
         using var __ = viewer;
         var port = inMemory ? 1 : TestSetup.FreePort();
         var token = WebUiHost.NewToken();
-        var deployment = new Deployment(dir.Path);
-        Directory.CreateDirectory(Path.Combine(deployment.Gatherers, "a"));
-        await File.WriteAllTextAsync(Path.Combine(deployment.Gatherers, "a", OperatingSystem.IsWindows() ? "credgather.exe" : "credgather"), "program");
-        var (app, url) = await WebUiHost.StartAsync(viewer, IPAddress.Loopback, port, null, token, CancellationToken.None, new GathererMaker(deployment, null, null),
+        gatherers.File = dir.File("program");
+        await File.WriteAllTextAsync(gatherers.File, "program");
+        var (app, url) = await WebUiHost.StartAsync(() => viewer, IPAddress.Loopback, port, null, token, CancellationToken.None,
             listener: inMemory ? h => h.UseTestServer() : null, relaunch: new Relaunch("cd C:\\x; & credrem.exe serve <b>"));
         try
         {
@@ -298,7 +298,7 @@ public class WebViewerTests
             Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/dock.js")).StatusCode);
             Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/lib/dockview-core.min.js")).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/details/x")).StatusCode);
-            Assert.Equal("program", await http.GetStringAsync("/gatherer/a"));
+            Assert.Equal("program", await http.GetStringAsync("/gatherer/x"));
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/gatherer/b")).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/gatherer/..%2Fgatherers%2Fa")).StatusCode);
 
@@ -352,7 +352,7 @@ public class MarkdownReportTests
         foreach (var c in all)
         {
             Assert.Contains($"### #{c.Id} ", md);
-            var secret = await viewer.Reveal(c.Id, "test");
+            var secret = await viewer.RevealAsync(c.Id);
             if (secret is { Length: >= 6 }) Assert.DoesNotContain(secret, md);
         }
 

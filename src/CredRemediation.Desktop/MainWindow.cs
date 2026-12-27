@@ -16,12 +16,12 @@ using CredRemediation.Store;
 namespace CredRemediation.Desktop;
 
 /// <summary>
-/// The desktop findings viewer: the same four views as the web viewer, built on the shared FindingsViewer service.
+/// The desktop findings viewer: the same four views as the web viewer, with everything from the API.
 /// Everything shown comes from gathered hosts, so it is only ever set as plain text (never parsed as markup).
 /// </summary>
 public sealed class MainWindow : Window
 {
-    private readonly FindingsViewer _viewer;
+    private readonly IFindings _viewer;
     private readonly DispatcherTimer _refreshTimer, _hideTimer;
 
     // header
@@ -68,7 +68,6 @@ public sealed class MainWindow : Window
     private readonly TextBox _aliasName = new() { PlaceholderText = "Name (sql01.corp.example.com)" }, _aliasTarget = new() { PlaceholderText = "Is really: IP or other name" };
     private readonly CheckBox _live = new() { Content = "Also resolve from this machine" };
 
-    private readonly Func<string, string, string, Task<(string? File, string Message)>>? _makeGatherer;
     private readonly TextBox _gathererName = new() { Text = "default", MaxLength = 40, PlaceholderText = "Name" };
     private readonly SelectableTextBlock _gathererResult = new() { TextWrapping = TextWrapping.Wrap, IsVisible = false };
     private Button? _buildGatherer, _openGatherer;
@@ -78,14 +77,15 @@ public sealed class MainWindow : Window
         ItemsSource = Runtimes.Select(r => r switch { "win-x64" => "For Windows", "linux-x64" => "For Linux", _ => $"For {r}" }).ToList(), SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch,
     };
     private readonly TextBox _gathererHost = new() { MaxLength = 253, PlaceholderText = "Intake host name (optional)" };
-    private string? _gathererFile;
+    private (string? File, string Name, string Runtime)? _gathererMade;
+    private string? _exported;
+    private Button? _saveExport;
     private readonly Expander _warnings = new() { IsVisible = false, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(12, 8, 12, 0) };
     private WarningList _warningsShown = WarningList.None;
 
-    public MainWindow(FindingsViewer viewer, Func<string, string, string, Task<(string? File, string Message)>>? makeGatherer = null)
+    public MainWindow(IFindings viewer)
     {
         _viewer = viewer;
-        _makeGatherer = makeGatherer;
         _remediation = new RemediationCard(viewer);
         _link = Btn("Link selected", LinkSelectedAsync, accent: true);
         _unlink = Btn("Unlink selected", UnlinkSelectedAsync);
@@ -259,26 +259,32 @@ public sealed class MainWindow : Window
     /// <summary>Builds a credgather that sends to this deployment's intake.</summary>
     private Control GathererCard()
     {
-        if (_makeGatherer is null) return Card("Get gatherer", new TextBlock { Text = "This viewer wasn't opened from a credrem setup folder.", Foreground = Look.Muted, TextWrapping = TextWrapping.Wrap });
         _buildGatherer = Wide(Btn("Build gatherer", BuildGathererAsync, accent: true));
-        _openGatherer = Wide(Program.InContainer ? Btn("Save a copy...", SaveGathererAsync) : Btn("Open its folder", async () => { if (_gathererFile is not null) await Avalonia.Platform.Storage.LauncherExtensions.LaunchDirectoryInfoAsync(Launcher, new DirectoryInfo(Path.GetDirectoryName(_gathererFile)!)); }));
+        _openGatherer = Wide(Btn("Save it...", SaveGathererAsync, accent: true));
         _openGatherer.IsVisible = false;
         return Card("Get gatherer", _gathererName, _gathererHost, _gathererRuntime, _buildGatherer, _gathererResult, _openGatherer,
             new TextBlock { Text = "Builds a credgather that sends to this setup's intake. Enter a host name if the scanned computers reach it under another one than now; it is then kept. An existing name keeps its upload token; a new name gets its own. The file holds that token, so keep it private.", Foreground = Look.Muted, TextWrapping = TextWrapping.Wrap });
     }
 
-    /// <summary>In a container its folder is in a Docker volume, so it has to be copied out.</summary>
+    /// <summary>It was built where the API runs, which can be a container.</summary>
     private async Task SaveGathererAsync()
     {
-        if (_gathererFile is null) return;
-        var picked = await StorageProvider.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions { Title = "Save the gatherer (it holds an upload token)", SuggestedFileName = Path.GetFileName(_gathererFile) });
-        if (picked is null || Avalonia.Platform.Storage.StorageProviderExtensions.TryGetLocalPath(picked) is not { } to) return;
-        try
-        {
-            File.Copy(_gathererFile, to, overwrite: true); // keeps that only this user can read it
-            _gathererResult.Text = $"Saved as {to}";
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _gathererResult.Text = ex.Message; }
+        if (_gathererMade is not { File: { } name } made) return;
+        try { if (await SaveAsync("Save the gatherer (it holds an upload token)", name, () => _viewer.OpenGathererAsync(made.Name, made.Runtime)) is { } to) _gathererResult.Text = $"Saved as {to}"; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or KeyNotFoundException) { _gathererResult.Text = ex.Message; }
+    }
+
+    /// <summary>Asks where, and saves it so that only this user can open it. Null when cancelled.</summary>
+    private async Task<string?> SaveAsync(string title, string name, Func<Task<Stream>> open)
+    {
+        var picked = await StorageProvider.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions { Title = title, SuggestedFileName = name });
+        if (picked is null || Avalonia.Platform.Storage.StorageProviderExtensions.TryGetLocalPath(picked) is not { } to) return null;
+        await using var from = await open();
+        var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows()) { File.Delete(to); options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute; }
+        await using var file = new FileStream(to, options);
+        await from.CopyToAsync(file);
+        return to;
     }
 
     private async Task BuildGathererAsync()
@@ -287,10 +293,13 @@ public sealed class MainWindow : Window
         (_gathererResult.Text, _gathererResult.IsVisible) = ("Building. This can take a minute.", true);
         try
         {
-            (_gathererFile, var message) = await _makeGatherer!(_gathererName.Text ?? "", Runtimes[Math.Max(0, _gathererRuntime.SelectedIndex)], _gathererHost.Text ?? "");
-            _gathererResult.Text = _gathererFile is null ? message : $"{message}\n{_gathererFile}";
-            _openGatherer.IsVisible = _gathererFile is not null;
+            var (name, runtime) = ((_gathererName.Text ?? "").Trim(), Runtimes[Math.Max(0, _gathererRuntime.SelectedIndex)]);
+            var made = await _viewer.MakeGathererAsync(name, runtime, _gathererHost.Text);
+            _gathererMade = (made.File, name, runtime);
+            _gathererResult.Text = made.File is null ? made.Message : $"{made.Message}\n{made.Path}";
+            _openGatherer.IsVisible = made.File is not null;
         }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException) { _gathererResult.Text = ex.Message; }
         finally { _buildGatherer.IsEnabled = _gathererName.IsEnabled = _gathererHost.IsEnabled = _gathererRuntime.IsEnabled = true; }
     }
 
@@ -565,12 +574,15 @@ public sealed class MainWindow : Window
     private Control ProjectCards()
     {
         _startNew = Wide(Btn("Start new project", NewProjectAsync, accent: true));
-        _import = Wide(Btn("Import", () => _projectFiles.SelectedItem is ProjectFile f ? ImportProjectAsync(f.Path) : Task.CompletedTask, accent: true));
+        _import = Wide(Btn("Import", () => _projectFiles.SelectedItem is ProjectFile f ? ImportProjectAsync(f.Name) : Task.CompletedTask, accent: true));
         _discardRow = new StackPanel { Spacing = 6, Children = { new TextBlock { Text = "The current project will be lost.", Foreground = Brushes.Firebrick }, _discardWord } };
         _saveCurrent.IsCheckedChanged += (_, _) => UpdateProjectButtons();
         _discardWord.TextChanged += (_, _) => UpdateProjectButtons();
         _projectFiles.SelectionChanged += (_, _) => UpdateProjectButtons();
         _projectFiles.HorizontalAlignment = HorizontalAlignment.Stretch;
+
+        _saveExport = Wide(Btn("Save a copy of it...", async () => { if (_exported is { } name && await SaveAsync("Save the exported project", name, () => _viewer.OpenProjectFileAsync(name)) is { } to) ProjectNotice($"Saved as {to}"); }));
+        _saveExport.IsVisible = false;
 
         var replace = new List<Control> { _saveCurrent, _discardRow, Section("Start new"), _newProject, _keepDns, _startNew };
         if (_viewer.CanExport) replace.AddRange([Section("Import"), _projectFiles, _importPassword, _import, Wide(Btn("Browse for a file...", BrowseProjectAsync))]);
@@ -586,7 +598,7 @@ public sealed class MainWindow : Window
                 GathererCard(),
                 Card("Switch project", [.. replace]),
                 _viewer.CanExport
-                    ? Card("Export", _exportPassword, _exportRepeat, Wide(Btn("Export project", () => ExportProjectAsync(_exportPassword.Text, _exportRepeat.Text))),
+                    ? Card("Export", _exportPassword, _exportRepeat, Wide(Btn("Export project", () => ExportProjectAsync(_exportPassword.Text, _exportRepeat.Text))), _saveExport,
                         Muted("Saves the whole project, secrets included, as one encrypted file. Add a password if you'll open it on another computer or send it to someone. Without one, it can only be opened from this database."),
                         new SelectableTextBlock { Text = _viewer.ProjectsFolder, FontSize = 11, Foreground = Look.Muted, TextWrapping = TextWrapping.Wrap })
                     : Card("Export", Muted("This database is on a server. Use the server's own backup tools.")),
@@ -628,6 +640,8 @@ public sealed class MainWindow : Window
         var path = await _viewer.ExportProjectAsync(password, repeat);
         _exportPassword.Text = _exportRepeat.Text = "";
         await RefreshAsync();
+        _exported = path.Split('/', '\\')[^1];
+        _saveExport!.IsVisible = true;
         ProjectNotice($"Exported to {path}");
     }
 
@@ -646,7 +660,11 @@ public sealed class MainWindow : Window
             Title = "Import a project",
             FileTypeFilter = [new Avalonia.Platform.Storage.FilePickerFileType("credrem project") { Patterns = ["*" + CredentialStore.ProjectExtension, "*.db"] }],
         });
-        if (picked.Count > 0 && Avalonia.Platform.Storage.StorageProviderExtensions.TryGetLocalPath(picked[0]) is { } path) await ImportProjectAsync(path);
+        if (picked.Count > 0 && Avalonia.Platform.Storage.StorageProviderExtensions.TryGetLocalPath(picked[0]) is { } path)
+        {
+            await using var file = File.OpenRead(path);
+            await ImportProjectAsync(await _viewer.AddProjectFileAsync(Path.GetFileName(path), file)); // the API can't read this computer's files
+        }
     }
 
     private async Task ReplacedAsync(string verb, ProjectChange r)
@@ -684,6 +702,12 @@ public sealed class MainWindow : Window
         var chip = Brush.Parse("#c8ffffff");
         foreach (var (text, status) in new[] { ($"{s.Credentials} credentials", ""), ($"{s.NeedsRotation} to rotate", CredentialStatus.NeedsRotation), ($"{s.Rotated} rotated", CredentialStatus.Rotated), ($"{s.Hosts} hosts", ""), ($"{s.Groups} linked groups", ""), (s.Provider, "") })
             _summary.Children.Add(status.Length == 0 ? Look.Pill(text, chip, Look.Ink) : Look.Pill(text, Look.Status(status).Back, Look.Status(status).Text));
+        if (_viewer.Wrapper is { } reader)
+        {
+            var pill = Look.Pill($"read along by {reader}", chip, Look.Ink);
+            ToolTip.SetTip(pill, FindingsClient.WrapperText(reader));
+            _summary.Children.Add(pill);
+        }
         var hosts = await _viewer.HostsAsync();
         var selectedHost = _host.SelectedItem as string;
         var names = new[] { "Any host" }.Concat(hosts.Select(h => h.MachineName)).ToList();
@@ -964,7 +988,7 @@ public sealed class MainWindow : Window
     private async Task RevealAsync()
     {
         if (_current is null) return;
-        _secret = await _viewer.Reveal(_current.Credential.Id, "the desktop viewer");
+        _secret = await _viewer.RevealAsync(_current.Credential.Id);
         _hideTimer.Stop();
         _hideTimer.Start();
         DrawDetail();
@@ -1216,7 +1240,7 @@ public sealed class MainWindow : Window
             _error.IsVisible = false;
             ErrorsInWindows();
         }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException or InvalidDataException or System.Data.Common.DbException)
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException or InvalidDataException or IOException or UnauthorizedAccessException)
         {
             _error.Text = ex.Message;
             _error.IsVisible = true;

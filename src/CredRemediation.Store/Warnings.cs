@@ -1,12 +1,14 @@
 using System.Globalization;
+using System.Text.Json.Serialization;
 
 namespace CredRemediation.Store;
 
 /// <summary>
 /// Something a person should look at. To add a kind: derive from this, return it from <see cref="FindingsViewer.WarningsAsync"/>, and give it
-/// a card in both viewers (Components/Warnings and WarningCards.cs). A test fails for a kind without cards.
+/// a name for the API below and a card in both viewers (Components/Warnings and WarningCards.cs). A test fails for a kind without cards.
 /// </summary>
 /// <param name="Key">Stays the same between refreshes.</param>
+[JsonDerivedType(typeof(HeldUploadWarning), "held"), JsonDerivedType(typeof(StillInUseWarning), "stillInUse"), JsonDerivedType(typeof(ScanErrorsWarning), "scanErrors"), JsonDerivedType(typeof(LimitedScanWarning), "limitedScan")]
 public abstract record ViewerWarning(string Key, DateTime AtUtc)
 {
     /// <summary>What to call one and several of them in the panel's heading.</summary>

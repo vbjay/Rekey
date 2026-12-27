@@ -6,8 +6,11 @@ namespace CredRemediation.Tool;
 /// What a credentials list and its details share, so the details can also be in a browser tab of their own. Every tab is a separate
 /// session on the server; this is the one thing both hold. Handlers run on the caller's thread: components pass them to InvokeAsync.
 /// </summary>
-public sealed class ListLink
+public sealed class ListLink(IFindings viewer)
 {
+    /// <summary>One window of the API: the list and the tabs that follow it have one undo history.</summary>
+    public IFindings Viewer { get; } = viewer;
+
     private readonly Lock _gate = new();
 
     /// <summary>The credential whose details are shown.</summary>
@@ -89,6 +92,8 @@ internal sealed class ProjectInput
     public bool SaveCurrent { get; set; } = true;
     public bool KeepDns { get; set; } = true;
     public string? ProjectNotice { get; set; }
+    /// <summary>The file that was exported, to download.</summary>
+    public string? Exported { get; set; }
     public string? ShownName { get; set; }
     public string ProjectName { get; set; } = "";
     public string NewProject { get; set; } = "";
@@ -102,7 +107,7 @@ internal sealed class ProjectInput
     public string GathererHost { get; set; } = "";
     public string BuiltName { get; set; } = "";
     public string BuiltRuntime { get; set; } = "";
-    public GathererMaker.Made? Built { get; set; }
+    public GathererMade? Built { get; set; }
 }
 
 /// <summary>What is typed, previewed or announced on the DNS and linking panel.</summary>
@@ -128,8 +133,12 @@ internal sealed class TypedSecrets
 }
 
 /// <summary>Finds the link of a list by the id its browser tab keeps. One is forgotten when its last tab closes.</summary>
-public sealed class DetailLinks
+/// <param name="newWindow">A window of the API for each list.</param>
+public sealed class DetailLinks(Func<IFindings> newWindow)
 {
+    /// <summary>For a list that isn't shared yet.</summary>
+    public ListLink Alone() => new(newWindow());
+
     private readonly Dictionary<Guid, ListLink> _links = [];
 
     public int Count { get { lock (_links) return _links.Count; } }
@@ -140,7 +149,7 @@ public sealed class DetailLinks
         ListLink link;
         lock (_links)
         {
-            if (!_links.TryGetValue(id, out link!)) _links[id] = link = new ListLink();
+            if (!_links.TryGetValue(id, out link!)) _links[id] = link = new ListLink(newWindow());
             link.Count(panel, 1);
         }
         link.DataChanged();

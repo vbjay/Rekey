@@ -19,11 +19,12 @@ name: credrem
 
 networks:
   backend:
-    internal: true          # database <-> intake only; no route out
-  dbport:                   # only so PostgreSQL's port can be published on this computer; without masquerading it has no way out either
+    internal: true          # database <-> intake and API only; no route out
+  viewers:                  # viewers -> API. Published on this computer only; without masquerading there is no way out
     driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
   front: {}                 # gatherers reach the intake's published port
-  logs: {}                  # intake -> Seq; Seq can't reach the database
+  logs:                     # intake and API -> Seq; Seq can't reach the database, and there is no way out
+    driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
 
 volumes:
   config: {}                # keys, secrets and settings; empty until setup fills it
@@ -57,13 +58,10 @@ services:
       POSTGRES_DB: credrem
       POSTGRES_USER: credrem
       POSTGRES_PASSWORD_FILE: /run/secrets/password.txt
-    ports:
-      # For the desktop viewer. Not PostgreSQL's usual 5432: one installed on this computer uses that.
-      - "127.0.0.1:${DB_PORT:-8550}:5432"
     volumes:
       - { type: volume, source: config, target: /run/secrets, read_only: true, volume: { subpath: secrets/postgres, nocopy: true } }
       - pgdata:/var/lib/postgresql
-    networks: [backend, dbport]
+    networks: [backend]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U credrem -d credrem"]   # not the socket: that also answers while the database is still being made
       interval: 5s
@@ -88,7 +86,7 @@ services:
       GUI_PORT: "${GUI_PORT:-8544}"
       SEQ_PORT: "${SEQ_PORT:-8545}"
       SEQ_REPLICAS: "${SEQ_REPLICAS:-1}"
-      DB_PORT: "${DB_PORT:-8550}"
+      API_PORT: "${API_PORT:-8546}"
       DB_REPLICAS: "${DB_REPLICAS:-1}"
       CREDREM_HOST_USER: "${CREDREM_HOST_USER:-}"         # who runs this and on which computer, for the records; docker-up.sh fills them in
       CREDREM_HOST_NAME: "${CREDREM_HOST_NAME:-}"
@@ -105,29 +103,29 @@ services:
     tmpfs: [/tmp]
     restart: "no"
 
+  # Takes in bundles, over HTTPS from the private network. Nobody can read findings here.
   intake:
     image: ${CREDREM_IMAGE:-credrem/intake:latest}
     pull_policy: ${CREDREM_PULL_POLICY:-never}
-    build: { context: ., target: intake }     # holds the .NET 10 SDK, to compile gatherers ("Get gatherer" in the viewer)
+    build: { context: ., target: intake }
     depends_on:
       setup: { condition: service_completed_successfully }
       db: { condition: service_healthy, required: false }   # not waited for when it is turned off
-    # The web findings viewer listens inside the container; the port is published on the host's loopback only.
-    # Its link changes on every start. Show it with: docker compose exec intake get-viewer
-    command: ["serve", "--config", "/config/intake.json", "--gui", "${INTAKE_GUI:-web}", "--gui-bind", "0.0.0.0"]
+    command: ["serve", "--config", "/config/intake.json", "--gui", "none", "--no-api"]
     ports:
-      # Not 8443 and 8444 on this computer: a credrem running without Docker uses those.
+      # Not 8443 on this computer: a credrem running without Docker uses those.
       - "${INTAKE_PORT:-8543}:8443"
-      - "127.0.0.1:${GUI_PORT:-8544}:8444"
     environment:
       CREDREM_LOG_LEVEL: "${CREDREM_LOG_LEVEL:-}"         # Debug or Verbose to see more in 'docker compose logs intake'; Seq always gets Debug
-      CREDREM_GUI_PUBLISHED_PORT: "${GUI_PORT:-8544}"   # only used to print the right viewer link
+      CREDREM_LINK_FILE: /run/credrem/viewer-link   # get-viewer reads what the web viewer left there
       CREDREM_HOST_USER: "${CREDREM_HOST_USER:-}"         # who runs this and on which computer, for the records; docker-up.sh fills them in
       CREDREM_HOST_NAME: "${CREDREM_HOST_NAME:-}"
     volumes:
       - { type: volume, source: config, target: /run/secrets, read_only: true, volume: { subpath: secrets, nocopy: true } }
-      - { type: volume, source: config, target: /config, volume: { subpath: config, nocopy: true } }            # written when a new gatherer gets its upload token
-      - { type: volume, source: config, target: /gatherers, volume: { subpath: gatherers, nocopy: true } }      # finished gatherers
+      - { type: volume, source: config, target: /config, volume: { subpath: config, nocopy: true } }            # written by commands such as 'credrem gatherer-config' and 'token revoke'
+      - { type: volume, source: config, target: /gatherers, volume: { subpath: gatherers, nocopy: true } }
+      - { type: volume, source: config, target: /viewers, volume: { subpath: viewers, nocopy: true } }          # for 'credrem viewer-config'
+      - { type: volume, source: config, target: /run/credrem, read_only: true, volume: { subpath: run, nocopy: true } }
       - { type: volume, source: config, target: /keys, read_only: true, volume: { subpath: keys, nocopy: true } }
       - { type: volume, source: config, target: /tls, read_only: true, volume: { subpath: tls, nocopy: true } }
       - { type: volume, source: config, target: /inbox, volume: { subpath: inbox, nocopy: true } }
@@ -139,7 +137,73 @@ services:
     read_only: true
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
+    tmpfs: [/tmp]                   # 'credrem build-gatherer' compiles here
+
+  # What the viewers ask for the findings, on this computer only: https://127.0.0.1:8546. It answers only a viewer with a config that setup or
+  # 'credrem viewer-config' made. It has the database, but not the keys that open bundles or stand for the intake.
+  api:
+    image: ${CREDREM_IMAGE:-credrem/intake:latest}
+    pull_policy: ${CREDREM_PULL_POLICY:-never}
+    build: { context: ., target: intake }     # holds the .NET 10 SDK, to compile gatherers ("Get gatherer" in the viewers)
+    depends_on:
+      setup: { condition: service_completed_successfully }
+      db: { condition: service_healthy, required: false }
+      intake: { condition: service_started }  # makes the tables in a new database
+    command: ["api", "--config", "/config/intake.json", "--bind", "0.0.0.0"]
+    ports:
+      - "127.0.0.1:${API_PORT:-8546}:8445"
+    environment:
+      CREDREM_LOG_LEVEL: "${CREDREM_LOG_LEVEL:-}"
+      CREDREM_HOST_USER: "${CREDREM_HOST_USER:-}"
+      CREDREM_HOST_NAME: "${CREDREM_HOST_NAME:-}"
+    volumes:
+      - { type: volume, source: config, target: /run/secrets/db_key.txt, read_only: true, volume: { subpath: secrets/db_key.txt, nocopy: true } }
+      - { type: volume, source: config, target: /run/secrets/db_connection.txt, read_only: true, volume: { subpath: secrets/db_connection.txt, nocopy: true } }
+      - { type: volume, source: config, target: /run/secrets/api_tls_password.txt, read_only: true, volume: { subpath: secrets/api_tls_password.txt, nocopy: true } }
+      - { type: volume, source: config, target: /run/secrets/seq, read_only: true, volume: { subpath: secrets/seq, nocopy: true } }
+      - { type: volume, source: config, target: /tls/api.pfx, read_only: true, volume: { subpath: tls/api.pfx, nocopy: true } }
+      - { type: volume, source: config, target: /tls/intake.sha256, read_only: true, volume: { subpath: tls/intake.sha256, nocopy: true } }
+      - { type: volume, source: config, target: /keys/credrem.pub.pem, read_only: true, volume: { subpath: keys/credrem.pub.pem, nocopy: true } }
+      - { type: volume, source: config, target: /keys/config-signing.key.pem, read_only: true, volume: { subpath: keys/config-signing.key.pem, nocopy: true } }
+      - { type: volume, source: config, target: /keys/config-signing.pub.pem, read_only: true, volume: { subpath: keys/config-signing.pub.pem, nocopy: true } }
+      - { type: volume, source: config, target: /config, volume: { subpath: config, nocopy: true } }            # written when a new gatherer gets its upload token
+      - { type: volume, source: config, target: /gatherers, volume: { subpath: gatherers, nocopy: true } }      # finished gatherers
+      - { type: volume, source: config, target: /inbox, volume: { subpath: inbox, nocopy: true } }              # uploads that were held back
+      - { type: volume, source: config, target: /data, volume: { subpath: data, nocopy: true } }
+    networks: [backend, viewers, logs]
+    restart: unless-stopped
+    user: "${CREDREM_UID:-1000}:${CREDREM_GID:-1000}"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
     tmpfs: [/tmp]                   # gatherers are compiled here (about 500 MB of memory while building)
+
+  # The web viewer. All it has is its own viewer config; everything else it asks the API for.
+  # Its link changes on every start. Show it with: docker compose exec intake get-viewer
+  web:
+    image: ${CREDREM_IMAGE:-credrem/intake:latest}
+    pull_policy: ${CREDREM_PULL_POLICY:-never}
+    build: { context: ., target: intake }
+    depends_on:
+      setup: { condition: service_completed_successfully }
+      api: { condition: service_started }
+    command: ["web", "--config", "/viewers/web.json", "--gui", "${INTAKE_GUI:-web}", "--bind", "0.0.0.0", "--port", "8444"]
+    ports:
+      - "127.0.0.1:${GUI_PORT:-8544}:8444"
+    environment:
+      CREDREM_API_URL: "https://api:8445"
+      CREDREM_LINK_FILE: /run/credrem/viewer-link
+      CREDREM_GUI_PUBLISHED_PORT: "${GUI_PORT:-8544}"   # only used to print the right viewer link
+    volumes:
+      - { type: volume, source: config, target: /viewers/web.json, read_only: true, volume: { subpath: viewers/web.json, nocopy: true } }
+      - { type: volume, source: config, target: /run/credrem, volume: { subpath: run, nocopy: true } }        # its link, for get-viewer
+    networks: [viewers]
+    restart: unless-stopped
+    user: "${CREDREM_UID:-1000}:${CREDREM_GID:-1000}"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    tmpfs: [/tmp]
 
   # Log viewer, on this computer only: http://localhost:8545, user admin, password in secrets/seq/admin_password.txt.
   # Uploads and the viewer work without it. Turn it off with 'credrem setup --no-seq' (scripts/setup.sh <folder> --no-seq).
@@ -215,22 +279,23 @@ services:
     cap_add: [DAC_READ_SEARCH]
     tmpfs: [/tmp]
 
-  # The desktop viewer, in a window of this computer (WSL or a Linux desktop). scripts/desktop-wsl.sh opens it. In a container, so the keys stay in the volume.
+  # The desktop viewer, in a window of this computer (WSL or a Linux desktop). scripts/desktop-wsl.sh opens it. It has only its viewer config, and asks the API.
   desktop:
     profiles: [desktop]
     image: credrem/desktop:latest
     pull_policy: never
     build: { context: ., target: desktop }
-    command: ["--config", "/deploy/config/intake.json"]
+    command: ["--config", "/viewers/desktop.json"]
     environment:
+      CREDREM_API_URL: "https://api:8445"
       DISPLAY: "${DISPLAY:-}"
       XAUTHORITY: "${XAUTHORITY:-}"
       HOME: "${HOME:-/tmp}"           # where dialogs start, for saving scripts and reports
     volumes:
-      - { type: volume, source: config, target: /deploy, volume: { nocopy: true } }
+      - { type: volume, source: config, target: /viewers/desktop.json, read_only: true, volume: { subpath: viewers/desktop.json, nocopy: true } }
       - /tmp/.X11-unix:/tmp/.X11-unix
       - ${HOME:-/tmp}:${HOME:-/tmp}
-    networks: [backend, logs]
+    networks: [viewers]
     restart: "no"
     user: "${CREDREM_UID:-1000}:${CREDREM_GID:-1000}"
     read_only: true

@@ -403,7 +403,7 @@ is discovered automatically; its section appears under its `Name`.
 
 ## Viewing findings (web and desktop)
 
-Two viewers share one service (`FindingsViewer`), so they behave the same: three tabs (Credentials, Groups, Hosts), Project and DNS and linking panels (on the left), a Details panel about the credential or host picked last (where a credential was found, linked logins and status history; or what the gatherer recorded about the host), a Remediation panel, Reveal on click (logged, hides itself after a minute), set status for one, several or a whole linked group, link and unlink, DNS suffixes and aliases, and preview or apply linking.
+Two viewers get everything from one API of `credrem serve`, so they behave the same: three tabs (Credentials, Groups, Hosts), Project and DNS and linking panels (on the left), a Details panel about the credential or host picked last (where a credential was found, linked logins and status history; or what the gatherer recorded about the host), a Remediation panel, Reveal on click (logged, hides itself after a minute), set status for one, several or a whole linked group, link and unlink, DNS suffixes and aliases, and preview or apply linking.
 
 The credentials list can be grouped by credential type, host it was found on, server it logs in to, or status; click a heading to collapse it. By host, a credential found on several machines is listed under each one, and it still counts once when you set a status or link.
 
@@ -418,14 +418,16 @@ Linked groups can be managed in both viewers:
 ```sh
 credrem serve --config config/intake.json --gui            # web viewer (Blazor) in your browser
 credrem serve --config config/intake.json --gui desktop    # desktop viewer (Avalonia), Windows, macOS or Linux
-credrem serve --config config/intake.json --gui none       # intake only
-credrem-desktop --config config/intake.json                # desktop viewer on its own (or --db/--provider/--db-key-file)
+credrem serve --config config/intake.json --gui none       # intake and API only
+credrem-desktop --config viewers/desktop.json              # desktop viewer on its own, while 'credrem serve' runs
+credrem viewer-config --dir . --name laptop                # a config for one more viewer; 'credrem api-token revoke laptop' takes it back
 ```
 
+* No viewer opens the database itself. They ask the API over HTTPS on 127.0.0.1 only (port 8445; `--api-port` or `apiPort` in intake.json changes it), so `credrem serve` must be running. The API answers only a viewer with a valid **viewer config**: its address, its certificate's SHA-256 and a token. Setup makes `viewers/desktop.json`, and `credrem serve` hands it to the viewer it opens. **It opens every finding: keep it as private as the keys.** [More on this, also about antivirus that opens HTTPS](docs/docker.md#how-viewers-get-the-findings).
 * The default comes from `"gui"` in intake.json (`none`, `web` or `desktop`); `--gui` overrides it. `--gui-port` (default 8444, or 8445 when the intake has 8444; never the same port as the intake), `--gui-bind` (default 127.0.0.1) and `--no-browser` tune the web viewer. `--desktop-path` or `CREDREM_DESKTOP` points to credrem-desktop when it isn't next to credrem.
 * The web viewer listens on 127.0.0.1 only, on its own port, separate from the intake port gatherers use. Every start prints a new link with a one-time access token; the browser swaps it for an HttpOnly, SameSite=Strict cookie. Other sites can't call it (Origin check, strict Content-Security-Policy, no framing). Binding anything other than loopback switches it to HTTPS with the intake certificate.
 * When the program behind the web viewer stops, the page shows the command that started it, with a button to copy it. Run it and open the new link it prints. In Docker it shows the `docker compose` command instead.
-* In Docker the viewer runs inside the intake container and compose publishes it on the host's 127.0.0.1:8544 only. `docker compose exec intake get-viewer` shows the link. Set `INTAKE_GUI=none` in `.env` to turn it off.
+* In Docker the intake, the API and the web viewer each have their own container. Compose publishes the web viewer on the host's 127.0.0.1:8544 only. `docker compose exec intake get-viewer` shows the link. Set `INTAKE_GUI=none` in `.env` to turn it off.
 
 ### Panels
 

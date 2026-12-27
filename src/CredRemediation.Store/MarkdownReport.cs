@@ -15,7 +15,7 @@ public static class MarkdownReport
         return sb.ToString();
     }
 
-    public static async Task<string> FullAsync(FindingsViewer viewer, CredentialFilter? filter = null, DateTimeOffset? now = null)
+    public static async Task<string> FullAsync(IFindings viewer, CredentialFilter? filter = null, DateTimeOffset? now = null)
     {
         var summary = await viewer.SummaryAsync();
         var creds = await viewer.CredentialsAsync(filter);

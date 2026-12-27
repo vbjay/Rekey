@@ -45,11 +45,80 @@ internal static class IntakeServer
             throw new ArgumentException($"The web viewer and the intake can't both use port {cfg.Port}. Give the viewer another one: --gui-port {IntakeConfig.GuiPortBeside(cfg.Port)}, or guiPort in intake.json.");
     }
 
+    /// <summary>The API for the viewers of <paramref name="cfg"/>, in this process.</summary>
+    /// <param name="own">Tokens besides those in the file.</param>
+    internal static Task<WebApplication> StartApiAsync(IntakeConfig cfg, IPAddress bind, string dbTarget, string dbKey, Deployment? deployment, string? intakeCertificateSha256,
+        X509Certificate2 certificate, IReadOnlyList<UploadToken> own, Serilog.ILogger log, CancellationToken ct) =>
+        ApiHost.StartAsync(new(bind, cfg.ApiPortInUse, certificate, () => [.. own, .. UploadToken.Load(cfg.ApiTokensFile)],
+            () => CredentialStore.Open(cfg.Provider, dbTarget, dbKey, createIfMissing: false), cfg.Inbox, new GathererMaker(deployment, cfg, intakeCertificateSha256), log), ct);
+
+    internal static X509Certificate2 ApiCertificateOf(IntakeConfig cfg, Func<string, string> readSecretFile, KnownSecrets secrets)
+    {
+        var (file, password) = cfg.ApiCertificate is { } f ? (f, readSecretFile(cfg.ApiCertificatePasswordFile!)) : (null, "temporary"); // no deployment around it: only this process uses it
+        if (file is not null) secrets.Add(password);
+        return file is not null ? X509CertificateLoader.LoadPkcs12FromFile(file, password)
+            : X509CertificateLoader.LoadPkcs12(Setup.MakeCertificate(["localhost"], password, "credrem API", IntakeConfig.DockerApiHost).Pfx, password);
+    }
+
+    /// <summary>'credrem api': only the API, as in Docker, where each part has its own container and gets only the keys it needs.</summary>
+    public static async Task<int> RunApiAsync(IntakeConfig cfg, IPAddress bind, Deployment deployment, Func<string, string> readSecretFile, CancellationToken ct)
+    {
+        var (dbKey, dbTarget) = (readSecretFile(cfg.DatabaseKeyFile), DatabaseTarget.Read(cfg.Database));
+        var secrets = new KnownSecrets().Add(dbKey);
+        if (cfg.Provider != StoreProvider.Sqlite) secrets.AddConnectionString(dbTarget);
+        using var certificate = ApiCertificateOf(cfg, readSecretFile, secrets);
+        await using var log = SeqLogs.Create("credrem-api", secrets, cfg.SeqUrl, () => cfg.SeqApiKeyFile is { } f ? readSecretFile(f) : null, level: cfg.LogLevel, consoleLevel: cfg.ConsoleLogLevel);
+        using var spans = WebSpans.Listen(log);
+        await using var app = await StartApiAsync(cfg, bind, dbTarget, dbKey, deployment, File.ReadAllText(deployment.CertificateHash).Trim(), certificate, [], log, ct);
+        Console.WriteLine($"credrem API for the viewers: port {cfg.ApiPortInUse} (HTTPS){(cfg.ApiLocalPort is { } p ? $" inside the container, https://127.0.0.1:{p} on this computer" : "")}. Viewers need a config from {deployment.Viewers} or 'credrem viewer-config'.");
+        try { await Task.Delay(Timeout.Infinite, ct); } catch (OperationCanceledException) { }
+        await app.StopAsync(CancellationToken.None);
+        return 0;
+    }
+
+    /// <summary>'credrem web': only the web viewer. All it has is its viewer config; everything else it asks the API for.</summary>
+    public static async Task<int> RunWebAsync(ViewerConfig config, IPAddress bind, int port, bool on, bool openBrowser, CancellationToken ct)
+    {
+        var inContainer = GathererBuilder.InContainer;
+        if (!IPAddress.IsLoopback(bind) && !inContainer) throw new ArgumentException("The web viewer can only listen on this computer (127.0.0.1) without 'credrem serve', which has a certificate for it.");
+        ViewerLink.Forget(ViewerLink.DefaultFile);
+        if (!on)
+        {
+            Console.WriteLine("The web viewer is off.");
+            ViewerLink.Save(ViewerLink.DefaultFile, null);
+            try { await Task.Delay(Timeout.Infinite, ct); } catch (OperationCanceledException) { }
+            return 0;
+        }
+        var token = WebUiHost.NewToken();
+        await using var log = SeqLogs.Create("credrem-web", new KnownSecrets().Add(config.Token, token), null, () => null);
+        using var spans = WebSpans.Listen(log);
+        using var api = new ApiConnection(config);
+        var (app, url) = await WebUiHost.StartAsync(() => FindingsClient.Create(api), bind, port, null, token, ct, log, relaunch: Relaunch.Current(true));
+        await using var _ = app;
+        url = Published(url, port);
+        Console.WriteLine(LinkText(url));
+        if (inContainer) ViewerLink.Save(ViewerLink.DefaultFile, url);
+        if (openBrowser && !inContainer) WebUiHost.TryOpenBrowser(url);
+        try { await Task.Delay(Timeout.Infinite, ct); } catch (OperationCanceledException) { }
+        ViewerLink.Forget(ViewerLink.DefaultFile);
+        await app.StopAsync(CancellationToken.None);
+        return 0;
+    }
+
+    /// <summary>The link as this computer's browser needs it, when compose gives the port another number.</summary>
+    private static string Published(string url, int port) => GathererBuilder.InContainer && !GathererBuilder.Alone
+        ? url.Replace($":{port}/", $":{Environment.GetEnvironmentVariable("CREDREM_GUI_PUBLISHED_PORT") ?? "<published port>"}/") : url;
+
+    private static string LinkText(string url) => $"Findings viewer (this link holds a one-time access token; it changes on every start):\n  {url}";
+
+    /// <param name="withApi">False in Docker, where the API has its own container. There is no viewer without it.</param>
     /// <param name="openDesktop">Opens the desktop viewer and says so, for the 'gui desktop' command.</param>
     public static async Task<int> RunAsync(IntakeConfig cfg, Func<string, string> readSecretFile, CancellationToken ct, Action? onDatabaseReady = null,
-        bool webGui = false, bool openBrowser = true, Deployment? deployment = null, Func<string>? openDesktop = null)
+        bool webGui = false, bool openBrowser = true, Deployment? deployment = null, Func<string>? openDesktop = null, bool withApi = true)
     {
         if (webGui) CheckGuiPort(cfg);
+        if (webGui && !withApi) throw new ArgumentException("The web viewer needs the API. Leave out --no-api, or run 'credrem web'.");
+        if (withApi && (cfg.ApiPortInUse == cfg.Port || webGui && cfg.ApiPortInUse == cfg.GuiPort)) throw new ArgumentException($"The API can't use port {cfg.ApiPortInUse}: the {(cfg.ApiPortInUse == cfg.Port ? "intake" : "web viewer")} has it. Give it another one: --api-port, or apiPort in intake.json.");
         var dbKey = readSecretFile(cfg.DatabaseKeyFile);
         var keyPassword = readSecretFile(cfg.PrivateKeyPasswordFile);
         var tlsPassword = readSecretFile(cfg.TlsCertificatePasswordFile);
@@ -90,11 +159,20 @@ internal static class IntakeServer
         var app = builder.Build();
         MapEndpoints(app, cfg, inbox, expectedKeyId, intake.Uploaded, log);
 
-        PrintConnectionInfo(cfg, cert, expectedKeyId);
+        PrintConnectionInfo(cfg, cert, expectedKeyId, withApi);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         WebApplication? viewerApp = null;
-        FindingsViewer? viewer = null;
-        CredentialStore? viewerStore = null;
+        // The web viewer uses the API like any other viewer, with a token that only this process knows.
+        var ownToken = ViewerConfig.NewToken();
+        secrets.Add(ownToken);
+        if (withApi && deployment is not null) Viewers.Ensure(deployment, Viewers.Desktop, Viewers.UrlOf(cfg)); // --api-port can have moved it
+        using var apiCertificate = withApi ? ApiCertificateOf(cfg, readSecretFile, secrets) : null;
+        await using var api = apiCertificate is null ? null : await StartApiAsync(cfg, GathererBuilder.InContainer ? IPAddress.Any : IPAddress.Loopback, dbTarget, dbKey, deployment,
+            cert.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256).ToLowerInvariant(), apiCertificate, [new UploadToken { Name = Viewers.Web, Sha256 = UploadToken.Hash(ownToken) }], log, ct);
+        using var connection = apiCertificate is null ? null : new ApiConnection(new ViewerConfig
+        {
+            Name = Viewers.Web, ApiUrl = $"https://127.0.0.1:{cfg.ApiPortInUse}", Token = ownToken, CertificateSha256 = apiCertificate.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256).ToLowerInvariant(),
+        });
         var viewerToken = WebUiHost.NewToken();
         secrets.Add(viewerToken);
         string? viewerUrl = null;
@@ -102,24 +180,14 @@ internal static class IntakeServer
         async Task<string> StartViewerAsync()
         {
             if (viewerUrl is not null) return viewerUrl;
+            if (connection is null) throw new InvalidOperationException("the API is off here (--no-api)");
             CheckGuiPort(cfg);
-            // The viewer gets its own connection so it never waits on an ingest in progress.
-            var ownStore = CredentialStore.Open(cfg.Provider, dbTarget, dbKey, createIfMissing: false);
-            var ownViewer = new FindingsViewer(ownStore, log.ForContext(Logs.Area, "viewer"), cfg.Inbox);
-            try
-            {
-                var bind = IPAddress.Parse(cfg.GuiBind);
-                // Plain HTTP only on loopback (or in a container whose port compose publishes to 127.0.0.1); HTTPS otherwise.
-                var tlsForViewer = IPAddress.IsLoopback(bind) || inContainer ? null : cert;
-                (viewerApp, var url) = await WebUiHost.StartAsync(ownViewer, bind, cfg.GuiPort, tlsForViewer, viewerToken, cts.Token,
-                    new GathererMaker(deployment, cfg, cert.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256).ToLowerInvariant()), log, relaunch: Relaunch.Current(cfg.Gui == "web"));
-                if (inContainer && !GathererBuilder.Alone) url = url.Replace($":{cfg.GuiPort}/", $":{Environment.GetEnvironmentVariable("CREDREM_GUI_PUBLISHED_PORT") ?? "<published port>"}/");
-                (viewer, viewerStore) = (ownViewer, ownStore);
-                return viewerUrl = url;
-            }
-            catch { ownViewer.Dispose(); ownStore.Dispose(); throw; }
+            var bind = IPAddress.Parse(cfg.GuiBind);
+            // Plain HTTP only on loopback (or in a container whose port is published to 127.0.0.1); HTTPS otherwise.
+            var tlsForViewer = IPAddress.IsLoopback(bind) || inContainer ? null : cert;
+            (viewerApp, var url) = await WebUiHost.StartAsync(() => FindingsClient.Create(connection), bind, cfg.GuiPort, tlsForViewer, viewerToken, cts.Token, log, relaunch: Relaunch.Current(cfg.Gui == "web"));
+            return viewerUrl = Published(url, cfg.GuiPort);
         }
-        static string LinkText(string url) => $"Findings viewer (this link holds a one-time access token; it changes on every start):\n  {url}";
 
         if (webGui)
         {
@@ -128,7 +196,7 @@ internal static class IntakeServer
             if (inContainer) ViewerLink.Save(ViewerLink.DefaultFile, url);
             if (openBrowser && !inContainer) WebUiHost.TryOpenBrowser(url);
         }
-        else if (inContainer) ViewerLink.Save(ViewerLink.DefaultFile, null);
+        else if (inContainer && withApi) ViewerLink.Save(ViewerLink.DefaultFile, null);
         onDatabaseReady?.Invoke();
         if (!inContainer && !Console.IsInputRedirected)
         {
@@ -143,8 +211,7 @@ internal static class IntakeServer
         await cts.CancelAsync();
         try { await Task.WhenAll(web, watcher); } catch (OperationCanceledException) { }
         if (viewerApp is not null) { await viewerApp.StopAsync(); await viewerApp.DisposeAsync(); }
-        viewer?.Dispose();
-        viewerStore?.Dispose();
+        if (api is not null) await api.StopAsync();
         intake.Dispose();
         return 0;
     }
@@ -245,7 +312,7 @@ internal static class IntakeServer
     }
 
     /// <summary>Shown at start-up: everything needed to point gatherers at this intake.</summary>
-    private static void PrintConnectionInfo(IntakeConfig cfg, X509Certificate2 cert, string keyId)
+    private static void PrintConnectionInfo(IntakeConfig cfg, X509Certificate2 cert, string keyId, bool withApi)
     {
         var certHash = cert.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256).ToLowerInvariant();
         var certNames = cert.Extensions.OfType<X509SubjectAlternativeNameExtension>()
@@ -276,6 +343,7 @@ internal static class IntakeServer
         lines.Add($"  Bundle key id:       {keyId}");
         var live = UploadToken.Load(cfg.UploadTokensFile).Where(t => t.RevokedAtUtc is null).ToList();
         lines.Add($"  Live upload tokens:  {live.Count}");
+        if (withApi) lines.Add($"  API for the viewers: https://127.0.0.1:{cfg.ApiLocalPort ?? cfg.ApiPortInUse}, on this computer only, for viewers with a config");
         lines.Add("Make a gatherer config (in the deployment folder; adds an upload token):");
         lines.Add($"  credrem gatherer-config --dir <deployment> --name <batch> --url {urls.FirstOrDefault() ?? $"https://<this host>:{cfg.Port}"}");
         lines.Add("Then on each target:");

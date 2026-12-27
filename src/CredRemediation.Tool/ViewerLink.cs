@@ -4,13 +4,20 @@ namespace CredRemediation.Tool;
 
 /// <summary>
 /// The web viewer's current link, for 'docker compose exec intake get-viewer' after 'up -d', where nobody sees what the intake prints.
-/// Kept in the container's memory-backed /tmp, readable by the intake's user only, and gone when the container stops.
+/// Readable by the containers' user only: in the memory-backed /tmp, or with compose in the folder that the web viewer shares with the intake for this.
 /// </summary>
 internal static class ViewerLink
 {
-    public static string DefaultFile => Path.Combine(Path.GetTempPath(), "credrem-viewer-link");
+    public static string DefaultFile => Environment.GetEnvironmentVariable("CREDREM_LINK_FILE") is { Length: > 0 } f ? f : Path.Combine(Path.GetTempPath(), "credrem-viewer-link");
 
-    public const string DesktopHelp = "Desktop viewer in WSL (run it there, from the source folder):\n  bash scripts/desktop-wsl.sh\n  For a deployment in a folder, put CREDREM_DIR=<folder> in front.";
+    public const string DesktopHelp = """
+        Desktop viewer in WSL (run it there, from the source folder):
+          bash scripts/desktop-wsl.sh
+          For a deployment in a folder, put CREDREM_DIR=<folder> in front.
+        Desktop viewer in Windows: get its config once. It opens every finding, so keep it private and don't share it:
+          docker compose cp intake:/viewers/desktop.json .
+          credrem-desktop --config desktop.json
+        """;
 
     /// <summary>Where to read the logs, or null when they only go to the console. </summary>
     /// <param name="passwordFile">Holds the bundled Seq's admin password, which is shown. For the terminal only, never for a log.</param>
@@ -25,10 +32,13 @@ internal static class ViewerLink
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return "in secrets/seq/admin_password.txt of the deployment (it can't be read from here)"; }
     }
 
+    /// <summary>The link of an earlier start.</summary>
+    public static void Forget(string file) { if (File.Exists(file)) File.Delete(file); File.Delete(file + ".new"); }
+
     /// <summary>Null when the web viewer is off.</summary>
     public static void Save(string file, string? url)
     {
-        File.Delete(file);
+        Forget(file);
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         using var w = new StreamWriter(file + ".new", options);
@@ -41,7 +51,7 @@ internal static class ViewerLink
     public static async Task<string> ReadAsync(string file, TimeSpan wait, CancellationToken ct = default)
     {
         for (var until = DateTime.UtcNow + wait; !File.Exists(file); await Task.Delay(250, ct))
-            if (DateTime.UtcNow >= until) throw new InvalidOperationException("The intake has not started its web viewer. See its log ('docker compose logs intake'). This command is for the intake container; without Docker, 'credrem serve' shows the link.");
+            if (DateTime.UtcNow >= until) throw new InvalidOperationException("The web viewer has not started. See its log ('docker compose logs web'). This command is for the intake container; without Docker, 'credrem serve' shows the link.");
         var link = (await File.ReadAllTextAsync(file, ct)).Trim();
         return link != "off" ? link : throw new InvalidOperationException("The web viewer is off. Set INTAKE_GUI=web (for compose in .env) and start the container again.");
     }

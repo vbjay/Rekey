@@ -7,7 +7,7 @@ public class DetailLinkTests
     [Fact]
     public async Task A_details_tab_follows_its_own_list_only()
     {
-        var links = new DetailLinks();
+        var links = new DetailLinks(() => null!);
         Guid a = Guid.NewGuid(), b = Guid.NewGuid();
         var list = links.Join(a);
         var other = links.Join(b);
@@ -48,7 +48,7 @@ public class DetailLinkTests
     [Fact]
     public void A_link_outlives_a_reload_but_not_its_last_tab()
     {
-        var links = new DetailLinks();
+        var links = new DetailLinks(() => null!);
         var id = Guid.NewGuid();
         links.Join(id).Select(7);
         links.Join(id, PanelKind.Remediation);

@@ -111,7 +111,7 @@ public class IntakeEndToEndTests
         Assert.DoesNotContain(config.UploadToken!, File.ReadAllText(deploy.Tokens)); // only the hash is kept
 
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-        var server = IntakeServer.RunAsync(IntakeConfig.Load(deploy.IntakeConfig), f => File.ReadAllText(f).Trim(), cts.Token);
+        var server = IntakeServer.RunAsync(IntakeConfig.Load(deploy.IntakeConfig) with { ApiPort = TestSetup.FreePort() }, f => File.ReadAllText(f).Trim(), cts.Token);
         await WaitForPort(port, cts.Token);
 
         var bundle = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false });
@@ -229,7 +229,7 @@ public class IntakeEndToEndTests
         var config = GathererConfig.Load(configFile);
         File.WriteAllText(dir.File("appsettings.json"), """{ "ApiKey": "q8Zr2Lw0xVn5Tb7Kd3" }""");
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-        var server = IntakeServer.RunAsync(IntakeConfig.Load(deploy.IntakeConfig), f => File.ReadAllText(f).Trim(), cts.Token);
+        var server = IntakeServer.RunAsync(IntakeConfig.Load(deploy.IntakeConfig) with { ApiPort = TestSetup.FreePort() }, f => File.ReadAllText(f).Trim(), cts.Token);
         await WaitForPort(port, cts.Token);
 
         async Task<(int Exit, string Output, string[] Left)> Gather(string host, params string[] more)

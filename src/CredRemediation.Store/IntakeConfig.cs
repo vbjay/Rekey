@@ -13,8 +13,6 @@ public sealed record IntakeConfig
     /// <summary>File path (SQLite) or connection string; "file:" and "env:" prefixes as on the command line.</summary>
     public required string Database { get; init; }
     public required string DatabaseKeyFile { get; init; }
-    /// <summary>The bundled PostgreSQL's port on this computer, for programs outside Docker: they can't use the address in <see cref="Database"/>. Null for any other database.</summary>
-    public int? DatabaseLocalPort { get; init; }
     public required string PrivateKey { get; init; }
     public required string PrivateKeyPasswordFile { get; init; }
     public required string PublicKey { get; init; }
@@ -37,15 +35,29 @@ public sealed record IntakeConfig
     public const int DefaultGuiPort = 8444;
     /// <summary>The web viewer's port for an intake on <paramref name="intakePort"/>: the usual one, or the next if the intake has it.</summary>
     public static int GuiPortBeside(int intakePort) => intakePort == DefaultGuiPort ? DefaultGuiPort + 1 : DefaultGuiPort;
+    /// <summary>Where the viewers reach the findings, on this computer only. Null: the usual port, or the next one that is free of the other two.</summary>
+    public int? ApiPort { get; init; }
+    [JsonIgnore] public int ApiPortInUse => ApiPort ?? ApiPortBeside(Port, GuiPort);
+    /// <summary>The port Docker publishes the API on.</summary>
+    public int? ApiLocalPort { get; init; }
+    /// <summary>The API's own certificate, not the intake's. Null: serve makes one for itself.</summary>
+    public string? ApiCertificate { get; init; }
+    public string? ApiCertificatePasswordFile { get; init; }
+    public const int DefaultApiPort = 8445;
+    public static int ApiPortBeside(int intakePort, int guiPort) => Free(DefaultApiPort, intakePort, guiPort);
+    /// <summary>The hashes of the API tokens, beside those of the upload tokens.</summary>
+    [JsonIgnore] public string ApiTokensFile => UploadTokensFile[..^Path.GetFileName(UploadTokensFile).Length] + "api-tokens.json";
     /// <summary>What Docker publishes on this computer. Not the ports used without Docker, so both can run side by side.</summary>
     public const int DockerPort = 8543, DockerGuiPort = 8544;
     public static int DockerGuiPortBeside(int intakePort, int? seqPort = null) => Free(DockerGuiPort, intakePort, seqPort);
     /// <summary>What Docker publishes the bundled Seq on. Not Seq's own 5341, which a Seq installed on this computer uses.</summary>
     public const int DockerSeqPort = 8545;
     public static int DockerSeqPortBeside(int intakePort, int guiPort) => Free(DockerSeqPort, intakePort, guiPort);
-    /// <summary>What Docker publishes the bundled PostgreSQL on. Not its own 5432, which a PostgreSQL installed on this computer uses.</summary>
-    public const int DockerDatabasePort = 8550;
-    public static int DockerDatabasePortBeside(params int?[] taken) => Free(DockerDatabasePort, taken);
+    /// <summary>What Docker publishes the API on.</summary>
+    public const int DockerApiPort = 8546;
+    public static int DockerApiPortBeside(params int?[] taken) => Free(DockerApiPort, taken);
+    /// <summary>The API as the viewers' containers see it.</summary>
+    public const string DockerApiHost = "api";
     /// <summary>The bundled PostgreSQL as other containers see it.</summary>
     public const string DockerDatabaseHost = "db";
     /// <summary>The bundled Seq as other containers see it.</summary>
@@ -116,14 +128,14 @@ public sealed record UploadToken
     }
 }
 
-/// <summary>Opens the database an intake.json points to, from the host side (used by the GUI).</summary>
+/// <summary>Opens the database an intake.json points to, from the host side.</summary>
 public static class IntakeConfigHost
 {
     /// <summary>
     /// Resolves the database target and key for an intake.json. Paths written for Docker (/run/secrets/x, /data, /keys...)
     /// are mapped to the matching folders of the deployment that holds the config.
     /// </summary>
-    /// <param name="inContainer">Whether this runs in a container, which reaches the bundled PostgreSQL by its name. Null: find out.</param>
+    /// <param name="inContainer">Whether this runs in a container: only those reach the bundled PostgreSQL. Null: find out.</param>
     public static (StoreProvider Provider, string Target, string Key) Resolve(string configPath, bool? inContainer = null)
     {
         var cfg = IntakeConfig.Load(configPath);
@@ -131,8 +143,8 @@ public static class IntakeConfigHost
 
         var target = DatabaseTarget.Read(cfg.Database, Map);
         if (cfg.Provider == StoreProvider.Sqlite) target = Map(target);
-        else if (cfg.DatabaseLocalPort is { } port && !(inContainer ?? InContainer))
-            target = new Npgsql.NpgsqlConnectionStringBuilder(target) { Host = "127.0.0.1", Port = port }.ConnectionString;
+        else if (cfg.Provider == StoreProvider.Postgres && !(inContainer ?? InContainer) && new Npgsql.NpgsqlConnectionStringBuilder(target).Host == IntakeConfig.DockerDatabaseHost)
+            throw new InvalidOperationException("This deployment's PostgreSQL can only be reached inside Docker. Run the command there: docker compose exec intake credrem <command>");
         var key = File.ReadAllText(Map(cfg.DatabaseKeyFile)).Trim();
         return (cfg.Provider, target, key);
     }

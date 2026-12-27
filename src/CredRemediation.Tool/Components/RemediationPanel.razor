@@ -1,4 +1,3 @@
-@inject FindingsViewer Viewer
 @inject IJSRuntime JS
 @implements IDisposable
 @using Microsoft.JSInterop
@@ -84,6 +83,7 @@
 </section>
 
 @code {
+    private IFindings Viewer => Link.Viewer;
     [Parameter, EditorRequired] public required ListLink Link { get; set; }
 
     private IReadOnlyCollection<long> _ids = [];

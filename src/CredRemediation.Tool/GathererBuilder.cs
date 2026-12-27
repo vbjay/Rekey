@@ -152,12 +152,12 @@ internal static class GathererBuilder
 }
 
 /// <summary>"Get gatherer" in the viewers: a credgather that sends to this intake as it is running now.</summary>
-internal sealed class GathererMaker(Deployment? deployment, IntakeConfig? running, string? certificateSha256)
+internal sealed class GathererMaker(Deployment? deployment, IntakeConfig? running, string? certificateSha256) : IGatherers
 {
-    public sealed record Made(string? File, string Message);
+    public GathererInfo Info => new(Unavailable, Address);
 
     /// <summary>Why there is no gatherer to get here, or null.</summary>
-    public string? Unavailable => deployment is null || running is null ? "This viewer wasn't started from a credrem setup folder." : null;
+    public string? Unavailable => deployment is null || running is null ? "The API wasn't started from a credrem setup folder." : null;
 
     /// <summary>Where a new gatherer sends its results.</summary>
     public string Address => deployment is null || running is null ? "" : SetupDefaults.AddressOf(SetupDefaults.Before(deployment)!, running);
@@ -169,7 +169,7 @@ internal sealed class GathererMaker(Deployment? deployment, IntakeConfig? runnin
     private bool ReachesThisIntake(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) && !u.IsLoopback && u.Port == new Uri(Address).Port
         && SetupDefaults.Before(deployment!)!.PublicHosts.Contains(u.Host, StringComparer.OrdinalIgnoreCase);
 
-    public string? FileFor(string name, string? runtime = null) =>
+    public string? FileFor(string name, string? runtime) =>
         deployment is not null && IsName(name) ? GathererBuilder.ProgramIn(Path.Combine(deployment.Gatherers, name), runtime ?? GathererBuilder.DefaultRuntime) : null;
 
     /// <summary>The address with another host name. The port stays: it is the one the intake was set up with.</summary>
@@ -191,7 +191,9 @@ internal sealed class GathererMaker(Deployment? deployment, IntakeConfig? runnin
 
     /// <summary>Makes the config or brings it up to date with the running intake, then builds. Takes a minute or so.</summary>
     /// <param name="host">The name or address gatherers use for this computer. Blank keeps the config's, or the setup's for a new one.</param>
-    public Made Make(string name, string? source = null, string? runtime = null, string? host = null)
+    public GathererMade Make(string name, string? runtime, string? host) => Make(name, null, runtime, host);
+
+    public GathererMade Make(string name, string? source, string? runtime = null, string? host = null)
     {
         name = name.Trim();
         if (Unavailable is { } why) return new(null, why);
@@ -207,7 +209,8 @@ internal sealed class GathererMaker(Deployment? deployment, IntakeConfig? runnin
             var problem = SetupDefaults.MakeConfig(deployment!, name, old => chosen is not null ? chosen : old is not null && ReachesThisIntake(old) ? old : Address, certificateSha256!, running!.TimestampUrl) ?? GathererBuilder.Build(deployment!, name, source, runtime, null);
             if (problem is not null) return new(null, $"No gatherer was built: {problem.TrimEnd('.')}.");
             var to = GathererConfig.Load(Path.Combine(deployment!.Gatherers, name + ".json")).IntakeUrl;
-            return new(FileFor(name, runtime), to is null ? "Built. Its config is offline: it writes bundles to a file and uploads nothing." : $"Built. It sends to {to}.");
+            var file = FileFor(name, runtime);
+            return new(Path.GetFileName(file), to is null ? "Built. Its config is offline: it writes bundles to a file and uploads nothing." : $"Built. It sends to {to}.", file);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or ArgumentException or UnauthorizedAccessException or CryptographicException or InternetAddressException)
         {

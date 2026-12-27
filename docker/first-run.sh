@@ -15,7 +15,7 @@ fi
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 hand_over() {
-  for x in secrets keys tls config inbox data gatherers docker-compose.yml docker-compose.yml.old .env; do
+  for x in secrets keys tls config inbox data gatherers viewers run docker-compose.yml docker-compose.yml.old .env; do
     if [ -e "$d/$x" ]; then chown -R "$uid:$gid" "$d/$x"; fi
   done
   if [ "$(stat -c %u "$d")" = 0 ]; then chown "$uid:$gid" "$d"; fi
@@ -55,8 +55,9 @@ if [ -f "$info" ]; then
     grep -q "\"seqLocalUrl\": *\"http://localhost:$SEQ_PORT\"" "$d/config/intake.json" || die "$here was set up with another port for Seq than $SEQ_PORT. $fix"
   fi
   if [ "${DB_REPLICAS:-0}" = 1 ]; then # not set by a compose file from before PostgreSQL was the default
-    grep -q "^ *\"databaseLocalPort\": *$DB_PORT,*\$" "$d/config/intake.json" || die "$here was set up with another database, or another port for it than $DB_PORT. $fix"
+    grep -q "Host=db;" "$d/secrets/db_connection.txt" || die "$here was set up with another database than the bundled PostgreSQL. $fix"
   fi
+  grep -q "^ *\"apiLocalPort\": *$API_PORT,*\$" "$d/config/intake.json" || die "$here was set up with another port for the API than $API_PORT. $fix"
   echo "Already set up in $here."
   exit 0
 fi
@@ -68,9 +69,9 @@ esac
 
 echo "No deployment in $here yet: setting it up with defaults."
 trap hand_over EXIT
-set -- --public-host "$CREDREM_PUBLIC_HOST" --port "$INTAKE_PORT" --gui-port "$GUI_PORT"
+set -- --public-host "$CREDREM_PUBLIC_HOST" --port "$INTAKE_PORT" --gui-port "$GUI_PORT" --api-port "$API_PORT"
 if [ "${SEQ_REPLICAS:-1}" = 0 ]; then set -- "$@" --no-seq; else set -- "$@" --seq-port "$SEQ_PORT"; fi
-if [ "${DB_REPLICAS:-1}" = 0 ]; then set -- "$@" --provider Sqlite; else set -- "$@" --db-port "$DB_PORT"; fi
+if [ "${DB_REPLICAS:-1}" = 0 ]; then set -- "$@" --provider Sqlite; fi
 setup "$@"
 echo
 echo "Set up in $here. 'docker compose exec intake get-viewer' shows the viewer's link. Gatherers send to '$CREDREM_PUBLIC_HOST'."

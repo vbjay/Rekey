@@ -37,7 +37,8 @@ flowchart LR
   load --> db[(Encrypted database)]
   load -- "not proven" --> held[Held for a person]
   held -- accept --> load
-  db --> view[Viewers, on this computer]
+  db <--> api["API, on this computer only"]
+  api -- "HTTPS, pinned certificate, token" --> view["Viewers, on this computer"]
 ```
 
 Only the inbox watcher decrypts. The upload endpoint, the transfer and the target only ever handle ciphertext.
@@ -47,7 +48,7 @@ Only the inbox watcher decrypts. The upload endpoint, the transfer and the targe
 * **Key check first.** The public key is loaded and compared with the expected key id (`--key-id`, or the one in the config) before any file is read.
 * **No plaintext mode.** The bundle format has no unencrypted variant, and the intake refuses bundles for any other key.
 * **Read-only.** Files are opened for reading only. Files over 2 GB are skipped by default, and junctions, symlinks and links to other computers are not followed.
-* **Private addresses only.** The intake's address is checked before the scan starts, and again when connecting. Proxies are not used. Allowed: 10/8, 172.16/12, 192.168/16, 100.64/10 (VPN overlays), loopback, link-local and IPv6 fc00::/7. The intake and the web viewer drop connections from any other address.
+* **Private addresses only.** The intake's address is checked before the scan starts, and again when connecting. Proxies are not used. Allowed: 10/8, 172.16/12, 192.168/16, 100.64/10 (VPN overlays), loopback, link-local and IPv6 fc00::/7. The intake, the API and the web viewer drop connections from any other address.
 * **Looking on the other side of WSL or Docker.** When the intake's address means "this computer", the gatherer also tries `localhost` and, in WSL or a container, the computer it runs on. It checks the pinned certificate before it sends the token or the bundle.
 * **One exception, which you can turn off.** Unless setup got `--no-timestamp`, or `credgather --no-timestamp` is used for one run, the gatherer asks DigiCert, GlobalSign or Sectigo for two timestamps, whichever answers first. It sends hashes only, but they see your network's public address and when you scan. The list is built in; no other internet address can be set.
   The intake then trusts any timestamp signer that an authority in its system's list vouches for, so whoever can add an authority to the intake's computer could fake a date. With `credrem timestamp --url`, only that server's own certificate is trusted.
@@ -83,11 +84,14 @@ At the intake:
 | Database key | From a file, `CREDREM_DB_KEY` or a prompt; never on a command line | `secrets/db_key.txt` |
 | Data key | Random 256-bit key wrapped under the database key; `credrem rekey` wraps it again | `meta` table |
 | Secret values | AES-256-GCM, bound to their row | `credentials.secret_value`, on every engine |
-| PostgreSQL, SQL Server | DBAs and backups see only ciphertext for secrets. Host names, logins and paths are stored in clear. The PostgreSQL that Docker runs by default is published on 127.0.0.1 only, with a random password, and has no way out. | your server, or the volume `credrem_pgdata` |
+| PostgreSQL, SQL Server | DBAs and backups see only ciphertext for secrets. Host names, logins and paths are stored in clear. The PostgreSQL that Docker runs by default can only be reached by the intake and the API, has a random password, and has no way out. | your server, or the volume `credrem_pgdata` |
 
 * **Folders.** Setup lets only you open the deployment's folders; on Windows also Administrators and SYSTEM. `credrem serve` warns when others can, and `credrem protect` fixes it.
 * **Values are optional.** `--no-store-values` keeps only fingerprints and masked previews.
 * **Masked first.** Revealing a value is a click on one credential. It is logged with the id, never the value, and hides itself after a minute.
+* **Three parts.** The intake is the only one other computers can reach, and it only takes in bundles. The API and the web viewer listen on 127.0.0.1. With Docker each has its own container and only the keys it needs: the web viewer has no key at all, and the API can't open bundles or pose as the intake.
+* **API.** Every call needs the token of a viewer config; the server keeps only its hash. Tokens have names and are revoked one by one, at once. Requests from web pages, or under another host name, are refused even with a token. Lists hold no secrets; revealing one is a separate call, logged with the viewer's name.
+* **Viewer config.** It names the API's certificate, and a viewer talks to no other. An antivirus program that opens HTTPS puts its own in between. A viewer accepts that only on this computer, only when an administrator installed what it was made with, and only after the API signed a random number with the right certificate's key. The token is sent after that. The viewer shows it, because that program can then read the findings. Whoever can read a viewer config can read every finding.
 * **Web viewer.** On 127.0.0.1 only, with a new access link at every start. Other sites' requests are refused, a Content-Security-Policy allows only its own scripts, and it can't be framed.
 * **Host text stays text** in both viewers, and is escaped in Markdown reports. Those are always masked.
 * **Remediation scripts hold the new secrets**, encoded but not encrypted, and their backups hold the old ones. Both are readable to anyone who gets the file. Delete them after use.

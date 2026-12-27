@@ -26,12 +26,39 @@ public static class HeadlessApp
 
 public class DesktopViewerTests
 {
-    [Fact]
-    public void Reads_what_credrem_says_about_a_build()
+    /// <summary>Building takes as long as the test wants.</summary>
+    private sealed class SlowGatherers : IGatherers
     {
-        Assert.Equal((@"C:\d e\credgather.exe", "Built. It sends to https://a:1."), GathererRequest.Read(0, "Signed x\r\nBuilt C:\\d e\\credgather.exe\r\n  It holds the token\r\nBuilt. It sends to https://a:1.\r\n", ""));
-        Assert.Equal((null, "No gatherer was built: the .NET SDK isn't installed."), GathererRequest.Read(1, "Using x", "error: No gatherer was built: the .NET SDK isn't installed.\n"));
-        Assert.Contains("WARNING: could not delete", GathererRequest.Read(0, "Built x\nBuilt. ok", "WARNING: could not delete y").Message);
+        public System.Collections.Concurrent.ConcurrentQueue<string> Asked { get; } = new();
+        public TaskCompletionSource<GathererMade> Answer { get; } = new();
+        public GathererInfo Info => new(null, "https://intake.example.test:8443");
+        public GathererMade Make(string name, string? runtime, string? host) { Asked.Enqueue(name); return Answer.Task.GetAwaiter().GetResult(); }
+        public string? FileFor(string name, string? runtime) => null;
+    }
+
+    /// <summary>The API isn't running yet: the window says so, goes on trying, and then opens the viewer.</summary>
+    [AvaloniaFact]
+    public async Task Waits_for_the_API_and_then_opens()
+    {
+        var file = Path.Combine(Path.GetTempPath(), "credrem-connect-" + Guid.NewGuid().ToString("N") + ".db");
+        using var store = CredentialStore.Open(file, "test-db-key-not-real");
+        using var real = new FindingsViewer(store);
+        using var nobody = new ApiConnection(new ViewerConfig { Name = "t", ApiUrl = "https://127.0.0.1:9", CertificateSha256 = new string('a', 64), Token = "cra_x" }, new Down());
+        var opened = false;
+        var waiting = new ConnectWindow(FindingsClient.Create(nobody), () => opened = true);
+        waiting.Show();
+        await Task.Delay(200);
+        Assert.Contains(waiting.GetVisualDescendants().OfType<SelectableTextBlock>(), t => t.Text!.Contains("isn't answering", StringComparison.Ordinal));
+        Assert.False(opened);
+        waiting.Close();
+        new ConnectWindow(real, () => opened = true).Show();
+        for (var i = 0; i < 40 && !opened; i++) await Task.Delay(50);
+        Assert.True(opened);
+    }
+
+    private sealed class Down : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => throw new HttpRequestException("refused");
     }
 
     [Fact]
@@ -62,10 +89,9 @@ public class DesktopViewerTests
             File.WriteAllText(Path.Combine(dir, "failed", $"late{i}.credbundle"), "x");
             File.WriteAllText(Path.Combine(dir, "failed", $"late{i}.credbundle.error.txt"), "NOT LOADED: it comes from a different computer than the WEB01 seen before. If you know where it came from, accept it: credrem accept 754d87eb-162f-4d26-8cdb-739cc011977f --dir <setup folder>");
         }
-        var viewer = new FindingsViewer(store, inbox: dir);
-        var asked = new List<string>();
-        var answer = new TaskCompletionSource<(string? File, string Message)>();
-        var window = new MainWindow(viewer, (name, _, _) => { asked.Add(name); return answer.Task; }) { Width = 1500, Height = 900 };
+        var gatherers = new SlowGatherers();
+        var viewer = new FindingsViewer(store, inbox: dir, gatherers: gatherers);
+        var window = new MainWindow(viewer) { Width = 1500, Height = 900 };
         window.Show();
         await Task.Delay(300);
         var all = await viewer.CredentialsAsync();
@@ -574,7 +600,7 @@ public class DesktopViewerTests
         await window.NewProjectAsync();
         Assert.Empty(await viewer.CredentialsAsync());
         await Shot("desktop-project-new.png");
-        await window.ImportProjectAsync((await viewer.ProjectFilesAsync())[0].Path);
+        await window.ImportProjectAsync((await viewer.ProjectFilesAsync())[0].Name);
         Assert.Equal(19, (await viewer.CredentialsAsync()).Count);
         await Shot("desktop-project-imported.png");
         // Get gatherer, in the Project panel: asks once while building, then shows where the file is.
@@ -594,11 +620,12 @@ public class DesktopViewerTests
         await Press("Build gatherer");
         Assert.False(Named("Build gatherer").IsEnabled);
         await Press("Build gatherer");
-        Assert.Equal("default", Assert.Single(asked));
-        answer.SetResult((@"C:\credrem\gatherers\default\credgather.exe", "Built. It sends to https://intake.example.test:8443."));
+        await Task.Delay(100);
+        Assert.Equal("default", Assert.Single(gatherers.Asked));
+        gatherers.Answer.SetResult(new("credgather.exe", "Built. It sends to https://intake.example.test:8443.", @"C:\credrem\gatherers\default\credgather.exe"));
         await Task.Delay(100);
         await Shot("desktop-gatherer.png");
-        Assert.True(Named("Open its folder").IsEffectivelyVisible && Named("Build gatherer").IsEnabled);
+        Assert.True(Named("Save it...").IsEffectivelyVisible && Named("Build gatherer").IsEnabled);
         Assert.Contains(window.GetVisualDescendants().OfType<SelectableTextBlock>(), t => t.Text?.Contains("intake.example.test:8443") == true && t.IsEffectivelyVisible);
 
         window.Close();

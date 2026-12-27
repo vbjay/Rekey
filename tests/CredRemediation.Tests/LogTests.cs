@@ -65,7 +65,7 @@ public class LogTests
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(1));
-            var server = IntakeServer.RunAsync(IntakeConfig.Load(deploy.IntakeConfig), f => File.ReadAllText(f).Trim(), cts.Token);
+            var server = IntakeServer.RunAsync(IntakeConfig.Load(deploy.IntakeConfig) with { ApiPort = TestSetup.FreePort() }, f => File.ReadAllText(f).Trim(), cts.Token);
             for (var up = false; !up;)
             {
                 Assert.False(server.IsCompleted);

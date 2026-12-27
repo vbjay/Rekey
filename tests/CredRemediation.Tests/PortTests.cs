@@ -156,7 +156,7 @@ public class PortTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         a.Stop(); b.Stop();
         TestSetup.Run(dir.Path, port, "local");
         using var cts = new CancellationTokenSource();
-        var server = IntakeServer.RunAsync(IntakeConfig.Load(new Deployment(dir.Path).IntakeConfig) with { GuiPort = viewerPort }, f => File.ReadAllText(f).Trim(), cts.Token, webGui: true, openBrowser: false);
+        var server = IntakeServer.RunAsync(IntakeConfig.Load(new Deployment(dir.Path).IntakeConfig) with { GuiPort = viewerPort, ApiPort = TestSetup.FreePort() }, f => File.ReadAllText(f).Trim(), cts.Token, webGui: true, openBrowser: false);
         using var http = new HttpClient(new HttpClientHandler { ServerCertificateCustomValidationCallback = (_, _, _, _) => true });
         async Task<HttpResponseMessage> Get(string url)
         {

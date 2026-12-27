@@ -14,7 +14,7 @@ namespace CredRemediation.Desktop;
 public sealed class RemediationCard : Decorator
 {
     private static readonly IBrush Bad = Brush.Parse("#b3261e");
-    private readonly FindingsViewer _viewer;
+    private readonly IFindings _viewer;
     private readonly TextBlock _about = new() { FontSize = 16, FontWeight = FontWeight.SemiBold, Foreground = Look.Title, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _error = new() { Foreground = Bad, TextWrapping = TextWrapping.Wrap, IsVisible = false };
     private readonly RadioButton _all = new() { GroupName = "remedy-scope", IsChecked = true }, _one = new() { GroupName = "remedy-scope" };
@@ -32,7 +32,7 @@ public sealed class RemediationCard : Decorator
     private string _shown = "";
     private int _generation;
 
-    public RemediationCard(FindingsViewer viewer)
+    public RemediationCard(IFindings viewer)
     {
         _viewer = viewer;
         var steps = new StackPanel { Spacing = 4, Children = { Text("⚠ " + RemediationAdvice.Title, 17, true, Bad), Text(RemediationAdvice.Text, bold: true) } };

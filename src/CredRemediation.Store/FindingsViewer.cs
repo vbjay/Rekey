@@ -37,10 +37,12 @@ public sealed record ProposalView(string Result, string Method, string Reason, I
 public sealed record SummaryView(int Credentials, int NeedsRotation, int Rotated, int Hosts, int Bundles, int Groups, string Provider, string Database, string Project);
 
 /// <summary>
-/// What the Blazor and Avalonia viewers do with the findings database, in one place. Thread-safe (one call at a time),
-/// so a UI and the intake's watcher can share the process. Secret values leave only through <see cref="Reveal"/>.
+/// What the viewers do with the findings database, in one place: the API has one of these for each viewer window. One call at a time.
+/// Secret values leave only through <see cref="RevealAsync"/>.
 /// </summary>
-public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit = null, string? inbox = null) : IDisposable
+/// <param name="who">The viewer, for the log.</param>
+/// <param name="project">The project the window already shows, when the API started again since. Null: the present one.</param>
+public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit = null, string? inbox = null, string who = "the viewer", string? project = null, IGatherers? gatherers = null) : IFindings, IDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -49,6 +51,9 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     /// <summary>Asked again on every refresh.</summary>
     private static readonly HashSet<string> Reads = [nameof(SummaryAsync), nameof(CredentialsAsync), nameof(DetailAsync), nameof(GroupsAsync), nameof(GroupNamesAsync), nameof(HostsAsync),
         nameof(BundlesAsync), nameof(SuffixesAsync), nameof(ResolutionsAsync), nameof(ProjectHasDataAsync), nameof(ProjectFilesAsync), nameof(WarningsAsync)];
+
+    /// <param name="call">As in the API: without Async.</param>
+    public static bool IsRead(string call) => Reads.Contains(call + "Async");
 
     private async Task<T> Run<T>(Func<Task<T>> f, [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
@@ -73,17 +78,19 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     }
 
     /// <summary>Closes a warning. For an upload that wasn't loaded this deletes the bundle; ask <see cref="ViewerWarning.AskBeforeClosing"/> first.</summary>
-    public async Task CloseWarningAsync(ViewerWarning w)
+    public async Task<bool> CloseWarningAsync(ViewerWarning warning)
     {
+        var w = warning;
         if (!w.CanClose) throw new ArgumentException("This warning can't be closed.");
         if (w is HeldUploadWarning { Upload: var u })
         {
             await Task.Run(() => HeldUploads.Delete(inbox ?? throw new InvalidOperationException("This viewer doesn't know the inbox."), u));
             audit?.Warning("deleted {File}, which was not loaded (from {Host}; {Reason})", u.File, u.Host ?? "unknown host", u.Reason);
-            return;
+            return true;
         }
         await Run(() => { store.CloseWarning(w); return true; });
         audit?.Information("warning {Warning} closed", w.Key);
+        return true;
     }
 
     public Task<SummaryView> SummaryAsync() => Run(() =>
@@ -114,7 +121,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     });
 
     /// <summary>Returns the stored secret value (null when none is stored) and records that it was shown.</summary>
-    public Task<string?> Reveal(long id, string who) => Run(() =>
+    public Task<string?> RevealAsync(long id) => Run(() =>
     {
         CheckProject();
         var value = store.GetCredential(id).SecretValue;
@@ -132,7 +139,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
 
     public Task<RemediationPlan> PlanRemediationAsync(IReadOnlyCollection<long> ids, bool wholeGroup) => Run(() => store.PlanRemediation(ids, wholeGroup));
 
-    public Task CheckRemediationAsync(IReadOnlyList<RemediationEntry> entries) => Run(() => { CheckProject(); store.CheckRemediation(entries); return 0; });
+    public Task<bool> CheckRemediationAsync(IReadOnlyList<RemediationEntry> entries) => Run(() => { CheckProject(); store.CheckRemediation(entries); return true; });
 
     /// <summary>One script for each host (see <see cref="CredentialStore.MakeRemediation"/>). The new values are not kept.</summary>
     public Task<IReadOnlyList<RemediationScript>> MakeRemediationAsync(IReadOnlyList<RemediationEntry> entries) => Run(() =>
@@ -250,8 +257,8 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     public Task<IReadOnlyList<ResolutionView>> ResolutionsAsync() => Run<IReadOnlyList<ResolutionView>>(() =>
         store.ListResolutions().Select(r => new ResolutionView(r.Name, r.Address, r.Error, r.Source, r.Host)).ToList());
 
-    public Task<bool> AddSuffixAsync(string s) => Run(() => { store.AddDnsSuffix(s); return true; });
-    public Task<bool> RemoveSuffixAsync(string s) => Run(() => store.RemoveDnsSuffix(s));
+    public Task<bool> AddSuffixAsync(string suffix) => Run(() => { store.AddDnsSuffix(suffix); return true; });
+    public Task<bool> RemoveSuffixAsync(string suffix) => Run(() => store.RemoveDnsSuffix(suffix));
     public Task<bool> AddAliasAsync(string name, string target) => Run(() => { store.AddAlias(name, target); return true; });
     public Task<bool> RemoveAliasAsync(string name) => Run(() => store.RemoveAlias(name));
 
@@ -310,7 +317,10 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
 
     // ---------------------------------------------------------------- projects
 
-    private string _project = store.ProjectId;
+    private string _project = project ?? store.ProjectId;
+
+    /// <summary>The project this window has loaded.</summary>
+    public ApiState State => new(_project, NextUndo, CanExport, ProjectsFolder);
 
     /// <summary>Goes up when another project takes over, here or in another window. Credential numbers start over then, so selections must be dropped.</summary>
     public int Generation { get; private set; }
@@ -332,6 +342,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         Generation++;
     }
 
+    string? IFindings.Wrapper => null;
     public bool CanExport => store.CanExport;
     public string? ProjectsFolder => store.ProjectsFolder;
 
@@ -361,7 +372,59 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         ReplaceProject(options, typed, "new project started", () => store.NewProject(name, options));
 
     public Task<ProjectChange> ImportProjectAsync(string file, string? password, ProjectOptions options, string? typed = null) =>
-        ReplaceProject(options, typed, $"project imported from {file}", () => store.ImportProject(file, string.IsNullOrEmpty(password) ? null : password, options));
+        ReplaceProject(options, typed, $"project imported from {Path.GetFileName(file)}", () => store.ImportProject(Known(file).Path, string.IsNullOrEmpty(password) ? null : password, options));
+
+    /// <summary>Only files in the projects folder, whatever a client asks for.</summary>
+    private ProjectFile Known(string file) => store.ProjectFiles().FirstOrDefault(f => f.Name == Path.GetFileName(file) && (file == f.Name || file == f.Path))
+        ?? throw new KeyNotFoundException($"There is no project file {Path.GetFileName(file)} in the projects folder.");
+
+    public Task<Stream> OpenProjectFileAsync(string name) => Run<Stream>(() =>
+    {
+        var file = File.OpenRead(Known(name).Path);
+        audit?.Information("project file {File} downloaded by {Viewer}", name, who);
+        return file;
+    });
+
+    public async Task<string> AddProjectFileAsync(string name, Stream content)
+    {
+        var folder = ProjectsFolder ?? throw new InvalidOperationException("Projects can't be imported into this database.");
+        var stem = string.Concat(Path.GetFileNameWithoutExtension(name.Replace('\\', '/')).Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' or ' ' ? c : '-')).Trim();
+        if (stem.Length is 0 or > 100) throw new ArgumentException("Give the project file a shorter, plain name.");
+        Directory.CreateDirectory(folder);
+        var partial = Path.Combine(folder, $".{Guid.NewGuid():N}.partial");
+        try
+        {
+            await using (var to = File.Create(partial)) await content.CopyToAsync(to);
+            var file = stem + CredentialStore.ProjectExtension;
+            for (var n = 2; File.Exists(Path.Combine(folder, file)); n++) file = $"{stem}-{n}{CredentialStore.ProjectExtension}";
+            File.Move(partial, Path.Combine(folder, file));
+            audit?.Information("project file {File} added by {Viewer}", file, who);
+            return file;
+        }
+        finally { File.Delete(partial); }
+    }
+
+    // ---------------------------------------------------------------- gatherers. Not one at a time with the rest: a build takes a minute.
+
+    private static readonly SemaphoreSlim Building = new(1, 1);
+
+    public Task<GathererInfo> GathererAsync() => Task.FromResult(gatherers?.Info ?? new GathererInfo("The API wasn't started from a credrem setup folder.", ""));
+
+    public async Task<GathererMade> MakeGathererAsync(string name, string? runtime, string? host)
+    {
+        if (gatherers is null) return new(null, (await GathererAsync()).Unavailable!);
+        await Building.WaitAsync();
+        try
+        {
+            var made = await Task.Run(() => gatherers.Make(name, runtime, host));
+            audit?.Information("gatherer {Gatherer} asked for by {Viewer}: {Result}", name, who, made.Message);
+            return made;
+        }
+        finally { Building.Release(); }
+    }
+
+    public Task<Stream> OpenGathererAsync(string name, string? runtime) => gatherers?.FileFor(name, runtime) is { } file
+        ? Task.FromResult<Stream>(File.OpenRead(file)) : throw new KeyNotFoundException("There is no such gatherer. Build it first.");
 
     private Task<ProjectChange> ReplaceProject(ProjectOptions options, string? typed, string what, Func<ProjectChange> replace) => Run(() =>
     {

@@ -59,13 +59,11 @@ FROM build AS desktop-build
 RUN AVALONIA_TELEMETRY_OPTOUT=1 dotnet publish src/CredRemediation.Desktop/CredRemediation.Desktop.csproj -c Release --use-current-runtime --self-contained \
       -p:PublishSingleFile=false -p:DebugType=none -o /out/desktop
 
-# On top of the intake, whose credrem builds gatherers for it.
-FROM intake AS desktop
+# Only the viewer: it asks the API for everything.
+FROM mcr.microsoft.com/dotnet/runtime-deps:10.0 AS desktop
 LABEL org.opencontainers.image.title="credrem desktop viewer"
-USER root
 RUN apt-get update && apt-get install -y --no-install-recommends libx11-6 libice6 libsm6 libxext6 libxi6 libxrandr2 libxcursor1 libfontconfig1 fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
 COPY --from=desktop-build /out/desktop/ /desktop/
-RUN ln -s /usr/local/bin/credrem /desktop/credrem   # for "Get gatherer"
 USER 1654
 ENTRYPOINT ["/desktop/credrem-desktop"]
 CMD []

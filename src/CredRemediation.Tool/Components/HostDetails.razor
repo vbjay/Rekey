@@ -1,4 +1,3 @@
-@inject FindingsViewer Viewer
 @implements IDisposable
 @* What the gatherer recorded about the selected host. Shown on the Details panel, with the list or in a tab of its own. *@
 @if (_error is not null) { <p class="error" role="alert">@_error</p> }
@@ -53,6 +52,7 @@ else
 }
 
 @code {
+    private IFindings Viewer => Link.Viewer;
     [Parameter, EditorRequired] public required ListLink Link { get; set; }
 
     private ListLink? _joined;

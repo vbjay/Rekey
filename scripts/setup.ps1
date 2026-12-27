@@ -34,7 +34,7 @@ docker run --rm -it -v "${full}:/deploy" credrem/intake:latest setup --dir /depl
 if ($LASTEXITCODE -ne 0) { throw 'Setup failed; the reason is above.' }
 if (Select-String -Path (Join-Path $full '.env') -Pattern '^DB_REPLICAS=1' -Quiet) { Add-DatabaseVolume }
 # Only you, Administrators (S-1-5-32-544) and SYSTEM (S-1-5-18) can open the deployment's folders.
-foreach ($d in 'secrets','keys','tls','config','inbox','data','gatherers') {
+foreach ($d in 'secrets','keys','tls','config','inbox','data','gatherers','viewers','run') {
   icacls (Join-Path $full $d) /inheritance:r /grant:r "$($env:USERDOMAIN)\$($env:USERNAME):(OI)(CI)F" '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "Could not lock $d. Run this again as administrator." }
 }

@@ -35,9 +35,9 @@ public class SetupDefaultsTests
     {
         using var dir = new TempDir();
         var d = new Deployment(dir.Path);
-        IntakeConfig Set(StoreProvider? provider = null, string? file = null, int? dbPort = null, bool force = false)
+        IntakeConfig Set(StoreProvider? provider = null, string? file = null, int? apiPort = null, bool force = false)
         {
-            Setup.Run(SetupDefaults.Options(dir.Path, SetupDefaults.Before(d), provider, null, ["localhost"], null, "docker", [], force, file, _ => true, dbPort: dbPort));
+            Setup.Run(SetupDefaults.Options(dir.Path, SetupDefaults.Before(d), provider, null, ["localhost"], null, "docker", [], force, file, _ => true, apiPort: apiPort));
             return IntakeConfig.Load(d.IntakeConfig);
         }
         string[] Env() => File.ReadAllLines(dir.File(".env"));
@@ -46,30 +46,32 @@ public class SetupDefaultsTests
 
         var cfg = Set();
         var password = File.ReadAllText(passwordFile);
-        Assert.Equal((StoreProvider.Postgres, 8550), (cfg.Provider, cfg.DatabaseLocalPort));
+        Assert.Equal((StoreProvider.Postgres, 8546, 8445), (cfg.Provider, cfg.ApiLocalPort, cfg.ApiPortInUse));
         Assert.Contains("DB_REPLICAS=1", Env());
-        Assert.Contains("DB_PORT=8550", Env());
+        Assert.Contains("API_PORT=8546", Env());
         Assert.Contains("DB_VOLUME_EXTERNAL=true", Env()); // 'down -v' leaves the findings alone
         Assert.Contains("Host=db;", Host(true));
-        var outside = new Npgsql.NpgsqlConnectionStringBuilder(Host(false)); // as the desktop viewer opens it
-        Assert.Equal(("127.0.0.1", 8550, "credrem", password), (outside.Host, outside.Port, outside.Database, outside.Password));
+        Assert.Contains("inside Docker", Assert.Throws<InvalidOperationException>(() => Host(false)).Message); // no port of it is published
+        var viewer = ViewerConfig.Load(Viewers.FileOf(d, Viewers.Desktop));
+        Assert.Equal("https://127.0.0.1:8546", viewer.ApiUrl);
         foreach (var f in new[] { d.IntakeConfig, d.Info, dir.File(".env"), dir.File("docker-compose.yml") }) Assert.DoesNotContain(password, File.ReadAllText(f));
 
-        Assert.Equal(9550, Set(dbPort: 9550, force: true).DatabaseLocalPort);
-        Assert.Equal(9550, Set().DatabaseLocalPort); // stays
+        Assert.Equal(9550, Set(apiPort: 9550, force: true).ApiLocalPort);
+        Assert.Equal(("https://127.0.0.1:9550", File.ReadAllText(d.ApiCertificateHash).Trim(), viewer.Token), (ViewerConfig.Load(Viewers.FileOf(d, Viewers.Desktop)).ApiUrl, ViewerConfig.Load(Viewers.FileOf(d, Viewers.Desktop)).CertificateSha256, ViewerConfig.Load(Viewers.FileOf(d, Viewers.Desktop)).Token));
+        Assert.Equal(9550, Set().ApiLocalPort); // stays
         Assert.Equal(password, File.ReadAllText(passwordFile)); // also with --force: the database keeps the first one
-        Assert.Contains("DB_PORT=9550", Env());
-        Assert.Contains("PostgreSQL can't use port 8543", Assert.Throws<ArgumentException>(() => Set(dbPort: 8543)).Message);
+        Assert.Contains("API_PORT=9550", Env());
+        Assert.Contains("The API can't use port 8543", Assert.Throws<ArgumentException>(() => Set(apiPort: 8543)).Message);
 
         File.WriteAllText(dir.File("pg.txt"), "Host=pg.example.test;Username=u;Password=FakePw1");
         for (var i = 0; i < 2; i++) // the second time without the file: the server given before stays
         {
-            Assert.Null(Set(StoreProvider.Postgres, i == 0 ? dir.File("pg.txt") : null).DatabaseLocalPort);
+            Set(StoreProvider.Postgres, i == 0 ? dir.File("pg.txt") : null);
             Assert.Contains("DB_REPLICAS=0", Env());
             Assert.Contains("Host=pg.example.test", Host(false));
         }
         cfg = Set(StoreProvider.Sqlite);
-        Assert.Equal((StoreProvider.Sqlite, (int?)null), (cfg.Provider, cfg.DatabaseLocalPort));
+        Assert.Equal(StoreProvider.Sqlite, cfg.Provider);
         Assert.Contains("DB_REPLICAS=0", Env());
         Assert.Equal(StoreProvider.Sqlite, Set().Provider); // a deployment with SQLite keeps it
     }
@@ -281,7 +283,7 @@ public class SetupDefaultsTests
         Setup.Run(new Setup.Options(dir.Path, StoreProvider.Sqlite, null, ["localhost", "127.0.0.1", "10.1.2.3", "10.1.2.4"], 18443, "local", [], false));
         Assert.Equal("first", IntakeConfig.Load(d.IntakeConfig).SetUpBy!.User);
 
-        Assert.Null(new GathererMaker(d, cfg, "").Make("../x").File);
+        Assert.Null(new GathererMaker(d, cfg, "").Make("../x", null, null).File);
 
         // A host name given to the builder is used, remembered for later gatherers, and kept when built again without one.
         var pin = File.ReadAllText(d.CertificateHash).Trim();

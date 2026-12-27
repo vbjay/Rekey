@@ -53,7 +53,7 @@ public class SeqSetupTests
         }
 
         Assert.Null(Again(noSeq: true).SeqUrl);
-        Assert.False(Directory.Exists(Path.Combine(d.Secrets, "seq")));
+        Assert.Empty(Directory.GetFiles(Path.Combine(d.Secrets, "seq"))); // the folder itself is there: the API's container gets it
         Assert.Null(ViewerLink.LogViewer(Again()));
         Assert.Contains("SEQ_REPLICAS=0", File.ReadAllLines(dir.File(".env")));
 

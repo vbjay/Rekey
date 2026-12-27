@@ -7,6 +7,8 @@ public abstract class ListPanel : ComponentBase, IDisposable
 {
     [Parameter, EditorRequired] public required ListLink Link { get; set; }
 
+    protected CredRemediation.Store.IFindings Viewer => Link.Viewer;
+
     private ListLink? _joined;
     protected string? Error { get; set; }
 

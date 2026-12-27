@@ -62,20 +62,25 @@ flowchart LR
       S["credrem setup<br/>runs first, then stops"]
     end
     subgraph IC["intake container<br/>image: credrem/intake"]
-      I["Intake<br/>port 8543"]
-      W["Web viewer<br/>port 8544"]
+      I["Intake<br/>receives bundles only<br/>port 8543"]
+    end
+    subgraph AC["api container<br/>image: credrem/intake"]
+      A["API for the viewers<br/>port 8546"]
       GB["Gatherer builder<br/>.NET 10 SDK"]
+    end
+    subgraph WC["web container<br/>image: credrem/intake"]
+      W["Web viewer<br/>port 8544"]
     end
     subgraph DC["desktop container<br/>image: credrem/desktop"]
       DV["Desktop viewer<br/>opens a window"]
     end
     subgraph PC["db container<br/>image: postgres:19-alpine"]
-      P["PostgreSQL 19 server<br/>serves the database credrem<br/>port 8550"]
+      P["PostgreSQL 19 server<br/>serves the database credrem<br/>not reachable from outside"]
     end
     subgraph QC["seq container<br/>image: datalust/seq"]
       Q["Seq server<br/>log search website<br/>port 8545"]
     end
-    CV[("Storage volume<br/>credrem_config<br/><br/>keys, secrets, config,<br/>inbox, gatherers")]
+    CV[("Storage volume<br/>credrem_config<br/><br/>keys, secrets, config,<br/>inbox, gatherers,<br/>viewer configs")]
     PV[("Storage volume<br/>credrem_pgdata<br/><br/>files of the database<br/>credrem: the findings")]
     SV[("Storage volume<br/>credrem_seqdata<br/><br/>Seq's files:<br/>logs and traces")]
   end
@@ -84,22 +89,23 @@ flowchart LR
   B -->|"findings"| W
   B -->|"logs"| Q
   I -->|"adds findings (SQL)"| P
-  W -->|"SQL"| P
-  DV -->|"SQL"| P
-  DW -.->|"SQL, port 8550"| P
+  W -->|"HTTPS + token"| A
+  DV -->|"HTTPS + token"| A
+  DW -.->|"HTTPS + token,<br/>port 8546"| A
+  A -->|"reads and changes<br/>findings (SQL)"| P
   I -->|"sends logs"| Q
+  A -->|"sends logs"| Q
   P ==>|"reads and writes<br/>/var/lib/postgresql"| PV
   Q ==>|"reads and writes<br/>/data"| SV
   S ==>|"makes keys and config"| CV
   I ==>|"keys, config, inbox"| CV
   GB ==>|"finished gatherers"| CV
-  DV ==>|"keys, config"| CV
 
   classDef program fill:#1d4ed8,stroke:#93c5fd,color:#ffffff
   classDef viewer fill:#047857,stroke:#6ee7b7,color:#ffffff
   classDef storage fill:#b45309,stroke:#fcd34d,color:#ffffff
   classDef outside fill:#4b5563,stroke:#d1d5db,color:#ffffff
-  class S,I,GB,P,Q program
+  class S,I,A,GB,P,Q program
   class W,DV,DW viewer
   class CV,PV,SV storage
   class G,B outside
@@ -107,15 +113,17 @@ flowchart LR
 
 Blue is a running program and green a viewer, each inside its container. Orange is storage on disk. Thin arrows are connections; thick arrows read or write files in a volume. The dotted one is optional: see [Viewers](#viewers).
 
-**The database, step by step:** the image `postgres:19-alpine` holds only the PostgreSQL 19 program. The `db` container runs that program, which serves the database `credrem`. The intake and the viewers ask it over the network and never
-touch its files. It keeps those files in the volume `credrem_pgdata`. So the image can be updated and the container removed, and the findings stay. Seq works the same way: program from the image `datalust/seq`, files in `credrem_seqdata`.
+**The database, step by step:** the image `postgres:19-alpine` holds only the PostgreSQL 19 program. The `db` container runs that program, which serves the database `credrem`. The intake and the API ask it over the network and never
+touch its files. The viewers never ask it: they ask the API. It keeps those files in the volume `credrem_pgdata`. So the image can be updated and the container removed, and the findings stay. Seq works the same way: program from the image `datalust/seq`, files in `credrem_seqdata`.
 
-Not drawn: `seq-key`, which gives Seq its API key once per start, and that `db`, `seq` and `seq-key` can read their own password in `credrem_config`, and nothing else there.
+Not drawn: `seq-key`, which gives Seq its API key once per start, and that `db`, `seq`, `seq-key`, `web` and `desktop` can read their own password or viewer config in `credrem_config`, and nothing else there.
 
 | Service | Runs | What it does |
 | --- | --- | --- |
 | `setup` | first, then stops | Creates the deployment when there is none, otherwise checks it. Has no network. |
-| `intake` | always | Receives bundles over HTTPS, watches the inbox, decrypts and stores. Also serves the web viewer and builds gatherers. |
+| `intake` | always | Receives bundles over HTTPS, watches the inbox, decrypts and stores. Nobody can read findings through it. |
+| `api` | always | Gives the viewers the findings, over HTTPS, and builds gatherers for them. Answers only a viewer with a valid config. |
+| `web` | always | The web viewer. It idles with `INTAKE_GUI=none`. |
 | `seq` | always, unless turned off | [Seq](https://datalust.co/seq), to search logs and traces. |
 | `seq-key` | once per start | Gives Seq the API key that setup made. That key can only add logs. |
 | `db` | always, unless another database was chosen | PostgreSQL, for the findings. It can't reach the internet. |
@@ -131,9 +139,9 @@ Not drawn: `seq-key`, which gives Seq its API key once per start, and that `db`,
 | 8543 | intake (HTTPS) | your private network |
 | 8544 | web viewer | this computer only |
 | 8545 | Seq | this computer only |
-| 8550 | PostgreSQL, for tools on this computer | this computer only, with its password |
+| 8546 | API for the viewers (HTTPS) | this computer only (Windows and WSL included), with a viewer config |
 
-They differ from the ports used without Docker (8443 and 8444) and from the usual ones of Seq (5341) and PostgreSQL (5432), so all of them can run side by side.
+PostgreSQL has no port outside Docker. The others differ from the ports used without Docker (8443, 8444 and 8445) and from Seq's usual one (5341), so all of them can run side by side.
 
 Settings are variables. For the first run, put them in front of the command; afterwards they are in `.env` beside `docker-compose.yml`.
 
@@ -142,7 +150,7 @@ Settings are variables. For the first run, put them in front of the command; aft
 | `CREDREM_DIR` | (empty: a Docker volume) | Keep keys and config in this folder instead. For the scripts. A full path, not on a Windows drive (`/mnt/c`). |
 | `CREDREM_PUBLIC_HOST` | `localhost` | Name gatherers use for this computer. First run only. |
 | `CREDREM_UID`, `CREDREM_GID` | `1000` | The user the containers run as, who owns the files. |
-| `INTAKE_PORT`, `GUI_PORT`, `SEQ_PORT`, `DB_PORT` | 8543, 8544, 8545, 8550 | Ports on this computer. |
+| `INTAKE_PORT`, `GUI_PORT`, `SEQ_PORT`, `API_PORT` | 8543, 8544, 8545, 8546 | Ports on this computer. |
 | `CREDREM_IMAGE`, `CREDREM_PULL_POLICY` | `credrem/intake:latest`, `never` | Use a [published image](#publishing-the-image) instead of building one: its name, and `missing`. |
 | `INTAKE_GUI` | `web` | `none` turns the web viewer off. |
 | `SEQ_REPLICAS`, `DB_REPLICAS` | `1` | Set by setup when Seq or PostgreSQL isn't wanted; don't change them by hand. |
@@ -155,7 +163,7 @@ CREDREM_PUBLIC_HOST=intake.example.com scripts/docker-up.sh
 To change ports, database or names of an existing deployment, run setup again with only what should change; it keeps the rest. Then recreate the containers:
 
 ```sh
-scripts/setup.sh --port 9543 --gui-port 9544 --seq-port 9545 --db-port 9550
+scripts/setup.sh --port 9543 --gui-port 9544 --seq-port 9545 --api-port 9546
 docker compose up -d --force-recreate
 ```
 
@@ -190,18 +198,20 @@ So `down` is safe, and `down -v` deletes everything: make a [backup](#backup-and
 | --- | --- | --- |
 | `secrets/` | database key, key and certificate passwords, the passwords of PostgreSQL and Seq | read-only |
 | `keys/` | the private key that opens bundles, and the key that signs gatherer configs | read-only |
-| `tls/` | the intake's certificate | read-only |
-| `config/` | `intake.json`, upload tokens (only their hashes) | writable |
+| `tls/` | the certificates of the intake and the API | read-only |
+| `config/` | `intake.json`, upload and API tokens (only their hashes) | writable |
 | `inbox/` | arriving bundles, then `processed/` and `failed/` | writable |
 | `data/` | the SQLite database, if you chose that | writable |
 | `gatherers/` | gatherer configs and finished programs. **They hold upload tokens.** | writable |
+| `viewers/` | the configs of the viewers. **Each opens every finding.** | writable |
+| `run/` | the web viewer's link | read-only |
 
 To look at or change something in it, copy it out and back. In the intake each folder is at `/`:
 
 ```sh
 docker compose cp intake:/config/intake.json .
 docker compose cp intake.json intake:/config/
-docker compose restart intake
+docker compose restart intake api
 ```
 
 Settings that setup knows are better changed with `scripts/setup.sh`. With `CREDREM_DIR`, the same folders are in that folder, beside its `docker-compose.yml` and `.env`. Setup replaces the compose file there when it is run
@@ -213,7 +223,7 @@ The normal setup is compose: separate containers that each do one thing, with Po
 in an encrypted SQLite file in its volume, and its logs are in `docker logs credrem`. The first start sets up the volume with defaults and new keys; every later start uses them:
 
 ```sh
-docker run -d --name credrem -p 8443:8443 -p 127.0.0.1:8444:8444 -v credrem:/deploy credrem/intake
+docker run -d --name credrem -p 8443:8443 -p 127.0.0.1:8444:8444 -p 127.0.0.1:8445:8445 -v credrem:/deploy credrem/intake
 docker exec credrem get-viewer
 ```
 
@@ -227,6 +237,7 @@ flowchart LR
     subgraph IC["credrem container<br/>image: credrem/intake"]
       I["Intake<br/>port 8443"]
       W["Web viewer<br/>port 8444"]
+      A["API<br/>port 8445"]
       GB["Gatherer builder<br/>.NET 10 SDK"]
     end
     V[("Storage volume<br/>credrem<br/><br/>keys, secrets, config,<br/>inbox, gatherers,<br/>SQLite database file:<br/>the findings")]
@@ -235,14 +246,15 @@ flowchart LR
   G -->|"encrypted bundles"| I
   B -->|"findings"| W
   I ==>|"keys, config, inbox,<br/>adds findings"| V
-  W ==>|"reads findings"| V
+  W -->|"HTTPS + token"| A
+  A ==>|"reads and changes findings"| V
   GB ==>|"finished gatherers"| V
 
   classDef program fill:#1d4ed8,stroke:#93c5fd,color:#ffffff
   classDef viewer fill:#047857,stroke:#6ee7b7,color:#ffffff
   classDef storage fill:#b45309,stroke:#fcd34d,color:#ffffff
   classDef outside fill:#4b5563,stroke:#d1d5db,color:#ffffff
-  class I,GB program
+  class I,A,GB program
   class W viewer
   class V storage
   class G,B outside
@@ -257,11 +269,11 @@ docker run --rm -v credrem:/deploy credrem/intake setup --public-host intake.exa
 docker run --rm -v credrem:/deploy credrem/intake setup --help
 ```
 
-* Another port must be the same on both sides: `setup --port 9443 --gui-port 9444`, then `-p 9443:9443 -p 127.0.0.1:9444:9444`.
+* Another port must be the same on both sides: `setup --port 9443 --gui-port 9444 --api-port 9445`, then `-p 9443:9443 -p 127.0.0.1:9444:9444 -p 127.0.0.1:9445:9445`. Port 8445 is only for a desktop viewer outside the container; leave it out if you don't use one.
 * A database or Seq you already run: `--postgres-connection-file`, `--sqlserver-connection-file`, `--seq-url`. Give the file with `-v /path/db.txt:/tmp/db.txt:ro`; setup copies it into the volume.
 * Any credrem command: `docker exec credrem credrem token list`.
 * A gatherer: `docker exec credrem credrem build-gatherer --name site-a --runtime win-x64 --current`, then `docker cp credrem:/deploy/gatherers/site-a .`. Or **Get gatherer** in the web viewer.
-* Always keep `127.0.0.1:` in front of the viewer's port, or other computers can reach it.
+* Always keep `127.0.0.1:` in front of the ports of the viewer and the API, or other computers can reach them.
 
 Without a volume it doesn't start, since the keys would be lost with the container.
 
@@ -366,26 +378,39 @@ scripts/desktop-wsl.sh                    # desktop viewer in WSL or on a Linux 
 
 The web viewer's link holds an access token that changes on every start. Without it, every request is refused.
 
-`desktop-wsl.sh` builds the desktop viewer, opens it and returns. It runs in a container, so the keys stay in Docker and nothing has to be installed. It needs WSLg for the window (`wsl --update`) and can read and save files
-in your home folder only. A gatherer it builds is in the volume: **Save a copy...** puts it in your home folder. Close it before `docker compose down`, which otherwise can't remove the network and volumes it uses.
+`desktop-wsl.sh` builds the desktop viewer, opens it and returns. It runs in a container that has only its viewer config, and nothing has to be installed. It needs WSLg for the window (`wsl --update`) and can read and save files
+in your home folder only. A gatherer it builds is in the volume: **Save it...** puts it in your home folder. Close it before `docker compose down`, which otherwise can't remove the network and volumes it uses.
 
-**A viewer outside Docker.** The desktop viewer can also run in Windows, or anywhere on this computer, while the containers run. No volume is shared for that: it asks the PostgreSQL server on `127.0.0.1:8550`. It needs a copy of these
-files from the volume, in a folder with the same subfolders:
+### How viewers get the findings
 
+Every viewer asks the API, at `https://127.0.0.1:8546`. None of them opens the database. The API answers only a viewer that has a **viewer config**: a small file with the API's address, the SHA-256 of its certificate, and a token.
+Setup makes two, `viewers/web.json` for the web viewer and `viewers/desktop.json` for the desktop viewer, and the scripts hand them over. Nothing has to be typed.
+
+**The desktop viewer in Windows**, or anywhere else on this computer, while the containers run:
+
+```powershell
+wsl -d Ubuntu --cd <source folder in WSL> -- docker compose cp intake:/viewers/desktop.json .
+credrem-desktop.exe --config desktop.json
 ```
-config/intake.json
-secrets/db_connection.txt
-secrets/db_key.txt
-secrets/seq/api_key.txt       (only so its logs go to Seq too)
+
+That config opens every finding and secret. Keep it in a folder only you can read; it stays valid when the containers are updated. Beside `credrem-desktop.exe` it is found without `--config`. When the containers aren't running, the viewer says so and waits.
+
+One more viewer, for another person on this computer, gets its own config, which can be taken back without the others noticing:
+
+```sh
+docker compose exec intake credrem viewer-config --name laptop    # writes viewers/laptop.json
+docker compose cp intake:/viewers/laptop.json .
+docker compose exec intake credrem api-token list
+docker compose exec intake credrem api-token revoke laptop        # works at once
 ```
 
-Then `credrem-desktop.exe --config <folder>\config\intake.json`. Those files open every finding: keep the folder readable by you alone, and delete it afterwards. **Get gatherer** doesn't work there. With SQLite it isn't possible, because
-there is no server to ask.
+If you revoke `web` or `desktop` itself, run `scripts/setup.sh` and `docker compose up -d --force-recreate` for new ones.
 
-Windows can't open Docker's volumes in WSL: their files belong to root. A deployment in a WSL folder (`CREDREM_DIR`) it can open without copies, and then every program that runs as you in Windows can read those keys too:
-`credrem-desktop.exe --config \\wsl.localhost\Ubuntu\opt\credrem\config\intake.json`
+**Antivirus that opens HTTPS**, such as Avast's Web Shield, puts its own certificate in place of the API's. The viewer accepts that only when all of this holds: the API is on this computer, an administrator of this computer installed what
+the certificate was made with, and the API proved that it has the key of the certificate named in the config. The token is sent only after that proof. The viewer then shows **read along by ...** at the top, because such a program can read what the viewer shows.
+To stop that, add `https://127.0.0.1:8546` to its exceptions. Gatherers never accept a replaced certificate.
 
-The web viewer is part of the intake (`credrem serve`), so it always runs where the intake does. Your browser is what runs outside: its link also works in Windows.
+The web viewer runs in Docker, and its link also works in a browser in Windows.
 
 `scripts/docker-up.sh --open` opens all three. When one can't open, the others still do, and the script ends with exit code 1.
 
@@ -441,7 +466,7 @@ In the source folder, or in the folder of `CREDREM_DIR`:
 docker compose ps                      # what is running
 docker compose up -d                   # start
 docker compose stop                    # stop, keep everything
-docker compose restart intake          # after editing config/intake.json
+docker compose restart intake api      # after editing config/intake.json
 docker compose down                    # remove the containers; your data stays
 docker compose exec intake credrem token list
 docker compose exec intake credrem token revoke site-a
@@ -496,14 +521,14 @@ Behind a proxy that opens HTTPS, give the build its certificate: `docker build -
 
 ## Backup and restore
 
-Two things belong together: the volume with the keys and config, and the findings. Stop the intake first, so nothing changes meanwhile:
+Two things belong together: the volume with the keys and config, and the findings. Stop the intake and the API first, so nothing changes meanwhile:
 
 ```sh
-docker compose stop intake
+docker compose stop intake api
 umask 077
 docker compose exec -T db pg_dump -U credrem credrem > credrem.sql
 docker run --rm --user 0 --entrypoint tar -v credrem_config:/deploy:ro credrem/intake czpf - -C /deploy . > credrem-config.tgz
-docker compose start intake
+docker compose start intake api
 ```
 
 These two files open everything: store them encrypted, off this computer, and delete them here. With SQLite, the findings are already in the second one. For a deployment in a folder, save that folder instead of the volume.
@@ -540,9 +565,10 @@ With `docker run`: `docker rm -f credrem && docker volume rm credrem`.
 
 ## How the containers are locked down
 
-* The intake, Seq and the gatherer run with a read-only disk, without extra rights, and can't gain any. The intake and Seq run as your user, not root.
+* The intake, the API, the viewers, Seq and the gatherer run with a read-only disk, without extra rights, and can't gain any. All but the gatherer and `setup` run as your user, not root.
 * `setup` runs as root because Docker makes volumes and missing folders as root. It has no network, and hands what it makes to your user.
-* The web viewer, Seq and PostgreSQL are published on 127.0.0.1 only. PostgreSQL asks for its random password there.
+* Only the intake can be reached from other computers, and it only takes in bundles. The web viewer, the API and Seq are published on 127.0.0.1 only. PostgreSQL isn't published at all.
+* The viewers' containers have their own viewer config and nothing else: no database password, no keys. The API has the database, but not the key that opens bundles, nor the intake's certificate.
 * Seq and PostgreSQL get only their own password from the volume with the keys, read-only.
 * The database has no way out to other computers, and Seq can't reach the database.
 * Passwords and keys are files, not variables, so `docker inspect` doesn't show them.
@@ -551,7 +577,7 @@ Anyone in the `docker` group can do whatever root can on this computer, includin
 
 ## When something goes wrong
 
-Start with `docker compose ps -a` and `docker compose logs setup intake`.
+Start with `docker compose ps -a` and `docker compose logs setup intake api web`.
 
 | What you see | What to do |
 | --- | --- |
@@ -560,7 +586,11 @@ Start with `docker compose ps -a` and `docker compose logs setup intake`.
 | `is on a Windows drive` | Leave `CREDREM_DIR` out, or choose a folder inside WSL. File permissions don't protect the keys on `/mnt/c`. |
 | `port is already allocated` | Another program has it. Choose another port with `scripts/setup.sh`, see above. |
 | The viewer says 401 | The link is from an earlier start. Get the new one with `get-viewer`. |
-| `The intake has not started its web viewer` | It is still starting or has stopped: `docker compose logs intake`. |
+| `The web viewer has not started` | It is still starting or has stopped: `docker compose logs web`. |
+| `The API at ... isn't answering` in a viewer | It is still starting or has stopped: `docker compose logs api`. The viewer goes on by itself when it is back. |
+| `unknown or revoked` in a viewer | Its config is from another deployment, or its token was revoked. Copy `viewers/desktop.json` again. |
+| `has another certificate than this viewer config names` | Another program has that port, the config is from another deployment, or something replaces the certificate that this computer doesn't know. |
+| `from different versions of credrem` in a viewer | Update both: `scripts/docker-up.sh`, and the desktop viewer in Windows. |
 | `external volume "credrem_pgdata" not found` | The database's volume was deleted. `scripts/docker-up.sh` makes an empty one; or restore a [backup](#backup-and-restore). |
 | `this database was made with PostgreSQL ...` | See [A newer PostgreSQL](#a-newer-postgresql). |
 | `there is a database from an earlier setup, but its keys are gone` | The volume with the keys was deleted by itself. Restore the keys from a [backup](#backup-and-restore), or start over with `scripts/docker-reset.sh`. |

@@ -24,7 +24,7 @@ internal static class SetupDefaults
     /// <summary>What was given, then what this deployment already uses, then this computer without Docker. The database is SQLite, or with Docker its own PostgreSQL.</summary>
     internal static Setup.Options Options(string dir, DeploymentInfo? before, StoreProvider? provider, string? sqlServerFile, IReadOnlyList<string> hosts, int? port, string? mode,
         IReadOnlyList<string> suffixes, bool force, string? postgresFile, Func<int, bool>? usable = null, int? guiPort = null,
-        int? seqPort = null, bool noSeq = false, string? seqUrl = null, string? seqKeyFile = null, bool noTimestamp = false, int? dbPort = null)
+        int? seqPort = null, bool noSeq = false, string? seqUrl = null, string? seqKeyFile = null, bool noTimestamp = false, int? apiPort = null)
     {
         if ((seqPort is not null ? 1 : 0) + (noSeq ? 1 : 0) + (seqUrl is not null ? 1 : 0) > 1) throw new ArgumentException("Use only one of --seq-port, --no-seq and --seq-url.");
         if (seqKeyFile is not null && seqUrl is null) throw new ArgumentException("--seq-api-key-file goes with --seq-url.");
@@ -36,10 +36,10 @@ internal static class SetupDefaults
         guiPort ??= same?.GuiPort == intake ? null : same?.GuiPort;
         var seq = seqUrl is not null ? SeqChoice.External : noSeq ? SeqChoice.None : seqPort is not null ? SeqChoice.Docker : same?.Seq;
         seqPort ??= same?.SeqPort == intake || same?.SeqPort == guiPort ? null : same?.SeqPort;
-        dbPort ??= same?.DbPort is { } was && was != intake && was != guiPort && was != seqPort ? was : null;
+        apiPort ??= same?.ApiPort is { } was && was != intake && was != guiPort && was != seqPort ? was : null;
         return new(dir, provider, sqlServerFile, hosts.Count > 0 ? hosts : before?.PublicHosts ?? [], intake,
             mode, suffixes.Count > 0 ? suffixes : before?.DnsSuffixes ?? [], force, postgresFile, guiPort,
-            seq, seqPort, seqUrl, seqKeyFile, noTimestamp ? false : before is null ? true : null, dbPort); // a deployment from before keeps what it has
+            seq, seqPort, seqUrl, seqKeyFile, noTimestamp ? false : before is null ? true : null, apiPort); // a deployment from before keeps what it has
     }
 
     internal static int PickPort(Func<int, bool> usable)

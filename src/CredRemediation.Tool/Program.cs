@@ -540,7 +540,7 @@ var hostOpt2 = new Option<string[]>("--public-host") { Description = "Name or IP
 var portOpt = new Option<int?>("--port") { Description = "Intake HTTPS port. Default: 8443, or the next one that works on this computer; 8543 with --mode docker." };
 var setupGuiPort = new Option<int?>("--gui-port") { Description = "Web viewer port. Default: 8444, or 8544 with --mode docker; the next one if the intake has it." };
 var seqPortOpt = new Option<int?>("--seq-port") { Description = "With --mode docker: port of the bundled Seq log viewer. Default: 8545, or the next free one of the three." };
-var dbPortOpt = new Option<int?>("--db-port") { Description = "With --mode docker: port of the bundled PostgreSQL on this computer, for the desktop viewer. Default: 8550." };
+var apiPortOpt = new Option<int?>("--api-port") { Description = "Port of the API that the viewers use, on this computer only. Default: 8445, or 8546 with --mode docker; the next one if another part has it." };
 var noSeqOpt = new Option<bool>("--no-seq") { Description = "Don't run Seq; logs go to the console only." };
 var seqUrlOpt = new Option<string?>("--seq-url") { Description = "Send logs to a Seq you already have on your private network, instead of the bundled one." };
 var seqKeyOpt = new Option<string?>("--seq-api-key-file") { Description = "File holding an API key for --seq-url. It only needs permission to ingest." };
@@ -551,7 +551,7 @@ var noGathererOpt = new Option<bool>("--no-gatherer") { Description = "Don't mak
 var sourceOpt = new Option<string?>("--source") { Description = "Folder with the credrem source code, needed to build a gatherer. Default: where this credrem was built." };
 var setupSuffix = new Option<string[]>("--dns-suffix") { Description = "DNS suffix gatherers should try for short server names (repeatable).", AllowMultipleArgumentsPerToken = true };
 var forceOpt = new Option<bool>("--force") { Description = "Rewrite the certificate, compose file and generated secrets. Never replaces db_key, key_password or the key pair." };
-foreach (var o in new Option[] { setupDir, setupProvider, sqlConnFile, pgConnFile, hostOpt2, portOpt, setupGuiPort, modeOpt, setupSuffix, forceOpt, noGathererOpt, sourceOpt, seqPortOpt, noSeqOpt, seqUrlOpt, seqKeyOpt, noTimeOpt, dbPortOpt }) setup.Options.Add(o);
+foreach (var o in new Option[] { setupDir, setupProvider, sqlConnFile, pgConnFile, hostOpt2, portOpt, setupGuiPort, modeOpt, setupSuffix, forceOpt, noGathererOpt, sourceOpt, seqPortOpt, noSeqOpt, seqUrlOpt, seqKeyOpt, noTimeOpt, apiPortOpt }) setup.Options.Add(o);
 setup.SetAction(p =>
 {
     var dir = p.GetValue(setupDir) ?? SetupDefaults.Folder(Environment.CurrentDirectory);
@@ -559,7 +559,7 @@ setup.SetAction(p =>
     var hosts = p.GetValue(hostOpt2) ?? [];
     var options = SetupDefaults.Options(dir, before, p.GetValue(setupProvider), p.GetValue(sqlConnFile), hosts, p.GetValue(portOpt), p.GetValue(modeOpt), p.GetValue(setupSuffix) ?? [],
         p.GetValue(forceOpt), p.GetValue(pgConnFile), guiPort: p.GetValue(setupGuiPort),
-        seqPort: p.GetValue(seqPortOpt), noSeq: p.GetValue(noSeqOpt), seqUrl: p.GetValue(seqUrlOpt), seqKeyFile: p.GetValue(seqKeyOpt), noTimestamp: p.GetValue(noTimeOpt), dbPort: p.GetValue(dbPortOpt));
+        seqPort: p.GetValue(seqPortOpt), noSeq: p.GetValue(noSeqOpt), seqUrl: p.GetValue(seqUrlOpt), seqKeyFile: p.GetValue(seqKeyOpt), noTimestamp: p.GetValue(noTimeOpt), apiPort: p.GetValue(apiPortOpt));
     return SetupDefaults.Run(options, before, hosts.Length > 0, p.GetValue(noGathererOpt), p.GetValue(sourceOpt));
 });
 root.Subcommands.Add(setup);
@@ -576,7 +576,9 @@ var guiPortOpt = new Option<int?>("--gui-port") { Description = "Web viewer port
 var guiBindOpt = new Option<string?>("--gui-bind") { Description = "Web viewer address (default 127.0.0.1). Anything else gets HTTPS with the intake certificate." };
 var noBrowserOpt = new Option<bool>("--no-browser") { Description = "Print the web viewer link without opening a browser." };
 var desktopPathOpt = new Option<string?>("--desktop-path") { Description = "Path to credrem-desktop when it is not next to credrem. Also CREDREM_DESKTOP." };
-foreach (var o in new Option[] { serveConfig, guiOpt, guiPortOpt, guiBindOpt, noBrowserOpt, desktopPathOpt }) serve.Options.Add(o);
+var serveApiPort = new Option<int?>("--api-port") { Description = "Port of the API for the viewers, on this computer only (default 8445, or apiPort in intake.json)." };
+var noApiOpt = new Option<bool>("--no-api") { Description = "Without the API: no viewer can be used. For Docker, where 'credrem api' runs in its own container." };
+foreach (var o in new Option[] { serveApiPort, noApiOpt, serveConfig, guiOpt, guiPortOpt, guiBindOpt, noBrowserOpt, desktopPathOpt }) serve.Options.Add(o);
 serve.SetAction(async (p, ct) =>
 {
     var configPath = Path.GetFullPath(p.GetValue(serveConfig)!);
@@ -590,18 +592,46 @@ serve.SetAction(async (p, ct) =>
     // A bare --gui means web; no --gui means whatever intake.json says.
     var guiResult = p.GetResult(guiOpt);
     var gui = guiResult is null ? cfg.Gui : p.GetValue(guiOpt) ?? "web";
-    cfg = cfg with { GuiPort = p.GetValue(guiPortOpt) ?? cfg.GuiPort, GuiBind = p.GetValue(guiBindOpt) ?? cfg.GuiBind };
+    cfg = cfg with { GuiPort = p.GetValue(guiPortOpt) ?? cfg.GuiPort, GuiBind = p.GetValue(guiBindOpt) ?? cfg.GuiBind, ApiPort = p.GetValue(serveApiPort) ?? cfg.ApiPort };
     string OpenDesktop()
     {
         var exe = DesktopLauncher.Find(p.GetValue(desktopPathOpt));
         if (exe is null) return "credrem-desktop not found. Build src/CredRemediation.Desktop (or scripts/publish) or start with --desktop-path.";
-        DesktopLauncher.Start(exe, configPath);
+        if (!File.Exists(deployment.Info)) return "The desktop viewer needs a config from this deployment, and " + deployment.Dir + " is not a credrem setup folder.";
+        DesktopLauncher.Start(exe, Viewers.FileOf(deployment, Viewers.Desktop)); // made or brought up to date when the API started
         return $"Opened the desktop viewer ({exe}).";
     }
     Action? onReady = gui == "desktop" ? () => Console.WriteLine(OpenDesktop()) : null;
-    return await IntakeServer.RunAsync(cfg, f => File.ReadAllText(f).Trim(), ct, onReady, webGui: gui == "web", openBrowser: !p.GetValue(noBrowserOpt), deployment: File.Exists(deployment.Info) ? deployment : null, OpenDesktop);
+    return await IntakeServer.RunAsync(cfg, f => File.ReadAllText(f).Trim(), ct, onReady, webGui: gui == "web", openBrowser: !p.GetValue(noBrowserOpt), deployment: File.Exists(deployment.Info) ? deployment : null, OpenDesktop, withApi: !p.GetValue(noApiOpt));
 });
 root.Subcommands.Add(serve);
+
+var api = new Command("api", "Run only the API that the viewers use. 'credrem serve' includes it; Docker runs it in its own container.");
+var apiConfig = new Option<string>("--config") { Description = "intake.json written by 'credrem setup'.", Required = true };
+var apiBind = new Option<string>("--bind") { Description = "Address to listen on. Anything but 127.0.0.1 only in a container.", DefaultValueFactory = _ => "127.0.0.1" };
+api.Options.Add(apiConfig); api.Options.Add(apiBind);
+api.SetAction((p, ct) =>
+{
+    var file = Path.GetFullPath(p.GetValue(apiConfig)!);
+    return IntakeServer.RunApiAsync(IntakeConfig.Load(file), System.Net.IPAddress.Parse(p.GetValue(apiBind)!), Setup.Existing(Path.GetDirectoryName(Path.GetDirectoryName(file)) ?? "."), f => File.ReadAllText(f).Trim(), ct);
+});
+root.Subcommands.Add(api);
+
+var webOnly = new Command("web", "Run only the web viewer, for an API that is already running. 'credrem serve --gui' does both.");
+var webConfig = new Option<string>("--config") { Description = "A viewer config: viewers/<name>.json, or one from 'credrem viewer-config'.", Required = true };
+var webBind = new Option<string>("--bind") { Description = "Address to listen on. Anything but 127.0.0.1 only in a container.", DefaultValueFactory = _ => "127.0.0.1" };
+var webPort = new Option<int>("--port") { Description = "Port in the browser.", DefaultValueFactory = _ => IntakeConfig.DefaultGuiPort };
+var webOn = new Option<string>("--gui") { Description = "none: stay off (INTAKE_GUI=none in Docker).", DefaultValueFactory = _ => "web", Hidden = true };
+foreach (var o in new Option[] { webConfig, webBind, webPort, webOn, noBrowserOpt }) webOnly.Options.Add(o);
+webOnly.SetAction((p, ct) => IntakeServer.RunWebAsync(ViewerConfig.Load(p.GetValue(webConfig)!), System.Net.IPAddress.Parse(p.GetValue(webBind)!), p.GetValue(webPort), p.GetValue(webOn) == "web", !p.GetValue(noBrowserOpt), ct));
+root.Subcommands.Add(webOnly);
+
+var viewerConfig = new Command("viewer-config", "Make a config for one more viewer: the API's address, its certificate and a new API token. With it a viewer opens every finding.") { dirOpt };
+var vcName = new Option<string>("--name", "-n") { Description = "Label for this config and its token: a person or computer.", Required = true };
+var vcOut = new Option<string?>("--out", "-o") { Description = "Output file. Default: viewers/<name>.json in the deployment." };
+viewerConfig.Options.Add(vcName); viewerConfig.Options.Add(vcOut);
+viewerConfig.SetAction(p => Viewers.Add(p.GetValue(dirOpt)!, p.GetValue(vcName)!, p.GetValue(vcOut)));
+root.Subcommands.Add(viewerConfig);
 
 var getViewer = new Command("get-viewer", "In the intake container: show the web viewer's current link, the log viewer, and how to run the desktop viewer in WSL (docker compose exec intake get-viewer).");
 getViewer.SetAction(async (_, ct) =>
@@ -726,6 +756,15 @@ var tRevoke = new Command("revoke", "Revoke an upload token by name.") { dirOpt,
 tRevoke.SetAction(p => Setup.TokenRevoke(p.GetValue(dirOpt)!, p.GetValue(tName)!));
 token.Subcommands.Add(tList); token.Subcommands.Add(tRevoke);
 root.Subcommands.Add(token);
+
+var apiToken = new Command("api-token", "List or revoke the tokens of viewer configs.");
+var atList = new Command("list", "List API tokens.") { dirOpt };
+atList.SetAction(p => Setup.TokenList(p.GetValue(dirOpt)!, api: true));
+var atName = new Argument<string>("name");
+var atRevoke = new Command("revoke", "Revoke an API token by name: that viewer config stops working at once.") { dirOpt, atName };
+atRevoke.SetAction(p => Setup.TokenRevoke(p.GetValue(dirOpt)!, p.GetValue(atName)!, api: true));
+apiToken.Subcommands.Add(atList); apiToken.Subcommands.Add(atRevoke);
+root.Subcommands.Add(apiToken);
 
 try
 {

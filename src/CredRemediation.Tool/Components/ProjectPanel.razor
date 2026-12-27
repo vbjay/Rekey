@@ -1,5 +1,3 @@
-@inject FindingsViewer Viewer
-@inject GathererMaker Gatherer
 @inherits ListPanel
 @* The project: name, gatherer, switch, export. In the docking area or in a tab of its own. *@
 <div class="side-body">
@@ -14,7 +12,8 @@
     </section>
     <section class="card">
         <h3>Get gatherer</h3>
-        @if (Gatherer.Unavailable is { } why) { <p class="muted">@why</p> }
+        @if (_gatherer is null) { <p class="muted">...</p> }
+        else if (_gatherer.Unavailable is { } why) { <p class="muted">@why</p> }
         else
         {
             <div class="stack">
@@ -26,13 +25,13 @@
                 <button class="primary" @onclick="BuildGathererAsync" disabled="@S.Building">@(S.Building ? "Building..." : "Build gatherer")</button>
                 @if (S.Building) { <p class="muted" role="status">This can take a minute.</p> }
                 @if (S.Built is not null) { <p class="@(S.Built.File is null ? "error" : "notice")" role="status">@S.Built.Message</p> }
-                @if (S.Built is { File: { } file })
+                @if (S.Built is { File: { } file, Path: var path })
                 {
-                    <a class="button" href="@($"gatherer/{S.BuiltName}?runtime={S.BuiltRuntime}")" download="@Path.GetFileName(file)">Download @Path.GetFileName(file)</a>
-                    <p class="muted path">@file</p>
+                    <a class="button" href="@($"gatherer/{S.BuiltName}?runtime={S.BuiltRuntime}")" download="@file">Download @file</a>
+                    <p class="muted path">@path</p>
                 }
             </div>
-            <p class="muted">Builds a credgather that sends to @Gatherer.Address unless you enter another host name, which is then kept. An existing name keeps its upload token; a new name gets its own. The file holds that token, so keep it private.</p>
+            <p class="muted">Builds a credgather that sends to @_gatherer.Address unless you enter another host name, which is then kept. An existing name keeps its upload token; a new name gets its own. The file holds that token, so keep it private.</p>
         }
     </section>
     <section class="card">
@@ -76,6 +75,7 @@
                 <input type="password" @bind="S.ExportPassword" placeholder="Password (optional)" aria-label="Export password" autocomplete="new-password" />
                 <input type="password" @bind="S.ExportRepeat" placeholder="Repeat password" aria-label="Repeat export password" autocomplete="new-password" />
                 <button @onclick="ExportProjectAsync" disabled="@S.Busy">Export project</button>
+                @if (S.Exported is { } made) { <a class="button" href="@($"projects/{Uri.EscapeDataString(made)}")" download="@made">Download @made</a> }
             </div>
             <p class="muted">Saves the whole project, secrets included, as one encrypted file. Add a password if you'll open it on another computer or send it to someone. Without one, it can only be opened from this database.</p>
             <p class="muted path">@Viewer.ProjectsFolder</p>
@@ -88,9 +88,11 @@
     // Shared, so what was typed or is being built is still there after a move to another tab.
     private ProjectInput S => Link.Project;
     private IReadOnlyList<ProjectFile> _projectFiles = [];
+    private GathererInfo? _gatherer;
 
     protected override async Task LoadAsync()
     {
+        _gatherer ??= await Viewer.GathererAsync();
         _projectFiles = await Viewer.ProjectFilesAsync();
         S.HasData = await Viewer.ProjectHasDataAsync();
         var name = (await Viewer.SummaryAsync()).Project;
@@ -103,7 +105,8 @@
     {
         if (S.Building) return;
         (S.Building, S.Built, S.BuiltName, S.BuiltRuntime) = (true, null, S.GathererName.Trim(), S.GathererRuntime);
-        try { S.Built = await Task.Run(() => Gatherer.Make(S.BuiltName, runtime: S.BuiltRuntime, host: S.GathererHost)); }
+        try { S.Built = await Viewer.MakeGathererAsync(S.BuiltName, S.BuiltRuntime, S.GathererHost); }
+        catch (InvalidOperationException ex) { S.Built = new(null, ex.Message); }
         finally { S.Building = false; }
         Link.DataChanged(); // the panel may be in another tab by now
     }
@@ -136,6 +139,7 @@
     {
         var path = await Viewer.ExportProjectAsync(S.ExportPassword, S.ExportRepeat);
         S.ExportPassword = S.ExportRepeat = "";
+        S.Exported = path.Split('/', '\\')[^1];
         await ProjectDoneAsync($"Exported to {path}");
     });
 
@@ -144,7 +148,7 @@
     private Task ImportProjectAsync() => Busy(async () =>
     {
         var file = _projectFiles.FirstOrDefault(f => f.Name == S.ImportFile) ?? throw new ArgumentException("Choose a project to import.");
-        await ReplacedAsync("Imported", await Viewer.ImportProjectAsync(file.Path, S.ImportPassword, ReplaceOptions(), S.DiscardWord));
+        await ReplacedAsync("Imported", await Viewer.ImportProjectAsync(file.Name, S.ImportPassword, ReplaceOptions(), S.DiscardWord));
     });
 
     private ProjectOptions ReplaceOptions() => new() { SaveCurrent = SavesCurrent, KeepDnsSettings = S.KeepDns };

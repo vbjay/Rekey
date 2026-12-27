@@ -37,7 +37,7 @@ if [ -n "$folder" ]; then
       echo "error: there is no deployment in $folder, but Docker still has the database of another one (volume $pgdata). Put that one's keys back, or delete the rest of it too with scripts/docker-reset.sh." >&2
       exit 1
     fi
-    bash scripts/setup.sh "$folder" --public-host "${CREDREM_PUBLIC_HOST:-localhost}" ${INTAKE_PORT:+--port "$INTAKE_PORT"} ${GUI_PORT:+--gui-port "$GUI_PORT"} ${SEQ_PORT:+--seq-port "$SEQ_PORT"} ${DB_PORT:+--db-port "$DB_PORT"} < /dev/null
+    bash scripts/setup.sh "$folder" --public-host "${CREDREM_PUBLIC_HOST:-localhost}" ${INTAKE_PORT:+--port "$INTAKE_PORT"} ${GUI_PORT:+--gui-port "$GUI_PORT"} ${SEQ_PORT:+--seq-port "$SEQ_PORT"} ${API_PORT:+--api-port "$API_PORT"} < /dev/null
   fi
   cd "$folder" # its own ports and database settings are in .env there
   docker compose run --rm setup # brings an older deployment up to date first, so 'up' below reads its new files

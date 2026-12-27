@@ -20,8 +20,8 @@ internal static class WebUiHost
 
     public static string NewToken() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(24)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-    public static async Task<(WebApplication App, string Url)> StartAsync(FindingsViewer viewer, IPAddress bind, int port, X509Certificate2? httpsCertificate,
-        string token, CancellationToken ct, GathererMaker? gatherer = null, Serilog.ILogger? log = null, Action<IWebHostBuilder>? listener = null, Relaunch? relaunch = null)
+    public static async Task<(WebApplication App, string Url)> StartAsync(Func<IFindings> newWindow, IPAddress bind, int port, X509Certificate2? httpsCertificate,
+        string token, CancellationToken ct, Serilog.ILogger? log = null, Action<IWebHostBuilder>? listener = null, Relaunch? relaunch = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -38,11 +38,9 @@ internal static class WebUiHost
             k.Listen(bind, port, l => { l.OnlyPrivateNetworks(); if (httpsCertificate is not null) l.UseHttps(httpsCertificate); });
         });
         listener?.Invoke(builder.WebHost); // tests: in memory instead of a port
-        gatherer ??= new GathererMaker(null, null, null);
-        builder.Services.AddSingleton(viewer);
-        builder.Services.AddSingleton(gatherer);
+        var files = newWindow(); // for downloads
         builder.Services.AddSingleton(relaunch ?? new Relaunch((string?)null));
-        builder.Services.AddSingleton<DetailLinks>();
+        builder.Services.AddSingleton(new DetailLinks(newWindow));
         // Keys only protect live viewer sessions in this process: keep them in memory (nothing written, works on a read-only container).
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
         var formCookie = $"credrem_form_{port}"; // browsers share cookies between the ports of a computer
@@ -84,12 +82,12 @@ internal static class WebUiHost
         });
         app.MapGet("/report.md", async (HttpContext ctx) =>
         {
-            var md = await MarkdownReport.FullAsync(viewer);
+            var md = await MarkdownReport.FullAsync(files);
             ctx.Response.Headers.ContentDisposition = $"attachment; filename=\"credential-report-{DateTime.UtcNow:yyyyMMdd-HHmm}.md\"";
             return Results.Text(md, "text/markdown; charset=utf-8");
         });
-        app.MapGet("/gatherer/{name}", (string name, string? runtime) => gatherer.FileFor(name, runtime) is { } file
-            ? Results.File(file, "application/octet-stream", Path.GetFileName(file)) : Results.NotFound());
+        app.MapGet("/gatherer/{name}", (string name, string? runtime) => Download(() => files.OpenGathererAsync(name, runtime), (runtime ?? GathererBuilder.DefaultRuntime).StartsWith("win", StringComparison.OrdinalIgnoreCase) ? "credgather.exe" : "credgather"));
+        app.MapGet("/projects/{name}", (string name) => Download(() => files.OpenProjectFileAsync(name), name));
         app.UseAntiforgery();
         app.MapWebFiles();
         app.MapRazorComponents<App>().AddInteractiveServerRenderMode(o => o.ContentSecurityFrameAncestorsPolicy = null); // our own CSP already says frame-ancestors none
@@ -97,6 +95,13 @@ internal static class WebUiHost
 
         var host = IPAddress.Any.Equals(bind) || IPAddress.IPv6Any.Equals(bind) || IPAddress.IsLoopback(bind) ? "127.0.0.1" : bind.ToString();
         return (app, $"{(secure ? "https" : "http")}://{host}:{port}/?token={token}");
+    }
+
+    private static async Task<IResult> Download(Func<Task<Stream>> file, string name)
+    {
+        try { return Results.File(await file(), "application/octet-stream", name); }
+        catch (KeyNotFoundException) { return Results.NotFound(); }
+        catch (InvalidOperationException ex) { return Results.Text(ex.Message, statusCode: StatusCodes.Status502BadGateway); }
     }
 
     private static bool Same(string a, string b) =>
@@ -140,17 +145,12 @@ internal static class DesktopLauncher
         return null;
     }
 
-    /// <summary>Tells it which credrem to use for "Get gatherer": this one.</summary>
-    public static void Start(string exe, string configPath)
+    /// <param name="viewerConfig">The API's address and the token it needs. Only where the file is goes on the command line.</param>
+    public static void Start(string exe, string viewerConfig)
     {
         var psi = new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = false };
         psi.ArgumentList.Add("--config");
-        psi.ArgumentList.Add(configPath);
-        if (Environment.ProcessPath is { } self && Path.GetFileNameWithoutExtension(self) == "credrem")
-        {
-            psi.ArgumentList.Add("--credrem");
-            psi.ArgumentList.Add(self);
-        }
+        psi.ArgumentList.Add(viewerConfig);
         System.Diagnostics.Process.Start(psi);
     }
 }

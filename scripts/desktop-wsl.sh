@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Opens the desktop viewer in WSL (or on a Linux desktop). It runs in a container, so the keys stay in Docker; Docker builds it, so .NET isn't needed.
+# Opens the desktop viewer in WSL (or on a Linux desktop). It runs in a container and asks the API, so docker-up.sh must have started it; Docker builds it, so .NET isn't needed.
 # It opens the window and returns, so the terminal stays free. It can read and save files in your home folder.
 # Usage: scripts/desktop-wsl.sh          for the deployment in the Docker volume; CREDREM_DIR=<folder> before it for one in a folder
 set -euo pipefail
@@ -17,6 +17,7 @@ fi
 
 docker compose --profile desktop build desktop
 if [ -n "$folder" ]; then cd "$folder"; else use_my_ids; fi
+[ -n "$(docker compose ps -q --status running api)" ] || echo "NOTE: the API isn't running, so the viewer will wait for it. Start it with scripts/docker-up.sh." >&2
 
 display=()
 if [ -f "${XAUTHORITY:-}" ]; then display=(-v "$XAUTHORITY:$XAUTHORITY:ro"); fi

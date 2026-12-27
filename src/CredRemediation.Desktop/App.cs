@@ -9,8 +9,9 @@ namespace CredRemediation.Desktop;
 
 public sealed class App : Application
 {
-    public static FindingsViewer? Viewer { get; set; }
-    public static Func<string, string, string, Task<(string? File, string Message)>>? Gatherer { get; set; }
+    public static IFindings? Viewer { get; set; }
+    /// <summary>Why there is nothing to open.</summary>
+    public static string? Problem { get; set; }
     public static string Title { get; set; } = "Credential Remediation";
 
     public override void Initialize()
@@ -25,12 +26,13 @@ public sealed class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
-        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop && Viewer is not null)
-        {
-            var w = new MainWindow(Viewer, Gatherer) { Title = Title, WindowState = Avalonia.Controls.WindowState.Maximized };
-            desktop.MainWindow = w;
-            desktop.ShutdownRequested += (_, _) => Viewer.Dispose();
-        }
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+            desktop.MainWindow = Viewer is null ? new ConnectWindow(Problem ?? "") : new ConnectWindow(Viewer, () =>
+            {
+                var w = new MainWindow(Viewer) { Title = Title, WindowState = Avalonia.Controls.WindowState.Maximized };
+                desktop.MainWindow = w;
+                w.Show();
+            });
         base.OnFrameworkInitializationCompleted();
     }
 }

@@ -1,6 +1,5 @@
 @page "/"
 @implements IDisposable
-@inject FindingsViewer Viewer
 @using Microsoft.JSInterop
 @inject IJSRuntime JS
 @inject DetailLinks Links
@@ -17,6 +16,7 @@
                 <span class="chip">@_summary.Hosts hosts</span>
                 <span class="chip">@_summary.Groups linked groups</span>
                 <span class="db" title="@_summary.Database">@_summary.Provider · @_summary.Database</span>
+                @if (Viewer.Wrapper is { } reader) { <span class="chip" title="@FindingsClient.WrapperText(reader)">read along by @reader</span> }
             </div>
         }
         <div class="actions">
@@ -237,11 +237,13 @@
     private readonly Dictionary<long, string> _names = [], _groupStatus = []; // edits on the Groups tab that aren't saved yet
     private string? _notice;
     // Alone until the first render, then shared with the details tab, if there is one.
-    private ListLink _link = new();
+    private ListLink _link = null!;
+    private IFindings Viewer => _link.Viewer;
     private Guid _listId = Guid.NewGuid();
     private bool _joined;
     private long? _selected => _link.Selected;
     private string? _error;
+    private bool _apiError; // goes away by itself once the API answers
     private string _search = "", _status = "", _kind = "", _host = "";
     private string _refreshed = "";
     private bool _auto = true;
@@ -260,7 +262,7 @@
         try { await f(); }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException or InvalidDataException or System.Data.Common.DbException)
         {
-            _error = ex.Message;
+            (_error, _apiError) = (ex.Message, ex is ApiException);
         }
     }
 
@@ -271,6 +273,7 @@
         _hosts = await Viewer.HostsAsync();
         _warnings = await Viewer.WarningsAsync();
         await LoadTabAsync();
+        if (_apiError) (_error, _apiError) = (null, false);
         _link.DataChanged();
         _refreshed = $"refreshed {DateTime.Now:T}";
     });
@@ -287,7 +290,11 @@
         finally { _warnings = await Viewer.WarningsAsync(); }
     });
 
-    protected override void OnInitialized() => _warningLinks = new(EventCallback.Factory.Create<long>(this, OpenCredentialAsync), EventCallback.Factory.Create<string>(this, OpenHostAsync));
+    protected override void OnInitialized()
+    {
+        _link = Links.Alone();
+        _warningLinks = new(EventCallback.Factory.Create<long>(this, OpenCredentialAsync), EventCallback.Factory.Create<string>(this, OpenHostAsync));
+    }
 
     private async Task OpenHostAsync(string machine)
     {
@@ -327,6 +334,8 @@
         var link = Links.Join(_listId);
         var (selected, note) = (_link.Selected, _link.Note); // picked before this ran
         (_link, _joined) = (link, true);
+        await Guard(link.Viewer.SummaryAsync); // so it knows which project this is about
+        _generation = link.Viewer.Generation;
         _link.Changed += OnLinkChanged;
         _link.Edited += OnEditedAsync;
         if (selected is not null) _link.Select(selected);
