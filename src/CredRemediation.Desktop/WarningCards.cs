@@ -16,6 +16,7 @@ public sealed class WarningCards(Func<long, Task> openCredential, Func<string, T
         [typeof(HeldUploadWarning)] = (Amber, (_, w) => HeldUpload(((HeldUploadWarning)w).Upload)),
         [typeof(StillInUseWarning)] = (Red, (c, w) => c.StillInUse((StillInUseWarning)w)),
         [typeof(ScanErrorsWarning)] = (Amber, (c, w) => c.ScanErrors((ScanErrorsWarning)w)),
+        [typeof(LimitedScanWarning)] = (Amber, (c, w) => c.LimitedScan((LimitedScanWarning)w)),
     };
 
     public static IReadOnlyCollection<Type> Supported => Kinds.Keys;
@@ -91,6 +92,8 @@ public sealed class WarningCards(Func<long, Task> openCredential, Func<string, T
         Text(string.Join("\n", w.First.Select(e => "• " + e)) + (w.Count > w.First.Count ? $"\n...and {w.Count - w.First.Count} more." : ""), size: 12),
         Open("Open host", () => openHost(w.Host)),
     ];
+
+    private Control[] LimitedScan(LimitedScanWarning w) => [Top(w.Host, "Limited rights", w.AtUtc, Amber), Text(w.Text), Open("Open host", () => openHost(w.Host))];
 
     private static Control Top(string title, string tag, DateTime atUtc, IBrush color)
     {

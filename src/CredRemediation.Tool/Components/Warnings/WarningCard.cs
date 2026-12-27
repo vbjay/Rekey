@@ -22,5 +22,6 @@ internal static class WarningCards
         [typeof(HeldUploadWarning)] = typeof(HeldUploadCard),
         [typeof(StillInUseWarning)] = typeof(StillInUseCard),
         [typeof(ScanErrorsWarning)] = typeof(ScanErrorsCard),
+        [typeof(LimitedScanWarning)] = typeof(LimitedScanCard),
     };
 }

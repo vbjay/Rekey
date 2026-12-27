@@ -1,0 +1,4 @@
+@inherits WarningCard<LimitedScanWarning>
+<div class="warning-top"><strong>@Item.Host</strong><span class="tag">Limited rights</span><time>@Item.AtUtc.ToString("u")</time></div>
+<p>@Item.Text</p>
+<button class="link" @onclick="() => Links!.OpenHost.InvokeAsync(Item.Host)">Open host</button>

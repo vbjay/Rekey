@@ -156,4 +156,32 @@ public class HeldUploadTests
         s.Ingest(Scan(3));
         Assert.Equal(0, (await viewer.WarningsAsync()).Total);
     }
+
+    [Theory]
+    [MemberData(nameof(TestDb.Providers), MemberType = typeof(TestDb))]
+    public async Task A_scan_without_admin_rights_is_a_warning_until_one_has_them(StoreProvider provider)
+    {
+        using var db = new TestDb(provider);
+        using var s = db.Open();
+        using var viewer = new FindingsViewer(s);
+        var day = 0;
+        async Task<WarningList> After(string? metadata, params string[] roots)
+        {
+            s.Ingest(new CredRemediation.Core.Models.GatherBundle
+            {
+                GatheredAtUtc = DateTimeOffset.UtcNow.AddDays(day++), Host = new() { MachineName = "WEB01" }, Roots = [.. roots],
+                Metadata = metadata is null ? null : System.Text.Json.Nodes.JsonNode.Parse(metadata)!.AsObject(),
+            });
+            return await viewer.WarningsAsync();
+        }
+        var list = await After("""{"system":{"elevated":false}}""", "/var/www");
+        Assert.Equal("1 scan without admin rights", list.Heading);
+        Assert.Equal("WEB01", Assert.IsType<LimitedScanWarning>(Assert.Single(list.Newest)).Host);
+        await viewer.CloseWarningAsync(list.Newest[0]);
+        Assert.Equal(0, (await viewer.WarningsAsync()).Total);
+        Assert.Equal(1, (await After("""{"system":{"elevated":false}}""", "/var/www")).Total); // again: a new warning
+        Assert.Equal(0, (await After("""{"system":{"elevated":true}}""", "/var/www")).Total);
+        Assert.Equal(0, (await After("""{"system":{"elevated":false}}""")).Total); // Key Vaults only
+        foreach (var says in new[] { null, "{}", """{"system":1}""", """{"system":{"elevated":"x"}}""" }) Assert.Equal(0, (await After(says, "/var/www")).Total);
+    }
 }

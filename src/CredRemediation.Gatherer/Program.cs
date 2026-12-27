@@ -132,7 +132,8 @@ cmd.SetAction(async (parse, ct) =>
     var vaults = (parse.GetValue(vaultOpt) ?? []).ToList();
     var readVaults = vaults.Count > 0 || parse.GetValue(allVaultsOpt);
     if (roots.Count == 0 && !readVaults) roots = DefaultRoots.Get(log);
-    if (roots.Count > 0 && !CredRemediation.Core.Metadata.SystemMetadata.IsElevated())
+    var limited = roots.Count > 0 && !CredRemediation.Core.Metadata.SystemMetadata.IsElevated(); // the bundle says it too, and the viewers warn about it
+    if (limited)
         log.Warning("Not running as {Account}: results can be incomplete. Files of other accounts and the programs behind web ports may be out of reach.", OperatingSystem.IsWindows() ? "administrator" : "root");
     var az = readVaults ? AzureCli.Find() : null;
     if (readVaults && az is null)
@@ -214,6 +215,7 @@ cmd.SetAction(async (parse, ct) =>
     Console.WriteLine($"Host:      {bundle.Host.MachineName}");
     Console.WriteLine($"Files:     {bundle.Files.Count} analyzed, {bundle.Errors.Count} error(s)");
     Console.WriteLine($"Findings:  {bundle.Findings.Count}");
+    if (limited) Console.WriteLine($"Rights:    not {(OperatingSystem.IsWindows() ? "administrator" : "root")}, so findings can be missing; the viewers show this as a warning");
     if (readVaults) Console.WriteLine($"Key Vault: {bundle.Findings.Count(f => f.Analyzer == KeyVaultCollector.AnalyzerName)} finding(s)");
     var vaultErrors = bundle.Errors.Where(e => e.Path.StartsWith("keyvault:", StringComparison.Ordinal) || e.Path == "Azure Key Vault").ToList();
     var done = vaultErrors.Count > 0 ? 6 : 0; // the bundle is still written and sent, but a scheduled run should notice

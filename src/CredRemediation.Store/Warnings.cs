@@ -47,6 +47,13 @@ public sealed record ScanErrorsWarning(string Host, int Count, IReadOnlyList<str
     public override int GetHashCode() => HashCode.Combine(Key, AtUtc, Count);
 }
 
+/// <summary>The latest scan of a host ran without administrator or root rights. Gone after a scan with them.</summary>
+public sealed record LimitedScanWarning(string Host, DateTime AtUtc) : ViewerWarning("rights:" + Host, AtUtc)
+{
+    public override (string, string) Label => ("scan without admin rights", "scans without admin rights");
+    public string Text => "Its latest scan did not run as administrator or root, so secrets may be missing: files of other accounts and websites found by their port can be out of reach. Run the gatherer there again with those rights.";
+}
+
 /// <param name="Newest">Urgent ones first, then newest first, at most <see cref="Most"/>.</param>
 public sealed record WarningList(int Total, string Heading, IReadOnlyList<ViewerWarning> Newest)
 {
@@ -109,6 +116,26 @@ public sealed partial class CredentialStore
             """).ToList())
             found.Add(new ScanErrorsWarning(b.Host, (int)b.Errors, Query<(string? Path, string? Message)>("SELECT path, message FROM gather_errors WHERE bundle_id = @id ORDER BY id", new { id = b.Id })
                 .Take(5).Select(e => $"{e.Path}: {e.Message}").ToList(), Time(b.GatheredAt)));
+        // Only a bundle that says so: older gatherers and Key Vault runs don't need these rights or don't tell.
+        foreach (var b in Query<(string Host, string GatheredAt, string? Roots, string? Metadata)>("""
+            SELECT h.machine_name, b.gathered_at, b.roots, b.metadata FROM bundles b JOIN hosts h ON h.id = b.host_id
+            WHERE NOT EXISTS (SELECT 1 FROM bundles n WHERE n.host_id = b.host_id AND n.gathered_at > b.gathered_at)
+            """).ToList())
+            if (b.Roots is not (null or "" or "[]") && RanElevated(b.Metadata) == false) found.Add(new LimitedScanWarning(b.Host, Time(b.GatheredAt)));
         return found;
+    }
+
+    /// <summary>What the bundle says about its rights; null when it says nothing usable. The text comes from another computer.</summary>
+    private static bool? RanElevated(string? metadata)
+    {
+        if (string.IsNullOrEmpty(metadata)) return null;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(metadata);
+            return doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object && doc.RootElement.TryGetProperty("system", out var system)
+                && system.ValueKind == System.Text.Json.JsonValueKind.Object && system.TryGetProperty("elevated", out var e)
+                ? e.ValueKind switch { System.Text.Json.JsonValueKind.True => true, System.Text.Json.JsonValueKind.False => false, _ => null } : null;
+        }
+        catch (System.Text.Json.JsonException) { return null; }
     }
 }
