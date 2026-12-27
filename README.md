@@ -87,7 +87,8 @@ credrem setup --seq-url http://seq.corp.example:5341 --seq-api-key-file key.txt
 ### Without Docker
 
 Docker is optional everywhere. `scripts/publish.ps1` (or `.sh`) builds self-contained single-file `credgather` and
-`credrem` for Windows, Linux or macOS, so neither machine needs .NET installed.
+`credrem` for Windows, Linux or macOS, so neither machine needs .NET installed. Each run compiles everything again, then empties `dist`, other
+platforms too; to keep several, give each its own folder outside `dist` (`-Out`, or the second argument of the `.sh`).
 
 ```sh
 credrem setup --dir C:\credrem --mode local --provider Sqlite --public-host intake.example.com
