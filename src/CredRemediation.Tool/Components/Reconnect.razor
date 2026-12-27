@@ -1,0 +1,19 @@
+@inject Relaunch Relaunch
+@* Blazor finds this by its id and shows it, instead of its own message, while the page has lost the program. app.js fills in how it goes. *@
+<div id="components-reconnect-modal" role="alertdialog" aria-labelledby="reconnect-title">
+    <div class="reconnect">
+        <h2 id="reconnect-title">The viewer isn't answering</h2>
+        <p id="reconnect-status" role="status">Trying to rejoin...</p>
+        @if (Relaunch.Command is { } command)
+        {
+            <p>If credrem was stopped, this is the command that ran. Run it in a terminal to start it again:</p>
+            <pre id="reconnect-command">@command</pre>
+        }
+        else { <p>If credrem was stopped, start it again the way you did before.</p> }
+        <p class="muted">It then prints a new link. Open that one: this page's link ended with the old run.</p>
+        <div class="actions">
+            @if (Relaunch.Command is not null) { <button type="button" id="reconnect-copy">Copy command</button> }
+            <button type="button" id="reconnect-retry">Try again</button>
+        </div>
+    </div>
+</div>

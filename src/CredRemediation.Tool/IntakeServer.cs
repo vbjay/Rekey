@@ -112,7 +112,7 @@ internal static class IntakeServer
                 // Plain HTTP only on loopback (or in a container whose port compose publishes to 127.0.0.1); HTTPS otherwise.
                 var tlsForViewer = IPAddress.IsLoopback(bind) || inContainer ? null : cert;
                 (viewerApp, var url) = await WebUiHost.StartAsync(ownViewer, bind, cfg.GuiPort, tlsForViewer, viewerToken, cts.Token,
-                    new GathererMaker(deployment, cfg, cert.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256).ToLowerInvariant()), log);
+                    new GathererMaker(deployment, cfg, cert.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256).ToLowerInvariant()), log, relaunch: Relaunch.Current(cfg.Gui == "web"));
                 if (inContainer) url = url.Replace($":{cfg.GuiPort}/", $":{Environment.GetEnvironmentVariable("CREDREM_GUI_PUBLISHED_PORT") ?? "<published port>"}/");
                 (viewer, viewerStore) = (ownViewer, ownStore);
                 return viewerUrl = url;

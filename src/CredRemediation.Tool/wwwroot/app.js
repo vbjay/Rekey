@@ -54,3 +54,40 @@
     document.addEventListener('click', e => close(e.target.closest('summary')?.parentElement));
     document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
 })();
+
+// The message while the program behind the page is gone. Its text is in Reconnect.razor.
+(() => {
+    const modal = document.getElementById('components-reconnect-modal'), status = document.getElementById('reconnect-status');
+    if (!modal) return;
+    let back = false;
+    // A new run answers, but not to this page's old link.
+    const probe = async () => {
+        try { back = (await fetch('favicon.svg', { cache: 'no-store' })).status === 401; } catch { back = false; }
+        if (back) status.textContent = 'The viewer runs again. Open the new link it printed.';
+    };
+    modal.addEventListener('components-reconnect-state-changed', e => {
+        const { state, secondsToNextAttempt: seconds } = e.detail;
+        if (state === 'show') { back = false; status.textContent = 'Trying to rejoin...'; }
+        else if (state === 'retrying' && !back) {
+            status.textContent = seconds > 0 ? `Trying to rejoin again in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}...` : 'Trying to rejoin...';
+            if (!seconds) probe();
+        }
+        else if (state === 'failed') { if (!back) status.textContent = "It couldn't be reached."; probe(); }
+        else if (state === 'rejected') location.reload(); // the same run, which no longer has this page
+        else if (state === 'paused' || state === 'resume-failed') status.textContent = 'This page was paused. Try again to load it anew.';
+    });
+    // Loading anew only works while something answers: otherwise the browser's error page would replace the command.
+    document.getElementById('reconnect-retry').addEventListener('click', async () => {
+        status.textContent = 'Trying...';
+        try {
+            const answer = await fetch('favicon.svg', { cache: 'no-store' });
+            if (answer.ok) location.reload(); else await probe();
+        } catch { status.textContent = "It still can't be reached."; }
+    });
+    document.getElementById('reconnect-copy')?.addEventListener('click', async e => {
+        const command = document.getElementById('reconnect-command');
+        try { await navigator.clipboard.writeText(command.textContent); e.target.textContent = 'Copied'; }
+        catch { getSelection().selectAllChildren(command); e.target.textContent = 'Selected: press Ctrl+C'; }
+        setTimeout(() => e.target.textContent = 'Copy command', 2500);
+    });
+})();

@@ -222,6 +222,20 @@ public class WebViewerTests
         Assert.Empty(kept.Lines);
     }
 
+    [Fact]
+    public void The_command_that_starts_the_viewer_again()
+    {
+        Assert.Equal(@"cd C:\work; & 'C:\Program Files\it''s\credrem.exe' serve --config C:\d\intake.json", Relaunch.Text(true, @"C:\work", [@"C:\Program Files\it's\credrem.exe", "serve", "--config", @"C:\d\intake.json"]));
+        Assert.Equal(@"cd '/my $dir' && /opt/credrem serve --config 'it'\''s.json'", Relaunch.Text(false, "/my $dir", ["/opt/credrem", "serve", "--config", "it's.json"]));
+        string Web(bool inConfig, params string[] args) => string.Join(' ', Relaunch.WithWeb(args, inConfig));
+        Assert.Equal("serve --config a --gui web", Web(false, "serve", "--config", "a")); // opened later, with 'gui'
+        Assert.Equal("serve --config a", Web(true, "serve", "--config", "a"));
+        Assert.Equal("serve --gui web --config a", Web(true, "serve", "--gui", "desktop", "--config", "a"));
+        Assert.Equal("serve --gui web --config a", Web(false, "serve", "--gui", "--config", "a"));
+        Assert.Equal("serve --gui web --gui-port 9000", Web(false, "serve", "--gui=none", "--gui-port", "9000"));
+        Assert.Null(Relaunch.Current(true).Command); // a test isn't 'credrem serve'
+    }
+
     /// <summary>The in-memory server has no cookie jar of its own.</summary>
     private sealed class Cookies(HttpMessageHandler inner, CookieContainer? jar = null) : DelegatingHandler(inner)
     {
@@ -246,7 +260,7 @@ public class WebViewerTests
         Directory.CreateDirectory(Path.Combine(deployment.Gatherers, "a"));
         await File.WriteAllTextAsync(Path.Combine(deployment.Gatherers, "a", OperatingSystem.IsWindows() ? "credgather.exe" : "credgather"), "program");
         var (app, url) = await WebUiHost.StartAsync(viewer, IPAddress.Loopback, port, null, token, CancellationToken.None, new GathererMaker(deployment, null, null),
-            listener: inMemory ? h => h.UseTestServer() : null);
+            listener: inMemory ? h => h.UseTestServer() : null, relaunch: new Relaunch("cd C:\\x; & credrem.exe serve <b>"));
         try
         {
             Assert.Equal($"http://127.0.0.1:{port}/?token={token}", url);
@@ -275,6 +289,8 @@ public class WebViewerTests
             Assert.Contains("Credential Remediation", html);
             Assert.Contains("frame-ancestors 'none'", page.Headers.GetValues("Content-Security-Policy").Single());
 
+            Assert.Contains("id=\"components-reconnect-modal\"", html);
+            Assert.Contains("cd C:\\x; &amp; credrem.exe serve &lt;b&gt;", html); // shown as text
             Assert.Contains("Get gatherer", html);
             Assert.Equal(HttpStatusCode.OK, (await http.GetAsync($"/details/{Guid.NewGuid()}")).StatusCode);
             foreach (var panel in new[] { "remediation", "project", "linking" }) Assert.Equal(HttpStatusCode.OK, (await http.GetAsync($"/{panel}/{Guid.NewGuid()}")).StatusCode);

@@ -21,7 +21,7 @@ internal static class WebUiHost
     public static string NewToken() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(24)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     public static async Task<(WebApplication App, string Url)> StartAsync(FindingsViewer viewer, IPAddress bind, int port, X509Certificate2? httpsCertificate,
-        string token, CancellationToken ct, GathererMaker? gatherer = null, Serilog.ILogger? log = null, Action<IWebHostBuilder>? listener = null)
+        string token, CancellationToken ct, GathererMaker? gatherer = null, Serilog.ILogger? log = null, Action<IWebHostBuilder>? listener = null, Relaunch? relaunch = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -41,6 +41,7 @@ internal static class WebUiHost
         gatherer ??= new GathererMaker(null, null, null);
         builder.Services.AddSingleton(viewer);
         builder.Services.AddSingleton(gatherer);
+        builder.Services.AddSingleton(relaunch ?? new Relaunch((string?)null));
         builder.Services.AddSingleton<DetailLinks>();
         // Keys only protect live viewer sessions in this process: keep them in memory (nothing written, works on a read-only container).
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();

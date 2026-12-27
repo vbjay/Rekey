@@ -423,6 +423,7 @@ credrem-desktop --config config/intake.json                # desktop viewer on i
 
 * The default comes from `"gui"` in intake.json (`none`, `web` or `desktop`); `--gui` overrides it. `--gui-port` (default 8444, or 8445 when the intake has 8444; never the same port as the intake), `--gui-bind` (default 127.0.0.1) and `--no-browser` tune the web viewer. `--desktop-path` or `CREDREM_DESKTOP` points to credrem-desktop when it isn't next to credrem.
 * The web viewer listens on 127.0.0.1 only, on its own port, separate from the intake port gatherers use. Every start prints a new link with a one-time access token; the browser swaps it for an HttpOnly, SameSite=Strict cookie. Other sites can't call it (Origin check, strict Content-Security-Policy, no framing). Binding anything other than loopback switches it to HTTPS with the intake certificate.
+* When the program behind the web viewer stops, the page shows the command that started it, with a button to copy it. Run it and open the new link it prints. In Docker it shows the `docker compose` command instead.
 * In Docker the viewer runs inside the intake container and compose publishes it on the host's 127.0.0.1:8544 only. `docker compose exec intake get-viewer` shows the link. Set `INTAKE_GUI=none` in `.env` to turn it off.
 
 ### Panels
