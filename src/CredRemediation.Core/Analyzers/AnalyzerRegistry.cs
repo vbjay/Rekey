@@ -45,7 +45,11 @@ public sealed class AnalyzerRegistry
     public static AnalyzerRegistry BuiltInto(Assembly program) =>
         Compose(program.GetCustomAttributes<AssemblyMetadataAttribute>().Where(m => m is { Key: PackAttribute, Value: not null }).Select(m => Assembly.Load(m.Value!)).ToList());
 
-    public IEnumerable<IFileAnalyzer> For(string filePath) => _analyzers.Where(a => a.CanAnalyze(filePath));
+    public IEnumerable<IFileAnalyzer> For(string filePath)
+    {
+        var all = _analyzers.Where(a => a.CanAnalyze(filePath)).ToList();
+        return all.Any(a => !a.IsFallback) ? all.Where(a => !a.IsFallback) : all;
+    }
 
     /// <summary>Keeps only the named analyzers (case-insensitive).</summary>
     public AnalyzerRegistry Only(IEnumerable<string> names)

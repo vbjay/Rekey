@@ -74,6 +74,26 @@ public static class EndpointParser
         };
     }
 
+    /// <summary>Setting names (normalized) that say which login or server a secret beside them belongs to.</summary>
+    public static readonly IReadOnlyList<string> UserKeys = ["user", "username", "userid", "login", "uid", "account", "accountname", "clientid"];
+    public static readonly IReadOnlyList<string> HostKeys = ["host", "hostname", "server", "address", "smtpserver", "endpoint"];
+
+    /// <summary>The endpoint of a secret from the settings beside it; null when there is no login or server among them.</summary>
+    /// <param name="about">What the settings are for: the section's name or the like. It can tell the service.</param>
+    public static CredentialEndpoint? FromSettings(string? host, int? port, string? user, string? about, string? localMachineName)
+    {
+        if (string.IsNullOrWhiteSpace(host)) host = null;
+        if (string.IsNullOrWhiteSpace(user)) user = null;
+        if (host is null && user is null) return null;
+        var a = about?.ToLowerInvariant() ?? "";
+        string? service = a.Contains("smtp") || a.Contains("mail") ? "smtp" : a.Contains("redis") ? "redis" : a.Contains("rabbit") ? "amqp" : a.Contains("ldap") ? "ldap" : a.Contains("ftp") ? "ftp" : null;
+        if (host is not null && host.Contains("://") && Uri.TryCreate(host, UriKind.Absolute, out var u) && u.Host.Length > 0) host = u.Host;
+        return (host is null ? null : FromServer(host, port, user, service, localMachineName)) ?? (user is null ? null : LoginOnly(user, service));
+    }
+
+    /// <summary>A login whose server isn't known.</summary>
+    public static CredentialEndpoint LoginOnly(string login, string? service) => new() { Host = "(unspecified)", Login = login.Trim().ToLowerInvariant(), Service = service };
+
     public static bool IsIpAddress(string host) => IPAddress.TryParse(host, out _);
 
     /// <summary>Builds the scope string that keeps equal passwords for different logins/servers apart.</summary>

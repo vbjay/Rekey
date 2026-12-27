@@ -53,7 +53,7 @@ public sealed partial class ProjectUserSecretsAnalyzer : IFileAnalyzer
                 foreach (var f in _json.Analyze(ctx.ForLinkedFile(virtualPath, cliJson)))
                     findings.Add(f with
                     {
-                        Metadata = new(f.Metadata, StringComparer.OrdinalIgnoreCase) { ["linkedFrom"] = ctx.FilePath, ["userSecretsId"] = id, ["source"] = "dotnet user-secrets CLI" },
+                        Metadata = new(f.Metadata, StringComparer.OrdinalIgnoreCase) { [FindingKeys.LinkedFrom] = ctx.FilePath, [FindingKeys.UserSecretsId] = id, ["source"] = "dotnet user-secrets CLI" },
                         Note = f.Note ?? "From dotnet user-secrets (developer secrets stored in a user profile).",
                     });
             }
@@ -70,8 +70,8 @@ public sealed partial class ProjectUserSecretsAnalyzer : IFileAnalyzer
                 {
                     var meta = new Dictionary<string, string>(f.Metadata, StringComparer.OrdinalIgnoreCase)
                     {
-                        ["linkedFrom"] = ctx.FilePath,
-                        ["userSecretsId"] = id,
+                        [FindingKeys.LinkedFrom] = ctx.FilePath,
+                        [FindingKeys.UserSecretsId] = id,
                     };
                     findings.Add(f with { Metadata = meta, Note = f.Note ?? "From dotnet user-secrets (developer secrets stored in a user profile)." });
                 }

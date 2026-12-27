@@ -1,5 +1,4 @@
 using CredRemediation.Core.Analyzers;
-using System.Xml;
 using System.Xml.Linq;
 using CredRemediation.Core.Detection;
 using CredRemediation.Core.Models;
@@ -22,24 +21,13 @@ public sealed class XmlConfigAnalyzer : IFileAnalyzer
     {
         var f = Path.GetFileName(filePath).ToLowerInvariant();
         return f == "web.config" || (f.StartsWith("web.", StringComparison.Ordinal) && f.EndsWith(".config", StringComparison.Ordinal))
-               || f is "machine.config" or "app.config" or "applicationhost.config" or "administration.config"
+               || f is "machine.config" or "app.config" or "nuget.config" or "nlog.config" or "log4net.config" or "applicationhost.config" or "administration.config"
                || f.EndsWith(".exe.config", StringComparison.Ordinal) || f.EndsWith(".dll.config", StringComparison.Ordinal);
     }
 
     public IEnumerable<Finding> Analyze(FileAnalysisContext ctx)
     {
-        XDocument doc;
-        try
-        {
-            // Files come from a possibly hostile machine: no DTDs, no external resolution.
-            var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null, IgnoreComments = true };
-            using var reader = XmlReader.Create(new StringReader(ctx.Content), settings);
-            doc = XDocument.Load(reader, LoadOptions.None);
-        }
-        catch (XmlException ex)
-        {
-            throw new FormatException($"Invalid XML: {ex.Message}", ex);
-        }
+        var doc = SafeXml.Load(ctx.Content);
 
         var findings = new List<Finding>();
         var handled = new HashSet<XAttribute>();
@@ -57,7 +45,8 @@ public sealed class XmlConfigAnalyzer : IFileAnalyzer
                 csAttr.Value, (string?)add.Attribute("providerName")));
         }
 
-        foreach (var add in doc.Descendants("appSettings").Elements("add"))
+        // appSettings, and the like: NuGet's packageSourceCredentials, or a section of the application's own.
+        foreach (var add in doc.Descendants("add"))
         {
             var key = (string?)add.Attribute("key");
             var valAttr = add.Attribute("value");
@@ -85,9 +74,16 @@ public sealed class XmlConfigAnalyzer : IFileAnalyzer
             {
                 if (handled.Contains(attr) || attr.IsNamespaceDeclaration) continue;
                 var kind = SecretHeuristics.ClassifyName(attr.Name.LocalName);
-                if (kind is null || kind == CredentialKind.ConnectionStringPassword) continue;
+                if (kind is null && attr.Name.LocalName == "value") kind = SecretHeuristics.ClassifyName(el.Name.LocalName); // log4net: <connectionString value="..."/>
+                if (kind is null) continue;
                 if (SecretHeuristics.IsPlaceholder(attr.Value)) continue;
                 var location = $"{PathOf(el)}/@{attr.Name.LocalName}";
+                if (kind == CredentialKind.ConnectionStringPassword)
+                {
+                    // sessionState's sqlConnectionString, an NLog target's connectionString...
+                    findings.AddRange(FindingFactory.FromConnectionString(Name, ctx, location, attr.Name.LocalName == "value" ? el.Name.LocalName : attr.Name.LocalName, attr.Value));
+                    continue;
+                }
 
                 if (attr.Value.StartsWith("[enc:", StringComparison.OrdinalIgnoreCase))
                 {
@@ -95,7 +91,7 @@ public sealed class XmlConfigAnalyzer : IFileAnalyzer
                     {
                         Analyzer = Name, FilePath = ctx.FilePath, Location = location, Name = attr.Name.LocalName,
                         Kind = CredentialKind.ProtectedConfigSection, Value = attr.Value,
-                        Metadata = new(StringComparer.OrdinalIgnoreCase) { ["provider"] = attr.Value.Split(':').ElementAtOrDefault(1) ?? "" },
+                        Metadata = new(StringComparer.OrdinalIgnoreCase) { [FindingKeys.Provider] = attr.Value.Split(':').ElementAtOrDefault(1) ?? "" },
                         Confidence = Confidence.High,
                         Note = "IIS-encrypted attribute. Local administrators on this host can decrypt it, so treat the underlying secret as exposed.",
                     });
@@ -107,11 +103,11 @@ public sealed class XmlConfigAnalyzer : IFileAnalyzer
                 int? port = int.TryParse((string?)el.Attribute("port"), out var p) ? p : null;
                 var service = el.Name.LocalName.Equals("network", StringComparison.OrdinalIgnoreCase) ? "smtp" : null;
                 var endpoint = host is not null ? EndpointParser.FromServer(host, port, user, service, ctx.MachineName)
-                    : user is not null ? new CredentialEndpoint { Host = "(unspecified)", Login = user.ToLowerInvariant() } : null;
+                    : user is not null ? EndpointParser.LoginOnly(user, null) : null;
 
                 var f = FindingFactory.FromSetting(Name, ctx, location, attr.Name.LocalName, attr.Value, endpoint).ToList();
                 if (user is not null)
-                    f = f.Select(x => x with { Metadata = new(x.Metadata, StringComparer.OrdinalIgnoreCase) { ["user"] = user } }).ToList();
+                    f = f.Select(x => x with { Metadata = new(x.Metadata, StringComparer.OrdinalIgnoreCase) { [FindingKeys.User] = user } }).ToList();
                 findings.AddRange(f);
             }
         }
@@ -119,7 +115,7 @@ public sealed class XmlConfigAnalyzer : IFileAnalyzer
         findings.AddRange(FollowLinks(ctx, doc));
 
         if (ctx.LinkedFrom is not null)
-            findings = findings.Select(f => f.Metadata.ContainsKey("linkedFrom") ? f : f with { Metadata = new(f.Metadata, StringComparer.OrdinalIgnoreCase) { ["linkedFrom"] = ctx.LinkedFrom } }).ToList();
+            findings = findings.Select(f => f.Metadata.ContainsKey(FindingKeys.LinkedFrom) ? f : f with { Metadata = new(f.Metadata, StringComparer.OrdinalIgnoreCase) { [FindingKeys.LinkedFrom] = ctx.LinkedFrom } }).ToList();
 
         return findings;
     }
@@ -169,7 +165,7 @@ public sealed class XmlConfigAnalyzer : IFileAnalyzer
             Name = section.Name.LocalName,
             Kind = CredentialKind.ProtectedConfigSection,
             Value = cipher, // ciphertext: identifies the section for de-duplication, not a usable secret by itself
-            Metadata = new(StringComparer.OrdinalIgnoreCase) { ["provider"] = provider },
+            Metadata = new(StringComparer.OrdinalIgnoreCase) { [FindingKeys.Provider] = provider },
             Confidence = Confidence.High,
             Note = "Encrypted config section. Anyone with admin rights on this host can decrypt it (DPAPI/RSA key container), " +
                    "so every secret inside it needs rotation. Decrypt it on the host (aspnet_regiis -pdf) to inventory the contents.",
@@ -205,10 +201,5 @@ public sealed class XmlConfigAnalyzer : IFileAnalyzer
         }
     }
 
-    internal static string PathOf(XElement e)
-    {
-        var parts = new Stack<string>();
-        for (var cur = e; cur is not null; cur = cur.Parent) parts.Push(cur.Name.LocalName);
-        return string.Join('/', parts);
-    }
+    private static string PathOf(XElement e) => SafeXml.PathOf(e);
 }

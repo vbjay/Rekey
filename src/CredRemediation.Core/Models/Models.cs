@@ -16,6 +16,50 @@ public enum CredentialKind
     MachineKeyDecryptionKey,
     ProtectedConfigSection,
     GenericSecret,
+    /// <summary>A database login or user with its password (or password hash), as in CREATE LOGIN or sqlcmd -U -P.</summary>
+    SqlLogin,
+}
+
+/// <summary>The keys of <see cref="Finding.Metadata"/> that more than one part of the program uses.</summary>
+public static class FindingKeys
+{
+    public const string User = "user";
+    public const string Server = "server";
+    public const string Database = "database";
+    public const string Service = "service";
+    public const string Provider = "provider";
+    public const string Scheme = "scheme";
+    /// <summary>Which part of a connection string the secret is.</summary>
+    public const string Component = "component";
+    /// <summary>The format it was recognized by.</summary>
+    public const string Detector = "detector";
+    /// <summary>The file that names the one it was found in.</summary>
+    public const string LinkedFrom = "linkedFrom";
+    public const string UserSecretsId = "userSecretsId";
+    /// <summary>The secret is inside a JSON text or base64 in the setting. Remediation scripts can't change those.</summary>
+    public const string Inside = "inside";
+    /// <summary>The line it starts on.</summary>
+    public const string Line = "line";
+}
+
+/// <summary>Values of <see cref="CredentialEndpoint.Service"/>.</summary>
+public static class Services
+{
+    public const string SqlServer = "sqlserver";
+    public const string Postgres = "postgres";
+    public const string MySql = "mysql";
+    public const string MongoDb = "mongodb";
+    public const string Redis = "redis";
+    public const string Oracle = "oracle";
+    public const string Amqp = "amqp";
+    public const string Http = "http";
+    public const string Https = "https";
+    public const string Ftp = "ftp";
+    public const string Sftp = "sftp";
+    public const string Ssh = "ssh";
+    public const string Ldap = "ldap";
+    public const string Ldaps = "ldaps";
+    public const string Smtp = "smtp";
 }
 
 public enum Confidence { Low, Medium, High }
@@ -40,20 +84,20 @@ public sealed record CredentialEndpoint
 
     public static int? DefaultPort(string? service) => service switch
     {
-        "sqlserver" => 1433,
-        "postgres" => 5432,
-        "mysql" => 3306,
-        "mongodb" => 27017,
-        "redis" => 6379,
-        "oracle" => 1521,
-        "amqp" => 5672,
-        "http" => 80,
-        "https" => 443,
-        "ftp" => 21,
-        "sftp" or "ssh" => 22,
-        "ldap" => 389,
-        "ldaps" => 636,
-        "smtp" => 25,
+        Services.SqlServer => 1433,
+        Services.Postgres => 5432,
+        Services.MySql => 3306,
+        Services.MongoDb => 27017,
+        Services.Redis => 6379,
+        Services.Oracle => 1521,
+        Services.Amqp => 5672,
+        Services.Http => 80,
+        Services.Https => 443,
+        Services.Ftp => 21,
+        Services.Sftp or Services.Ssh => 22,
+        Services.Ldap => 389,
+        Services.Ldaps => 636,
+        Services.Smtp => 25,
         _ => null,
     };
 
@@ -86,6 +130,9 @@ public sealed record Finding
     /// <summary>Non-secret context: server, database, user, algorithm, provider name...</summary>
     public Dictionary<string, string> Metadata { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public Confidence Confidence { get; init; } = Confidence.Medium;
+    /// <summary>Where it starts in the text that was analyzed, or -1. Only to put together what was found in the pieces of a large file.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int Position { get; init; } = -1;
     public string? Note { get; init; }
 }
 

@@ -22,6 +22,9 @@ public sealed class FileAnalysisContext
     /// </summary>
     public Func<string, string?>? ReadUserSecretsViaCli { get; init; }
 
+    /// <summary>The line of the file that <see cref="Content"/> starts at: more than 1 for a later piece of a large file.</summary>
+    public int FirstLine { get; init; } = 1;
+
     /// <summary>The file that linked to this one, when this context is for a linked file.</summary>
     public string? LinkedFrom { get; init; }
 
@@ -57,6 +60,18 @@ public interface IFileAnalyzer
 
     /// <summary>Cheap check on the file name/path only. Return true if <see cref="Analyze"/> should be called.</summary>
     bool CanAnalyze(string filePath);
+
+    /// <summary>
+    /// True for one that looks through any text for what the others don't know. It only gets files that no other analyzer takes, and those without a
+    /// finding aren't listed in the bundle: there can be very many.
+    /// </summary>
+    bool IsFallback => false;
+
+    /// <summary>
+    /// True when a piece of a file makes sense without the rest, as in a script. Files over <see cref="Gathering.LargeFileReader.WholeFileBytes"/> are then
+    /// given in pieces that overlap, several at the same time, so <see cref="Analyze"/> must not keep anything in fields; findings should have a <see cref="Finding.Position"/>. Without this, such a file is only searched for what can be recognized in any text.
+    /// </summary>
+    bool ReadsPieces => false;
 
     /// <summary>Returns every credential found. Should not throw for malformed files; throw <see cref="FormatException"/> to record a parse error.</summary>
     IEnumerable<Finding> Analyze(FileAnalysisContext context);

@@ -6,7 +6,7 @@ using CredRemediation.Core.Models;
 namespace CredRemediation.Analyzers;
 
 /// <summary>
-/// ASP.NET Core JSON configuration: appsettings.json, appsettings.{Environment}.json and user-secrets secrets.json.
+/// ASP.NET Core JSON configuration: appsettings.json, appsettings.{Environment}.json, user-secrets secrets.json, launchSettings.json and Azure Functions' local.settings.json.
 /// Every finding is named by its full key in configuration form (Section:Sub:Key), as "dotnet user-secrets" writes it.
 /// </summary>
 public sealed class AppSettingsJsonAnalyzer : IFileAnalyzer
@@ -17,17 +17,14 @@ public sealed class AppSettingsJsonAnalyzer : IFileAnalyzer
     {
         CommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
-        MaxDepth = 128,
+        MaxDepth = JsonSettings.MaxDepth,
     };
-
-    private static readonly string[] UserKeys = ["user", "username", "userid", "login", "uid", "account", "accountname", "clientid"];
-    private static readonly string[] HostKeys = ["host", "hostname", "server", "address", "smtpserver", "endpoint"];
 
     public bool CanAnalyze(string filePath)
     {
         var f = Path.GetFileName(filePath).ToLowerInvariant();
         return (f.StartsWith("appsettings", StringComparison.Ordinal) && f.EndsWith(".json", StringComparison.Ordinal))
-               || f == "secrets.json";
+               || f is "secrets.json" or "launchsettings.json" or "local.settings.json" or "connectionstrings.json";
     }
 
     public IEnumerable<Finding> Analyze(FileAnalysisContext ctx)
@@ -47,7 +44,7 @@ public sealed class AppSettingsJsonAnalyzer : IFileAnalyzer
             var findings = new List<Finding>();
             Walk(ctx, doc.RootElement, [], findings);
             // A connection string's extra secrets have "#part" after the key.
-            return findings.Select(f => f with { Name = f.Metadata.ContainsKey("component") ? f.Location[..f.Location.LastIndexOf('#')] : f.Location }).ToList();
+            return findings.Select(f => f with { Name = f.Metadata.ContainsKey(FindingKeys.Component) ? f.Location[..f.Location.LastIndexOf('#')] : f.Location }).ToList();
         }
     }
 
@@ -97,7 +94,9 @@ public sealed class AppSettingsJsonAnalyzer : IFileAnalyzer
         CredentialEndpoint? sibling = null;
         if (parent is { } p && SecretHeuristics.ClassifyName(name) is not null)
             sibling = SiblingEndpoint(ctx, p, path, name[..(name.LastIndexOf(':') + 1)]);
-        findings.AddRange(FindingFactory.FromSetting(Name, ctx, location, name, value, sibling));
+        // { "name": "DB_PASSWORD", "value": "..." }: the name beside it tells what the value is.
+        var judged = parent is { } o && name.Equals("value", StringComparison.OrdinalIgnoreCase) && o.EnumerateObject().FirstOrDefault(x => x.Name.ToLowerInvariant() is "name" or "key") is { Value.ValueKind: JsonValueKind.String } called ? called.Value.GetString()! : name;
+        findings.AddRange(FindingFactory.FromSetting(Name, ctx, location, judged, value, sibling));
     }
 
     /// <param name="prefix">What the key starts with when it is flat ("Smtp:"); only keys right beside it count.</param>
@@ -113,26 +112,12 @@ public sealed class AppSettingsJsonAnalyzer : IFileAnalyzer
             if (prop.Value.ValueKind == JsonValueKind.String)
             {
                 var s = prop.Value.GetString();
-                if (user is null && UserKeys.Contains(n)) user = s;
-                else if (host is null && HostKeys.Contains(n)) host = s;
+                if (user is null && EndpointParser.UserKeys.Contains(n)) user = s;
+                else if (host is null && EndpointParser.HostKeys.Contains(n)) host = s;
                 else if (port is null && n == "port" && int.TryParse(s, out var ps)) port = ps;
             }
             else if (n == "port" && prop.Value.TryGetInt32(out var pi)) port = pi;
         }
-        if (host is null && user is null) return null;
-        var sectionName = path.Count >= 2 ? path[^2].ToLowerInvariant() : null;
-        var service = sectionName switch
-        {
-            not null when sectionName.Contains("smtp") || sectionName.Contains("mail") => "smtp",
-            not null when sectionName.Contains("redis") => "redis",
-            not null when sectionName.Contains("rabbit") => "amqp",
-            not null when sectionName.Contains("ldap") => "ldap",
-            not null when sectionName.Contains("ftp") => "ftp",
-            _ => null,
-        };
-        if (host is not null && host.Contains("://")) host = new Uri(host, UriKind.Absolute) is var u ? u.Host : host;
-        return host is not null
-            ? EndpointParser.FromServer(host, port, user, service, ctx.MachineName)
-            : new CredentialEndpoint { Host = "(unspecified)", Login = user!.ToLowerInvariant(), Service = service };
+        return EndpointParser.FromSettings(host, port, user, path.Count >= 2 ? path[^2] : null, ctx.MachineName);
     }
 }

@@ -103,6 +103,8 @@ public class RemediationTests
 
     private Dictionary<string, string> _environment = [];
 
+    private bool _utf8Console;
+
     private (int Code, string Output) Run(RemediationScript s, string dir, bool apply, bool shell, params string[] more)
     {
         var file = Path.Combine(dir, s.FileName);
@@ -120,12 +122,16 @@ public class RemediationTests
         }
         else
         {
-            psi = new("powershell.exe") { ArgumentList = { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file } };
-            if (apply) psi.ArgumentList.Add("-Apply");
+            psi = new("powershell.exe") { ArgumentList = { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass" } };
+            if (_utf8Console) psi.ArgumentList.Add("-Command");
+            else psi.ArgumentList.Add("-File");
+            psi.ArgumentList.Add(_utf8Console ? $"[Console]::InputEncoding = [Text.Encoding]::UTF8; & '{file}' {(apply ? "-Apply" : "")}; exit $LASTEXITCODE" : file);
+            if (apply && !_utf8Console) psi.ArgumentList.Add("-Apply");
         }
         foreach (var m in more) psi.ArgumentList.Add(m);
         foreach (var (k, v) in _environment) psi.Environment[k] = v;
         psi.RedirectStandardOutput = psi.RedirectStandardError = psi.RedirectStandardInput = true;
+        psi.CreateNoWindow = true; // a console of its own: programs that share one also share its encoding
         using var p = Process.Start(psi)!;
         p.StandardInput.Close();
         var (o, e) = (p.StandardOutput.ReadToEndAsync(), p.StandardError.ReadToEndAsync());
@@ -427,9 +433,12 @@ public class RemediationTests
         Assert.Contains("1 value(s) changed, 1 problem(s)", output);
     }
 
-    [Fact]
-    public async Task User_secrets_are_changed_with_their_own_command()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // Windows PowerShell adds a byte order mark there
+    public async Task User_secrets_are_changed_with_their_own_command(bool utf8Console)
     {
+        _utf8Console = utf8Console;
         // The store is where the system says it is, so only the kind of script for this system can be tried.
         var shell = !OperatingSystem.IsWindows();
         if (shell && Python is null) return;

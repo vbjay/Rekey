@@ -252,7 +252,7 @@ public sealed partial class CredentialStore : IDisposable
                 new
                 {
                     credId, bundleId, hostId, p = f.FilePath, l = f.Location, n = f.Name, a = f.Analyzer, k = f.Kind.ToString(),
-                    m = JsonSerializer.Serialize(f.Metadata), note = f.Note, lf = f.Metadata.TryGetValue("linkedFrom", out var lf) ? lf : null, gatheredAt,
+                    m = JsonSerializer.Serialize(f.Metadata), note = f.Note, lf = f.Metadata.TryGetValue(FindingKeys.LinkedFrom, out var lf) ? lf : null, gatheredAt,
                 });
             findings++;
         }
@@ -291,7 +291,7 @@ public sealed partial class CredentialStore : IDisposable
     {
         if (f.Endpoint is { } e && e.Host != "(unspecified)") return $"{f.Name} ({e})";
         if (f.Endpoint?.Login is { } login) return $"{f.Name} ({login})";
-        if (f.Metadata.TryGetValue("detector", out var d)) return $"{f.Name} ({d})";
+        if (f.Metadata.TryGetValue(FindingKeys.Detector, out var d)) return $"{f.Name} ({d})";
         return f.Name;
     }
 

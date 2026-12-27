@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using CredRemediation.Core.Analyzers;
 using CredRemediation.Core.Gathering;
 using CredRemediation.Core.Models;
 
@@ -130,11 +131,11 @@ public sealed partial class CredentialStore
             foreach (var f in FindingsFor(c.Id).Where(f => now.Contains(f.Id)))
             {
                 var meta = JsonSerializer.Deserialize<Dictionary<string, string>>(f.Metadata) ?? [];
-                var component = meta.GetValueOrDefault("component");
+                var component = meta.GetValueOrDefault(FindingKeys.Component);
                 var location = component is not null && f.Location.EndsWith("#" + component, StringComparison.Ordinal) ? f.Location[..^(component.Length + 1)] : f.Location;
-                var userSecrets = f.FilePath.StartsWith("dotnet user-secrets ", StringComparison.Ordinal) ? meta.GetValueOrDefault("userSecretsId") : null;
+                var userSecrets = f.FilePath.StartsWith("dotnet user-secrets ", StringComparison.Ordinal) ? meta.GetValueOrDefault(FindingKeys.UserSecretsId) : null;
                 var vault = KeyVaultCollector.IsVaultPath(f.FilePath);
-                if (ByHand(c, f, userSecrets) is { } step)
+                if (ByHand(c, f, userSecrets, meta.GetValueOrDefault(FindingKeys.Inside)) is { } step)
                 {
                     manual.Add(new(vault ? VaultHost : f.Host, c.Id, $"{f.FilePath}  {f.Location}", step));
                     continue;
@@ -156,13 +157,15 @@ public sealed partial class CredentialStore
     }
 
     /// <summary>What a person has to do at a place no script can change; null when one can.</summary>
-    private static string? ByHand(CredentialRow c, FindingRow f, string? userSecrets)
+    private static string? ByHand(CredentialRow c, FindingRow f, string? userSecrets, string? inside)
     {
         if (f.Kind == nameof(CredentialKind.ProtectedConfigSection)) return "It is encrypted. Decrypt the section on the host (aspnet_regiis -pdf; appcmd or IIS Manager for IIS's own files), change the secret in it, and encrypt it again.";
         if (c.SecretValue is null) return "The old value isn't stored, so a script couldn't tell whether the setting still holds it. Change it by hand.";
         if (KeyVaultCollector.IsVaultPath(f.FilePath))
             return c.Kind == nameof(CredentialKind.PrivateKey) ? "It belongs to a certificate. Renew the certificate in the vault; its secret changes with it."
                 : VaultPlace(f.FilePath) is null ? "The vault or secret has a name that isn't valid in Azure. Change it by hand." : null;
+        if (inside is not null) return $"It is inside another text ({inside}) in this setting. Decode that, change the secret in it, and put it back.";
+        if (f.Kind == nameof(CredentialKind.SqlLogin)) return "It is in a script or on a command line. Change the login's password on the database server (ALTER LOGIN or ALTER USER), and take the old one out of this file: use a variable that is filled in when it runs.";
         if (f.Analyzer is not ("web.config" or "appsettings.json")) return $"There are no scripts for what '{f.Analyzer}' finds. Change it by hand.";
         if (PrivateNetworkPath(f.FilePath)) return "It is on another computer's share. Change it there.";
         return null;

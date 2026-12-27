@@ -294,8 +294,12 @@ function Protect-Folder([string]$path) {
 # The .NET SDK, for 'dotnet user-secrets'. It runs from a system folder: a global.json where the script is could pick another one.
 function Invoke-Dotnet([string]$json, [string[]]$arguments) {
     $ErrorActionPreference = 'Continue'
+    # On a UTF-8 console Windows PowerShell starts a program's input with a byte order mark, which dotnet refuses. The JSON is plain ASCII.
+    $console = $null
+    try { $console = [Console]::InputEncoding; [Console]::InputEncoding = New-Object Text.UTF8Encoding($false) } catch { }
     Push-Location $env:SystemRoot
-    try { $out = $(if ($json) { $json | & $dotnet @arguments 2>&1 } else { & $dotnet @arguments 2>&1 }); $script:dotnetCode = $LASTEXITCODE } finally { Pop-Location }
+    try { $out = $(if ($json) { $json | & $dotnet @arguments 2>&1 } else { & $dotnet @arguments 2>&1 }); $script:dotnetCode = $LASTEXITCODE }
+    finally { Pop-Location; try { if ($console) { [Console]::InputEncoding = $console } } catch { } }
     return [string]::Join("`n", @($out | ForEach-Object { "$_" }))
 }
 

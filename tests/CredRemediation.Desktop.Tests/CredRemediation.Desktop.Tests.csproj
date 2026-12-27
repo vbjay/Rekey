@@ -19,6 +19,6 @@
     <ProjectReference Include="..\..\src\CredRemediation.Analyzers.WebConfig\CredRemediation.Analyzers.WebConfig.csproj" />
     <ProjectReference Include="..\..\src\CredRemediation.Store\CredRemediation.Store.csproj" />
     <ProjectReference Include="..\..\src\CredRemediation.Desktop\CredRemediation.Desktop.csproj" />
-    <None Include="..\CredRemediation.Tests\Samples\**\*" Link="Samples\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="..\CredRemediation.Tests\TestFiles.cs" Link="TestFiles.cs" />
   </ItemGroup>
 </Project>

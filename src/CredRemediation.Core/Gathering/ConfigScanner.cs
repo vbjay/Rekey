@@ -15,7 +15,8 @@ public enum UserSecretsCliMode { Auto, On, Off }
 public sealed class ScanOptions
 {
     public List<string> Roots { get; init; } = [];
-    public long MaxFileBytes { get; init; } = 10 * 1024 * 1024;
+    /// <summary>Larger files are skipped, and listed as such. Below it, a file over <see cref="LargeFileReader.WholeFileBytes"/> is read in pieces.</summary>
+    public long MaxFileBytes { get; init; } = 2L * 1024 * 1024 * 1024;
     public HashSet<string> ExcludedDirectoryNames { get; init; } = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git", ".svn", ".hg", "node_modules", "$Recycle.Bin", "System Volume Information", "WinSxS", ".vs", "packages",
@@ -90,7 +91,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
             if (File.Exists(root))
             {
                 seen++;
-                ScanFile(root, options, host, files, findings, errors, seenFiles);
+                await ScanFileAsync(root, options, host, files, findings, errors, seenFiles, ct);
                 continue;
             }
             if (!Directory.Exists(root))
@@ -101,11 +102,15 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
             options.Log?.Information("Scanning {Root}", root);
             using var span = Spans.Start("scan folder").With("Root", root);
             var (seenBefore, filesBefore, findingsBefore) = (seen, files.Count, findings.Count);
+            // Files that only the plain text analyzer takes come last: a web.config may link to one and read it better, and then it isn't read or listed twice.
+            var later = new List<string>();
             foreach (var file in EnumerateFiles(root, options, errors, ct))
             {
                 seen++;
-                ScanFile(file, options, host, files, findings, errors, seenFiles);
+                if (registry.For(file).All(a => a.IsFallback)) later.Add(file);
+                else await ScanFileAsync(file, options, host, files, findings, errors, seenFiles, ct);
             }
+            foreach (var file in later) await ScanFileAsync(file, options, host, files, findings, errors, seenFiles, ct);
             span.With("FilesSeen", seen - seenBefore).With("FilesAnalyzed", files.Count - filesBefore).With("Findings", findings.Count - findingsBefore);
         }
         Took("readFilesMs");
@@ -155,13 +160,18 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
         };
     }
 
-    private void ScanFile(string path, ScanOptions options, HostInfo host, List<ScannedFile> files, List<Finding> findings,
-        List<GatherError> errors, HashSet<string> seenFiles)
+    private async Task ScanFileAsync(string path, ScanOptions options, HostInfo host, List<ScannedFile> files, List<Finding> findings,
+        List<GatherError> errors, HashSet<string> seenFiles, CancellationToken ct)
     {
         var analyzers = registry.For(path).ToList();
         if (analyzers.Count == 0 || !seenFiles.Add(path)) return;
 
         using var span = Spans.Start("read file").With("Path", path);
+        if (Length(path) is > LargeFileReader.WholeFileBytes and var size && size <= options.MaxFileBytes)
+        {
+            await ScanLargeFileAsync(path, analyzers, options, host, files, findings, errors, span.With("Bytes", size), ct);
+            return;
+        }
         var content = ReadText(path, options, errors, out var info, out var hash);
         if (content is null) span.Fail("not readable");
         span.With("Bytes", info is { Exists: true } ? info.Length : null).With("Analyzers", string.Join(", ", analyzers.Select(a => a.Name)));
@@ -169,6 +179,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
 
         foreach (var analyzer in analyzers)
         {
+            if (analyzer.IsFallback && content.Contains('\0')) continue; // not text, whatever its name says
             var ctx = new FileAnalysisContext
             {
                 FilePath = path,
@@ -189,7 +200,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
             {
                 var found = analyzer.Analyze(ctx).ToList();
                 findings.AddRange(found);
-                files.Add(new ScannedFile
+                if (found.Count > 0 || !analyzer.IsFallback) files.Add(new ScannedFile
                 {
                     Path = path, Analyzer = analyzer.Name, Size = info!.Length, LastWriteUtc = info.LastWriteTimeUtc, Sha256 = hash,
                     FindingCount = found.Count(f => string.Equals(f.FilePath, path, StringComparison.OrdinalIgnoreCase)),
@@ -209,6 +220,37 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
         }
     }
 
+    private static long? Length(string path)
+    {
+        try { return new FileInfo(path).Length; } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static async Task ScanLargeFileAsync(string path, List<IFileAnalyzer> analyzers, ScanOptions options, HostInfo host, List<ScannedFile> files, List<Finding> findings,
+        List<GatherError> errors, System.Diagnostics.Activity? span, CancellationToken ct)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            options.Log?.Information("  reading {Path} in pieces ({Megabytes} MB)", path, info.Length / (1024 * 1024));
+            await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            var (results, hash) = await LargeFileReader.ReadAsync(file, analyzers, new FileAnalysisContext { FilePath = path, Content = "", MachineName = host.MachineName }, ct);
+            foreach (var (analyzer, found, binary, error) in results)
+            {
+                if (binary) continue;
+                if (error is not null) errors.Add(new GatherError(path, $"{analyzer.Name}: failed with {error.GetType().Name}")); // its message may quote the file
+                findings.AddRange(found);
+                if (found.Count > 0 || !analyzer.IsFallback) files.Add(new ScannedFile { Path = path, Analyzer = analyzer.Name, Size = info.Length, LastWriteUtc = info.LastWriteTimeUtc, Sha256 = hash.Length > 0 ? hash : null, FindingCount = found.Count });
+                if (!analyzer.ReadsPieces) errors.Add(new GatherError(path, $"{analyzer.Name}: too large to read as a whole, so it was only searched for what can be recognized in any text. Check its other settings by hand."));
+                if (found.Count > 0) options.Log?.Information("  {Findings,3} finding(s)  {Path}", found.Count, path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            errors.Add(new GatherError(path, ex.Message));
+            span.Fail("not readable");
+        }
+    }
+
     private static string? ReadText(string path, ScanOptions options, List<GatherError> errors, out FileInfo? info, out string? sha256)
     {
         info = null;
@@ -221,16 +263,17 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
                 errors.Add(new GatherError(path, "File not found."));
                 return null;
             }
-            if (info.Length > options.MaxFileBytes)
+            var limit = Math.Min(options.MaxFileBytes, LargeFileReader.WholeFileBytes); // over the second only a linked file, which needs its structure
+            if (info.Length > limit)
             {
-                errors.Add(new GatherError(path, $"Skipped: {info.Length} bytes is over the {options.MaxFileBytes} byte limit."));
+                errors.Add(new GatherError(path, $"Skipped: {info.Length} bytes is over the {limit} byte limit."));
                 return null;
             }
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             var bytes = new byte[fs.Length];
             fs.ReadExactly(bytes);
             sha256 = Sha256Hex.Of(bytes);
-            using var reader = new StreamReader(new MemoryStream(bytes), detectEncodingFromByteOrderMarks: true);
+            using var reader = TextEncoding.Open(new MemoryStream(bytes));
             return reader.ReadToEnd();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

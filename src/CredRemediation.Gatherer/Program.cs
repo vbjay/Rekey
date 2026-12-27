@@ -26,7 +26,7 @@ var suffixOpt = new Option<string[]>("--dns-suffix")
 var noLinksOpt = new Option<bool>("--no-follow-links") { Description = "Do not follow web.config configSource / appSettings file links." };
 var analyzerOpt = new Option<string[]>("--analyzer", "-a") { Description = "Only run these analyzers (see --list-analyzers). Repeatable.", AllowMultipleArgumentsPerToken = true };
 var listOpt = new Option<bool>("--list-analyzers") { Description = "List the available analyzers and exit." };
-var maxMbOpt = new Option<int>("--max-file-mb") { Description = "Skip files larger than this many MB.", DefaultValueFactory = _ => 10 };
+var maxMbOpt = new Option<int>("--max-file-mb") { Description = "Skip files larger than this many MB. Files over 10 MB are read in pieces, so memory use stays low.", DefaultValueFactory = _ => 2048 };
 var verboseOpt = new Option<bool>("--verbose", "-v") { Description = "Show every step with how long it took. Never shows secret values." };
 var quietOpt = new Option<bool>("--quiet", "-q") { Description = "Only print the summary." };
 var cliSecretsOpt = new Option<UserSecretsCliMode>("--dotnet-user-secrets")

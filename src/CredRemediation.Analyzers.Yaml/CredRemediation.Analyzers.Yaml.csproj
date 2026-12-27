@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- YAML: compose files, Kubernetes, pipelines, application.yml. An analyzer pack like any other: it only uses what CredRemediation.Core offers to everyone. -->
+  <PropertyGroup>
+    <Authors>Jay Asbury</Authors>
+    <RootNamespace>CredRemediation.Analyzers</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\CredRemediation.Core\CredRemediation.Core.csproj" />
+  </ItemGroup>
+</Project>

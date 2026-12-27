@@ -301,10 +301,10 @@ To add one, make a class library that references `CredRemediation.Core` (the pro
 It needs no attributes:
 
 ```csharp
-public sealed class DotEnvAnalyzer : IFileAnalyzer
+public sealed class LicenseAnalyzer : IFileAnalyzer
 {
-    public string Name => ".env";
-    public bool CanAnalyze(string filePath) => Path.GetFileName(filePath).Equals(".env", StringComparison.OrdinalIgnoreCase);
+    public string Name => "acme-license";
+    public bool CanAnalyze(string filePath) => Path.GetExtension(filePath).Equals(".acmelic", StringComparison.OrdinalIgnoreCase);
     public IEnumerable<Finding> Analyze(FileAnalysisContext ctx) =>
         ctx.Content.Split('\n').Select(l => l.Split('=', 2)).Where(p => p.Length == 2)
            .SelectMany(p => FindingFactory.FromSetting(Name, ctx, p[0].Trim(), p[0].Trim(), p[1].Trim()));
@@ -314,7 +314,7 @@ public sealed class DotEnvAnalyzer : IFileAnalyzer
 Then choose what goes into the gatherers of a setup, and build them again:
 
 ```
-credrem analyzers add Acme.DotEnv.dll --dir <setup folder>                  # with the DLLs it needs, if any, in the same command
+credrem analyzers add Acme.License.dll --dir <setup folder>                  # with the DLLs it needs, if any, in the same command
 credrem analyzers add Acme.Packs --version 1.2.0 --dir <setup folder>       # a NuGet package, at exactly that version
 credrem analyzers remove CredRemediation.Analyzers.UserSecrets --dir <setup folder>   # leave out one it comes with; 'add' puts it back
 credrem analyzers list --dir <setup folder>
@@ -327,17 +327,41 @@ credgather --list-analyzers                                                 # wh
 * A DLL is copied to `config/analyzers` with its SHA-256; the build stops if it was changed since.
 * The gatherer config is signed, the added code is not. A NuGet package is downloaded from the sources set up for the computer that builds, so the intake container needs internet access for one; a DLL works offline.
 
-Use `FindingFactory` and `SecretHeuristics` so connection-string parsing, endpoint extraction, placeholder skipping and masking stay consistent.
+For files over 10 MB to be given to it in pieces, an analyzer sets `ReadsPieces` to true. It then runs for several pieces at once, so it must not keep anything in fields.
+Use `FindingFactory`, `SettingList` (a list of settings) and `TextSecrets` (free text), so connection-string parsing, endpoint extraction, placeholder skipping and masking stay consistent.
 Throw `FormatException` for unparsable files: the gatherer records it and carries on. Any other failure is recorded too, without its message.
 
 Built in:
 
-* `web.config`: web/app/machine/exe/dll `.config`, `applicationHost.config`; follows `configSource` and `appSettings file=` links.
-* `appsettings.json`: `appsettings*.json` and user-secrets `secrets.json`. Findings are named by the full key, as in `dotnet user-secrets`: `Smtp:Password`, `Clients:0:ApiKey`.
+* `web.config`: web/app/machine/exe/dll `.config`, `applicationHost.config`, `nuget.config`, `nlog.config`, `log4net.config`; follows `configSource` and `appSettings file=` links.
+* `appsettings.json`: `appsettings*.json`, user-secrets `secrets.json`, `launchSettings.json`, `local.settings.json`. Findings are named by the full key, as in `dotnet user-secrets`: `Smtp:Password`, `Clients:0:ApiKey`.
+* `sql`: scripts for SQL Server, PostgreSQL, MySQL and Oracle. Logins, users and roles with a password or password hash (`CREATE LOGIN`, `IDENTIFIED BY`, `sp_addlogin`...), credentials,
+  linked servers, database mail, key passwords, password variables, and commands in job steps. Also in comments and dynamic SQL. It reads files; it doesn't connect to a database server.
+* `script`: PowerShell, batch, shell, VBScript and Dockerfiles. Password variables and parameters, `ConvertTo-SecureString`, and passwords on command lines (`sqlcmd -P`, `net use`, `schtasks /rp`, `curl -u`...).
+* `key-value`: `.env`, `.ini`, `.properties`, `.cnf`, `.conf`, `.toml`, `.tfvars`, `.udl`, `.dsn`, `.npmrc`, `.pypirc`, `.aws/credentials`, systemd units.
+* `yaml`: compose files, Kubernetes (a Secret's values are decoded), pipelines, `application.yml`. Files a YAML parser refuses, such as Helm templates, are read by their indentation.
+* `xml`: SSIS packages and `.dtsConfig`, report data sources, publish profiles, Windows answer files, group policy preferences, Tomcat, Maven, Hibernate.
+* `login-file`: `.pgpass`, `.netrc`, `.git-credentials`, `.docker/config.json`, `.htpasswd`, private keys (PEM, SSH, PuTTY). A `.pfx` is reported, not opened.
+* `text`: source code, web pages, notes and logs that no other analyzer takes. Only keys with a known format, connection strings, addresses with a password, and passwords on command lines.
 * `user-secrets`: `.csproj`/`.vbproj`/`.fsproj`/`Directory.Build.props` with `<UserSecretsId>`. Reads that id's `secrets.json`
   in every user profile. Before analyzing, the gatherer runs `dotnet --list-sdks`; when an SDK is present it also uses
   `dotnet user-secrets list --id <id> --json` for the current user (by id, so no project code is evaluated).
   `--dotnet-user-secrets On|Off` overrides. On Windows the default scan also covers every profile's UserSecrets folder.
+
+How they decide:
+
+* **By name and by format.** A name such as `DB_PASS` or `ClientSecret`, or one of about 50 key formats (AWS, GitHub, Slack, Stripe, Azure SAS...). Some formats count only beside a keyword, such as `datadog`,
+  and only when the value looks random. Placeholders, variables (`$pw`, `%PW%`, `${TOKEN}`) and samples from manuals are left out.
+* **Any depth.** Folders have no limit, settings can be nested 1000 deep, and JSON or base64 inside a setting is opened, up to 8 layers.
+* **The login and server** come from the settings beside a password: `DB_HOST` and `DB_USER` for `DB_PASSWORD`.
+* **Read once.** All the analyzers that take a file get the same text. Files over 10 MB are read in overlapping pieces, so memory use doesn't grow with the file;
+  up to four pieces are analyzed at once, on at most half of the processors. JSON, XML and YAML need their structure: over 10 MB they are only searched for
+  `name: "value"` pairs and known formats, and the file is listed under the errors. Files over 2 GB are skipped (`--max-file-mb`), and listed too.
+* **Encodings:** UTF-8, UTF-16 and UTF-32 with or without a byte order mark, and the computer's older ("ANSI") encoding.
+* **Nothing is tried out.** credgather never uses a key or password it finds, and sends nothing to the service it belongs to.
+
+By default only IIS, .NET Framework and user-secrets folders are scanned. For scripts and SQL files elsewhere, name the folder with `--root`.
+Remediation scripts change what `web.config` and `appsettings.json` find; the rest is listed with what to do by hand.
 
 ## Host metadata
 
@@ -416,7 +440,7 @@ src/CredRemediation.Store      Dapper storage: SQLite/SQLCipher, PostgreSQL, SQL
 src/CredRemediation.Gatherer   credgather
 src/CredRemediation.Tool       credrem (CLI, setup, HTTPS intake, Blazor web viewer)
 src/CredRemediation.Desktop    credrem-desktop (Avalonia desktop viewer)
-tests/CredRemediation.Tests    xUnit tests and sample configs (all secrets are fake)
+tests/CredRemediation.Tests    xUnit tests (all secrets are fake). Change the files in Samples as you like: no test expects a value from them
 tests/CredRemediation.Desktop.Tests  headless render of the desktop viewer (CREDREM_SCREENSHOTS=dir keeps PNGs)
 docs/                          Docker guide, security plan
 Dockerfile, docker-compose.yml, scripts/

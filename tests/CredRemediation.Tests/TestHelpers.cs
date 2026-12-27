@@ -9,7 +9,7 @@ namespace CredRemediation.Tests;
 
 internal static class TestHelpers
 {
-    public static string SamplesDir => Path.Combine(AppContext.BaseDirectory, "Samples");
+    public static string SamplesDir => TestFiles.Folder;
 
     public static string Sample(params string[] parts) => Path.Combine([SamplesDir, .. parts]);
 

@@ -46,11 +46,13 @@ Only the inbox watcher decrypts. The upload endpoint, the transfer and the targe
 
 * **Key check first.** The public key is loaded and compared with the expected key id (`--key-id`, or the one in the config) before any file is read.
 * **No plaintext mode.** The bundle format has no unencrypted variant, and the intake refuses bundles for any other key.
-* **Read-only.** Files are opened for reading only. Size is limited (10 MB by default), and junctions, symlinks and links to other computers are not followed.
+* **Read-only.** Files are opened for reading only. Files over 2 GB are skipped by default, and junctions, symlinks and links to other computers are not followed.
 * **Private addresses only.** The intake's address is checked before the scan starts, and again when connecting. Proxies are not used. Allowed: 10/8, 172.16/12, 192.168/16, 100.64/10 (VPN overlays), loopback, link-local and IPv6 fc00::/7. The intake and the web viewer drop connections from any other address.
 * **One optional exception.** After `credrem timestamp --public`, `credgather` asks DigiCert, GlobalSign or Sectigo for two timestamps, whichever answers first. It sends hashes only, but they see your network's public address and when you scan. The list is built in; no other internet address can be set.
   The intake then trusts any timestamp signer that an authority in its system's list vouches for, so whoever can add an authority to the intake's computer could fake a date. With `--url`, only that server's own certificate is trusted.
 * **Output stays on the machine.** `--out` must be a local folder. Each bundle's SHA-256 is printed and written beside it, and checked when it is loaded.
+* **Nothing is tried out.** `credgather` never uses a key or password it finds, and never contacts the service it belongs to. It has no database drivers.
+* **Hostile files.** XML is read without DTDs, YAML aliases aren't expanded, nesting and layers of encoding have limits, every search pattern has a time limit, and large files are read in pieces.
 * **Trusted programs.** `dotnet` and `az` run by full path from a system folder, never from the current folder or from beside `credgather`. `dotnet user-secrets` is used by id only, so no project code runs.
 * **Chosen analyzers only.** Analyzer packs are fixed when `credgather` is built. A DLL put beside it is not loaded. An added pack's code sees every file it reads: add only what you trust.
 * **Nothing secret in metadata.** Names, OS, network settings, arguments, times. No environment variables. Fingerprint parts are sent as hashes, inside the encrypted bundle.

@@ -10,6 +10,8 @@ public static partial class SecretHeuristics
     private static readonly (string Token, CredentialKind Kind)[] NameRules =
     [
         ("connectionstring", CredentialKind.ConnectionStringPassword),
+        ("connectstring", CredentialKind.ConnectionStringPassword),
+        ("connstr", CredentialKind.ConnectionStringPassword),
         ("clientsecret", CredentialKind.ClientSecret),
         ("appsecret", CredentialKind.ClientSecret),
         ("privatekey", CredentialKind.PrivateKey),
@@ -43,7 +45,8 @@ public static partial class SecretHeuristics
         "tokenendpoint", "tokenurl", "tokenuri", "tokenlifetime", "tokenexpir", "tokentype", "tokenvalidation",
         "passwordpolicy", "passwordlength", "passwordexpir", "passwordformat", "requirepassword", "passwordrequired",
         "passwordreset", "passwordattempt", "minrequired", "secretname", "secretid", "keyvaulturi", "keyvaultname",
-        "secretsfile", "usersecretsid", "passwordstrength", "enablepassword", "passwordcomplexity",
+        "secretsfile", "secretfile", "passwordfile", "tokenfile", "secretarn", "publickeytoken", "cancellationtoken", "maxtoken", "tokenlimit", "tokencount", "tokensper", "tokencache",
+        "tokenreplay", "tokenissuer", "tokenaudience", "tokenname", "passwordhint", "passwordlabel", "passwordfield", "passwordprompt", "passwordchar", "usersecretsid", "passwordstrength", "enablepassword", "passwordcomplexity",
     ];
 
     public static string NormalizeName(string name) =>
@@ -58,6 +61,7 @@ public static partial class SecretHeuristics
             if (n.Contains(ex, StringComparison.Ordinal)) return null;
         foreach (var (token, kind) in NameRules)
             if (n.Contains(token, StringComparison.Ordinal)) return kind;
+        if (n.EndsWith("pass", StringComparison.Ordinal) && !n.EndsWith("bypass", StringComparison.Ordinal) && !n.EndsWith("compass", StringComparison.Ordinal)) return CredentialKind.Password; // DB_PASS
         // "key" alone is too broad, but "...Key" at the end of a name (e.g. "StripeKey") is a useful signal.
         if (n.EndsWith("key", StringComparison.Ordinal) && n.Length > 3 && !n.EndsWith("publickey", StringComparison.Ordinal)
             && !n.EndsWith("cachekey", StringComparison.Ordinal) && !n.EndsWith("partitionkey", StringComparison.Ordinal)
@@ -82,30 +86,27 @@ public static partial class SecretHeuristics
     }
 
     /// <summary>
-    /// Detects well-known secret formats regardless of the setting name. Returns null when the value matches none.
+    /// Detects well-known secret formats regardless of the setting name; with the name, also formats that are only known beside a keyword.
+    /// Returns null when the value matches none.
     /// </summary>
-    public static (CredentialKind Kind, string Label)? ClassifyValue(string value)
+    public static (CredentialKind Kind, string Label)? ClassifyValue(string value, string name = "") => SecretPatterns.Classify(value, name);
+
+    /// <summary>True when a name hints at a secret without saying so. Such a setting only counts when its value looks random.</summary>
+    public static bool HintsAtSecret(string name)
     {
-        foreach (var (regex, kind, label) in ValuePatterns)
-            if (regex.IsMatch(value)) return (kind, label);
-        return null;
+        var n = NormalizeName(name);
+        return Hints.Any(h => n.Contains(h, StringComparison.Ordinal)) && !NameExclusions.Any(x => n.Contains(x, StringComparison.Ordinal));
     }
 
-    private static readonly (Regex Regex, CredentialKind Kind, string Label)[] ValuePatterns =
-    [
-        (new Regex(@"-----BEGIN [A-Z ]*PRIVATE KEY-----", RegexOptions.Compiled), CredentialKind.PrivateKey, "PEM private key"),
-        (new Regex(@"^(AKIA|ASIA)[0-9A-Z]{16}$", RegexOptions.Compiled), CredentialKind.ApiKey, "AWS access key id"),
-        (new Regex(@"^gh[pousr]_[A-Za-z0-9]{36,}$", RegexOptions.Compiled), CredentialKind.Token, "GitHub token"),
-        (new Regex(@"^github_pat_[A-Za-z0-9_]{40,}$", RegexOptions.Compiled), CredentialKind.Token, "GitHub fine-grained token"),
-        (new Regex(@"^(sk|rk)_(live|test)_[A-Za-z0-9]{16,}$", RegexOptions.Compiled), CredentialKind.ApiKey, "Stripe key"),
-        (new Regex(@"^xox[abpors]-[A-Za-z0-9-]{10,}$", RegexOptions.Compiled), CredentialKind.Token, "Slack token"),
-        (new Regex(@"^https://hooks\.slack\.com/services/", RegexOptions.Compiled), CredentialKind.Token, "Slack webhook"),
-        (new Regex(@"^SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}$", RegexOptions.Compiled), CredentialKind.ApiKey, "SendGrid key"),
-        (new Regex(@"^AIza[0-9A-Za-z_-]{35}$", RegexOptions.Compiled), CredentialKind.ApiKey, "Google API key"),
-        (new Regex(@"^eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}$", RegexOptions.Compiled), CredentialKind.Token, "JWT"),
-        (new Regex(@"^sk-(proj-|ant-)?[A-Za-z0-9_-]{20,}$", RegexOptions.Compiled), CredentialKind.ApiKey, "AI provider API key"),
-        (new Regex(@"^npm_[A-Za-z0-9]{36}$", RegexOptions.Compiled), CredentialKind.Token, "npm token"),
-    ];
+    private static readonly string[] Hints = ["auth", "salt", "seed", "signature", "hmac", "jwt", "crypt", "cipher", "apiid", "sas"];
+
+    /// <summary>True for a script's variable or a piece of code instead of a value: $pw, %PW%, {password}, $(...). Not for settings files, where a password may start with "$".</summary>
+    public static bool IsVariable(string value)
+    {
+        var v = value.Trim();
+        return v.Length == 0 || v[0] == '$' && v.Length > 1 && (char.IsAsciiLetter(v[1]) || v[1] is '_' or '{' or '(') || v.StartsWith("@(", StringComparison.Ordinal) || v[0] is '%' or '!' && v.Length > 2 && v[^1] == v[0]
+               || v[0] == '{' && v[^1] == '}' || v.Contains("$(", StringComparison.Ordinal) || v.Contains("${", StringComparison.Ordinal) || IsPlaceholder(v);
+    }
 
     /// <summary>Masks a secret for display: keeps a short prefix and the length, never the whole value.</summary>
     public static string Mask(string? value)
@@ -115,6 +116,6 @@ public static partial class SecretHeuristics
         return value[..keep] + new string('*', Math.Min(8, value.Length - keep)) + $" ({value.Length} chars)";
     }
 
-    [GeneratedRegex(@"^(\$\{[^}]+\}|\$\([^)]+\)|#\{[^}]+\}#?|__[A-Za-z0-9_]+__|%[A-Za-z0-9_]+%|\{\{[^}]+\}\}|<[^>]+>|\[[A-Za-z_ ]+\])$")]
+    [GeneratedRegex(@"^(\$\{[^}]+\}|\$\{\{[^}]+\}\}|@Microsoft\.KeyVault\(.*\)|op://.+|\$\([^)]+\)|#\{[^}]+\}#?|__[A-Za-z0-9_]+__|%[A-Za-z0-9_]+%|\{\{[^}]+\}\}|<[^>]+>|\[[A-Za-z_ ]+\])$")]
     private static partial Regex PlaceholderRegex();
 }

@@ -89,4 +89,52 @@ public class DetectionTests
         var b = FindingFactory.FromConnectionString("t", ctx, "l", "b", "Server=s1;Database=d;User Id=u2;Password=Same1").Single();
         Assert.NotEqual(a.Scope, b.Scope);
     }
+
+    /// <summary>The drivers' own builders write the strings, so what the parser reads is what a program would get. Only here: credgather itself has no database drivers.</summary>
+    [Fact]
+    public void Reads_what_the_drivers_connection_string_builders_write()
+    {
+        foreach (var password in RemediationTests.Difficult.Where(p => !p.StartsWith("${", StringComparison.Ordinal)))
+        {
+            var sql = ConnectionStringParser.Parse(new Microsoft.Data.SqlClient.SqlConnectionStringBuilder { DataSource = "tcp:sql1,1444", UserID = "app", Password = password, InitialCatalog = "d" }.ConnectionString)!;
+            Assert.Equal((password, "app", "tcp:sql1,1444", "d", "sqlserver"), (sql.Password, sql.UserName, sql.Server, sql.Database, sql.Service));
+            var pg = ConnectionStringParser.Parse(new Npgsql.NpgsqlConnectionStringBuilder { Host = "pg1", Port = 5433, Username = "app", Password = password, Database = "d", SslPassword = "FakeKeyPw" }.ConnectionString)!;
+            Assert.Equal((password, "app", "pg1", 5433, "d", "postgres"), (pg.Password, pg.UserName, pg.Server, pg.Port, pg.Database, pg.Service));
+            Assert.Equal("FakeKeyPw", Assert.Single(pg.OtherSecrets).Value);
+        }
+    }
+
+    [Fact]
+    public void Knows_every_spelling_the_drivers_accept()
+    {
+        foreach (var server in new[] { "Data Source", "Server", "Address", "Addr", "Network Address" })
+            foreach (var user in new[] { "User ID", "UID", "User" })
+                foreach (var password in new[] { "Password", "PWD" })
+                {
+                    var text = $"{server}=sql1;{user}=app;{password}=FakePw1";
+                    var real = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(text);
+                    var p = ConnectionStringParser.Parse(text)!;
+                    Assert.Equal((real.DataSource, real.UserID, real.Password), (p.Server, p.UserName, p.Password));
+                }
+        foreach (var server in new[] { "Host", "Server" })
+            foreach (var user in new[] { "Username", "User Name", "UserId", "User Id", "UID" })
+                foreach (var password in new[] { "Password", "PSW", "PWD" })
+                {
+                    var text = $"{server}=pg1;{user}=app;{password}=FakePw1;DB=d";
+                    var real = new Npgsql.NpgsqlConnectionStringBuilder(text);
+                    var p = ConnectionStringParser.Parse(text)!;
+                    Assert.Equal((real.Host, real.Username, real.Password, real.Database), (p.Server, p.UserName, p.Password, p.Database));
+                }
+    }
+
+    [Theory]
+    [InlineData("Driver={SQL Server};Server=s;Uid=u;Pwd={a;b}}c};Database=d", "a;b}c", true)]
+    [InlineData("Driver={ODBC Driver 18 for SQL Server};Server=s;Uid=u;Pwd=plain", "plain", false)]
+    [InlineData("DSN=x;UID=u;PWD='q;r'", "q;r", false)]
+    [InlineData("Server=s;User ID=u;Password={abc}", "{abc}", false)]
+    public void Reads_odbc_braces(string text, string password, bool braced)
+    {
+        var p = ConnectionStringParser.Parse(text)!;
+        Assert.Equal((password, "u", braced), (p.Password, p.UserName, p.Braced));
+    }
 }

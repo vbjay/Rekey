@@ -30,7 +30,13 @@ internal sealed record AnalyzerPack
 internal sealed class AnalyzerPacks(Deployment d)
 {
     /// <summary>The ones credgather comes with, as in its project file.</summary>
-    public static readonly string[] Own = ["CredRemediation.Analyzers.AppSettings", "CredRemediation.Analyzers.UserSecrets", "CredRemediation.Analyzers.WebConfig"];
+    public static readonly string[] Own =
+    [
+        "CredRemediation.Analyzers.AppSettings", "CredRemediation.Analyzers.KeyValue", "CredRemediation.Analyzers.LoginFiles",
+        "CredRemediation.Analyzers.PlainText", "CredRemediation.Analyzers.Scripts", "CredRemediation.Analyzers.Sql",
+        "CredRemediation.Analyzers.UserSecrets", "CredRemediation.Analyzers.WebConfig", "CredRemediation.Analyzers.XmlFiles",
+        "CredRemediation.Analyzers.Yaml",
+    ];
 
     private string Folder => Path.Combine(d.Config, "analyzers");
     private string ListFile => Path.Combine(Folder, "packs.json");

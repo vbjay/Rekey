@@ -45,8 +45,7 @@ public class DesktopViewerTests
         var dir = Path.Combine(Path.GetTempPath(), "credrem-desktop-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         var store = CredentialStore.Open(Path.Combine(dir, "viewer.db"), "test-db-key-not-real");
-        var samples = Path.Combine(AppContext.BaseDirectory, "Samples");
-        store.Ingest(await new ConfigScanner(AnalyzerRegistry.Compose(typeof(XmlConfigAnalyzer).Assembly, typeof(AppSettingsJsonAnalyzer).Assembly, typeof(ProjectUserSecretsAnalyzer).Assembly)).ScanAsync(new ScanOptions { Roots = [samples], ResolveDns = false, MachineNameOverride = "WEB01" }));
+        store.Ingest(await new ConfigScanner(AnalyzerRegistry.Compose(typeof(XmlConfigAnalyzer).Assembly, typeof(AppSettingsJsonAnalyzer).Assembly, typeof(ProjectUserSecretsAnalyzer).Assembly)).ScanAsync(new ScanOptions { Roots = [CredRemediation.Tests.TestFiles.Folder], ResolveDns = false, MachineNameOverride = "WEB01" }));
         store.LinkBySecret(dryRun: false);
         // A secret found again after it was marked rotated, and a scan that couldn't read a file.
         var key = new Finding { Analyzer = "t", FilePath = @"C:\\inetpub\\app\\web.config", Location = "Smtp:Password", Name = "Smtp:Password", Kind = CredentialKind.Password, Value = "fake-not-real-1", Scope = "" };
