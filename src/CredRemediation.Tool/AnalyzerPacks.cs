@@ -101,7 +101,7 @@ internal sealed class AnalyzerPacks(Deployment d)
         var items = new XElement("ItemGroup");
         foreach (var p in packs)
         {
-            if (p.LeftOut) { items.Add(new XElement("AnalyzerPack", new XAttribute("Remove", p.Name)), new XElement("ProjectReference", new XAttribute("Remove", $"../{p.Name}/{p.Name}.csproj"))); continue; }
+            if (p.LeftOut) { items.Add(new XElement("AnalyzerPack", new XAttribute("Remove", p.Name)), new XElement("ProjectReference", new XAttribute("Remove", $"../Analyzers/{p.Name}/{p.Name}.csproj"))); continue; }
             if (p.Version is { } version)
             {
                 items.Add(new XElement("PackageReference", new XAttribute("Include", p.Name), new XAttribute("Version", $"[{version}]")), new XElement("AnalyzerPackage", new XAttribute("Include", p.Name)));

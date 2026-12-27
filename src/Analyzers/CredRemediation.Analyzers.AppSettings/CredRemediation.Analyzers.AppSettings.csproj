@@ -5,6 +5,6 @@
     <RootNamespace>CredRemediation.Analyzers</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\CredRemediation.Core\CredRemediation.Core.csproj" />
+    <ProjectReference Include="..\..\CredRemediation.Core\CredRemediation.Core.csproj" />
   </ItemGroup>
 </Project>

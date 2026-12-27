@@ -297,7 +297,7 @@ credrem project import --db data/findings.db Contoso-20260105-101500.credproj
 ## Analyzers
 
 Each analyzer finds credentials in one kind of file and knows only `CredRemediation.Core`, not the other analyzers or the rest of the gatherer. The ones it
-comes with are separate projects (`src/CredRemediation.Analyzers.*`), and MEF (`System.Composition`) loads them the same way as any you add.
+comes with are separate projects (`src/Analyzers/CredRemediation.Analyzers.*`), and MEF (`System.Composition`) loads them the same way as any you add.
 
 To add one, make a class library that references `CredRemediation.Core` (the project or its DLL) and implement `IFileAnalyzer` in a public class.
 It needs no attributes:
@@ -461,7 +461,7 @@ The [security plan](docs/security-plan.md) has the threat model, every protectio
 
 ```
 src/CredRemediation.Core       models, scanner, bundle encryption, what analyzers build on
-src/CredRemediation.Analyzers.* one project per analyzer
+src/Analyzers/                 one project per analyzer
 src/CredRemediation.Store      Dapper storage: SQLite/SQLCipher, PostgreSQL, SQL Server; linking
 src/CredRemediation.Gatherer   the gatherer (credgather)
 src/CredRemediation.Tool       credrem (CLI, setup, HTTPS intake, Blazor web viewer)

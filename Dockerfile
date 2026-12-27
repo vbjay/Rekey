@@ -25,17 +25,7 @@ FROM build AS gatherer-kit
 WORKDIR /kit/src
 COPY Directory.Build.props CredentialRemediation.slnx ./
 COPY src/CredRemediation.Core/ src/CredRemediation.Core/
-COPY src/CredRemediation.Analyzers.AppSettings/ src/CredRemediation.Analyzers.AppSettings/
-COPY src/CredRemediation.Analyzers.KeyValue/ src/CredRemediation.Analyzers.KeyValue/
-COPY src/CredRemediation.Analyzers.LoginFiles/ src/CredRemediation.Analyzers.LoginFiles/
-COPY src/CredRemediation.Analyzers.PlainText/ src/CredRemediation.Analyzers.PlainText/
-COPY src/CredRemediation.Analyzers.Scripts/ src/CredRemediation.Analyzers.Scripts/
-COPY src/CredRemediation.Analyzers.Sql/ src/CredRemediation.Analyzers.Sql/
-COPY src/CredRemediation.Analyzers.UserSecrets/ src/CredRemediation.Analyzers.UserSecrets/
-COPY src/CredRemediation.Analyzers.WebConfig/ src/CredRemediation.Analyzers.WebConfig/
-COPY src/CredRemediation.Analyzers.WebCode/ src/CredRemediation.Analyzers.WebCode/
-COPY src/CredRemediation.Analyzers.XmlFiles/ src/CredRemediation.Analyzers.XmlFiles/
-COPY src/CredRemediation.Analyzers.Yaml/ src/CredRemediation.Analyzers.Yaml/
+COPY src/Analyzers/ src/Analyzers/
 COPY src/CredRemediation.Gatherer/ src/CredRemediation.Gatherer/
 RUN cp -r /kit/src /tmp/warm && cd /tmp/warm && for rid in win-x64 linux-x64; do \
       NUGET_PACKAGES=/kit/packages dotnet publish src/CredRemediation.Gatherer/CredRemediation.Gatherer.csproj -c Release -r $rid --self-contained \

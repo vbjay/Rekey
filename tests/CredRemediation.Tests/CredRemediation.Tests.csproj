@@ -15,17 +15,17 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\CredRemediation.Core\CredRemediation.Core.csproj" />
-    <ProjectReference Include="..\..\src\CredRemediation.Analyzers.AppSettings\CredRemediation.Analyzers.AppSettings.csproj" />
-    <ProjectReference Include="..\..\src\CredRemediation.Analyzers.KeyValue\CredRemediation.Analyzers.KeyValue.csproj" />
-    <ProjectReference Include="..\..\src\CredRemediation.Analyzers.LoginFiles\CredRemediation.Analyzers.LoginFiles.csproj" />
-    <ProjectReference Include="..\..\src\CredRemediation.Analyzers.PlainText\CredRemediation.Analyzers.PlainText.csproj" />
-    <ProjectReference Include="..\..\src\CredRemediation.Analyzers.Scripts\CredRemediation.Analyzers.Scripts.csproj" />
-    <ProjectReference Include="..\..\src\CredRemediation.Analyzers.Sql\CredRemediation.Analyzers.Sql.csproj" />
-    <ProjectReference Include="..\..\src\CredRemediation.Analyzers.UserSecrets\CredRemediation.Analyzers.UserSecrets.csproj" />
-    <ProjectReference Include="..\..\src\CredRemediation.Analyzers.WebConfig\CredRemediation.Analyzers.WebConfig.csproj" />
-    <ProjectReference Include="..\..\src\CredRemediation.Analyzers.WebCode\CredRemediation.Analyzers.WebCode.csproj" />
-    <ProjectReference Include="..\..\src\CredRemediation.Analyzers.XmlFiles\CredRemediation.Analyzers.XmlFiles.csproj" />
-    <ProjectReference Include="..\..\src\CredRemediation.Analyzers.Yaml\CredRemediation.Analyzers.Yaml.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\CredRemediation.Analyzers.AppSettings\CredRemediation.Analyzers.AppSettings.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\CredRemediation.Analyzers.KeyValue\CredRemediation.Analyzers.KeyValue.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\CredRemediation.Analyzers.LoginFiles\CredRemediation.Analyzers.LoginFiles.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\CredRemediation.Analyzers.PlainText\CredRemediation.Analyzers.PlainText.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\CredRemediation.Analyzers.Scripts\CredRemediation.Analyzers.Scripts.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\CredRemediation.Analyzers.Sql\CredRemediation.Analyzers.Sql.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\CredRemediation.Analyzers.UserSecrets\CredRemediation.Analyzers.UserSecrets.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\CredRemediation.Analyzers.WebConfig\CredRemediation.Analyzers.WebConfig.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\CredRemediation.Analyzers.WebCode\CredRemediation.Analyzers.WebCode.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\CredRemediation.Analyzers.XmlFiles\CredRemediation.Analyzers.XmlFiles.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\CredRemediation.Analyzers.Yaml\CredRemediation.Analyzers.Yaml.csproj" />
     <ProjectReference Include="..\..\src\CredRemediation.Store\CredRemediation.Store.csproj" />
     <ProjectReference Include="..\..\src\CredRemediation.Gatherer\CredRemediation.Gatherer.csproj" />
     <ProjectReference Include="..\..\src\CredRemediation.Tool\CredRemediation.Tool.csproj" />

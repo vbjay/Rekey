@@ -14,9 +14,9 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\CredRemediation.Core\CredRemediation.Core.csproj" />
-    <ProjectReference Include="..\..\src\CredRemediation.Analyzers.AppSettings\CredRemediation.Analyzers.AppSettings.csproj" />
-    <ProjectReference Include="..\..\src\CredRemediation.Analyzers.UserSecrets\CredRemediation.Analyzers.UserSecrets.csproj" />
-    <ProjectReference Include="..\..\src\CredRemediation.Analyzers.WebConfig\CredRemediation.Analyzers.WebConfig.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\CredRemediation.Analyzers.AppSettings\CredRemediation.Analyzers.AppSettings.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\CredRemediation.Analyzers.UserSecrets\CredRemediation.Analyzers.UserSecrets.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\CredRemediation.Analyzers.WebConfig\CredRemediation.Analyzers.WebConfig.csproj" />
     <ProjectReference Include="..\..\src\CredRemediation.Store\CredRemediation.Store.csproj" />
     <ProjectReference Include="..\..\src\CredRemediation.Desktop\CredRemediation.Desktop.csproj" />
     <Compile Include="..\CredRemediation.Tests\TestFiles.cs" Link="TestFiles.cs" />
