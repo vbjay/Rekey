@@ -22,6 +22,10 @@
   <ItemGroup>
     <ProjectReference Include="..\CredRemediation.Store\CredRemediation.Store.csproj" />
   </ItemGroup>
+  <!-- Debugging symbols of the graphics libraries, which nobody needs beside the program. -->
+  <Target Name="LeaveOutNativeSymbols" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup><ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.pdb'" /></ItemGroup>
+  </Target>
   <ItemGroup>
     <AvaloniaResource Include="credrem-desktop.ico" />
   </ItemGroup>

@@ -1,5 +1,5 @@
-# Builds self-contained single-file programs (no .NET install needed where they run).
-# Usage: scripts\publish.ps1 [-Runtime win-x64] [-Out dist\win-x64]   -> credgather.exe, credrem.exe (+ wwwroot) and credrem-desktop.exe
+# Builds self-contained single-file programs: each has .NET, its DLLs and other files inside, and needs nothing beside it.
+# Usage: scripts\publish.ps1 [-Runtime win-x64] [-Out dist\win-x64]   -> credgather.exe, credrem.exe and credrem-desktop.exe
 param([string]$Runtime = 'win-x64', [string]$Out = "dist\$Runtime")
 $env:AVALONIA_TELEMETRY_OPTOUT = '1'; $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $ErrorActionPreference = 'Stop'

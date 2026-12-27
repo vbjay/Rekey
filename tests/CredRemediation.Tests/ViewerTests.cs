@@ -256,7 +256,8 @@ public class WebViewerTests
 
             Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/")).StatusCode);
             Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/?token=wrong")).StatusCode);
-            Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/_framework/blazor.web.js")).StatusCode);
+            string[] files = ["app.css", "app.js", "dock.js", "favicon.svg", "lib/dockview-core.min.js", "_framework/blazor.web.js"];
+            foreach (var f in files) Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/" + f)).StatusCode);
 
             Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/gatherer/a")).StatusCode);
             Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync($"/details/{Guid.NewGuid()}")).StatusCode);

@@ -26,11 +26,9 @@ internal static class WebUiHost
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
             ContentRootPath = AppContext.BaseDirectory,
-            WebRootPath = Path.Combine(AppContext.BaseDirectory, "wwwroot"),
             EnvironmentName = Environments.Production,
             ApplicationName = typeof(WebUiHost).Assembly.GetName().Name,
         });
-        builder.WebHost.UseStaticWebAssets(); // serves _framework files and wwwroot when run from the build folder too
         builder.Logging.ClearProviders();
         if (log is not null) builder.Logging.AddSerilog(log);
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
@@ -92,7 +90,7 @@ internal static class WebUiHost
         app.MapGet("/gatherer/{name}", (string name, string? runtime) => gatherer.FileFor(name, runtime) is { } file
             ? Results.File(file, "application/octet-stream", Path.GetFileName(file)) : Results.NotFound());
         app.UseAntiforgery();
-        app.MapStaticAssets();
+        app.MapWebFiles();
         app.MapRazorComponents<App>().AddInteractiveServerRenderMode(o => o.ContentSecurityFrameAncestorsPolicy = null); // our own CSP already says frame-ancestors none
         await app.StartAsync(ct);
 
