@@ -249,11 +249,15 @@ cmd.SetAction(async (parse, ct) =>
     Console.WriteLine($"SHA-256:   {hash}  (also in {Path.GetFileName(outPath)}.sha256; send it separately to verify on intake)");
 
     if (config?.IntakeUrl is null || parse.GetValue(noUploadOpt)) return done;
-    Console.WriteLine($"Uploading to {config.IntakeUrl} ...");
+    var (reached, alsoTried) = await IntakeFinder.FindAsync(config, log, ct);
+    Console.WriteLine($"Uploading to {reached.IntakeUrl} ...{(reached == config ? "" : $" (from here, that is {config.IntakeUrl})")}");
+    config = reached;
     var result = await BundleUploader.UploadAsync(config, bytes, Path.GetFileName(outPath), log, ct: ct);
     if (!result.Ok)
     {
         Console.Error.WriteLine($"Upload FAILED ({(result.StatusCode == 0 ? "no response" : result.StatusCode.ToString())}): {result.Message}");
+        if (result.StatusCode == 0 && alsoTried.Count > 0)
+            Console.Error.WriteLine($"  Also tried {string.Join(" and ", alsoTried.Select(u => u.GetLeftPart(UriPartial.Authority)))}. Is the intake running, and does the firewall of its computer let this port in?");
         Console.Error.WriteLine($"The encrypted bundle is still at {Path.GetFullPath(outPath)}; copy it to the intake inbox by hand.");
         return 4;
     }

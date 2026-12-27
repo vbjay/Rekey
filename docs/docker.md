@@ -123,6 +123,22 @@ Beside them are `docker-compose.yml` and `.env`. Setup replaces the compose file
 
 Two things live in Docker volumes instead: **the findings, in PostgreSQL (`credrem_pgdata`)**, and Seq's logs (`credrem_seqdata`).
 
+## Intake and gatherer on different sides
+
+The intake and the gatherer can each run in Docker, in WSL or in Windows on the same computer. Use the config as it is: when its address means "this computer" (`localhost`, or the computer's own name), the gatherer
+also looks on the other side, and says which address it used. It sends only to the intake whose certificate is in its config, so another program on that port gets nothing.
+
+| Intake | Gatherer | How it gets there |
+| --- | --- | --- |
+| Docker in WSL | Windows | `localhost:8543`, which Windows passes on to WSL |
+| Docker | WSL, Linux, or the `gatherer` container | `localhost:8543` |
+| `credrem serve` in Windows | WSL, or the `gatherer` container there | Windows' address as WSL sees it (the default gateway) |
+| `credrem serve` in WSL or Linux | the `gatherer` container | `localhost:8443` |
+
+* For an intake in Windows, Windows' firewall must let WSL in. If the gatherer can't connect, run this once in an administrator PowerShell: `New-NetFirewallRule -DisplayName 'credrem intake (WSL)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8443 -RemoteAddress 172.16.0.0/12`
+* Antivirus in Windows that scans HTTPS replaces the intake's certificate, also on `localhost`, and the gatherer then refuses to send. Add the intake's address (such as `https://localhost:8543`) to its exceptions.
+* The compose file runs the gatherer on the host's network. A container you start yourself on Docker's own network finds an intake in Docker, but one in Windows only by its name or address, not by `localhost`.
+
 ## Letting other servers send bundles
 
 A default deployment answers to `localhost`. For other servers, give it the name or address they use:
@@ -312,5 +328,6 @@ Start with `docker compose ps -a` and `docker compose logs setup intake`.
 | `Seq doesn't accept the password` | Seq still has data from an earlier setup. The message says which volume to remove. |
 | Logs only on the console | `docker compose logs seq seq-key`. The intake works without Seq. |
 | `the certificate does not match` on a gatherer | It was built before the certificate changed (build it again), or antivirus on that computer opens HTTPS (exclude the intake there). |
+| `Also tried https://...` on a gatherer | It found no intake on either side: see [Intake and gatherer on different sides](#intake-and-gatherer-on-different-sides). |
 | A bundle was uploaded but isn't in the viewer | It is held. The warnings panel and `inbox/failed/` say why; `accept` loads it. |
 | The desktop viewer doesn't open | `~/.local/share/credrem/desktop.log`. In WSL: `wsl --update`, then `wsl --shutdown`, which stops everything in WSL. |
