@@ -56,12 +56,15 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
         System.Diagnostics.Activity.Current?.With("BundleId", bundle.BundleId).With("Host", IntakeServer.Printable(bundle.Host.MachineName));
         _log?.Debug("Bundle {BundleId}: {Files} file(s), {Findings} finding(s), {GatherErrors} gather error(s), {DnsNames} name(s) looked up, made by credgather {GathererVersion}",
             bundle.BundleId, bundle.Files.Count, bundle.Findings.Count, bundle.Errors.Count, bundle.DnsResolutions.Count, bundle.GathererVersion);
-        var (end, undated) = timestampCertificates is { Count: > 0 } ? BundleTimestamp.Check(env, timestampCertificates) : (null, null);
+        // Without a time server set, none is needed, but timestamps from the public ones still count ('credgather --timestamp').
+        var needed = timestampCertificates is { Count: > 0 };
+        var trusted = needed ? timestampCertificates! : [PublicTimeServers.Setting];
+        var (end, undated) = needed || env.Timestamp is not null ? BundleTimestamp.Check(env, trusted) : (null, null);
         BundleTimestamp.Stamp? start = null;
         if (end is not null)
         {
             bundle = bundle with { GatheredAtUtc = end.Time };
-            (start, undated) = BundleTimestamp.CheckStart(bundle, end.Time, timestampCertificates!);
+            (start, undated) = BundleTimestamp.CheckStart(bundle, end.Time, trusted);
         }
         var (startStamped, stamped) = (start?.Time, end?.Time);
         var began = startStamped ?? bundle.StartedAtUtc;
@@ -91,7 +94,7 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
         var reasons = new List<string>();
         if (held is not null) reasons.Add(held);
         // An upload without a timestamp had its date checked against this computer's clock when it arrived.
-        if (undated is not null && !_uploaded.ContainsKey(hash)) reasons.Add($"its date isn't confirmed: {undated}");
+        if (needed && undated is not null && !_uploaded.ContainsKey(hash)) reasons.Add($"its date isn't confirmed: {undated}");
         if (identity.Count == 0) reasons.Add("it doesn't say which computer it came from (made by an older credgather)");
         else if (store.MachineDifferences(name, identity, version) is { Count: > 0 } differs)
             reasons.Add($"it comes from a different computer than the {IntakeServer.Printable(name)} seen before (other {string.Join(", ", differs)})");

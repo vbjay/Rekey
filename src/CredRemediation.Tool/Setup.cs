@@ -66,9 +66,10 @@ internal static class SeqChoice
 
 internal static class Setup
 {
+    /// <param name="PublicTime">True: the public time servers, unless there is a time server already. False: none. Null: as it was.</param>
     public sealed record Options(string Dir, StoreProvider? Provider, string? SqlServerConnectionFile, IReadOnlyList<string> PublicHosts, int Port,
         string Mode, IReadOnlyList<string> DnsSuffixes, bool Force, string? PostgresConnectionFile = null, int? GuiPort = null,
-        string? Seq = null, int? SeqPort = null, string? SeqUrl = null, string? SeqApiKeyFile = null)
+        string? Seq = null, int? SeqPort = null, string? SeqUrl = null, string? SeqApiKeyFile = null, bool? PublicTime = null)
     {
         /// <summary>The port people open the web viewer on.</summary>
         public int ViewerPort => GuiPort ?? (Mode == "docker" ? IntakeConfig.DockerGuiPortBeside(Port, SeqPort) : IntakeConfig.GuiPortBeside(Port));
@@ -220,14 +221,18 @@ internal static class Setup
             SetUpBy = before?.SetUpBy ?? CredRemediation.Core.Metadata.RunBy.Current,
         };
         fresh = WithSeq(fresh, before);
-        // Everything setup doesn't decide (time server, size limit, automatic linking, ...) stays as it was.
-        (before is null ? fresh : before with
+        // Everything setup doesn't decide (size limit, automatic linking, ...) stays as it was.
+        var saved = before is null ? fresh : before with
         {
             Provider = fresh.Provider, Database = fresh.Database, DatabaseKeyFile = fresh.DatabaseKeyFile, PrivateKey = fresh.PrivateKey,
             PrivateKeyPasswordFile = fresh.PrivateKeyPasswordFile, PublicKey = fresh.PublicKey, Inbox = fresh.Inbox, Port = fresh.Port, GuiPort = fresh.GuiPort,
             TlsCertificate = fresh.TlsCertificate, TlsCertificatePasswordFile = fresh.TlsCertificatePasswordFile, UploadTokensFile = fresh.UploadTokensFile,
             SetUpBy = fresh.SetUpBy, SeqUrl = fresh.SeqUrl, SeqLocalUrl = fresh.SeqLocalUrl, SeqApiKeyFile = fresh.SeqApiKeyFile,
-        }).Save(d.IntakeConfig);
+        };
+        if (o.PublicTime == false) saved = saved with { TimestampUrl = null, TimestampCertificates = [] };
+        else if (o.PublicTime == true && saved.TimestampUrl is null)
+            saved = saved with { TimestampUrl = PublicTimeServers.Setting, TimestampCertificates = [.. saved.TimestampCertificates.Append(PublicTimeServers.Setting).Distinct()] };
+        saved.Save(d.IntakeConfig);
 
         IntakeConfig WithSeq(IntakeConfig c, IntakeConfig? was)
         {
@@ -282,6 +287,12 @@ internal static class Setup
         Console.WriteLine($"  Web viewer:      port {o.ViewerPort}, on this computer only");
         if (o.HasOwnSeq) Console.WriteLine($"  Log viewer:      Seq on port {o.LogPort}, on this computer only; user admin, password in secrets/seq/admin_password.txt");
         else if (IntakeConfig.Load(d.IntakeConfig).SeqUrl is { } logs) Console.WriteLine($"  Logs also go to: {logs}");
+        Console.WriteLine("  Time server:     " + (saved.TimestampUrl switch
+        {
+            null => "none, so the dates of bundles carried by hand are not confirmed (see 'credrem timestamp')",
+            PublicTimeServers.Setting => $"the first of {string.Join(", ", PublicTimeServers.Servers.Select(s => s.Name))} that answers, on the internet. They get hashes only, but see your network's\n                   public address and when you scan. To turn it off: credrem setup --no-timestamp --dir {d.Dir}",
+            var own => own,
+        }));
         if (created.Count > 0) Console.WriteLine($"  Created:         {string.Join("; ", created)}");
         Console.WriteLine();
         Console.WriteLine("Next:");

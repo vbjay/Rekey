@@ -24,7 +24,7 @@ internal static class SetupDefaults
     /// <summary>What was given, then what this deployment already uses, then SQLite on this computer without Docker.</summary>
     internal static Setup.Options Options(string dir, DeploymentInfo? before, StoreProvider? provider, string? sqlServerFile, IReadOnlyList<string> hosts, int? port, string? mode,
         IReadOnlyList<string> suffixes, bool force, string? postgresFile, Func<int, bool>? usable = null, int? guiPort = null,
-        int? seqPort = null, bool noSeq = false, string? seqUrl = null, string? seqKeyFile = null)
+        int? seqPort = null, bool noSeq = false, string? seqUrl = null, string? seqKeyFile = null, bool noTimestamp = false)
     {
         if ((seqPort is not null ? 1 : 0) + (noSeq ? 1 : 0) + (seqUrl is not null ? 1 : 0) > 1) throw new ArgumentException("Use only one of --seq-port, --no-seq and --seq-url.");
         if (seqKeyFile is not null && seqUrl is null) throw new ArgumentException("--seq-api-key-file goes with --seq-url.");
@@ -38,7 +38,7 @@ internal static class SetupDefaults
         seqPort ??= same?.SeqPort == intake || same?.SeqPort == guiPort ? null : same?.SeqPort;
         return new(dir, provider, sqlServerFile, hosts.Count > 0 ? hosts : before?.PublicHosts ?? [], intake,
             mode, suffixes.Count > 0 ? suffixes : before?.DnsSuffixes ?? [], force, postgresFile, guiPort,
-            seq, seqPort, seqUrl, seqKeyFile);
+            seq, seqPort, seqUrl, seqKeyFile, noTimestamp ? false : before is null ? true : null); // a deployment from before keeps what it has
     }
 
     internal static int PickPort(Func<int, bool> usable)

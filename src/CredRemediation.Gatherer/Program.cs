@@ -15,6 +15,8 @@ var outOpt = new Option<string?>("--out", "-o") { Description = "Output bundle p
 var configOpt = new Option<string?>("--config", "-c") { Description = "gatherer.json from 'credrem gatherer-config': holds the public key and, if set up, the intake to upload to." };
 var keyOpt = new Option<string?>("--public-key", "-k") { Description = "Analyst public key (PEM) from 'credrem keygen', when not using --config. The bundle is encrypted to it and cannot be read on this machine." };
 var noUploadOpt = new Option<bool>("--no-upload") { Description = "With --config: write the bundle locally but do not send it to the intake." };
+var timeOpt = new Option<bool>("--timestamp") { Description = "Have a time server confirm when this bundle was made, also when the config doesn't ask for it: the config's time server, otherwise the public ones on the internet (DigiCert, GlobalSign, Sectigo). They get hashes only." };
+var noTimeOpt = new Option<bool>("--no-timestamp") { Description = "Contact no time server in this run, whatever the config says. The intake then holds the bundle if you carry it by hand and it expects timestamps." };
 var keepOpt = new Option<bool>("--no-delete-after-upload") { Description = "Keep the local bundle after the intake has loaded it. Normally it is deleted then; it always stays when it wasn't sent, or the intake holds it or hasn't said." };
 var keyIdOpt = new Option<string?>("--key-id") { Description = "Expected key id printed by 'credrem keygen'. The run stops if the public key file does not match (protects against a swapped key file on this machine)." };
 var noDnsOpt = new Option<bool>("--no-dns") { Description = "Do not resolve server names found in the configs." };
@@ -46,7 +48,7 @@ var hostNameOpt = new Option<string?>("--host-name") { Description = "Machine na
 
 var cmd = new RootCommand("Credential Remediation Gatherer: finds the credentials in this machine's config files that need changing, and puts them in one encrypted bundle for 'credrem ingest'. --about explains more.")
 {
-    rootsOpt, outOpt, configOpt, keyOpt, keyIdOpt, noUploadOpt, keepOpt, noDnsOpt, suffixOpt, noLinksOpt, analyzerOpt, listOpt, aboutOpt, maxMbOpt, quietOpt, verboseOpt, hostNameOpt, cliSecretsOpt, vaultOpt, allVaultsOpt, subscriptionOpt,
+    rootsOpt, outOpt, configOpt, keyOpt, keyIdOpt, noUploadOpt, keepOpt, timeOpt, noTimeOpt, noDnsOpt, suffixOpt, noLinksOpt, analyzerOpt, listOpt, aboutOpt, maxMbOpt, quietOpt, verboseOpt, hostNameOpt, cliSecretsOpt, vaultOpt, allVaultsOpt, subscriptionOpt,
 };
 
 cmd.SetAction(async (parse, ct) =>
@@ -96,6 +98,14 @@ cmd.SetAction(async (parse, ct) =>
         Console.Error.WriteLine("Give --config <gatherer.json> or --public-key <credrem.pub.pem>. Both come from 'credrem' on the analyst side.");
         return 2;
     }
+    if (parse.GetValue(timeOpt) && parse.GetValue(noTimeOpt))
+    {
+        Console.Error.WriteLine("Use only one of --timestamp and --no-timestamp.");
+        return 2;
+    }
+    // Setup's choice is in the config; an option changes it for this run.
+    var timeServer = parse.GetValue(noTimeOpt) ? null : config?.TimestampUrl ?? (parse.GetValue(timeOpt) ? PublicTimeServers.Setting : null);
+    var ifCarried = config?.TimestampUrl is null ? "" : "; the intake holds the bundle if you carry it by hand";
     // Load and check the key before scanning, so a bad key never leaves secrets gathered in memory for nothing.
     using var rsa = BundleKeys.LoadPublic(config?.PublicKeyPem ?? await File.ReadAllTextAsync(keyPath!, ct));
     var keyId = BundleKeys.KeyId(rsa);
@@ -177,36 +187,36 @@ cmd.SetAction(async (parse, ct) =>
     var started = DateTimeOffset.UtcNow;
     string? startTimestamp = null;
     DateTimeOffset? startConfirmed = null;
-    if (config?.TimestampUrl is { } startServer)
+    if (timeServer is not null)
     {
         try
         {
-            (startTimestamp, var stamp) = await BundleTimestamp.StartAsync(bundleId, startServer, ct);
+            (startTimestamp, var stamp) = await BundleTimestamp.StartAsync(bundleId, timeServer, ct);
             startConfirmed = stamp.Time;
         }
         catch (Exception ex) when (ex is IOException or HttpRequestException or System.Security.Cryptography.CryptographicException)
         {
-            Console.Error.WriteLine($"WARNING: no timestamp for the start from {(startServer == PublicTimeServers.Setting ? "the public time servers" : startServer)}: {ex.Message}");
+            Console.Error.WriteLine($"WARNING: no timestamp for the start from {(timeServer == PublicTimeServers.Setting ? "the public time servers" : timeServer)}: {ex.Message}");
         }
     }
 
     var bundle = await new ConfigScanner(registry).ScanAsync(options, ct) with { BundleId = bundleId, StartedAtUtc = started, StartTimestamp = startTimestamp };
 
     var bytes = BundleSerializer.Write(bundle, rsa, config?.UploadToken);
-    string? dated = null;
-    if (config?.TimestampUrl is { } timeServer)
+    var dated = parse.GetValue(noTimeOpt) ? $"not confirmed, because of --no-timestamp{ifCarried}" : null;
+    if (timeServer is not null)
     {
         try
         {
             (bytes, var stamp) = await BundleTimestamp.AddAsync(bytes, timeServer, ct);
             dated = startConfirmed is { } s ? $"read from {s:u} to {stamp.Time:u}, confirmed by the time server"
-                : $"finished {stamp.Time:u}, confirmed by the time server; the start is not, so the intake holds the bundle if you carry it by hand";
+                : $"finished {stamp.Time:u}, confirmed by the time server; the start is not{ifCarried}";
             if ((stamp.Time - DateTimeOffset.UtcNow).Duration() > TimeSpan.FromMinutes(5))
                 Console.Error.WriteLine($"WARNING: this computer's clock is wrong; the intake uses the time server's time. It says {DateTimeOffset.UtcNow:u}; the time server says {stamp.Time:u}.");
         }
         catch (Exception ex) when (ex is IOException or HttpRequestException or System.Security.Cryptography.CryptographicException)
         {
-            dated = "not confirmed; the intake holds the bundle if you carry it by hand";
+            dated = $"not confirmed{ifCarried}";
             Console.Error.WriteLine($"WARNING: no timestamp from {(timeServer == PublicTimeServers.Setting ? "the public time servers" : timeServer)}: {ex.Message}");
         }
     }

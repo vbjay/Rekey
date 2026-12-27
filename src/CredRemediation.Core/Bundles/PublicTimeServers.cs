@@ -4,7 +4,7 @@ using System.Security.Cryptography.X509Certificates;
 namespace CredRemediation.Core.Bundles;
 
 /// <summary>
-/// Well-known free time servers, for networks without one of their own, and only when somebody chooses them with 'credrem timestamp --public'.
+/// Well-known free time servers, for networks without one of their own, used by new deployments unless setup gets --no-timestamp or 'credrem timestamp' sets another or none.
 /// They are the only internet addresses credrem can use, and they get hashes and nothing else. Uploads, logs and viewers stay on the private network.
 /// </summary>
 public static class PublicTimeServers

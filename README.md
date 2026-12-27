@@ -127,18 +127,20 @@ Revoking a token blocks both routes: uploads with it are refused, bundles it sig
 `credrem ingest` and `credrem watch` check signatures when given `--upload-tokens <setup folder>/config/upload-tokens.json`.
 
 The intake also checks each bundle's date. Without a timestamp, an upload must be dated within 15 minutes of the intake's own clock; bundles dated in the future are never loaded.
-To know the date for certain, also for bundles carried by hand, set a time server: any RFC 3161 timestamp server on your own network, or free ones on the internet:
+To know the date for certain, also for bundles carried by hand, a new setup uses free public time servers on the internet: DigiCert, GlobalSign or Sectigo, whichever answers first.
+`credrem setup --no-timestamp` leaves them out, also later (then restart the intake and build your gatherers again). An existing setup keeps what it has when setup runs again.
+That choice is the default for the gatherers. For one run, `credgather --no-timestamp` contacts no time server, and `credgather --timestamp` uses one although the config doesn't ask for it. You can use any RFC 3161 time server on your own network instead:
 
 ```sh
 credrem timestamp --dir . --url http://time.corp.example.com/tsa     # shows and trusts its certificate; --certificate-sha256 to insist on one, --off to stop
-credrem timestamp --dir . --public                                   # or DigiCert, GlobalSign, Sectigo; in Docker: docker compose exec intake dotnet /app/credrem.dll timestamp --dir / --public
+credrem timestamp --dir . --public                                   # the public ones, for a setup from before they were the default; in Docker: docker compose exec intake dotnet /app/credrem.dll timestamp --dir / --public
 credrem gatherer-config --dir . --name site-b                        # new configs include the time server; restart the intake too
 ```
 
 The gatherer then gets two timestamps: one for the bundle's id before it reads the first file, and one over the finished bundle. The intake uses the second as the bundle's date, whatever the scanned machine's clock said and however late the bundle arrives. A hand-carried bundle without both, valid and from that server, is held. The `dates` section of the host metadata shows both times, whether they were confirmed, the name and certificate of the time server that did, and otherwise the reason (`notConfirmedBecause`).
-`--public` is the one exception to the private-network rule, works the same on Windows, Linux and WSL, and is off unless you choose it. The gatherer asks DigiCert first, then GlobalSign, then Sectigo, until one answers.
+The public time servers are the one exception to the private-network rule, and work the same on Windows, Linux and WSL. The gatherer asks DigiCert first, then GlobalSign, then Sectigo, until one answers.
 They get two hashes per scan and see your network's public address; bundles, logs and uploads never go there. The intake accepts a timestamp when an authority its own system trusts vouches for the signer, as browsers do, so their yearly new certificates need no care.
-Scanned computers must be able to reach one of them on port 80 without a proxy. Those that can't still gather and upload, but their hand-carried bundles are held. All other internet addresses stay refused.
+Scanned computers must be able to reach one of them on port 80 without a proxy. Those that can't wait up to 10 seconds twice, then still gather and upload, but their hand-carried bundles are held. All other internet addresses stay refused.
 (Ubuntu's own time service, like Windows', only sets the clock. Its answers aren't signed proof that the intake could check later.)
 The time server sees only hashes. The two times show that the bundle was made between them; someone who changes the gatherer could still put in files read earlier. Without a time server, the dates of hand-carried bundles are not confirmed.
 
@@ -450,7 +452,7 @@ With several rows selected (desktop) or checked (web), Details shows one credent
 
 ## Security
 
-* Private networks only, with no option to turn it off. (Hashes can go to public time servers, if you choose that.) For a remote site, use a VPN or carry the encrypted bundle by hand.
+* Private networks only, with no option to turn it off. (Only hashes go out, to public time servers; `credrem setup --no-timestamp` stops that too.) For a remote site, use a VPN or carry the encrypted bundle by hand.
 * Bundles are always encrypted to the analyst's public key; the gatherer can't open its own output.
 * Secrets are encrypted in the database, masked on screen and never logged.
 * Keep a firewall in front of the intake, and never publish its port.

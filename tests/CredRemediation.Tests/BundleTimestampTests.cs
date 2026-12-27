@@ -104,6 +104,7 @@ public class BundleTimestampTests
 
         Assert.Contains("signed with token 'a'", Load(intake, await Stamped(TimeSpan.Zero, clock)));
         Assert.Contains("has no timestamp", Held(Make(TimeSpan.Zero)));
+        Assert.DoesNotContain("read from", Load(New(), await Stamped(TimeSpan.Zero, stranger))); // no time server set: none is needed, and a stranger's proves nothing
         // Backdated or dated ahead by a false or wrong clock: the time server's time is stored instead, and uploads need no time limit.
         foreach (var age in new[] { TimeSpan.FromDays(30), TimeSpan.FromDays(-30000) })
         {
@@ -170,6 +171,35 @@ public class BundleTimestampTests
         Assert.Contains("signed with token 'a'", Load(intake, uploaded));
         Assert.Contains("signed with token 'a'", Load(New(), Make(TimeSpan.Zero)));
         intake.Dispose();
+    }
+
+    [Fact]
+    public async Task An_option_changes_for_one_run_what_the_config_says()
+    {
+        await using var clock = await TimeServer.StartAsync();
+        using var dir = new TempDir();
+        var pair = BundleKeys.Generate(null);
+        using var pub = BundleKeys.LoadPublic(pair.PublicKeyPem);
+        var config = new GathererConfig { PublicKeyPem = pair.PublicKeyPem, KeyId = BundleKeys.KeyId(pub), TimestampUrl = clock.Url };
+        File.WriteAllText(dir.File("with.json"), config.ToJson());
+        File.WriteAllText(dir.File("without.json"), (config with { TimestampUrl = null }).ToJson());
+        File.WriteAllText(dir.File("appsettings.json"), "{}");
+
+        async Task<(int Exit, bool Stamped)> Gather(string file, params string[] more)
+        {
+            var bundle = dir.File(Guid.NewGuid() + ".credbundle");
+            using var p = System.Diagnostics.Process.Start(ToolFinder.Dotnet([TestHelpers.GathererDll, "--config", dir.File(file), "--root", dir.File("appsettings.json"),
+                "--no-dns", "--dotnet-user-secrets", "Off", "--out", bundle, .. more])!)!;
+            var (o, e) = (p.StandardOutput.ReadToEndAsync(), p.StandardError.ReadToEndAsync());
+            await p.WaitForExitAsync();
+            await Task.WhenAll(o, e);
+            return (p.ExitCode, File.Exists(bundle) && BundleSerializer.ReadEnvelope(File.ReadAllBytes(bundle)).Timestamp is not null);
+        }
+        Assert.Equal((0, true), await Gather("with.json"));
+        Assert.Equal((0, true), await Gather("with.json", "--timestamp")); // the config's server, not the public ones
+        Assert.Equal((0, false), await Gather("with.json", "--no-timestamp"));
+        Assert.Equal((0, false), await Gather("without.json"));
+        Assert.Equal((2, false), await Gather("with.json", "--timestamp", "--no-timestamp"));
     }
 
     [Fact]

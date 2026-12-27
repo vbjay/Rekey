@@ -13,6 +13,16 @@ internal static class TestHelpers
 
     public static string Sample(params string[] parts) => Path.Combine([SamplesDir, .. parts]);
 
+    /// <summary>The gatherer in its own build folder: the copy beside the tests misses libraries that ASP.NET Core brings for them.</summary>
+    public static string GathererDll
+    {
+        get
+        {
+            var net = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(System.IO.Path.DirectorySeparatorChar)); // tests/<project>/bin/<configuration>/<framework>
+            return System.IO.Path.Combine(net.Parent!.Parent!.Parent!.Parent!.Parent!.FullName, "src", "CredRemediation.Gatherer", "bin", net.Parent.Name, net.Name, "credgather.dll");
+        }
+    }
+
     /// <summary>The analyzers credgather comes with, found the way it finds them.</summary>
     public static AnalyzerRegistry Analyzers() => AnalyzerRegistry.BuiltInto(System.Reflection.Assembly.Load("credgather"));
 

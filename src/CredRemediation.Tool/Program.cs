@@ -543,13 +543,14 @@ var seqPortOpt = new Option<int?>("--seq-port") { Description = "With --mode doc
 var noSeqOpt = new Option<bool>("--no-seq") { Description = "Don't run Seq; logs go to the console only." };
 var seqUrlOpt = new Option<string?>("--seq-url") { Description = "Send logs to a Seq you already have on your private network, instead of the bundled one." };
 var seqKeyOpt = new Option<string?>("--seq-api-key-file") { Description = "File holding an API key for --seq-url. It only needs permission to ingest." };
+var noTimeOpt = new Option<bool>("--no-timestamp") { Description = "Don't use the public time servers (DigiCert, GlobalSign, Sectigo) that confirm when bundles were made. They get hashes only. For your own time server: 'credrem timestamp --url'." };
 var modeOpt = new Option<string?>("--mode") { Description = "local (default: paths on this machine, for 'credrem serve') or docker (paths for docker compose)." };
 var setupDir = new Option<string?>("--dir") { Description = "Deployment folder. Default: the current folder if it is empty or already a deployment, otherwise 'credrem' in it." };
 var noGathererOpt = new Option<bool>("--no-gatherer") { Description = "Don't make the default gatherer." };
 var sourceOpt = new Option<string?>("--source") { Description = "Folder with the credrem source code, needed to build a gatherer. Default: where this credrem was built." };
 var setupSuffix = new Option<string[]>("--dns-suffix") { Description = "DNS suffix gatherers should try for short server names (repeatable).", AllowMultipleArgumentsPerToken = true };
 var forceOpt = new Option<bool>("--force") { Description = "Rewrite the certificate, compose file and generated secrets. Never replaces db_key, key_password or the key pair." };
-foreach (var o in new Option[] { setupDir, setupProvider, sqlConnFile, pgConnFile, hostOpt2, portOpt, setupGuiPort, modeOpt, setupSuffix, forceOpt, noGathererOpt, sourceOpt, seqPortOpt, noSeqOpt, seqUrlOpt, seqKeyOpt }) setup.Options.Add(o);
+foreach (var o in new Option[] { setupDir, setupProvider, sqlConnFile, pgConnFile, hostOpt2, portOpt, setupGuiPort, modeOpt, setupSuffix, forceOpt, noGathererOpt, sourceOpt, seqPortOpt, noSeqOpt, seqUrlOpt, seqKeyOpt, noTimeOpt }) setup.Options.Add(o);
 setup.SetAction(p =>
 {
     var dir = p.GetValue(setupDir) ?? SetupDefaults.Folder(Environment.CurrentDirectory);
@@ -557,7 +558,7 @@ setup.SetAction(p =>
     var hosts = p.GetValue(hostOpt2) ?? [];
     var options = SetupDefaults.Options(dir, before, p.GetValue(setupProvider), p.GetValue(sqlConnFile), hosts, p.GetValue(portOpt), p.GetValue(modeOpt), p.GetValue(setupSuffix) ?? [],
         p.GetValue(forceOpt), p.GetValue(pgConnFile), guiPort: p.GetValue(setupGuiPort),
-        seqPort: p.GetValue(seqPortOpt), noSeq: p.GetValue(noSeqOpt), seqUrl: p.GetValue(seqUrlOpt), seqKeyFile: p.GetValue(seqKeyOpt));
+        seqPort: p.GetValue(seqPortOpt), noSeq: p.GetValue(noSeqOpt), seqUrl: p.GetValue(seqUrlOpt), seqKeyFile: p.GetValue(seqKeyOpt), noTimestamp: p.GetValue(noTimeOpt));
     return SetupDefaults.Run(options, before, hosts.Length > 0, p.GetValue(noGathererOpt), p.GetValue(sourceOpt));
 });
 root.Subcommands.Add(setup);

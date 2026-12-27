@@ -1,3 +1,4 @@
+using CredRemediation.Core.Bundles;
 using CredRemediation.Core.Transport;
 using CredRemediation.Store;
 using CredRemediation.Tool;
@@ -27,6 +28,30 @@ public class SetupDefaultsTests
         Assert.Equal((StoreProvider.Postgres, "docker", 9000, "intake.example.test", "example.test"), (o.Provider, o.Mode, o.Port, o.PublicHosts.Single(), o.DnsSuffixes.Single()));
         o = SetupDefaults.Options("x", before, StoreProvider.Sqlite, null, ["b"], 9001, "local", [], false, null);
         Assert.Equal((StoreProvider.Sqlite, "local", 9001, "b"), (o.Provider, o.Mode, o.Port, o.PublicHosts.Single()));
+    }
+
+    [Fact]
+    public void A_new_setup_uses_the_public_time_servers_unless_told_not_to()
+    {
+        using var dir = new TempDir();
+        var d = new Deployment(dir.Path);
+        IntakeConfig Set(bool noTimestamp = false)
+        {
+            Assert.Equal(0, Setup.Run(SetupDefaults.Options(dir.Path, SetupDefaults.Before(d), null, null, ["localhost"], null, null, [], false, null, _ => true, noTimestamp: noTimestamp)));
+            return IntakeConfig.Load(d.IntakeConfig);
+        }
+        var cfg = Set();
+        Assert.Equal((PublicTimeServers.Setting, PublicTimeServers.Setting), (cfg.TimestampUrl, cfg.TimestampCertificates.Single()));
+        Setup.GathererConfigCommand(dir.Path, "a", "https://localhost:9000", null, offline: false);
+        Assert.Equal(PublicTimeServers.Setting, GathererConfig.Load(Path.Combine(d.Gatherers, "a.json")).TimestampUrl);
+
+        cfg = Set(noTimestamp: true);
+        Assert.True(cfg.TimestampUrl is null && cfg.TimestampCertificates.Count == 0);
+        Assert.Null(Set().TimestampUrl); // the choice stays
+
+        (cfg with { TimestampUrl = "http://127.0.0.1/tsa", TimestampCertificates = ["ab"] }).Save(d.IntakeConfig);
+        cfg = Set();
+        Assert.Equal(("http://127.0.0.1/tsa", "ab"), (cfg.TimestampUrl, cfg.TimestampCertificates.Single()));
     }
 
     [Fact]

@@ -58,7 +58,7 @@ public sealed record IntakeConfig
     /// <summary>The same for the console. The variable CREDREM_LOG_LEVEL wins over it.</summary>
     public Serilog.Events.LogEventLevel ConsoleLogLevel { get; init; } = Serilog.Events.LogEventLevel.Information;
 
-    /// <summary>Time server put into new gatherer configs, or "public" for the well-known ones. Set by 'credrem timestamp'.</summary>
+    /// <summary>Time server put into new gatherer configs, or "public" for the well-known ones. Set by 'credrem setup' and 'credrem timestamp'.</summary>
     public string? TimestampUrl { get; init; }
     /// <summary>SHA-256 of the certificates trusted to sign timestamps; "public" stands for any that an authority trusted by this computer vouches for. When there are any, a bundle that wasn't uploaded needs a timestamp.</summary>
     public List<string> TimestampCertificates { get; init; } = [];

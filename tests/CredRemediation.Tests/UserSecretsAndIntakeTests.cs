@@ -236,7 +236,7 @@ public class IntakeEndToEndTests
         {
             using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(1));
             var outDir = dir.File("out-" + Guid.NewGuid().ToString("N"));
-            using var p = System.Diagnostics.Process.Start(ToolFinder.Dotnet([Path.Combine(AppContext.BaseDirectory, "credgather.dll"), "--config", configFile,
+            using var p = System.Diagnostics.Process.Start(ToolFinder.Dotnet([TestHelpers.GathererDll, "--config", configFile,
                 "--root", dir.File("appsettings.json"), "--host-name", host, "--no-dns", "--dotnet-user-secrets", "Off", "--out", Path.Combine(outDir, "x.credbundle"), .. more])!)!;
             var (o, e) = (p.StandardOutput.ReadToEndAsync(limit.Token), p.StandardError.ReadToEndAsync(limit.Token));
             await p.WaitForExitAsync(limit.Token);

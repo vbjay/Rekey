@@ -102,6 +102,8 @@ scripts/setup.sh /opt/credrem --provider Postgres --public-host intake.example.c
 cd /opt/credrem && docker compose up -d
 ```
 
+Add `--no-timestamp` if the gatherers must not contact the [public time servers](security-plan.md#on-the-target-machine), which get hashes only. It works on an existing deployment too.
+
 With the .NET SDK, `credrem setup --dir /opt/credrem --mode docker` does the same without the image. On Windows with Docker Desktop, use `scripts\setup.ps1 -Dir C:\credrem` for that step. It also locks the folders to your account.
 
 ## The deployment folder

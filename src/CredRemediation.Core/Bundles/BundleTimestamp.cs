@@ -119,12 +119,14 @@ public static class BundleTimestamp
         var handler = PrivateNetwork.CreateHandler();
         if (isPublic)
         {
+            handler.ConnectTimeout = TimeSpan.FromSeconds(3); // a scanned computer without internet access shouldn't wait long
             handler.ConnectCallback = null; // still without redirects or a proxy
             handler.ActivityHeadersPropagator = null; // an outsider gets no trace ids
         }
         using var client = new HttpClient(handler)
         {
-            Timeout = TimeSpan.FromSeconds(isPublic ? 8 : 20), // there are others to try MaxResponseContentBufferSize = 1 << 20,
+            Timeout = TimeSpan.FromSeconds(isPublic ? 8 : 20), // there are others to try
+            MaxResponseContentBufferSize = 1 << 20,
         };
         using var content = new ByteArrayContent(request.Encode());
         content.Headers.ContentType = new MediaTypeHeaderValue("application/timestamp-query");

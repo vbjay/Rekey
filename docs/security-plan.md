@@ -18,7 +18,7 @@ The gatherer runs on machines that may still have an attacker on them, so nothin
 | Findings database | Analyst side | Disk theft, backups, shared drives | SQLite: the whole file is encrypted with SQLCipher. Every engine: secret values are encrypted by credrem under a data key that only the database key unlocks. |
 | Secrets on screen, in exports and logs | Analyst session | Shoulder-surfing, tickets, log servers | Masked by default. Values are never logged, at any level. CSV export is masked unless asked and guards against formula injection. |
 | Gatherer config | Inside the gatherer | Someone redirects the bundles | The config is signed with the deployment's key and checked at every start. |
-| The tool itself | Anywhere | Used to harvest secrets over the internet | Private networks only, with no option to turn that off. The one exception carries only hashes: public time servers, if you choose them. |
+| The tool itself | Anywhere | Used to harvest secrets over the internet | Private networks only, with no option to turn that off. The one exception carries only hashes: public time servers, which you can turn off. |
 | Attacker-made config files | Target machine | Hostile XML or JSON aimed at the tools | No DTDs or external entities, size limits, no opening of files on other computers, errors recorded and never fatal. |
 
 An attacker who controls a target can still make it report anything about *itself*. Treat a bundle as evidence of what that machine said, not of what is true.
@@ -48,8 +48,8 @@ Only the inbox watcher decrypts. The upload endpoint, the transfer and the targe
 * **No plaintext mode.** The bundle format has no unencrypted variant, and the intake refuses bundles for any other key.
 * **Read-only.** Files are opened for reading only. Files over 2 GB are skipped by default, and junctions, symlinks and links to other computers are not followed.
 * **Private addresses only.** The intake's address is checked before the scan starts, and again when connecting. Proxies are not used. Allowed: 10/8, 172.16/12, 192.168/16, 100.64/10 (VPN overlays), loopback, link-local and IPv6 fc00::/7. The intake and the web viewer drop connections from any other address.
-* **One optional exception.** After `credrem timestamp --public`, the gatherer asks DigiCert, GlobalSign or Sectigo for two timestamps, whichever answers first. It sends hashes only, but they see your network's public address and when you scan. The list is built in; no other internet address can be set.
-  The intake then trusts any timestamp signer that an authority in its system's list vouches for, so whoever can add an authority to the intake's computer could fake a date. With `--url`, only that server's own certificate is trusted.
+* **One exception, which you can turn off.** Unless setup got `--no-timestamp`, or `credgather --no-timestamp` is used for one run, the gatherer asks DigiCert, GlobalSign or Sectigo for two timestamps, whichever answers first. It sends hashes only, but they see your network's public address and when you scan. The list is built in; no other internet address can be set.
+  The intake then trusts any timestamp signer that an authority in its system's list vouches for, so whoever can add an authority to the intake's computer could fake a date. With `credrem timestamp --url`, only that server's own certificate is trusted.
 * **Output stays on the machine.** `--out` must be a local folder. Each bundle's SHA-256 is printed and written beside it, and checked when it is loaded. Once the intake has loaded an uploaded bundle, the local copy is deleted (`--no-delete-after-upload` keeps it).
 * **Nothing is tried out.** The gatherer never uses a key or password it finds, and never contacts the service it belongs to. It has no database drivers.
 * **Hostile files.** XML is read without DTDs, YAML aliases aren't expanded, nesting and layers of encoding have limits, every search pattern has a time limit, and large files are read in pieces.
@@ -97,6 +97,7 @@ At the intake:
 - [ ] Run `credrem setup` on a clean analyst machine, never on a system under investigation.
 - [ ] Copy `secrets/` and `keys/` to encrypted offline storage. Losing `db_key.txt`, `key_password.txt` or `credrem.key.pem` makes everything unreadable.
 - [ ] Keep a firewall in front of the intake, and never publish its port to the internet.
+- [ ] Decide whether scanned computers may contact public time servers. If not, use `credrem setup --no-timestamp`.
 - [ ] Make one gatherer config per batch or site, and revoke its token when that batch is done.
 - [ ] Note the config key id that setup shows, and check that the gatherer shows the same one on each server.
 - [ ] Run the gatherer as administrator or root, so every profile, site and program behind a web port is readable. The viewers warn about a host where it wasn't.
