@@ -264,12 +264,13 @@ To restore, unpack it in the same place and run `scripts/docker-up.sh`.
 To delete everything, as if it had never run:
 
 ```sh
-cd ~/credrem && docker compose down -v --rmi all --remove-orphans
-docker volume rm credrem_pgdata          # only with Postgres
-cd ~ && rm -rf ~/credrem                 # keys, secrets, database, bundles
+scripts/docker-reset.sh                  # in the source folder; CREDREM_DIR=<folder> before it for another deployment
 ```
 
-**There is no way back after the last command.** Bundles made for that deployment can never be opened again.
+It lists what it found and asks you to type `reset` (`--yes` skips that). Then it deletes the containers, their networks and volumes (Seq's logs, the bundled Postgres), the credrem and Seq images, the desktop viewer built by `desktop-wsl.sh`, and the deployment folder. The next `scripts/docker-up.sh` sets everything up as if for the first time.
+It leaves other Docker projects alone, and stops without deleting anything when the folder isn't a deployment or the containers belong to another one. Docker's build cache and the `postgres` image stay, since other projects can use them.
+
+**There is no way back.** Bundles made for that deployment can never be opened again, and its gatherers stop working. Make a backup first if you may need them.
 
 ## How the containers are locked down
 

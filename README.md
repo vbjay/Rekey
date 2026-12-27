@@ -58,6 +58,7 @@ upload-token list, `docker-compose.yml` and `.env`.
 
 ```sh
 scripts/docker-up.sh                 # Docker: builds, sets up ~/credrem with defaults, starts, and shows the viewer's link
+scripts/docker-reset.sh              # Docker: deletes all of that again, keys and findings too, to start over
 credrem setup --dir C:\credrem       # no Docker: then 'credrem serve --config C:\credrem\config\intake.json'
 ```
 
