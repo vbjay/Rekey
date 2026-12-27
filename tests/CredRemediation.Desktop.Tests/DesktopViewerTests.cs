@@ -62,6 +62,31 @@ public class DesktopViewerTests
     }
 
     [Fact]
+    public async Task In_a_container_the_script_around_it_opens_folders()
+    {
+        var (home, before, output) = (Environment.GetEnvironmentVariable("HOME"), Console.Out, new StringWriter());
+        var dir = Directory.CreateTempSubdirectory("credrem folder").FullName;
+        try
+        {
+            Console.SetOut(output);
+            Environment.SetEnvironmentVariable("HOME", dir);
+            Assert.Contains("can't show folders", await Folders.OpenAsync(null, dir, inContainer: true)); // nobody listens
+            Environment.SetEnvironmentVariable(Folders.Variable, "1");
+            Assert.Contains("home folder", await Folders.OpenAsync(null, Path.GetTempPath(), inContainer: true));
+            Assert.Equal("", output.ToString());
+            Assert.Null(await Folders.OpenAsync(null, dir, inContainer: true));
+            Assert.Equal(Folders.Request + dir, output.ToString().Trim());
+        }
+        finally
+        {
+            Console.SetOut(before);
+            Environment.SetEnvironmentVariable("HOME", home);
+            Environment.SetEnvironmentVariable(Folders.Variable, null);
+            Directory.Delete(dir);
+        }
+    }
+
+    [Fact]
     public void Every_kind_of_warning_has_a_card() =>
         Assert.Equivalent(typeof(ViewerWarning).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(ViewerWarning))), WarningCards.Supported, strict: true);
 

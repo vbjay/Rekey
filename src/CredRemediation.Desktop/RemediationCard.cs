@@ -238,7 +238,7 @@ public sealed class RemediationCard : Decorator
         save.Click += async (_, _) => await Try(async () =>
         {
             if (TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage) return;
-            var picked = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Folder for the remediation scripts" });
+            var picked = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Folder for the remediation scripts", SuggestedStartLocation = await Folders.StartAsync(storage) });
             if (picked is [var folder] && folder.TryGetLocalPath() is { } path) await SaveToAsync(path);
         });
         _results.Children.Add(save);
@@ -249,6 +249,9 @@ public sealed class RemediationCard : Decorator
     {
         foreach (var s in _scripts) await s.SaveAsync(folder);
         _results.Children.Add(Text($"Saved to {folder}. Do a dry run before you apply one.", color: Look.Good));
+        var show = new Button { Content = "Open the folder" };
+        show.Click += async (_, _) => await Try(async () => { if (await Folders.OpenAsync(TopLevel.GetTopLevel(this), folder) is { } problem) throw new InvalidOperationException(problem); });
+        _results.Children.Add(show);
     }
 
     private async Task Try(Func<Task> f)

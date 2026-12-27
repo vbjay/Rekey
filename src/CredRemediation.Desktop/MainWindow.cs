@@ -71,7 +71,8 @@ public sealed class MainWindow : Window
 
     private readonly TextBox _gathererName = new() { Text = "default", MaxLength = 40, PlaceholderText = "Name" };
     private readonly SelectableTextBlock _gathererResult = new() { TextWrapping = TextWrapping.Wrap, IsVisible = false };
-    private Button? _buildGatherer, _openGatherer;
+    private Button? _buildGatherer, _openGatherer, _showGatherer, _showExport;
+    private string? _gathererFolder, _exportFolder;
     private static readonly string[] Runtimes = [.. new[] { System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier, "win-x64", "linux-x64" }.Distinct()];
     private readonly ComboBox _gathererRuntime = new()
     {
@@ -263,7 +264,9 @@ public sealed class MainWindow : Window
         _buildGatherer = Wide(Btn("Build gatherer", BuildGathererAsync, accent: true));
         _openGatherer = Wide(Btn("Save it...", SaveGathererAsync, accent: true));
         _openGatherer.IsVisible = false;
-        return Card("Get gatherer", _gathererName, _gathererHost, _gathererRuntime, _buildGatherer, _gathererResult, _openGatherer,
+        _showGatherer = Wide(Btn("Open its folder", async () => { if (_gathererFolder is { } f && await Folders.OpenAsync(this, f) is { } problem) _gathererResult.Text = problem; }));
+        _showGatherer.IsVisible = false;
+        return Card("Get gatherer", _gathererName, _gathererHost, _gathererRuntime, _buildGatherer, _gathererResult, _openGatherer, _showGatherer,
             new TextBlock { Text = "Builds a credgather that sends to this setup's intake. Enter a host name if the scanned computers reach it under another one than now; it is then kept. An existing name keeps its upload token; a new name gets its own. The file holds that token, so keep it private.", Foreground = Look.Muted, TextWrapping = TextWrapping.Wrap });
     }
 
@@ -271,14 +274,14 @@ public sealed class MainWindow : Window
     private async Task SaveGathererAsync()
     {
         if (_gathererMade is not { File: { } name } made) return;
-        try { if (await SaveAsync("Save the gatherer (it holds an upload token)", name, () => _viewer.OpenGathererAsync(made.Name, made.Runtime)) is { } to) _gathererResult.Text = $"Saved as {to}"; }
+        try { if (await SaveAsync("Save the gatherer (it holds an upload token)", name, () => _viewer.OpenGathererAsync(made.Name, made.Runtime)) is { } to) (_gathererResult.Text, _gathererFolder, _showGatherer!.IsVisible) = ($"Saved as {to}", Path.GetDirectoryName(to), true); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or KeyNotFoundException) { _gathererResult.Text = ex.Message; }
     }
 
     /// <summary>Asks where, and saves it so that only this user can open it. Null when cancelled.</summary>
     private async Task<string?> SaveAsync(string title, string name, Func<Task<Stream>> open)
     {
-        var picked = await StorageProvider.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions { Title = title, SuggestedFileName = name });
+        var picked = await StorageProvider.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions { Title = title, SuggestedFileName = name, SuggestedStartLocation = await Folders.StartAsync(StorageProvider) });
         if (picked is null || Avalonia.Platform.Storage.StorageProviderExtensions.TryGetLocalPath(picked) is not { } to) return null;
         await using var from = await open();
         var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
@@ -290,7 +293,7 @@ public sealed class MainWindow : Window
 
     private async Task BuildGathererAsync()
     {
-        (_buildGatherer!.IsEnabled, _gathererName.IsEnabled, _gathererHost.IsEnabled, _gathererRuntime.IsEnabled, _openGatherer!.IsVisible) = (false, false, false, false, false);
+        (_buildGatherer!.IsEnabled, _gathererName.IsEnabled, _gathererHost.IsEnabled, _gathererRuntime.IsEnabled, _openGatherer!.IsVisible, _showGatherer!.IsVisible) = (false, false, false, false, false, false);
         (_gathererResult.Text, _gathererResult.IsVisible) = ("Building. This can take a minute.", true);
         try
         {
@@ -582,8 +585,10 @@ public sealed class MainWindow : Window
         _projectFiles.SelectionChanged += (_, _) => UpdateProjectButtons();
         _projectFiles.HorizontalAlignment = HorizontalAlignment.Stretch;
 
-        _saveExport = Wide(Btn("Save a copy of it...", async () => { if (_exported is { } name && await SaveAsync("Save the exported project", name, () => _viewer.OpenProjectFileAsync(name)) is { } to) ProjectNotice($"Saved as {to}"); }));
+        _saveExport = Wide(Btn("Save a copy of it...", async () => { if (_exported is { } name && await SaveAsync("Save the exported project", name, () => _viewer.OpenProjectFileAsync(name)) is { } to) { (_exportFolder, _showExport!.IsVisible) = (Path.GetDirectoryName(to), true); ProjectNotice($"Saved as {to}"); } }));
         _saveExport.IsVisible = false;
+        _showExport = Wide(Btn("Open its folder", async () => { if (_exportFolder is { } f && await Folders.OpenAsync(this, f) is { } problem) ProjectNotice(problem); }));
+        _showExport.IsVisible = false;
 
         var replace = new List<Control> { _saveCurrent, _discardRow, Section("Start new"), _newProject, _keepDns, _startNew };
         if (_viewer.CanExport) replace.AddRange([Section("Import"), _projectFiles, _importPassword, _import, Wide(Btn("Browse for a file...", BrowseProjectAsync))]);
@@ -599,7 +604,7 @@ public sealed class MainWindow : Window
                 GathererCard(),
                 Card("Switch project", [.. replace]),
                 _viewer.CanExport
-                    ? Card("Export", _exportPassword, _exportRepeat, Wide(Btn("Export project", () => ExportProjectAsync(_exportPassword.Text, _exportRepeat.Text))), _saveExport,
+                    ? Card("Export", _exportPassword, _exportRepeat, Wide(Btn("Export project", () => ExportProjectAsync(_exportPassword.Text, _exportRepeat.Text))), _saveExport, _showExport,
                         Muted("Saves the whole project, secrets included, as one encrypted file. Add a password if you'll open it on another computer or send it to someone. Without one, it can only be opened from this database."),
                         new SelectableTextBlock { Text = _viewer.ProjectsFolder, FontSize = 11, Foreground = Look.Muted, TextWrapping = TextWrapping.Wrap })
                     : Card("Export", Muted("This database is on a server. Use the server's own backup tools.")),
@@ -642,7 +647,7 @@ public sealed class MainWindow : Window
         _exportPassword.Text = _exportRepeat.Text = "";
         await RefreshAsync();
         _exported = path.Split('/', '\\')[^1];
-        _saveExport!.IsVisible = true;
+        (_saveExport!.IsVisible, _showExport!.IsVisible) = (true, false);
         ProjectNotice($"Exported to {path}");
     }
 
@@ -953,7 +958,7 @@ public sealed class MainWindow : Window
     {
         var file = await StorageProvider.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions
         {
-            Title = "Export Markdown report",
+            Title = "Export Markdown report", SuggestedStartLocation = await Folders.StartAsync(StorageProvider),
             SuggestedFileName = $"credential-report-{DateTime.UtcNow:yyyyMMdd-HHmm}.md",
             DefaultExtension = "md",
             FileTypeChoices = [new Avalonia.Platform.Storage.FilePickerFileType("Markdown") { Patterns = ["*.md"] }],

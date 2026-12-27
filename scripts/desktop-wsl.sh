@@ -23,13 +23,25 @@ display=()
 if [ -f "${XAUTHORITY:-}" ]; then display=(-v "$XAUTHORITY:$XAUTHORITY:ro"); fi
 if command -v xhost >/dev/null; then xhost "+si:localuser:$(id -un)" >/dev/null 2>&1 || true; fi # a Linux desktop otherwise refuses a program with another computer name
 
-id="$(docker compose --profile desktop run -d --rm ${display[@]+"${display[@]}"} desktop)"
+id="$(docker compose --profile desktop run -d --rm -e CREDREM_OPENS_FOLDERS=1 ${display[@]+"${display[@]}"} desktop)"
 id="$(tail -n 1 <<< "$id")"
 # Its messages; the container and its own log go away when the window closes.
 logs="${XDG_DATA_HOME:-$HOME/.local/share}/credrem"
 mkdir -p "$logs"; log="$logs/desktop.log"
 (umask 077; : > "$log")
-setsid nohup docker logs -f "$id" < /dev/null >> "$log" 2>&1 &
+# A line that asks for a folder comes from its 'Open its folder' buttons: a container has no file manager. Only folders in your home folder are opened.
+setsid nohup bash -c '
+  docker logs -f "$0" 2>&1 | while IFS= read -r line; do
+    case "$line" in "credrem-open-folder "*) ;; *) printf "%s\n" "$line"; continue ;; esac
+    dir="$(realpath -e -- "${line#credrem-open-folder }" 2>/dev/null)" || dir=""
+    case "$dir/" in "$(realpath -- "$HOME")"/*) ;; *) echo "not opened: ${line#credrem-open-folder }"; continue ;; esac
+    if [ ! -d "$dir" ]; then echo "not a folder: $dir"; continue; fi
+    cd /
+    if grep -qi microsoft /proc/sys/kernel/osrelease; then
+      win="$(command -v explorer.exe || echo /mnt/c/Windows/explorer.exe)"
+      "$win" "$(wslpath -w "$dir")" < /dev/null || true # explorer reports 1 also when it worked
+    else xdg-open "$dir" < /dev/null || echo "no file manager found to show $dir"; fi
+  done' "$id" < /dev/null >> "$log" 2>&1 &
 for _ in 1 2 3 4 5 6 7 8; do
   sleep 0.5
   if [ "$(docker inspect --format '{{.State.Running}}' "$id" 2>/dev/null || echo false)" != true ]; then
