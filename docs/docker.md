@@ -294,7 +294,7 @@ An image never holds anything from a volume, so nobody gets your keys, config, g
 **Whoever gets the image can read the source code in it.** `.dockerignore` keeps local deployments out of the build.
 
 ```sh
-docker compose build intake
+docker compose build --pull intake   # on the newest .NET images
 docker tag credrem/intake:latest registry.example.com/credrem/intake:latest
 docker push registry.example.com/credrem/intake:latest
 ```
@@ -503,7 +503,16 @@ docker compose exec intake mv /inbox/site-a.part /inbox/site-a.credbundle
 
 After getting new source code, run `scripts/docker-up.sh` again. It rebuilds the image and restarts what changed. By hand: `docker compose up -d --build`.
 
-`up` also looks for the newest Seq and the newest PostgreSQL 19 once a day (`pull_policy: daily`), and restarts them when there is one. To look right now, use `docker compose up -d --pull always`. When that look is due and you are offline, plain `up` stops with an error: add `--pull missing`. `scripts/docker-up.sh` does that by itself.
+Newer versions of all the images are looked for once a day, when you start something:
+
+| Image | Looked for by |
+|---|---|
+| Seq (`datalust/seq:latest`) and PostgreSQL (`postgres:19-alpine`) | `docker compose up` |
+| .NET 10 SDK and runtime, which the images here are built on | `scripts/docker-up.sh` and `scripts/desktop-wsl.sh`; by hand `docker compose build --pull` |
+
+Containers that keep running aren't changed until the next start.
+
+`up` looks for the newest Seq and the newest PostgreSQL 19 once a day (`pull_policy: daily`), and restarts them when there is one. To look right now, use `docker compose up -d --pull always`. When that look is due and you are offline, plain `up` stops with an error: add `--pull missing`. `scripts/docker-up.sh` does that by itself.
 
 Build gatherers again when you want them to have the new version too.
 

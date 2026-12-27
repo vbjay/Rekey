@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Rebuilds the image if the source changed, starts everything in the background, and shows the links of the web viewer and the log viewer.
 # The first time it also sets everything up with defaults and new keys, in the Docker volume credrem_config. CREDREM_DIR=<folder> before it uses a folder instead.
-# Extra options go to 'docker compose up'. Compose looks for a newer Seq and PostgreSQL once a day.
+# Extra options go to 'docker compose up'. Once a day it looks for newer versions of Seq, PostgreSQL and the .NET images.
 # Usage: scripts/docker-up.sh            start and show the links
 #        scripts/docker-up.sh --open     then open them all: web viewer and log viewer in the browser, and the desktop viewer
 #        scripts/docker-up.sh -i         (--interactive) then stay in this terminal, like 'credrem serve': shows what happens and takes commands; ? lists them
@@ -35,6 +35,7 @@ case "$folder" in "" | /*) ;; *) echo "error: CREDREM_DIR must be a full path" >
 export CREDREM_HOST_USER="${CREDREM_HOST_USER:-$(id -un)}"
 export CREDREM_HOST_NAME="${CREDREM_HOST_NAME:-$(hostname -f 2>/dev/null || hostname)}"
 
+newest_dotnet
 docker compose build intake
 # New keys can't read an earlier database, and its password is another one.
 old_database() { has_volume "$pgdata" && [ -n "$(docker run --rm --user 0 --network none -v "$pgdata:/v:ro" --entrypoint ls credrem/intake:latest -A /v)" ]; }

@@ -15,6 +15,7 @@ else
 fi
 [ -S "/tmp/.X11-unix/X$(sed 's/^[^:]*://;s/\..*//' <<< "${DISPLAY:-}")" ] || die "no display to open a window on. WSL needs WSLg: run 'wsl --update' in Windows, then 'wsl --shutdown' (that stops everything in WSL)."
 
+newest_dotnet
 docker compose --profile desktop build desktop
 if [ -n "$folder" ]; then cd "$folder"; else use_my_ids; fi
 [ -n "$(docker compose ps -q --status running api)" ] || echo "NOTE: the API isn't running, so the viewer will wait for it. Start it with scripts/docker-up.sh." >&2
