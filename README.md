@@ -388,6 +388,11 @@ DNS servers, DNS suffix, DHCP, like `ipconfig /all`), the DNS search list, insta
 and exact arguments. The `gatherer` section also says who ran it on which computer (`runBy`: user, machine, FQDN; with `sudo`, also the person behind root) and who made its config (`configCreatedBy`).
 The intake adds its own `intake` section when it stores the bundle: its user, machine and FQDN, and when. `config/intake.json` holds who set it up (`setUpBy`). Environment variables are not collected (they often hold secrets).
 
+The open TCP ports are recorded too, each with its address and the program behind it, from the system's own list (nothing is connected to). A program's command line isn't, since it can hold a password.
+Host details in both viewers have them in a section of their own, beside the metadata: `80 (http)`, `443 (https)`, whether the network can reach it, and the program. The names say what a port is usually for.
+They come from [IANA's registry](https://www.iana.org/assignments/service-names-port-numbers), kept in `src/CredRemediation.Store/ports.tsv`, with corrections in `HostPorts.cs` where another program is what people
+really meet there (1521 is Oracle's, though registered to nCube). Without administrator or root rights, the programs of other accounts can show as unknown.
+
 ```sh
 credrem host-info --db findings.db WEB01          # newest bundle; --all for every bundle from that machine
 ```

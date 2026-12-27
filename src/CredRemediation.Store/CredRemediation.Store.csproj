@@ -16,6 +16,7 @@
     <ProjectReference Include="..\CredRemediation.Core\CredRemediation.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="ports.tsv" LogicalName="ports.tsv" />
     <EmbeddedResource Include="Remediation\remediate.*" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>

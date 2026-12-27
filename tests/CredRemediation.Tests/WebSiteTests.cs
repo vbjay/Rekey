@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using CredRemediation.Core.Gathering;
+using CredRemediation.Core.Metadata;
 using CredRemediation.Gatherer;
 using static CredRemediation.Tests.NewAnalyzerTests;
 
@@ -87,15 +88,18 @@ public class WebSiteTests
     public void The_systems_table_tells_who_listens()
     {
         const string table = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 4242 1 0\n   1: 0100007F:0050 0100007F:9999 01 00000000:00000000 00:00000000 00000000  1000        0 4243 1 0\n";
-        Assert.Equal([(8080, "4242")], Listeners.Parse(table));
+        Assert.Equal([("127.0.0.1", 8080, "4242")], Listeners.Parse(table));
+        const string six = "  sl  local_address rem_address\n   0: 00000000000000000000000001000000:01BB 00000000000000000000000000000000:0000 0A 0:0 00:0 0 0 0 77 1 0\n   1: 00000000000000000000000000000000:0050 00000000000000000000000000000000:0000 0A 0:0 00:0 0 0 0 78 1 0\n";
+        Assert.Equal([("::1", 443, "77"), ("::", 80, "78")], Listeners.Parse(six));
         Assert.True(Listeners.IsWebPort(443) && Listeners.IsWebPort(8080) && !Listeners.IsWebPort(22) && !Listeners.IsWebPort(5432));
 
         using var mine = new TcpListener(IPAddress.Loopback, 0);
         mine.Start();
         var port = ((IPEndPoint)mine.LocalEndpoint).Port;
         if (OperatingSystem.IsMacOS()) return;
-        var me = Assert.Single(OperatingSystem.IsWindows() ? Listeners.OnWindows() : Listeners.OnLinux(), p => p.Port == port);
+        var me = Assert.Single(Listeners.All(), p => p.Port == port);
         Assert.Equal((Environment.ProcessId, Environment.ProcessPath), (me.Id, me.File));
+        Assert.Equal("127.0.0.1", me.Address);
         Listeners.OnWebPorts();
     }
 

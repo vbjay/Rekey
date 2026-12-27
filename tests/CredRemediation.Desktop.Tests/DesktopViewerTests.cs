@@ -47,6 +47,7 @@ public class DesktopViewerTests
         var store = CredentialStore.Open(Path.Combine(dir, "viewer.db"), "test-db-key-not-real");
         var scan = await new ConfigScanner(AnalyzerRegistry.Compose(typeof(XmlConfigAnalyzer).Assembly, typeof(AppSettingsJsonAnalyzer).Assembly, typeof(ProjectUserSecretsAnalyzer).Assembly)).ScanAsync(new ScanOptions { Roots = [CredRemediation.Tests.TestFiles.Folder], ResolveDns = false, MachineNameOverride = "WEB01" });
         scan.Metadata!["system"]!["elevated"] = false; // whoever runs this test
+        scan.Metadata["openPorts"] = System.Text.Json.Nodes.JsonNode.Parse("""[{"port":80,"address":"0.0.0.0","process":"nginx","program":"/usr/sbin/nginx"},{"port":443,"address":"0.0.0.0","process":"nginx"},{"port":5432,"address":"127.0.0.1","process":"postgres"},{"port":49160,"address":"::"}]""");
         store.Ingest(scan);
         store.LinkBySecret(dryRun: false);
         // A secret found again after it was marked rotated, and a scan that couldn't read a file.
@@ -408,6 +409,11 @@ public class DesktopViewerTests
             window.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == button).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         }
+        var ports = window.GetVisualDescendants().OfType<Expander>().Single(e => e.Header as string == "Open ports (4)");
+        Assert.Contains(ports.GetVisualDescendants().OfType<SelectableTextBlock>(), t => t.Text == "443 (https)");
+        Assert.Contains(ports.GetVisualDescendants().OfType<SelectableTextBlock>(), t => t.Text == "This computer only");
+        ports.IsExpanded = false; // the metadata below moves up, to be clicked
+        await Settle();
         Assert.NotEmpty(Sections());
         Assert.All(Sections(), i => Assert.True(i.IsExpanded));
         void MouseClick(Visual v)

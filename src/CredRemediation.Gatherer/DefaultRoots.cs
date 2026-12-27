@@ -1,3 +1,4 @@
+using CredRemediation.Core.Metadata;
 using System.Xml;
 using System.Xml.Linq;
 

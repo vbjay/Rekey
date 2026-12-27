@@ -14,11 +14,31 @@ else
     </dl>
     @if (_bundles.Count > 0)
     {
-        <select aria-label="Bundle" @bind="_bundleId">
+        <select aria-label="Bundle" @bind="_bundleId" @bind:after="Split">
             @foreach (var b in _bundles) { <option value="@b.BundleId">@b.GatheredAt (@b.BundleId)</option> }
         </select>
     }
-    @if (Metadata is { } metadata)
+    <details class="part" open>
+        <summary>Open ports@(_ports is null ? "" : $" ({_ports.Count})")</summary>
+        @if (_ports is null) { <p class="muted">@(_bundles.Count == 0 ? "There is no bundle to show them from." : "This bundle doesn't have them. Gather again with a newer gatherer.")</p> }
+        else if (_ports.Count == 0) { <p class="muted">None were open.</p> }
+        else
+        {
+            <p class="muted">TCP ports that were open when the bundle was gathered. The name is what a port is usually for; the program is what was really there. A firewall can still block them.</p>
+            <table class="small ports">
+                <thead><tr><th>Port</th><th>Reached from</th><th>Program</th></tr></thead>
+                <tbody>
+                    @foreach (var p in _ports)
+                    {
+                        <tr><td title="@p.Description">@p.Label</td><td title="@p.Addresses">@p.From</td><td title="@p.Program">@p.By</td></tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </details>
+    <details class="part" open>
+    <summary>Metadata</summary>
+    @if (_rest is { } metadata)
     {
         <div class="jbar">
             <button @onclick="() => _closedSections.Clear()" disabled="@_metadataText">Expand all</button>
@@ -29,6 +49,7 @@ else
         else { <div class="json mono"><JsonView Node="metadata" Closed="_closedSections" /></div> }
     }
     else { <p class="muted">This bundle has no metadata.</p> }
+    </details>
 }
 
 @code {
@@ -40,6 +61,9 @@ else
     private string? _bundleId, _error;
     private readonly HashSet<string> _closedSections = []; // stays for the next host
     private bool _metadataText;
+    private IReadOnlyList<OpenPort>? _ports;
+    private System.Text.Json.Nodes.JsonNode? _rest;
+    private void Split() => (_ports, _rest) = (HostPorts.From(Metadata), HostPorts.Rest(Metadata));
     private System.Text.Json.Nodes.JsonNode? Metadata => (_bundles.FirstOrDefault(x => x.BundleId == _bundleId) ?? _bundles.FirstOrDefault())?.Metadata;
 
     protected override async Task OnParametersSetAsync()
@@ -63,6 +87,7 @@ else
             if (Link.Host != name) return; // another one was picked meanwhile
             (_host, _bundles, _error) = (host, bundles, null);
             if (!_bundles.Any(b => b.BundleId == _bundleId)) _bundleId = _bundles.FirstOrDefault()?.BundleId;
+            Split();
         }
         catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or System.Data.Common.DbException) { _error = ex.Message; }
     }

@@ -443,7 +443,10 @@ public sealed class MainWindow : Window
         _collapseAll = Btn("Collapse all", () => { _closedSections.UnionWith(JsonDisplay.Sections(PickedMetadata)); ShowMetadata(); return Task.CompletedTask; });
         _metadataAsText.IsCheckedChanged += (_, _) => ShowMetadata();
         _metadataScroll.Content = _metadata;
-        _hostDetail.Children.AddRange([_hostTitle, _hostFacts, _bundlePick, Row(_expandAll, _collapseAll, _metadataAsText), _metadataTree, _metadataScroll]);
+        _hostDetail.Children.AddRange([_hostTitle, _hostFacts, _bundlePick, _portsPart, _metadataPart]);
+        foreach (var part in new[] { _portsPart, _metadataPart }) part.Resources["ExpanderContentBackground"] = Brushes.White;
+        _portsPart.Content = _ports;
+        _metadataPart.Content = new StackPanel { Spacing = 8, Children = { Row(_expandAll, _collapseAll, _metadataAsText), _metadataTree, _metadataScroll } };
         ShowMetadata();
         var list = Surface(_hostsGrid);
         list.Margin = new Thickness(12);
@@ -453,6 +456,8 @@ public sealed class MainWindow : Window
     // The Details panel is about a credential or a host, whichever was picked last.
     private readonly StackPanel _hostDetail = new() { Spacing = 8, Margin = new Thickness(14), IsVisible = false };
     private readonly SelectableTextBlock _hostTitle = new() { FontSize = 16, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap }, _hostFacts = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly Expander _portsPart = new() { Header = "Open ports", IsExpanded = true, HorizontalAlignment = HorizontalAlignment.Stretch }, _metadataPart = new() { Header = "Metadata", IsExpanded = true, HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly StackPanel _ports = new() { Spacing = 8 };
     private string? _hostShown;
     private bool _hostsWereOpen, _credentialsWereOpen = true;
 
@@ -1091,6 +1096,7 @@ public sealed class MainWindow : Window
 
     private void ShowMetadata()
     {
+        ShowPorts(HostPorts.From(PickedBundle?.Metadata));
         var metadata = PickedMetadata;
         var tree = metadata is not null && _metadataAsText.IsChecked != true;
         _metadataTree.IsVisible = tree;
@@ -1102,8 +1108,39 @@ public sealed class MainWindow : Window
         _metadataTree.ItemsSource = tree ? JsonItems(metadata, "") : null;
     }
 
+    private void ShowPorts(IReadOnlyList<OpenPort>? ports)
+    {
+        _portsPart.Header = ports is null ? "Open ports" : $"Open ports ({ports.Count})";
+        _ports.Children.Clear();
+        TextBlock Note(string text) => new() { Text = text, Foreground = Look.Muted, FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        if (ports is not { Count: > 0 })
+        {
+            _ports.Children.Add(Note(ports is not null ? "None were open." : PickedBundle is null ? "Select a host to see its open ports." : "This bundle doesn't have them. Gather again with a newer gatherer."));
+            return;
+        }
+        _ports.Children.Add(Note("TCP ports that were open when the bundle was gathered. The name is what a port is usually for; the program is what was really there. A firewall can still block them."));
+        var table = new Grid { ColumnDefinitions = new("Auto,Auto,*") };
+        void Cell(int row, int column, string text, string? tip, bool head = false)
+        {
+            var cell = new SelectableTextBlock { Text = text, FontSize = 12, Margin = new Thickness(0, 2, 16, 2), FontWeight = head ? FontWeight.SemiBold : FontWeight.Normal, TextTrimming = TextTrimming.CharacterEllipsis };
+            if (!string.IsNullOrEmpty(tip)) ToolTip.SetTip(cell, tip);
+            Avalonia.Controls.Grid.SetRow(cell, row);
+            Avalonia.Controls.Grid.SetColumn(cell, column);
+            table.Children.Add(cell);
+        }
+        table.RowDefinitions.AddRange(Enumerable.Range(0, ports.Count + 1).Select(_ => new RowDefinition(GridLength.Auto)));
+        foreach (var (i, title) in new[] { "Port", "Reached from", "Program" }.Index()) Cell(0, i, title, null, head: true);
+        foreach (var (i, p) in ports.Index())
+        {
+            Cell(i + 1, 0, p.Label, p.Description);
+            Cell(i + 1, 1, p.From, p.Addresses);
+            Cell(i + 1, 2, p.By, p.Program);
+        }
+        _ports.Children.Add(table);
+    }
+
     private BundleView? PickedBundle => _bundlePick.SelectedIndex >= 0 && _bundlePick.SelectedIndex < _bundles.Count ? _bundles[_bundlePick.SelectedIndex] : null;
-    private System.Text.Json.Nodes.JsonNode? PickedMetadata => PickedBundle?.Metadata;
+    private System.Text.Json.Nodes.JsonNode? PickedMetadata => HostPorts.Rest(PickedBundle?.Metadata);
 
     /// <summary>One tree item per JSON value. Closed sections are remembered by path, so they stay closed after a refresh and for the next host.</summary>
     private List<TreeViewItem> JsonItems(System.Text.Json.Nodes.JsonNode? parent, string parentPath)
