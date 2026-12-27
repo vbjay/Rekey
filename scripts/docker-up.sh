@@ -4,11 +4,19 @@
 # Extra options go to 'docker compose up'. Compose looks for a newer Seq and PostgreSQL once a day.
 # Usage: scripts/docker-up.sh            start and show the links
 #        scripts/docker-up.sh --open     then open them all: web viewer and log viewer in the browser, and the desktop viewer
+#        scripts/docker-up.sh -i         (--interactive) then stay in this terminal, like 'credrem serve': shows what happens and takes commands; ? lists them
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source="$PWD"
-open=false; args=()
-for a in "$@"; do if [ "$a" = --open ]; then open=true; else args+=("$a"); fi; done
+open=false; interactive=false; args=()
+for a in "$@"; do
+  case "$a" in
+    --open) open=true ;;
+    -i | --interactive) interactive=true ;;
+    *) args+=("$a") ;;
+  esac
+done
+if $interactive && [ ! -t 0 ]; then echo "error: --interactive needs a terminal to type in" >&2; exit 1; fi
 
 browse() { # name, address
   if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then # WSL: the browser is in Windows
@@ -63,6 +71,7 @@ else
   if [ ! -f .env ] && has_volume "$configvol"; then save_env; fi # another copy of the source set it up
   use_my_ids
 fi
+started="$(date +%s)"
 # Compose looks for a newer Seq and PostgreSQL once a day. It stops when that fails, though nothing is lost without them.
 docker compose up -d ${args[@]+"${args[@]}"} || {
   echo "That didn't work. Trying again with the images that are here, in case only the look for newer ones failed (offline?)." >&2
@@ -71,7 +80,7 @@ docker compose up -d ${args[@]+"${args[@]}"} || {
 if [ -z "$folder" ] && ! grep -qs '^CREDREM_UID=' .env; then save_env; fi
 if [ -n "$earlier" ]; then echo; echo "$earlier"; fi
 echo
-if ! $open; then exec docker compose exec -T intake get-viewer; fi
+if ! $open && ! $interactive; then exec docker compose exec -T intake get-viewer; fi
 
 # One viewer that is off or can't open doesn't keep the others from opening.
 rc=0
@@ -79,9 +88,82 @@ links="$(docker compose exec -T intake get-viewer)" || rc=$?
 links="${links//$'\r'/}"
 printf '%s\n\n' "$links"
 address() { printf '%s\n' "$links" | sed -n "/^$1/{n;s/^ *//p;}"; }
-web="$(address 'Web viewer')"; logs="$(address 'Log viewer')"
-if [ -n "$web" ]; then browse "web viewer" "$web"; fi
-if [ -n "$logs" ]; then browse "log viewer" "$logs"; fi
-echo "Building and opening the desktop viewer..."
-CREDREM_DIR="$folder" bash "$source/scripts/desktop-wsl.sh" || { echo "The desktop viewer didn't open; the reason is above." >&2; rc=1; }
-exit "$rc"
+open_desktop() {
+  echo "Building and opening the desktop viewer..."
+  CREDREM_DIR="$folder" bash "$source/scripts/desktop-wsl.sh" < /dev/null || { echo "The desktop viewer didn't open; the reason is above." >&2; return 1; }
+}
+if $open; then
+  web="$(address 'Web viewer')"; logs="$(address 'Log viewer')"
+  if [ -n "$web" ]; then browse "web viewer" "$web"; fi
+  if [ -n "$logs" ]; then browse "log viewer" "$logs"; fi
+  open_desktop || rc=1
+fi
+if ! $interactive; then exit "$rc"; fi
+
+# ---------------------------------------------------------------- --interactive: what 'credrem serve' does in its window, for the containers
+commands() {
+  cat <<'HELP'
+Commands:
+  gui           open the web viewer in your browser
+  gui desktop   open the desktop viewer
+  logs          open the log viewer in your browser
+  api help      open a page about the API to try its calls, for developers
+  ?             show this list
+  exit          leave this window; everything goes on in the background
+  Ctrl+C        stop everything (keys and findings stay)
+HELP
+}
+open_link() { # name, heading in get-viewer's answer
+  links="$(docker compose exec -T intake get-viewer < /dev/null)" || true # asked again: the web viewer's link changes when it restarts
+  links="${links//$'\r'/}"
+  local url; url="$(address "$2")"
+  if [ -z "$url" ]; then echo "The $1 is off."; return; fi
+  echo "  $url"; browse "$1" "$url"
+}
+helper=""
+open_api_help() { # in a container of its own that has only the web viewer's config, and only while this window is open
+  if [ -z "$helper" ] || [ "$(docker inspect --format '{{.State.Running}}' "$helper" 2>/dev/null)" != true ]; then
+    helper="$(docker compose run -d --rm --no-deps -p 127.0.0.1::8446 web api-help --config /viewers/web.json --bind 0.0.0.0 --port 8446 < /dev/null 2>/dev/null | tail -n 1)" || helper=""
+  fi
+  local url="" port
+  for _ in $(seq 40); do
+    url="$(docker logs "$helper" 2>/dev/null | tr -d '\r' | sed -n 's|^ *http://[^/]*/|/|p')" || true
+    if [ -n "$url" ]; then break; fi
+    sleep 0.5
+  done
+  port="$(docker port "$helper" 8446 2>/dev/null | head -n 1)" || true
+  if [ -z "$url" ] || [ -z "$port" ]; then
+    echo "The API help didn't start." >&2; docker logs "$helper" >&2 || true
+    return
+  fi
+  echo "API help, on this computer only. Trying a call needs the token of a viewer config ('docker compose exec intake credrem viewer-config --name <you>'):"
+  echo "  http://$port$url"; browse "API help" "http://$port$url"
+}
+
+shown=""
+leave() {
+  trap - EXIT INT TERM HUP
+  if [ -n "$shown" ]; then kill "$shown" 2>/dev/null || true; fi
+  if [ -n "$helper" ]; then docker stop -t 2 "$helper" >/dev/null 2>&1 || true; fi
+}
+trap leave EXIT
+trap 'exit 1' TERM HUP
+trap 'echo; echo "Stopping..."; leave; docker compose stop; echo "Stopped. Start it again with scripts/docker-up.sh."; exit 0' INT
+docker compose logs -f --since "$started" intake api web < /dev/null &
+shown=$!
+echo "Type ? for commands, such as 'gui' to open the viewer."
+while IFS= read -r line; do
+  read -r -a words <<< "${line,,}" || true
+  case "${words[*]-}" in
+    "") ;;
+    "?" | help) commands ;;
+    gui | "gui web") open_link "web viewer" "Web viewer" ;;
+    "gui desktop") open_desktop || true ;;
+    logs) open_link "log viewer" "Log viewer" ;;
+    api | "api help") open_api_help ;;
+    exit | quit) break ;;
+    *) printf 'Unknown command: %q. Type ? for the list.\n' "$line" ;;
+  esac
+done
+leave
+echo "It goes on in the background. Stop it with 'docker compose stop', or come back with scripts/docker-up.sh -i."

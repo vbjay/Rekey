@@ -626,6 +626,11 @@ foreach (var o in new Option[] { webConfig, webBind, webPort, webOn, noBrowserOp
 webOnly.SetAction((p, ct) => IntakeServer.RunWebAsync(ViewerConfig.Load(p.GetValue(webConfig)!), System.Net.IPAddress.Parse(p.GetValue(webBind)!), p.GetValue(webPort), p.GetValue(webOn) == "web", !p.GetValue(noBrowserOpt), ct));
 root.Subcommands.Add(webOnly);
 
+var apiHelp = new Command("api-help", "Used by docker-up.sh --interactive: the page about the API. With 'credrem serve', type 'api help' in its window.") { Hidden = true };
+foreach (var o in new Option[] { webConfig, webBind, webPort }) apiHelp.Options.Add(o);
+apiHelp.SetAction((p, ct) => ApiHelp.RunAsync(ViewerConfig.Load(p.GetValue(webConfig)!), System.Net.IPAddress.Parse(p.GetValue(webBind)!), p.GetValue(webPort), ct));
+root.Subcommands.Add(apiHelp);
+
 var viewerConfig = new Command("viewer-config", "Make a config for one more viewer: the API's address, its certificate and a new API token. With it a viewer opens every finding.") { dirOpt };
 var vcName = new Option<string>("--name", "-n") { Description = "Label for this config and its token: a person or computer.", Required = true };
 var vcOut = new Option<string?>("--out", "-o") { Description = "Output file. Default: viewers/<name>.json in the deployment." };

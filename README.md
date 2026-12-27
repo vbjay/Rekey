@@ -97,7 +97,7 @@ credrem setup --dir C:\credrem --mode local --provider Sqlite --public-host inta
 credrem serve --config C:\credrem\config\intake.json         # runs while it is open
 ```
 
-Type `gui` in its window to open the web viewer (it is started if it wasn't running), `gui desktop` for the desktop viewer, `api help` for a page about the API, or `?` for the list. In Docker, use `get-viewer` instead.
+Type `gui` in its window to open the web viewer (it is started if it wasn't running), `gui desktop` for the desktop viewer, `api help` for a page about the API, or `?` for the list. In Docker, `scripts/docker-up.sh -i` gives you such a window, and `get-viewer` shows the links.
 
 While running, `credrem serve` prints how gatherers connect: this machine's addresses with the port, the certificate
 names and SHA-256 fingerprint, the bundle key id, and the `gatherer-config` / `credgather` commands to use.
@@ -424,7 +424,7 @@ credrem viewer-config --dir . --name laptop                # a config for one mo
 ```
 
 * No viewer opens the database itself. They ask the API over HTTPS on 127.0.0.1 only (port 8445; `--api-port` or `apiPort` in intake.json changes it), so `credrem serve` must be running. The API answers only a viewer with a valid **viewer config**: its address, its certificate's SHA-256 and a token. Setup makes `viewers/desktop.json`, and `credrem serve` hands it to the viewer it opens. **It opens every finding: keep it as private as the keys.** [More on this, also about antivirus that opens HTTPS](docs/docker.md#how-viewers-get-the-findings).
-* **For developers:** `api help` in the window of a running `credrem serve` opens a page ([Scalar](https://scalar.com), dark) that lists every call of the API and can try them. It needs a token: make one with `credrem viewer-config --name <you>`, and revoke it afterwards. The calls work on the real findings. Nothing on the page is loaded from or sent to the internet. In Docker there is no window to type in, so it isn't available there.
+* **For developers:** `api help` in the window of a running `credrem serve` opens a page ([Scalar](https://scalar.com), dark) that lists every call of the API and can try them. It needs a token: make one with `credrem viewer-config --name <you>`, and revoke it afterwards. The calls work on the real findings. Nothing on the page is loaded from or sent to the internet. In Docker, start with `scripts/docker-up.sh -i` and type it there.
 * The default comes from `"gui"` in intake.json (`none`, `web` or `desktop`); `--gui` overrides it. `--gui-port` (default 8444, or 8445 when the intake has 8444; never the same port as the intake), `--gui-bind` (default 127.0.0.1) and `--no-browser` tune the web viewer. `--desktop-path` or `CREDREM_DESKTOP` points to credrem-desktop when it isn't next to credrem.
 * The web viewer listens on 127.0.0.1 only, on its own port, separate from the intake port gatherers use. Every start prints a new link with a one-time access token; the browser swaps it for an HttpOnly, SameSite=Strict cookie. Other sites can't call it (Origin check, strict Content-Security-Policy, no framing). Binding anything other than loopback switches it to HTTPS with the intake certificate.
 * When the program behind the web viewer stops, the page shows the command that started it, with a button to copy it. Run it and open the new link it prints. In Docker it shows the `docker compose` command instead.

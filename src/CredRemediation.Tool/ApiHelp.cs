@@ -12,7 +12,7 @@ using Scalar.AspNetCore;
 namespace CredRemediation.Tool;
 
 /// <summary>
-/// A page to read about the API and try its calls (Scalar), for developers. Only 'api help' in the window of a running 'credrem serve' starts it: on this computer,
+/// A page to read about the API and try its calls (Scalar), for developers. Only 'api help' in the window of a running 'credrem serve', or of 'docker-up.sh --interactive', starts it: on this computer,
 /// on a port of its own, behind a link like the web viewer's. The API itself refuses browsers, so the calls go through here. They still need the token of a viewer
 /// config, which whoever tries them enters. Not part of the web viewer: Scalar's script must not run beside the findings.
 /// </summary>
@@ -21,11 +21,11 @@ internal static class ApiHelp
     private const string Cookie = "credrem_api_help", Document = "/openapi.json", Page = "/api";
 
     /// <param name="config">Where the API is, and its certificate. Its token is not used.</param>
-    public static async Task<(WebApplication App, string Url)> StartAsync(ViewerConfig config, CancellationToken ct, Action<IWebHostBuilder>? listener = null, HttpMessageHandler? handler = null)
+    public static async Task<(WebApplication App, string Url)> StartAsync(ViewerConfig config, CancellationToken ct, Action<IWebHostBuilder>? listener = null, HttpMessageHandler? handler = null, IPAddress? bind = null, int port = 0)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
-        builder.WebHost.ConfigureKestrel(k => { k.AddServerHeader = false; k.Listen(IPAddress.Loopback, 0); });
+        builder.WebHost.ConfigureKestrel(k => { k.AddServerHeader = false; k.Listen(bind ?? IPAddress.Loopback, port); });
         listener?.Invoke(builder.WebHost); // tests: in memory instead of a port
         var app = builder.Build();
         var api = new ApiConnection(config with { Token = "none" }, handler);
@@ -54,7 +54,7 @@ internal static class ApiHelp
             if (!request.Cookies.TryGetValue(Cookie, out var cookie) || !Same(cookie, token))
             {
                 ctx.Response.StatusCode = 401;
-                await ctx.Response.WriteAsync("Type 'api help' in the window of 'credrem serve' and use the link it shows. It changes with every start.");
+                await ctx.Response.WriteAsync("Type 'api help' in the window of 'credrem serve' (in Docker: scripts/docker-up.sh --interactive) and use the link it shows. It changes with every start.");
                 return;
             }
             await next();
@@ -73,6 +73,18 @@ internal static class ApiHelp
         });
         await app.StartAsync(ct);
         return (app, $"{app.Urls.FirstOrDefault()?.Replace("[::1]", "127.0.0.1")}/?token={token}");
+    }
+
+    /// <summary>For 'docker-up.sh --interactive': the page in a container of its own. Prints the link, with the port inside the container.</summary>
+    public static async Task<int> RunAsync(ViewerConfig config, IPAddress bind, int port, CancellationToken ct)
+    {
+        if (!IPAddress.IsLoopback(bind) && !GathererBuilder.InContainer) throw new ArgumentException("The API help can only listen on this computer (127.0.0.1).");
+        var (app, url) = await StartAsync(config, ct, bind: bind, port: port);
+        await using var _ = app;
+        Console.WriteLine($"  {url}");
+        try { await Task.Delay(Timeout.Infinite, ct); } catch (OperationCanceledException) { }
+        await app.StopAsync(CancellationToken.None);
+        return 0;
     }
 
     private static bool Same(string a, string b) => CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(a), Encoding.UTF8.GetBytes(b));

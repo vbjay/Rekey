@@ -37,7 +37,11 @@ Then, in the source folder:
 ```sh
 scripts/docker-up.sh           # build, set up, start, and show the links
 scripts/docker-up.sh --open    # the same, then open the web viewer, the log viewer and the desktop viewer
+scripts/docker-up.sh -i        # the same, then stay in this terminal and take commands (--interactive)
 ```
+
+With `-i` the terminal works like the window of `credrem serve`: it shows what the intake, the API and the web viewer report, and you can type `gui`, `gui desktop`, `logs`, `api help` or `?` whenever you like. `exit` leaves
+everything running in the background. Ctrl+C stops the containers; keys and findings stay. `-i` and `--open` can be used together.
 
 The first run takes some minutes: it builds the image and makes a default gatherer. It creates new keys, secrets and config in the Docker volume `credrem_config`, a PostgreSQL database in Docker, and an intake that only this
 computer can reach. **[Back up the keys](#backup-and-restore) now**; without them nothing can be decrypted.
