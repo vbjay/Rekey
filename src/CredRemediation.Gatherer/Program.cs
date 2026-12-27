@@ -156,6 +156,7 @@ cmd.SetAction(async (parse, ct) =>
         ExtraDnsSuffixes = (parse.GetValue(suffixOpt) ?? []).Concat(config?.DnsSuffixes ?? []).ToList(),
         UserSecretsCli = parse.GetValue(cliSecretsOpt),
         CommandLine = args,
+        ConfigCreatedBy = config?.CreatedBy,
         MachineNameOverride = parse.GetValue(hostNameOpt) ?? Environment.GetEnvironmentVariable("CREDGATHER_HOST_NAME"),
         KeyVaults = vaults,
         AllKeyVaults = parse.GetValue(allVaultsOpt),
@@ -213,6 +214,8 @@ cmd.SetAction(async (parse, ct) =>
     File.Move(tmp, outPath, overwrite: true);
 
     Console.WriteLine($"Host:      {bundle.Host.MachineName}");
+    Console.WriteLine($"Run by:    {CredRemediation.Core.Metadata.RunBy.Current}");
+    if (config?.CreatedBy is { } maker) Console.WriteLine($"Made by:   {PlainText.OneLine(maker.ToString())}");
     Console.WriteLine($"Files:     {bundle.Files.Count} analyzed, {bundle.Errors.Count} error(s)");
     Console.WriteLine($"Findings:  {bundle.Findings.Count}");
     if (limited) Console.WriteLine($"Rights:    not {(OperatingSystem.IsWindows() ? "administrator" : "root")}, so findings can be missing; the viewers show this as a warning");

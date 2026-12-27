@@ -178,6 +178,13 @@ public class SetupDefaultsTests
         Setup.GathererConfigCommand(dir.Path, "off", null, null, offline: true);
         Assert.Null(Get(cfg, new string('a', 64), "off").IntakeUrl);
 
+        // Both sides say who made them and where. A later setup doesn't take the first one's name away.
+        var here = CredRemediation.Core.Metadata.RunBy.Current;
+        Assert.Equal((here, here), (one.CreatedBy, cfg.SetUpBy));
+        (cfg with { SetUpBy = here with { User = "first" } }).Save(d.IntakeConfig);
+        Setup.Run(new Setup.Options(dir.Path, StoreProvider.Sqlite, null, ["localhost", "127.0.0.1", "10.1.2.3", "10.1.2.4"], 18443, "local", [], false));
+        Assert.Equal("first", IntakeConfig.Load(d.IntakeConfig).SetUpBy!.User);
+
         Assert.Null(new GathererMaker(d, cfg, "").Make("../x").File);
 
         // A host name given to the builder is used, remembered for later gatherers, and kept when built again without one.

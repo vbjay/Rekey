@@ -113,6 +113,7 @@ public class WebSiteTests
         Assert.Empty(In("LoginController.php", "<?php $rules = ['password' => 'required|min:8']; $labels = ['password' => 'Password', 'pwd' => 'Enter your password']; $password = \"$input\"; $password = $_POST['password'];"));
         Assert.Empty(In("view.js", "x = { password: 'FakePw7' }")); // ordinary code: only known formats
         Assert.Empty(In(Path.Combine("vendor", "test.php"), "<?php $password = 'FakePw8';"));
+        Assert.Empty(In("getty.service", "[Service]\nImportCredential=agetty.*\nLoadCredential=db.password\n"));
         Assert.Equal("FakePw9", One(Path.Combine("sysconfig", "myapp"), "DB_PASSWORD=FakePw9").Value);
     }
 

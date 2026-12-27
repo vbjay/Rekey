@@ -14,6 +14,8 @@ public sealed class MetadataContext
     public required IReadOnlyList<string> CommandLine { get; init; }
     public required string MachineName { get; init; }
     public IReadOnlyList<string> DotnetSdks { get; init; } = [];
+    /// <summary>Who made the gatherer's config. Null without a config, or with one from before this was recorded.</summary>
+    public RunBy? ConfigCreatedBy { get; init; }
 }
 
 /// <summary>
@@ -63,6 +65,8 @@ public sealed class GathererRunMetadata : IMetadataProvider
         using var proc = Process.GetCurrentProcess();
         return new JsonObject
         {
+            ["runBy"] = RunBy.Current.ToJson(),
+            ["configCreatedBy"] = ctx.ConfigCreatedBy?.ToJson(),
             ["version"] = entry?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? entry?.GetName().Version?.ToString(),
             ["arguments"] = new JsonArray(ctx.CommandLine.Select(a => (JsonNode?)JsonValue.Create(a)).ToArray()),
             ["executable"] = Environment.ProcessPath,

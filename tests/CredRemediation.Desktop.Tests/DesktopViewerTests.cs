@@ -45,7 +45,9 @@ public class DesktopViewerTests
         var dir = Path.Combine(Path.GetTempPath(), "credrem-desktop-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         var store = CredentialStore.Open(Path.Combine(dir, "viewer.db"), "test-db-key-not-real");
-        store.Ingest(await new ConfigScanner(AnalyzerRegistry.Compose(typeof(XmlConfigAnalyzer).Assembly, typeof(AppSettingsJsonAnalyzer).Assembly, typeof(ProjectUserSecretsAnalyzer).Assembly)).ScanAsync(new ScanOptions { Roots = [CredRemediation.Tests.TestFiles.Folder], ResolveDns = false, MachineNameOverride = "WEB01" }));
+        var scan = await new ConfigScanner(AnalyzerRegistry.Compose(typeof(XmlConfigAnalyzer).Assembly, typeof(AppSettingsJsonAnalyzer).Assembly, typeof(ProjectUserSecretsAnalyzer).Assembly)).ScanAsync(new ScanOptions { Roots = [CredRemediation.Tests.TestFiles.Folder], ResolveDns = false, MachineNameOverride = "WEB01" });
+        scan.Metadata!["system"]!["elevated"] = false; // whoever runs this test
+        store.Ingest(scan);
         store.LinkBySecret(dryRun: false);
         // A secret found again after it was marked rotated, and a scan that couldn't read a file.
         var key = new Finding { Analyzer = "t", FilePath = @"C:\\inetpub\\app\\web.config", Location = "Smtp:Password", Name = "Smtp:Password", Kind = CredentialKind.Password, Value = "fake-not-real-1", Scope = "" };
@@ -127,7 +129,7 @@ public class DesktopViewerTests
 
         await window.SelectCredentialAsync(linked.Id);
         await Shot("desktop-credentials.png");
-        var held = window.GetVisualDescendants().OfType<Expander>().Single(e => (e.Header as TextBlock)?.Text == "11 warnings: 1 rotated secret still in use · 9 uploads not loaded · 1 scan with errors");
+        var held = window.GetVisualDescendants().OfType<Expander>().Single(e => (e.Header as TextBlock)?.Text == "12 warnings: 1 rotated secret still in use · 9 uploads not loaded · 1 scan with errors · 1 scan without admin rights");
         Assert.True(held.IsVisible);
         held.IsExpanded = true;
         await Shot("desktop-held.png");
@@ -152,7 +154,7 @@ public class DesktopViewerTests
         await PressIn(InCard("Delete bundle"));
         Assert.Equal(8, Bundles());
         await PressIn(Closers()[0]);
-        Assert.Equal("9 warnings: 8 uploads not loaded · 1 scan with errors", (held.Header as TextBlock)?.Text);
+        Assert.Equal("10 warnings: 8 uploads not loaded · 1 scan with errors · 1 scan without admin rights", (held.Header as TextBlock)?.Text);
         held.IsExpanded = false;
 
         // The details in their own window: opened by the button or a double-click, following the list, back again when closed.

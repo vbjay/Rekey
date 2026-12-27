@@ -244,7 +244,7 @@ public class WebViewerTests
         var token = WebUiHost.NewToken();
         var deployment = new Deployment(dir.Path);
         Directory.CreateDirectory(Path.Combine(deployment.Gatherers, "a"));
-        await File.WriteAllTextAsync(Path.Combine(deployment.Gatherers, "a", "credgather.exe"), "program");
+        await File.WriteAllTextAsync(Path.Combine(deployment.Gatherers, "a", OperatingSystem.IsWindows() ? "credgather.exe" : "credgather"), "program");
         var (app, url) = await WebUiHost.StartAsync(viewer, IPAddress.Loopback, port, null, token, CancellationToken.None, new GathererMaker(deployment, null, null),
             listener: inMemory ? h => h.UseTestServer() : null);
         try

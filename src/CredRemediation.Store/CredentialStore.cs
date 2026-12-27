@@ -146,6 +146,9 @@ public sealed partial class CredentialStore : IDisposable
             return r;
         });
 
+    /// <summary>The part of a bundle's metadata that the intake writes.</summary>
+    public const string IntakeSection = "intake";
+
     private IngestResult IngestCore(GatherBundle bundle, string? sourceFile, bool storeSecretValues, string? sourceSha256)
     {
         var bundleId = bundle.BundleId.ToString();
@@ -157,6 +160,12 @@ public sealed partial class CredentialStore : IDisposable
         var gatheredAt = Iso(bundle.GatheredAtUtc);
         var hostId = UpsertHost(bundle.Host, gatheredAt);
 
+        // Written here, never taken from the bundle: who stored it, and on which computer.
+        var metadata = bundle.Metadata?.DeepClone().AsObject() ?? [];
+        var intake = Core.Metadata.RunBy.Current.ToJson();
+        intake["receivedAtUtc"] = now;
+        metadata[IntakeSection] = intake;
+
         Exec("""
             INSERT INTO bundles (id, host_id, gathered_at, ingested_at, source_file, source_sha256, gatherer_version, gathered_by, roots, metadata, file_count, finding_count, error_count)
             VALUES (@bundleId, @hostId, @gatheredAt, @now, @sourceFile, @sourceSha256, @ver, @by, @roots, @metadata, @fc, @nc, @ec)
@@ -164,7 +173,7 @@ public sealed partial class CredentialStore : IDisposable
             new
             {
                 bundleId, hostId, gatheredAt, now, sourceFile, sourceSha256, ver = bundle.GathererVersion, by = bundle.Host.UserName,
-                roots = JsonSerializer.Serialize(bundle.Roots), metadata = bundle.Metadata?.ToJsonString(), fc = (long)bundle.Files.Count, nc = (long)bundle.Findings.Count, ec = (long)bundle.Errors.Count,
+                roots = JsonSerializer.Serialize(bundle.Roots), metadata = metadata.ToJsonString(), fc = (long)bundle.Files.Count, nc = (long)bundle.Findings.Count, ec = (long)bundle.Errors.Count,
             });
 
         foreach (var f in bundle.Files)

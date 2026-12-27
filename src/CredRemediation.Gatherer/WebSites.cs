@@ -43,7 +43,7 @@ internal static partial class WebSites
         "", "/bin", "/boot", "/etc", "/home", "/lib", "/lib64", "/media", "/mnt", "/opt", "/root", "/sbin", "/tmp", "/usr", "/usr/local", "/usr/local/bin", "/usr/share", "/var", "/var/lib", "/var/log", "/var/tmp",
         "/Program Files", "/Program Files (x86)", "/ProgramData", "/Users", "/Windows",
     };
-    private static readonly string[] OfTheSystem = ["/proc", "/sys", "/dev", "/run", "/var/run", "/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib64", "/usr/libexec", "/Windows"];
+    private static readonly string[] OfTheSystem = ["/proc", "/sys", "/dev", "/run", "/var/run", "/bin", "/sbin", "/lib", "/lib64", "/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib64", "/usr/libexec", "/Windows"];
 
     // The folder a server shows is often only a part of the site, and its settings are kept one above.
     private static readonly HashSet<string> Shown = new(StringComparer.OrdinalIgnoreCase) { "public", "public_html", "web", "webroot", "html", "www", "wwwroot", "dist", "build", "static", "pub" };

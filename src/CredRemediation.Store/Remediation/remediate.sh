@@ -364,6 +364,7 @@ if not apply:
 problems = changes = count = 0
 backup = None
 ENV = dict(os.environ, DOTNET_CLI_TELEMETRY_OPTOUT='1', DOTNET_NOLOGO='1')
+ENV.pop('APPDATA', None)  # dotnet would save user secrets there instead of in the home folder
 files, vaults = {}, {}
 for edit in plan['edits']:
     (vaults if edit['kind'] == 'text' else files).setdefault(edit['file'], []).append(edit)

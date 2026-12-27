@@ -116,4 +116,5 @@ At the intake:
 * **Secrets in memory.** They are held until the bundle is encrypted, and .NET can't guarantee they are wiped.
 * **Metadata in clear on server databases.** Use SQLite or server-side encryption if host names and logins matter.
 * **SQLCipher** comes from a community build; Zetetic's supported package is the safer choice for production.
+* **Names in gatherers.** The config inside `credgather` names who made it and on which computer (user, machine, FQDN), so anyone who can read that file on a target sees them. These names are for tracing, not proof.
 * **Self-signed intake certificate.** Safe because gatherers pin it. After replacing it, build the gatherers again.

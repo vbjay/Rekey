@@ -15,6 +15,8 @@ public sealed record GathererConfig
     /// <summary>Label of this config / upload token (for example an engagement or batch name).</summary>
     public string Name { get; init; } = "default";
     public DateTimeOffset CreatedAtUtc { get; init; } = DateTimeOffset.UtcNow;
+    /// <summary>Who made this config, and on which computer. It goes to every target inside credgather, and into every bundle.</summary>
+    public Metadata.RunBy? CreatedBy { get; init; }
     /// <summary>https://host:port of the intake service. Null when bundles are carried by hand.</summary>
     public string? IntakeUrl { get; init; }
     /// <summary>Upload-only bearer token. The intake stores only its SHA-256.</summary>

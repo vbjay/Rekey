@@ -385,7 +385,8 @@ Remediation scripts change what `web.config` and `appsettings.json` find; the re
 Before scanning, metadata providers record facts about the machine and the run in the bundle: host name, FQDN (from the computer's domain, DNS, or else the network connection's DNS suffix; `fqdnSource` says which), domain,
 OS, architecture, uptime, time zone, user and elevation, every network interface (addresses and prefixes, MAC, gateways,
 DNS servers, DNS suffix, DHCP, like `ipconfig /all`), the DNS search list, installed .NET SDKs, and the gatherer's version
-and exact arguments. Environment variables are not collected (they often hold secrets).
+and exact arguments. The `gatherer` section also says who ran it on which computer (`runBy`: user, machine, FQDN; with `sudo`, also the person behind root) and who made its config (`configCreatedBy`).
+The intake adds its own `intake` section when it stores the bundle: its user, machine and FQDN, and when. `config/intake.json` holds who set it up (`setUpBy`). Environment variables are not collected (they often hold secrets).
 
 ```sh
 credrem host-info --db findings.db WEB01          # newest bundle; --all for every bundle from that machine

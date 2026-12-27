@@ -53,7 +53,7 @@ public class ScannerTests
         Assert.Contains(bundle.Findings, f => f.FilePath.EndsWith("appsettings.Production.json"));
         Assert.All(bundle.Files.Where(f => !f.Analyzer.Contains("linked")), f => Assert.NotNull(f.Sha256));
         Assert.Empty(bundle.Errors);
-        Assert.Equal(Environment.MachineName, bundle.Host.MachineName);
+        Assert.Equal(WslName.MachineName, bundle.Host.MachineName);
     }
 
     [Fact]

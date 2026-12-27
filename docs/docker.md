@@ -151,6 +151,9 @@ To scan folders of this Linux host in a container instead (it only sees `SCAN_PA
 GATHER_CONFIG=./gatherers/default.json SCAN_PATH=/var/www GATHER_HOST=$(hostname) docker compose --profile gather run --rm gatherer
 ```
 
+`docker-up.sh` passes on your user name and this computer's full name, which new gatherers and received bundles record. With plain `docker compose up`, set `CREDREM_HOST_USER` and `CREDREM_HOST_NAME`
+yourself, or the container's own made-up names are recorded.
+
 ## Viewers
 
 ```sh

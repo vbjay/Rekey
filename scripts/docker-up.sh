@@ -21,6 +21,10 @@ browse() { # name, address
 export CREDREM_DIR="${CREDREM_DIR:-$HOME/credrem}"
 case "$CREDREM_DIR" in /*) ;; *) echo "error: CREDREM_DIR must be a full path" >&2; exit 1 ;; esac
 
+# Recorded with the deployment, new gatherers and received bundles. Inside a container only made-up names are known.
+export CREDREM_HOST_USER="${CREDREM_HOST_USER:-$(id -un)}"
+export CREDREM_HOST_NAME="${CREDREM_HOST_NAME:-$(hostname -f 2>/dev/null || hostname)}"
+
 docker compose build intake
 # An existing deployment has its own ports and database settings in .env, which Compose reads from the folder it runs in.
 if [ -f "$CREDREM_DIR/docker-compose.yml" ] && [ -f "$CREDREM_DIR/.env" ]; then

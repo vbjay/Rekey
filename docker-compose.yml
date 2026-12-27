@@ -69,6 +69,8 @@ services:
       GUI_PORT: "${GUI_PORT:-8544}"
       SEQ_PORT: "${SEQ_PORT:-8545}"
       SEQ_REPLICAS: "${SEQ_REPLICAS:-1}"
+      CREDREM_HOST_USER: "${CREDREM_HOST_USER:-}"         # who runs this and on which computer, for the records; docker-up.sh fills them in
+      CREDREM_HOST_NAME: "${CREDREM_HOST_NAME:-}"
     volumes:
       - ${CREDREM_DIR:-${HOME}/credrem}:/deploy
       - seqdata:/seqdata        # only to hand it to CREDREM_UID
@@ -97,6 +99,8 @@ services:
     environment:
       CREDREM_LOG_LEVEL: "${CREDREM_LOG_LEVEL:-}"         # Debug or Verbose to see more in 'docker compose logs intake'; Seq always gets Debug
       CREDREM_GUI_PUBLISHED_PORT: "${GUI_PORT:-8544}"   # only used to print the right viewer link
+      CREDREM_HOST_USER: "${CREDREM_HOST_USER:-}"         # who runs this and on which computer, for the records; docker-up.sh fills them in
+      CREDREM_HOST_NAME: "${CREDREM_HOST_NAME:-}"
     volumes:
       - ${CREDREM_DIR:-${HOME}/credrem}/secrets:/run/secrets:ro
       - ${CREDREM_DIR:-${HOME}/credrem}/config:/config            # written when a new gatherer gets its upload token

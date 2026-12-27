@@ -24,7 +24,7 @@ public static class UserSecretsLocator
 
     /// <summary>The current user's UserSecrets folder.</summary>
     public static string CurrentUserRoot() => OperatingSystem.IsWindows()
-        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft", "UserSecrets")
+        ? Path.Combine(Environment.GetEnvironmentVariable("APPDATA") is { Length: > 0 } set ? set : Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft", "UserSecrets") // as dotnet does
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".microsoft", "usersecrets");
 
     /// <summary>

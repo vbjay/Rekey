@@ -17,6 +17,8 @@ public sealed record IntakeConfig
     public required string PrivateKeyPasswordFile { get; init; }
     public required string PublicKey { get; init; }
     public required string Inbox { get; init; }
+    /// <summary>Who set this intake up, and on which computer. For a deployment from before this was recorded: whoever ran setup next.</summary>
+    public Core.Metadata.RunBy? SetUpBy { get; init; }
     /// <summary>Where gatherers upload. Never the same as <see cref="GuiPort"/>.</summary>
     public int Port { get; init; } = 8443;
     public required string TlsCertificate { get; init; }

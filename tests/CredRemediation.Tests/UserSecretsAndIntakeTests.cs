@@ -18,12 +18,15 @@ public class UserSecretsTests
 {
     private const string Id = "7f4c2a10-fake-4c1e-9d2b-0123456789ab";
 
+    /// <summary>What tells where a user's secrets are.</summary>
+    private static readonly string Variable = OperatingSystem.IsWindows() ? "APPDATA" : "HOME";
+
     private static (TempDir Home, TempDir Project, string? OldHome) Arrange()
     {
         var home = new TempDir();
-        var oldHome = Environment.GetEnvironmentVariable("HOME");
-        Environment.SetEnvironmentVariable("HOME", home.Path);
-        var dir = Directory.CreateDirectory(Path.Combine(home.Path, ".microsoft", "usersecrets", Id)).FullName;
+        var oldHome = Environment.GetEnvironmentVariable(Variable);
+        Environment.SetEnvironmentVariable(Variable, home.Path);
+        var dir = Directory.CreateDirectory(OperatingSystem.IsWindows() ? Path.Combine(home.Path, "Microsoft", "UserSecrets", Id) : Path.Combine(home.Path, ".microsoft", "usersecrets", Id)).FullName;
         File.WriteAllText(Path.Combine(dir, "secrets.json"), "{ \"ConnectionStrings:Dev\": \"Server=devsql;Database=d;User Id=dev;Password=FakeDevPw1\", \"Stripe:SecretKey\": \"sk_test_FAKEUSERSECRET123456\" }");
         var project = new TempDir();
         File.WriteAllText(project.File("App.csproj"), $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><UserSecretsId>{Id}</UserSecretsId></PropertyGroup></Project>");
@@ -33,7 +36,6 @@ public class UserSecretsTests
     [Fact]
     public async Task Project_user_secrets_id_pulls_in_the_profile_secrets_json()
     {
-        if (!OperatingSystem.IsLinux()) return; // profile layout differs; covered on Linux CI
         var (home, project, oldHome) = Arrange();
         try
         {
@@ -47,7 +49,7 @@ public class UserSecretsTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable("HOME", oldHome);
+            Environment.SetEnvironmentVariable(Variable, oldHome);
             home.Dispose(); project.Dispose();
         }
     }
@@ -56,7 +58,6 @@ public class UserSecretsTests
     [Trait("Category", "Integration")]
     public async Task Cli_mode_reads_through_dotnet_user_secrets()
     {
-        if (!OperatingSystem.IsLinux()) return;
         var (home, project, oldHome) = Arrange();
         try
         {
@@ -73,7 +74,7 @@ public class UserSecretsTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable("HOME", oldHome);
+            Environment.SetEnvironmentVariable(Variable, oldHome);
             home.Dispose(); project.Dispose();
         }
     }

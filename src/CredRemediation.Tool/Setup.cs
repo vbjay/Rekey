@@ -217,6 +217,7 @@ internal static class Setup
             TlsCertificate = P("/tls/intake.pfx", d.Certificate),
             TlsCertificatePasswordFile = P("/run/secrets/tls_password.txt", d.Secret("tls_password")),
             UploadTokensFile = P("/config/upload-tokens.json", d.Tokens),
+            SetUpBy = before?.SetUpBy ?? CredRemediation.Core.Metadata.RunBy.Current,
         };
         fresh = WithSeq(fresh, before);
         // Everything setup doesn't decide (time server, size limit, automatic linking, ...) stays as it was.
@@ -225,7 +226,7 @@ internal static class Setup
             Provider = fresh.Provider, Database = fresh.Database, DatabaseKeyFile = fresh.DatabaseKeyFile, PrivateKey = fresh.PrivateKey,
             PrivateKeyPasswordFile = fresh.PrivateKeyPasswordFile, PublicKey = fresh.PublicKey, Inbox = fresh.Inbox, Port = fresh.Port, GuiPort = fresh.GuiPort,
             TlsCertificate = fresh.TlsCertificate, TlsCertificatePasswordFile = fresh.TlsCertificatePasswordFile, UploadTokensFile = fresh.UploadTokensFile,
-            SeqUrl = fresh.SeqUrl, SeqLocalUrl = fresh.SeqLocalUrl, SeqApiKeyFile = fresh.SeqApiKeyFile,
+            SetUpBy = fresh.SetUpBy, SeqUrl = fresh.SeqUrl, SeqLocalUrl = fresh.SeqLocalUrl, SeqApiKeyFile = fresh.SeqApiKeyFile,
         }).Save(d.IntakeConfig);
 
         IntakeConfig WithSeq(IntakeConfig c, IntakeConfig? was)
@@ -326,7 +327,7 @@ internal static class Setup
 
         var cfg = new GathererConfig
         {
-            Name = name, IntakeUrl = intakeUrl, UploadToken = token, ServerCertificateSha256 = certHash,
+            Name = name, CreatedBy = CredRemediation.Core.Metadata.RunBy.Current, IntakeUrl = intakeUrl, UploadToken = token, ServerCertificateSha256 = certHash,
             PublicKeyPem = pem, KeyId = BundleKeys.KeyId(pub), DnsSuffixes = info.DnsSuffixes,
             TimestampUrl = IntakeConfig.Load(d.IntakeConfig).TimestampUrl,
         };

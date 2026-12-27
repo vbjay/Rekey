@@ -35,6 +35,8 @@ public sealed class ScanOptions
     public UserSecretsCliMode UserSecretsCli { get; init; } = UserSecretsCliMode.Auto;
     /// <summary>The gatherer's own arguments, recorded in the bundle metadata.</summary>
     public IReadOnlyList<string> CommandLine { get; init; } = [];
+    /// <summary>Who made the gatherer's config, for the bundle's metadata.</summary>
+    public Metadata.RunBy? ConfigCreatedBy { get; init; }
     /// <summary>Report this machine name instead of the real one (for example when the gatherer runs in a container).</summary>
     public string? MachineNameOverride { get; init; }
     /// <summary>Azure Key Vaults to read through the Azure CLI.</summary>
@@ -139,7 +141,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
         foreach (var d in dns) options.Log?.Debug("DNS: {Name} is {Addresses}{Error}", d.Name, d.Addresses, d.Error);
         Took("lookUpNamesMs");
         var metadata = Metadata.MetadataCollector.Collect(Metadata.MetadataCollector.Discover(),
-            new Metadata.MetadataContext { CommandLine = options.CommandLine, MachineName = host.MachineName, DotnetSdks = host.DotnetSdks });
+            new Metadata.MetadataContext { CommandLine = options.CommandLine, ConfigCreatedBy = options.ConfigCreatedBy, MachineName = host.MachineName, DotnetSdks = host.DotnetSdks });
         Took("collectMetadataMs");
         timings["totalMs"] = clock.ElapsedMilliseconds;
         metadata["timings"] = timings;
