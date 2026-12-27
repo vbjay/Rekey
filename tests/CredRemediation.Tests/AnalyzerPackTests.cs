@@ -18,7 +18,7 @@ public class AnalyzerPackTests
         var gatherer = Assembly.Load("credgather");
         var named = gatherer.GetCustomAttributes<AssemblyMetadataAttribute>().Where(m => m.Key == AnalyzerRegistry.PackAttribute).Select(m => m.Value!).Order(StringComparer.Ordinal);
         Assert.Equal(AnalyzerPacks.Own, named);
-        Assert.Equal(["appsettings.json", "key-value", "login-file", "script", "sql", "text", "user-secrets", "web.config", "xml", "yaml"], TestHelpers.Analyzers().Analyzers.Select(a => a.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["appsettings.json", "key-value", "login-file", "script", "sql", "text", "user-secrets", "web-code", "web.config", "xml", "yaml"], TestHelpers.Analyzers().Analyzers.Select(a => a.Name).Order(StringComparer.Ordinal));
         Assert.DoesNotContain(typeof(IFileAnalyzer).Assembly.GetTypes(), t => t.IsClass && typeof(IFileAnalyzer).IsAssignableFrom(t));
     }
 

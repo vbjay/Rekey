@@ -29,7 +29,7 @@ public static class SettingList
             var endpoint = SecretHeuristics.ClassifyName(name) is null ? null : Beside(ctx, s, name, beside);
             var location = Unique(used, s.Location);
             foreach (var f in FindingFactory.FromSetting(analyzer, ctx, location, name, s.Value, endpoint))
-                yield return s.Line == 0 ? f : f with { Position = s.Position, Metadata = new(f.Metadata, StringComparer.OrdinalIgnoreCase) { [FindingKeys.Line] = (s.Line + ctx.FirstLine - 1).ToString(System.Globalization.CultureInfo.InvariantCulture) } };
+                yield return s.Line == 0 ? s.Position < 0 ? f : f with { Position = s.Position } : f with { Position = s.Position, Metadata = new(f.Metadata, StringComparer.OrdinalIgnoreCase) { [FindingKeys.Line] = (s.Line + ctx.FirstLine - 1).ToString(System.Globalization.CultureInfo.InvariantCulture) } };
         }
     }
 

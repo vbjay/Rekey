@@ -80,13 +80,13 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
         var files = new List<ScannedFile>();
         var findings = new List<Finding>();
         var errors = new List<GatherError>();
-        var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenFiles = new HashSet<string>(SamePath);
 
         options.Log?.Debug("Host {Host}, full name {Fqdn}, {Addresses} address(es), DNS suffixes {DnsSuffixes}, fingerprint of {Parts} part(s)",
             host.MachineName, host.Fqdn, host.IpAddresses.Count, host.DnsSuffixes, host.Identity?.Count ?? 0);
         Took("identifyComputerMs");
         var seen = 0;
-        foreach (var root in options.Roots.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (var root in options.Roots.Select(Path.GetFullPath).Distinct(SamePath))
         {
             if (File.Exists(root))
             {
@@ -151,7 +151,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
             Roots = [.. options.Roots, .. options.KeyVaults.Select(v => $"keyvault:{v}"), .. options.AllKeyVaults ? new[] { "keyvault:*" } : []],
             Files = files,
             Findings = findings
-                .GroupBy(f => (f.FilePath.ToLowerInvariant(), f.Location, f.Kind))
+                .GroupBy(f => (OperatingSystem.IsWindows() ? f.FilePath.ToLowerInvariant() : f.FilePath, f.Location, f.Kind))
                 .Select(g => g.First())
                 .ToList(),
             DnsResolutions = dns,
@@ -159,6 +159,9 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
             Metadata = metadata,
         };
     }
+
+    /// <summary>On Linux App.env and app.env are two files.</summary>
+    private static readonly StringComparer SamePath = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
     private async Task ScanFileAsync(string path, ScanOptions options, HostInfo host, List<ScannedFile> files, List<Finding> findings,
         List<GatherError> errors, HashSet<string> seenFiles, CancellationToken ct)
@@ -203,7 +206,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
                 if (found.Count > 0 || !analyzer.IsFallback) files.Add(new ScannedFile
                 {
                     Path = path, Analyzer = analyzer.Name, Size = info!.Length, LastWriteUtc = info.LastWriteTimeUtc, Sha256 = hash,
-                    FindingCount = found.Count(f => string.Equals(f.FilePath, path, StringComparison.OrdinalIgnoreCase)),
+                    FindingCount = found.Count(f => SamePath.Equals(f.FilePath, path)),
                 });
                 if (found.Count == 0) options.Log?.Debug("{Analyzer}: nothing in {Path}", analyzer.Name, path);
                 if (found.Count > 0) options.Log?.Information("  {Findings,3} finding(s)  {Path}", found.Count, path);
@@ -269,6 +272,11 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
                 errors.Add(new GatherError(path, $"Skipped: {info.Length} bytes is over the {limit} byte limit."));
                 return null;
             }
+            if (info.Length == 0) // nothing to find, and on Linux it can be a pipe: opening one waits forever
+            {
+                sha256 = Sha256Hex.Of([]);
+                return "";
+            }
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             var bytes = new byte[fs.Length];
             fs.ReadExactly(bytes);
@@ -306,6 +314,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
             foreach (var d in subdirs)
             {
                 if (options.ExcludedDirectoryNames.Contains(Path.GetFileName(d))) continue;
+                if (!OperatingSystem.IsWindows() && d is "/proc" or "/sys" or "/dev" or "/run") continue; // the running system, not files
                 try
                 {
                     // Don't follow junctions/symlinks: avoids loops and scanning the same tree twice.

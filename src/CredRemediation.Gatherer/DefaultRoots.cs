@@ -3,15 +3,25 @@ using System.Xml.Linq;
 
 namespace CredRemediation.Gatherer;
 
-/// <summary>Where to look when no --root is given: IIS, the .NET Framework config folders and every IIS site's physical path.</summary>
+/// <summary>
+/// Where to look when no --root is given. Windows: IIS with every site's physical path, the .NET Framework config folders, and other web servers that are installed.
+/// Linux: the web servers and services it has, with their sites. Both: dotnet user-secrets.
+/// </summary>
 internal static class DefaultRoots
 {
     public static List<string> Get(Serilog.ILogger log)
     {
         if (!OperatingSystem.IsWindows())
         {
-            log.Information("No --root given; scanning the current directory (default IIS/.NET locations only exist on Windows).");
-            return [Environment.CurrentDirectory];
+            var sites = WebSites.OnLinux(log, running: Listeners.OnWebPorts());
+            if (sites.Count == 0)
+            {
+                log.Information("No --root given and no website or service found here; scanning the current directory.");
+                sites.Add(Environment.CurrentDirectory);
+            }
+            else log.Information("No --root given; scanning the websites and services of this computer: {Folders}", sites);
+            sites.AddRange(CredRemediation.Core.Gathering.UserSecretsLocator.SecretRoots().Where(Directory.Exists));
+            return sites.Distinct(StringComparer.Ordinal).ToList();
         }
 
         var windir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
@@ -29,6 +39,7 @@ internal static class DefaultRoots
         }
 
         roots.AddRange(IisSitePaths(Path.Combine(inetsrvConfig, "applicationHost.config"), log));
+        roots.AddRange(WebSites.OnWindows(log));
         // dotnet user-secrets of every profile, including projects no longer on disk.
         roots.AddRange(CredRemediation.Core.Gathering.UserSecretsLocator.SecretRoots());
         return roots.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToList();

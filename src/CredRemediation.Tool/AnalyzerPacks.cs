@@ -34,7 +34,7 @@ internal sealed class AnalyzerPacks(Deployment d)
     [
         "CredRemediation.Analyzers.AppSettings", "CredRemediation.Analyzers.KeyValue", "CredRemediation.Analyzers.LoginFiles",
         "CredRemediation.Analyzers.PlainText", "CredRemediation.Analyzers.Scripts", "CredRemediation.Analyzers.Sql",
-        "CredRemediation.Analyzers.UserSecrets", "CredRemediation.Analyzers.WebConfig", "CredRemediation.Analyzers.XmlFiles",
+        "CredRemediation.Analyzers.UserSecrets", "CredRemediation.Analyzers.WebCode", "CredRemediation.Analyzers.WebConfig", "CredRemediation.Analyzers.XmlFiles",
         "CredRemediation.Analyzers.Yaml",
     ];
 

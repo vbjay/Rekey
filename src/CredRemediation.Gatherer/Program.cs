@@ -8,7 +8,7 @@ using CredRemediation.Gatherer;
 
 var rootsOpt = new Option<string[]>("--root", "-r")
 {
-    Description = "Folder or file to scan. Repeatable. Default on Windows: inetpub, IIS config, .NET Framework config and every IIS site path.",
+    Description = "Folder or file to scan. Repeatable. Default on Windows: inetpub, IIS config, .NET Framework config, every IIS site path, and Apache, nginx, Tomcat, WampServer, XAMPP or Laragon if installed. Default on Linux: the configuration and sites of nginx, Apache, Caddy and Tomcat, and the folders of services; the current folder when there are none.",
     AllowMultipleArgumentsPerToken = true,
 };
 var outOpt = new Option<string?>("--out", "-o") { Description = "Output bundle path. Default: bundles/credgather-<machine>-<utc time>.credbundle under the current folder. Missing folders are created." };
@@ -132,6 +132,8 @@ cmd.SetAction(async (parse, ct) =>
     var vaults = (parse.GetValue(vaultOpt) ?? []).ToList();
     var readVaults = vaults.Count > 0 || parse.GetValue(allVaultsOpt);
     if (roots.Count == 0 && !readVaults) roots = DefaultRoots.Get(log);
+    if (roots.Count > 0 && !CredRemediation.Core.Metadata.SystemMetadata.IsElevated())
+        log.Warning("Not running as {Account}: results can be incomplete. Files of other accounts and the programs behind web ports may be out of reach.", OperatingSystem.IsWindows() ? "administrator" : "root");
     var az = readVaults ? AzureCli.Find() : null;
     if (readVaults && az is null)
     {

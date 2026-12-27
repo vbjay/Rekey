@@ -27,7 +27,7 @@ credrem keygen --out keys            # prompts for a private key password; print
 # 2. On each target (Windows: the single-file exe from scripts/publish.ps1)
 credgather --public-key credrem.pub.pem --key-id <key id from step 1> [--root D:\Sites] [--dns-suffix corp.example.com]
 #   or, with an intake running: credgather --config gatherer.json   (see "Deploying the intake")
-#   No --root on Windows = inetpub, IIS config, .NET Framework config and every IIS site path from applicationHost.config.
+#   Run it as administrator (Linux: sudo). Without --root it finds this computer's websites itself, see "Where it looks".
 #   Writes bundles/credgather-<MACHINE>-<time>.credbundle and .credbundle.sha256 under the current folder (--out to change)
 
 # 3. Back on the workstation
@@ -119,7 +119,7 @@ This stops another server from using a known name. It can't stop someone who has
 
 Bundles are also signed with the config's upload token, over the whole encrypted file. The header holds a token id, not the token. An upload must be signed with the token that sends it, and bundles copied into the inbox by hand are checked the same way.
 Unsigned bundles (`--offline` configs, or `--public-key` without a config) and bundles signed with a token this intake didn't issue are held in `inbox/failed/` until you run `credrem accept`; a wrong signature is never accepted.
-Both viewers have a warnings panel, urgent ones first: rotated secrets that a later scan still found, bundles that were not loaded (with the reason), and hosts whose latest scan had errors. Close a card with its ×. For a bundle that was not loaded, that **deletes the bundle** (it asks first, and it can't be undone); the others are only hidden, for everyone, until it happens again. `credgather` waits up to 30 seconds after uploading to say whether its bundle was loaded or held, and why (exit code 9 when held; the local copy is kept).
+Both viewers have a warnings panel, urgent ones first: rotated secrets that a later scan still found, bundles that were not loaded (with the reason), hosts whose latest scan had errors, and hosts whose latest scan ran without administrator or root rights. Close a card with its ×. For a bundle that was not loaded, that **deletes the bundle** (it asks first, and it can't be undone); the others are only hidden, for everyone, until it happens again. `credgather` waits up to 30 seconds after uploading to say whether its bundle was loaded or held, and why (exit code 9 when held; the local copy is kept).
 WSL has the same host name as Windows, so `credgather` adds the distro there: `PC01-WSL-Ubuntu`. `--host-name` sets another name.
 Revoking a token blocks both routes: uploads with it are refused, bundles it signed are not loaded from the inbox, and `credrem accept` can't override that. Gather again with a new config. Uploads received before the token was revoked still load.
 `credrem ingest` and `credrem watch` check signatures when given `--upload-tokens <setup folder>/config/upload-tokens.json`.
@@ -342,6 +342,7 @@ Built in:
 * `yaml`: compose files, Kubernetes (a Secret's values are decoded), pipelines, `application.yml`. Files a YAML parser refuses, such as Helm templates, are read by their indentation.
 * `xml`: SSIS packages and `.dtsConfig`, report data sources, publish profiles, Windows answer files, group policy preferences, Tomcat, Maven, Hibernate.
 * `login-file`: `.pgpass`, `.netrc`, `.git-credentials`, `.docker/config.json`, `.htpasswd`, private keys (PEM, SSH, PuTTY). A `.pfx` is reported, not opened.
+* `web-code`: settings in the code of websites: PHP (WordPress, phpMyAdmin, Laravel and others), and Python, Ruby and JavaScript files named for settings, such as `settings.py`. Packages of others (`vendor`, `site-packages`) are left out.
 * `text`: source code, web pages, notes and logs that no other analyzer takes. Only keys with a known format, connection strings, addresses with a password, and passwords on command lines.
 * `user-secrets`: `.csproj`/`.vbproj`/`.fsproj`/`Directory.Build.props` with `<UserSecretsId>`. Reads that id's `secrets.json`
   in every user profile. Before analyzing, the gatherer runs `dotnet --list-sdks`; when an SDK is present it also uses
@@ -360,7 +361,23 @@ How they decide:
 * **Encodings:** UTF-8, UTF-16 and UTF-32 with or without a byte order mark, and the computer's older ("ANSI") encoding.
 * **Nothing is tried out.** credgather never uses a key or password it finds, and sends nothing to the service it belongs to.
 
-By default only IIS, .NET Framework and user-secrets folders are scanned. For scripts and SQL files elsewhere, name the folder with `--root`.
+### Where it looks
+
+Without `--root`, credgather scans what this computer has:
+
+| | Windows | Linux |
+|---|---|---|
+| Always | IIS configuration and the folder of every IIS site, .NET Framework configuration, user-secrets of every profile | user-secrets of every profile |
+| Web servers, if installed | Apache, nginx, Tomcat, WampServer, XAMPP, Laragon, Bitnami: found by their service or their usual folder on the system drive | nginx, Apache, Caddy, Tomcat, LAMPP, Bitnami: found by their configuration folders |
+| Sites | The folders that the configuration of those servers names | The same, plus `/var/www` and similar, and the folders and environment files that systemd and supervisor services name |
+| By port | Programs that listen on a usual web port (80, 443, 3000, 5000, 8000-8999 and similar), if they are one of those web servers or have .NET settings beside them | The folder such a program works in, and the scripts on its command line |
+
+* **Ports** are read from the system's own list. Nothing is connected to, and only programs running at that moment are seen.
+* **Run it as administrator or root.** Without that, other accounts' files and programs can be out of reach. credgather says so, and the viewers show a warning for that host.
+* A folder such as `/`, `/etc`, `/opt` or someone's whole home folder is never scanned because a configuration names it.
+* On Linux, the current folder is scanned when no website or service is found.
+* For scripts and SQL files elsewhere, name the folder with `--root`. That replaces everything above.
+
 Remediation scripts change what `web.config` and `appsettings.json` find; the rest is listed with what to do by hand.
 
 ## Host metadata

@@ -33,6 +33,7 @@ COPY src/CredRemediation.Analyzers.Scripts/ src/CredRemediation.Analyzers.Script
 COPY src/CredRemediation.Analyzers.Sql/ src/CredRemediation.Analyzers.Sql/
 COPY src/CredRemediation.Analyzers.UserSecrets/ src/CredRemediation.Analyzers.UserSecrets/
 COPY src/CredRemediation.Analyzers.WebConfig/ src/CredRemediation.Analyzers.WebConfig/
+COPY src/CredRemediation.Analyzers.WebCode/ src/CredRemediation.Analyzers.WebCode/
 COPY src/CredRemediation.Analyzers.XmlFiles/ src/CredRemediation.Analyzers.XmlFiles/
 COPY src/CredRemediation.Analyzers.Yaml/ src/CredRemediation.Analyzers.Yaml/
 COPY src/CredRemediation.Gatherer/ src/CredRemediation.Gatherer/

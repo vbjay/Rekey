@@ -99,7 +99,7 @@ At the intake:
 - [ ] Keep a firewall in front of the intake, and never publish its port to the internet.
 - [ ] Make one gatherer config per batch or site, and revoke its token when that batch is done.
 - [ ] Note the config key id that setup shows, and check that `credgather` shows the same one on each server.
-- [ ] Run the gatherer as an administrator, so every profile and IIS file is readable.
+- [ ] Run the gatherer as administrator or root, so every profile, site and program behind a web port is readable. The viewers warn about a host where it wasn't.
 - [ ] Look at held bundles before accepting them: is there a reason that computer changed?
 - [ ] Review with secrets masked. Share the Markdown report, not a CSV with secrets.
 - [ ] Run remediation scripts as a dry run first, then delete them and their backups when the change works.

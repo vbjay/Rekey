@@ -110,7 +110,8 @@ public sealed class SystemMetadata : IMetadataProvider
         };
     }
 
-    private static bool IsElevated()
+    /// <summary>True for an administrator (with elevation) or root.</summary>
+    public static bool IsElevated()
     {
         try
         {

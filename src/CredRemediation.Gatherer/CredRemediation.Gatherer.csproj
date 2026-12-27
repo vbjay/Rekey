@@ -35,6 +35,7 @@
     <AnalyzerPack Include="CredRemediation.Analyzers.Sql" />
     <AnalyzerPack Include="CredRemediation.Analyzers.UserSecrets" />
     <AnalyzerPack Include="CredRemediation.Analyzers.WebConfig" />
+    <AnalyzerPack Include="CredRemediation.Analyzers.WebCode" />
     <AnalyzerPack Include="CredRemediation.Analyzers.XmlFiles" />
     <AnalyzerPack Include="CredRemediation.Analyzers.Yaml" />
     <ProjectReference Include="..\CredRemediation.Analyzers.AppSettings\CredRemediation.Analyzers.AppSettings.csproj" />
@@ -45,6 +46,7 @@
     <ProjectReference Include="..\CredRemediation.Analyzers.Sql\CredRemediation.Analyzers.Sql.csproj" />
     <ProjectReference Include="..\CredRemediation.Analyzers.UserSecrets\CredRemediation.Analyzers.UserSecrets.csproj" />
     <ProjectReference Include="..\CredRemediation.Analyzers.WebConfig\CredRemediation.Analyzers.WebConfig.csproj" />
+    <ProjectReference Include="..\CredRemediation.Analyzers.WebCode\CredRemediation.Analyzers.WebCode.csproj" />
     <ProjectReference Include="..\CredRemediation.Analyzers.XmlFiles\CredRemediation.Analyzers.XmlFiles.csproj" />
     <ProjectReference Include="..\CredRemediation.Analyzers.Yaml\CredRemediation.Analyzers.Yaml.csproj" />
   </ItemGroup>
@@ -62,4 +64,7 @@
       </AssemblyAttribute>
     </ItemGroup>
   </Target>
+  <ItemGroup>
+    <InternalsVisibleTo Include="CredRemediation.Tests" />
+  </ItemGroup>
 </Project>

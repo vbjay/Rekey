@@ -18,6 +18,7 @@ public sealed class KeyValueAnalyzer : IFileAnalyzer
         var f = Path.GetFileName(filePath).ToLowerInvariant();
         return f == ".env" || f.StartsWith(".env.", StringComparison.Ordinal) || f is ".npmrc" or "_npmrc" or ".pypirc" or ".s3cfg" or ".boto" or "rclone.conf" or ".my.cnf" or "gradle.properties" or ".smbcredentials"
                || Path.GetExtension(f) is ".env" or ".ini" or ".properties" or ".cnf" or ".cfg" or ".conf" or ".tfvars" or ".toml" or ".service" or ".dsn" or ".udl"
+               || f is "env" or "environment" || Path.GetExtension(f).Length == 0 && Path.GetFileName(Path.GetDirectoryName(filePath)) is "default" or "sysconfig" // what systemd services read
                || f is "credentials" or "config" && Path.GetFileName(Path.GetDirectoryName(filePath)) is ".aws";
     }
 

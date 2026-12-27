@@ -135,7 +135,7 @@ Docker Desktop or a proxy it sees the forwarder's private address instead of the
 
 ## Gatherers
 
-Setup makes `gatherers/default/credgather.exe` with the config inside. Copy that one file to a server and run it as administrator.
+Setup makes `gatherers/default/credgather.exe` with the config inside. Copy that one file to a server and run it as administrator. For a Linux server, build one with `--runtime linux-x64` (below) and run it with `sudo`.
 
 For another one, use **Get gatherer** in either viewer, or:
 
@@ -145,7 +145,7 @@ docker compose exec intake dotnet /app/credrem.dll build-gatherer --dir / --name
 
 It needs no internet access: the image holds the source and every package. Builds happen in memory (about 500 MB each), so the container's disk stays read-only.
 
-To scan folders of this Linux host in a container instead:
+To scan folders of this Linux host in a container instead (it only sees `SCAN_PATH`, so it can't find websites by itself):
 
 ```sh
 GATHER_CONFIG=./gatherers/default.json SCAN_PATH=/var/www GATHER_HOST=$(hostname) docker compose --profile gather run --rm gatherer

@@ -23,6 +23,7 @@
     <ProjectReference Include="..\..\src\CredRemediation.Analyzers.Sql\CredRemediation.Analyzers.Sql.csproj" />
     <ProjectReference Include="..\..\src\CredRemediation.Analyzers.UserSecrets\CredRemediation.Analyzers.UserSecrets.csproj" />
     <ProjectReference Include="..\..\src\CredRemediation.Analyzers.WebConfig\CredRemediation.Analyzers.WebConfig.csproj" />
+    <ProjectReference Include="..\..\src\CredRemediation.Analyzers.WebCode\CredRemediation.Analyzers.WebCode.csproj" />
     <ProjectReference Include="..\..\src\CredRemediation.Analyzers.XmlFiles\CredRemediation.Analyzers.XmlFiles.csproj" />
     <ProjectReference Include="..\..\src\CredRemediation.Analyzers.Yaml\CredRemediation.Analyzers.Yaml.csproj" />
     <ProjectReference Include="..\..\src\CredRemediation.Store\CredRemediation.Store.csproj" />
