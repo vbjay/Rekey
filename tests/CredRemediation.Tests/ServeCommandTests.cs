@@ -5,7 +5,7 @@ namespace CredRemediation.Tests;
 public class ServeCommandTests
 {
     private readonly List<string> _opened = [];
-    private ServeCommands Commands => new(() => { _opened.Add("web"); return Task.FromResult("link"); }, () => { _opened.Add("desktop"); return "desktop is open"; }, () => { _opened.Add("api"); return Task.FromResult("api link"); });
+    private ServeCommands Commands => new(() => { _opened.Add("web"); return Task.FromResult("link"); }, () => { _opened.Add("desktop"); return "desktop is open"; }, () => { _opened.Add("api"); return Task.FromResult("api link"); }, () => { _opened.Add("logs"); return "seq"; });
 
     [Theory]
     [InlineData("gui", "web", "link")]
@@ -13,6 +13,7 @@ public class ServeCommandTests
     [InlineData("gui desktop", "desktop", "desktop is open")]
     [InlineData("api help", "api", "api link")]
     [InlineData("API", "api", "api link")]
+    [InlineData("logs", "logs", "seq")]
     public async Task Opens_the_viewer_asked_for(string line, string opened, string answer)
     {
         Assert.Equal(answer, await Commands.AnswerAsync(line));
@@ -34,7 +35,7 @@ public class ServeCommandTests
     public async Task A_viewer_that_fails_is_reported_and_the_next_command_still_works()
     {
         var output = new StringWriter();
-        var commands = new ServeCommands(() => throw new IOException("port 8444 is in use"), () => "desktop is open", () => Task.FromResult(""));
+        var commands = new ServeCommands(() => throw new IOException("port 8444 is in use"), () => "desktop is open", () => Task.FromResult(""), () => "");
         await commands.RunAsync(new StringReader("gui\n\ngui desktop\n"), output, CancellationToken.None);
         Assert.Contains("port 8444 is in use", output.ToString());
         Assert.EndsWith("desktop is open", output.ToString().Trim());

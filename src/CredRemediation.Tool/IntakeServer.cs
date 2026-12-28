@@ -226,7 +226,8 @@ internal static class IntakeServer
         {
             Console.WriteLine("Type ? for commands, such as 'gui' to open the viewer.");
             var commands = new ServeCommands(async () => { var url = links.New(await StartViewerAsync()); if (openBrowser) WebUiHost.TryOpenBrowser(url); return LinkText(url); },
-                openDesktop ?? (() => "The desktop viewer can't be opened from here."), OpenApiHelpAsync);
+                openDesktop ?? (() => "The desktop viewer can't be opened from here."), OpenApiHelpAsync,
+                () => ViewerLink.OpenLogs(cfg, deployment?.Secrets, openBrowser ? WebUiHost.TryOpenBrowser : null));
             _ = commands.RunAsync(Console.In, Console.Out, cts.Token); // not awaited: it may be waiting for a line that never comes
         }
         var web = app.RunAsync(cts.Token);

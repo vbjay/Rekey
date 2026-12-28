@@ -6,12 +6,14 @@ namespace CredRemediation.Tool;
 /// <param name="openWeb">Starts the web viewer if it isn't running, opens it, and says so.</param>
 /// <param name="openDesktop">The same for the desktop viewer.</param>
 /// <param name="openApiHelp">The same for the page about the API.</param>
-internal sealed class ServeCommands(Func<Task<string>> openWeb, Func<string> openDesktop, Func<Task<string>> openApiHelp)
+/// <param name="openLogs">Opens Seq, or says that there is none.</param>
+internal sealed class ServeCommands(Func<Task<string>> openWeb, Func<string> openDesktop, Func<Task<string>> openApiHelp, Func<string> openLogs)
 {
     public const string Help = """
         Commands:
           gui           open the web viewer in your browser (starts it if needed)
           gui desktop   open the desktop viewer
+          logs          open the log viewer (Seq)
           api help      open a page about the API to try its calls, for developers
           ?             show this list
           Ctrl+C        stop the intake
@@ -29,6 +31,7 @@ internal sealed class ServeCommands(Func<Task<string>> openWeb, Func<string> ope
                 ["?"] or ["help"] => Help,
                 ["gui"] or ["gui", "web"] => await openWeb(),
                 ["gui", "desktop"] => openDesktop(),
+                ["logs"] => openLogs(),
                 ["api"] or ["api", "help"] => await openApiHelp(),
                 _ => $"Unknown command: {PlainText.OneLine(line.Trim())}. Type ? for the list.",
             };

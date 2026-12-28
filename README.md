@@ -110,7 +110,7 @@ credrem setup --dir C:\credrem --mode local --provider Sqlite --public-host inta
 credrem serve --config C:\credrem\config\intake.json         # runs while it is open
 ```
 
-Type `gui` in its window to open the web viewer (it is started if it wasn't running), `gui desktop` for the desktop viewer, `api help` for a page about the API, or `?` for the list. In Docker, `scripts/docker-up.sh -i` gives you such a window, and `get-viewer` shows the links.
+Type `gui` in its window to open the web viewer (it is started if it wasn't running), `gui desktop` for the desktop viewer, `logs` for the log viewer (Seq, if setup was given one), `api help` for a page about the API, or `?` for the list. In Docker, `scripts/docker-up.sh -i` gives you such a window, and `get-viewer` shows the links.
 
 While running, `credrem serve` prints how gatherers connect: this machine's addresses with the port, the certificate
 names and SHA-256 fingerprint, the bundle key id, and the `gatherer-config` / `credgather` commands to use.

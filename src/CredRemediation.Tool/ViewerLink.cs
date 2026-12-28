@@ -27,6 +27,19 @@ internal static class ViewerLink
         : cfg.SeqUrl != IntakeConfig.DockerSeqUrl ? $"Log viewer:\n  {cfg.SeqLocalUrl ?? cfg.SeqUrl}"
         : $"Log viewer (Seq):\n  {cfg.SeqLocalUrl}\n  User:     admin\n  Password: {Password(passwordFile)}";
 
+    /// <summary>'logs' in the window of 'credrem serve': opens Seq, and says where it is and who can sign in.</summary>
+    /// <param name="secrets">The secrets folder of the deployment.</param>
+    /// <param name="open">Null when browsers aren't to be opened.</param>
+    public static string OpenLogs(IntakeConfig cfg, string? secrets, Action<string>? open)
+    {
+        var text = secrets is null ? LogViewer(cfg) : LogViewer(cfg, Path.Combine(secrets, "seq", "admin_password.txt"));
+        if (text is null) return "There is no log viewer here: logs only go to this window. To send them to a Seq of yours: credrem setup --seq-url <address>.";
+        var url = cfg.SeqLocalUrl ?? cfg.SeqUrl!;
+        SeqLogs.CheckUrl(url); // it goes to the system to open
+        open?.Invoke(url);
+        return text;
+    }
+
     private static string Password(string file)
     {
         try { return File.ReadAllText(file).Trim(); }
