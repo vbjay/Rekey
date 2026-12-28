@@ -69,13 +69,13 @@ This starts everything, opens the desktop viewer, and shows the links of the web
 
 | Server | What it is |
 |---|---|
-| `demo-1`, `demo-2` | A web farm: both have the same sites, with at least one sample file for each analyzer (a `web.config`, a `.env`, scripts, a private key, a zip file and more). Only the machine keys of `demo-2` are different, as a mistake to find. |
-| `demo-3` | On its own, with other sites, logins and machine keys. |
+| `demo-1`, `demo-2` | A web farm: both have the same sites, with at least one sample file for each analyzer (a `web.config`, a `.env`, scripts, a private key, a zip file and more). Only the machine keys of `demo-2` are different, as a mistake to find. Each has its own SSH key, and lets in the other's. |
+| `demo-3` | On its own, with other sites, logins and machine keys. It trusts no SSH key of the others. |
 
 1. It writes the sample files. Every secret in them is made up.
 2. It builds the Linux gatherer once and copies it to the three servers.
 3. It allows the three servers to send, and runs the gatherer on all of them at the same time.
-4. It links `demo-1` and `demo-2` as the web farm `demo-farm`, and shows the warning about their machine keys. Then it waits, so you can look around in the viewers.
+4. It links `demo-1` and `demo-2` as the web farm `demo-farm`, and shows the warning about their machine keys, and where their SSH keys get in. Then it waits, so you can look around in the viewers.
 5. When you say so, it makes up a new value for each credential and a remediation script for each server, and does a dry run on each.
 6. When you say so, it runs the scripts for real. A script can't change the private key and the zip file, so the demo does those as you would by hand.
 7. It scans all three again, shows each credential's status before and now, and what still differs in the web farm: nothing.

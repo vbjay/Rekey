@@ -89,6 +89,9 @@ internal static class Demo
             store.LinkHosts(FarmHosts, Farm);
             Console.WriteLine($"\n4. {string.Join(" and ", FarmHosts)} are linked as the web farm '{Farm}'. Settings that should be the same on both, but aren't:\n");
             ShowDifferences(store);
+            Console.WriteLine("\nWhere the SSH keys that were found get in:\n");
+            foreach (var c in Rows(store))
+                if (store.SshKeyUseOf(c.Id) is { } key) Console.WriteLine($"   #{c.Id} on {string.Join(", ", store.FindingsFor(c.Id).Select(f => f.Host).Distinct())}: {key.Text}");
         }
         Console.WriteLine($"""
 
@@ -118,7 +121,7 @@ internal static class Demo
 
         Console.WriteLine("\n6. The change.");
         if (await RunScriptsAsync(scripts, " --apply", ct) is { } failed) throw new InvalidOperationException($"The script on {failed}; what it says above is why.");
-        Console.WriteLine($"\nBy hand on {string.Join(" and ", FarmHosts)}: {string.Join(", ", DemoFiles.ChangeByHand(hosts.ToDictionary(h => h.Name, h => h.Folder), NewValue))}");
+        Console.WriteLine($"\nBy hand on {string.Join(" and ", FarmHosts)}: {string.Join(", ", DemoFiles.ChangeByHand(hosts.ToDictionary(h => h.Name, h => h.Folder), NewValue))}\nEach has a new SSH key, and lets in the other's new one instead of the old.");
 
         Console.WriteLine("\n7. The gatherers scan again, and the intake compares.\n");
         await ScanAsync(hosts, ct);

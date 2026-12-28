@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -14,7 +15,7 @@ internal static partial class DemoFiles
     private const string SecretsId = "rekey-demo-shop";
 
     /// <summary>What the web farm's hosts have, under the folder that is scanned: the file, the analyzer it is for, and what it shows.</summary>
-    internal static IReadOnlyList<(string File, string Analyzer, string Shows)> OnFarm => [.. Texts.Select(t => (t.File, t.Analyzer, t.Shows)), (Archive, "key-value", "a .env inside a zip file")];
+    internal static IReadOnlyList<(string File, string Analyzer, string Shows)> OnFarm => [.. Texts.Select(t => (t.File, t.Analyzer, t.Shows)), (KeyFile, "login-file", "an SSH key that the other host lets in"), (Archive, "key-value", "a .env inside a zip file")];
 
     /// <summary>What the server outside the farm has. Nothing on it is the same as on the others.</summary>
     internal static IReadOnlyList<(string File, string Analyzer, string Shows)> OnAlone => [.. AloneTexts.Select(t => (t.File, t.Analyzer, t.Shows))];
@@ -29,6 +30,7 @@ internal static partial class DemoFiles
     {
         var (samples, home) = (Path.Combine(folder, "samples"), Path.Combine(folder, "home"));
         foreach (var (file, _, _, text) in Texts) Save(Path.Combine(samples, file), text);
+        MakeKey(samples, Demo.FarmHosts[0]);
         WriteArchive(samples, "Demo-Legacy-61!");
         // Where .NET keeps them: outside the project, so only the project file leads there.
         foreach (var place in new[] { ".microsoft/usersecrets", "Microsoft/UserSecrets" })
@@ -45,6 +47,9 @@ internal static partial class DemoFiles
         foreach (var part in new[] { "samples", "home" }) GathererBuilder.CopySource(Path.Combine(first, part), Path.Combine(second, part));
         foreach (var (file, _, _, text) in AloneTexts) Save(Path.Combine(alone, "samples", file), text);
         Directory.CreateDirectory(Path.Combine(alone, "home"));
+        // Each host of the farm has its own SSH key, and lets the other's in: that is how the nightly copy gets across.
+        MakeKey(Path.Combine(second, "samples"), Demo.FarmHosts[1]);
+        TrustEachOther(first, second);
         // Someone set up the second host of the farm with machine keys of its own, which is what the farm's warning is for.
         var site = Path.Combine(second, "samples", Site);
         File.WriteAllText(site, File.ReadAllText(site).Replace(ValidationKey, "7C4E19A05B8D2F63" + ValidationKey[16..], StringComparison.Ordinal)
@@ -55,11 +60,29 @@ internal static partial class DemoFiles
     internal static IReadOnlyList<string> ChangeByHand(IReadOnlyDictionary<string, string> folders, Func<string> newValue)
     {
         var samples = Path.Combine(folders[Demo.FarmHosts[0]], "samples");
-        Save(Path.Combine(samples, KeyFile), Texts.Single(t => t.File == KeyFile).Text.Replace("Demo-Key-90!", newValue(), StringComparison.Ordinal));
         WriteArchive(samples, newValue());
-        string[] changed = [KeyFile, Archive];
-        foreach (var f in changed) File.Copy(Path.Combine(samples, f), Path.Combine(folders[Demo.FarmHosts[1]], "samples", f), overwrite: true);
-        return changed;
+        File.Copy(Path.Combine(samples, Archive), Path.Combine(folders[Demo.FarmHosts[1]], "samples", Archive), overwrite: true);
+        foreach (var host in Demo.FarmHosts) MakeKey(Path.Combine(folders[host], "samples"), host);
+        TrustEachOther(folders[Demo.FarmHosts[0]], folders[Demo.FarmHosts[1]]);
+        return [KeyFile, Archive];
+    }
+
+    /// <summary>A real key pair, but made for this demo and trusted by nothing outside it.</summary>
+    private static void MakeKey(string samples, string host)
+    {
+        using var rsa = RSA.Create(3072);
+        var p = rsa.ExportParameters(false);
+        var file = Path.Combine(samples, KeyFile);
+        Save(file, rsa.ExportRSAPrivateKeyPem());
+        Save(file + ".pub", $"ssh-rsa {Convert.ToBase64String([.. Part("ssh-rsa"u8), .. Part(p.Exponent), .. Part([0, .. p.Modulus!])])} deploy@{host}");
+
+        static byte[] Part(ReadOnlySpan<byte> bytes) => [0, 0, (byte)(bytes.Length >> 8), (byte)bytes.Length, .. bytes];
+    }
+
+    private static void TrustEachOther(string first, string second)
+    {
+        foreach (var (from, to) in new[] { (first, second), (second, first) })
+            File.Copy(Path.Combine(from, "samples", KeyFile + ".pub"), Path.Combine(to, "samples", Path.GetDirectoryName(KeyFile)!, "authorized_keys"), overwrite: true);
     }
 
     private static void WriteArchive(string samples, string password)
@@ -182,7 +205,6 @@ internal static partial class DemoFiles
         ("home/deploy/.docker/config.json", "login-file", "a saved registry login", """
             { "auths": { "registry.example.test": { "auth": "[base64:ci:Demo-Registry-20!]" } } }
             """),
-        (KeyFile, "login-file", "a private key", "-----BEGIN RSA " + "PRIVATE KEY-----\n[base64:this is not a key, only a sample for the rekey demo: Demo-Key-90!]\n-----END RSA " + "PRIVATE KEY-----"),
         ("notes/server-notes.txt", "text", "a password someone wrote down", """
             Reminder for the holidays:
             the VPN router is at vpn01.example.test

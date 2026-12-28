@@ -62,6 +62,11 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         Assert.NotEmpty(farm.Differences);
         var keys = store.ListCredentials().Where(c => c.Kind.StartsWith("MachineKey", StringComparison.Ordinal)).ToList();
         Assert.Equal([2, 4], keys.GroupBy(k => k.GroupId).Select(g => g.Count()).Order());
+        // Each of the two lets in the other's SSH key, and nobody else's.
+        List<(string Host, SshKeyUse Use)> Trust(string status) => [.. store.ListCredentials(new() { Replacements = true }).Where(c => c.Status == status && c.Kind == "PrivateKey").Select(c => (store.FindingsFor(c.Id)[0].Host, Use: store.SshKeyUseOf(c.Id)!)).Where(x => x.Use is not null)];
+        var trust = Trust(CredentialStatus.NeedsRotation);
+        Assert.Equal(Demo.FarmHosts.Order(StringComparer.Ordinal), trust.Select(t => t.Host).Order(StringComparer.Ordinal));
+        Assert.All(trust, t => Assert.Equal((Demo.FarmHosts.Single(h => h != t.Host), "deploy", "deploy@" + t.Host), (t.Use.Trusted.Single().Host, t.Use.Trusted[0].Account, t.Use.Trusted[0].Comment)));
         // The third server has nothing in common with them.
         var alone = store.ListCredentials(new() { Host = Demo.Alone });
         Assert.True(alone.Count >= DemoFiles.OnAlone.Count);
@@ -88,6 +93,9 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         var before = plan.Items.SelectMany(i => i.CredentialIds).ToHashSet();
         Assert.All(store.ListCredentials().Where(c => before.Contains(c.Id)), c => Assert.Equal((c.DisplayName, CredentialStatus.Rotated), (c.DisplayName, c.Status)));
         Assert.Empty(Assert.Single(store.FarmViews()).Differences);
+        Assert.Equal(2, Trust(CredentialStatus.Rotated).Count);
+        Assert.All(Trust(CredentialStatus.Rotated), t => Assert.Empty(t.Use.Trusted));
+        Assert.Equal(2, Trust(CredentialStatus.Current).Count(t => t.Use.Trusted.Count == 1));
     }
 
     [Fact]
