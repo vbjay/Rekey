@@ -30,6 +30,9 @@ internal static class Look
         _ => (WarnBack, Brush.Parse("#955800")),
     };
 
+    /// <summary>For a host: red when it is compromised, green when it isn't, and as other text when nobody judged it.</summary>
+    public static IBrush Host(string? verdict) => verdict switch { "compromised" => Brush.Parse("#b3261e"), "not_compromised" => Good, _ => Ink };
+
     public static readonly IBrush GoodPanel = GoodBack;
 
     public static Border Pill(string text, IBrush back, IBrush fore) => new()

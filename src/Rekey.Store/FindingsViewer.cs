@@ -55,7 +55,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
 
     /// <summary>Asked again on every refresh.</summary>
     private static readonly HashSet<string> Reads = [nameof(SummaryAsync), nameof(CredentialsAsync), nameof(DetailAsync), nameof(GroupsAsync), nameof(GroupNamesAsync), nameof(HostsAsync), nameof(FarmsAsync), nameof(AllowedHostsAsync), nameof(GathererFoldersAsync),
-        nameof(BundlesAsync), nameof(SuffixesAsync), nameof(ResolutionsAsync), nameof(ProjectHasDataAsync), nameof(ProjectFilesAsync), nameof(WarningsAsync), nameof(HostWarningsAsync), nameof(SetupChoicesAsync), nameof(QueueAsync), nameof(WatchQueueAsync)];
+        nameof(BundlesAsync), nameof(SuffixesAsync), nameof(ResolutionsAsync), nameof(ProjectHasDataAsync), nameof(ProjectFilesAsync), nameof(WarningsAsync), nameof(HostWarningsAsync), nameof(AffectedHostsAsync), nameof(SetupChoicesAsync), nameof(QueueAsync), nameof(WatchQueueAsync)];
 
     /// <param name="call">As in the API: without Async.</param>
     public static bool IsRead(string call) => Reads.Contains(call + "Async");
@@ -310,6 +310,8 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         Audit()?.Information("hosts {Hosts} taken out of their web farms", hosts);
         return n;
     });
+
+    public Task<IReadOnlyList<AffectedHost>> AffectedHostsAsync(string machine) => Run(() => store.AffectedBy(machine));
 
     public Task<VerdictResult> JudgeHostsAsync(IReadOnlyCollection<string> hosts, string? verdict) => Run(() =>
     {

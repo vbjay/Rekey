@@ -152,6 +152,8 @@ public class ApiTests
         Assert.Single(Assert.Single(await there.FarmsAsync()).Differences);
         await Same(v => v.HostsAsync());
         await Same(v => v.FarmsAsync());
+        api.Store.Ingest(new GatherBundle { Host = new HostInfo { MachineName = "COPY1" }, Findings = [new() { Analyzer = "t", FilePath = "b.json", Location = "Mail:Password", Name = "Mail:Password", Kind = CredentialKind.Password, Value = "fake-FARM1" }] });
+        await Same(v => v.AffectedHostsAsync("FARM1"));
         await Same(v => v.BundlesAsync("WEB01"));
         await Same(v => v.SuffixesAsync());
         await Same(v => v.ResolutionsAsync());

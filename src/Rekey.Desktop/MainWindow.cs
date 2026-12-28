@@ -504,6 +504,11 @@ public sealed class MainWindow : Window
     private Control HostsTab()
     {
         AddColumns(_hostsGrid, ("Machine", "MachineName"), ("Compromised", "VerdictText"), ("FQDN", "Fqdn"), ("Web farm", "Farm"), ("OS", "Os"), ("Credentials", "Credentials"), ("Bundles", "Bundles"), ("Last gathered", "LastSeen"));
+        foreach (var (at, path) in new[] { (0, "MachineName"), (1, "VerdictText") }) // in color
+        {
+            var header = _hostsGrid.Columns[at].Header;
+            _hostsGrid.Columns[at] = new DataGridTemplateColumn { Header = header, SortMemberPath = path, CellTemplate = new FuncDataTemplate<HostRow>((_, _) => HostCell(path)) };
+        }
         _hostsGrid.SelectionMode = DataGridSelectionMode.Extended;
         _hostsGrid.SelectionChanged += async (_, _) =>
         {
@@ -522,8 +527,8 @@ public sealed class MainWindow : Window
         _collapseAll = Btn("Collapse all", () => { _closedSections.UnionWith(JsonDisplay.Sections(PickedMetadata)); ShowMetadata(); return Task.CompletedTask; });
         _metadataAsText.IsCheckedChanged += (_, _) => ShowMetadata();
         _metadataScroll.Content = _metadata;
-        _hostDetail.Children.AddRange([_hostTitle, _hostFacts, _hostWarnings, _farmPart, _bundlePick, _portsPart, _metadataPart]);
-        foreach (var part in new[] { _portsPart, _metadataPart }) part.Resources["ExpanderContentBackground"] = Brushes.White;
+        _hostDetail.Children.AddRange([_hostTitle, _hostFacts, _hostWarnings, _affectedPart, _farmPart, _bundlePick, _portsPart, _metadataPart]);
+        foreach (var part in new[] { _portsPart, _metadataPart, _affectedPart }) part.Resources["ExpanderContentBackground"] = Brushes.White;
         _portsPart.Content = _ports;
         _metadataPart.Content = new StackPanel { Spacing = 8, Children = { Row(_expandAll, _collapseAll, _metadataAsText), _metadataTree, _metadataScroll } };
         ShowMetadata();
@@ -573,6 +578,38 @@ public sealed class MainWindow : Window
     private Button[] _judge = [];
     private readonly TextBlock _verdictNotice = Muted("");
     private string? _farmDrawn, _farmsShown;
+
+    /// <summary>The other hosts that this one's compromise changes something for.</summary>
+    private readonly Expander _affectedPart = new() { IsExpanded = true, IsVisible = false, HorizontalAlignment = HorizontalAlignment.Stretch };
+    private string? _affectedDrawn;
+
+    private async Task LoadAffectedAsync(string machine, string? verdict)
+    {
+        var affected = await _viewer.AffectedHostsAsync(machine);
+        if (_hostShown != machine) return;
+        var state = System.Text.Json.JsonSerializer.Serialize((machine, verdict, affected), new System.Text.Json.JsonSerializerOptions { IncludeFields = true });
+        if (state == _affectedDrawn) return; // keeps the selected text
+        _affectedDrawn = state;
+        _affectedPart.IsVisible = affected.Count > 0;
+        _affectedPart.Header = new TextBlock { Text = HostVerdict.AffectedHeading(verdict, affected.Count), FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
+        var list = new StackPanel { Spacing = 8 };
+        foreach (var a in affected)
+            list.Children.Add(new StackPanel { Spacing = 2, Children = {
+                new SelectableTextBlock { Text = a.Host, FontWeight = FontWeight.SemiBold, Foreground = Look.Host(a.Verdict) },
+                new SelectableTextBlock { TextWrapping = TextWrapping.Wrap, Text = string.Join("\n", a.Reasons.Select(r => $"{r.Text}: {string.Join(", ", r.Credentials.Take(20).Select(c => "#" + c))}{(r.Credentials.Count > 20 ? ", ..." : "")}")) } } });
+        _affectedPart.Content = list;
+    }
+
+    private static Border HostCell(string path)
+    {
+        var text = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeight.SemiBold };
+        var cell = new Border { Padding = new Thickness(12, 0), Child = text };
+        cell.DataContextChanged += (_, _) =>
+        {
+            if (cell.DataContext is HostRow h) (text.Text, text.Foreground) = (path == "MachineName" ? h.MachineName : h.VerdictText, Look.Host(h.Verdict));
+        };
+        return cell;
+    }
 
     private List<string> PickedHosts() => _hostsGrid.SelectedItems.OfType<HostRow>().Select(h => h.MachineName).ToList();
 
@@ -1442,6 +1479,10 @@ public sealed class MainWindow : Window
         if (_hostShown != machine) return; // another host was picked meanwhile
         if (_hostsGrid.SelectedItem is HostRow h && h.MachineName == machine)
             (_hostTitle.Text, _hostFacts.Text) = (machine, string.Join("\n", new[] { ("Compromised", h.VerdictText), ("FQDN", h.Fqdn), ("OS", h.Os), ("Credentials", $"{h.Credentials}"), ("Last gathered", $"{h.LastSeen}") }.Where(f => !string.IsNullOrEmpty(f.Item2)).Select(f => $"{f.Item1}: {f.Item2}")));
+        var verdict = (_hostsGrid.ItemsSource as IEnumerable<HostRow>)?.FirstOrDefault(x => x.MachineName == machine)?.Verdict;
+        _hostTitle.Foreground = Look.Host(verdict);
+        await LoadAffectedAsync(machine, verdict);
+        if (_hostShown != machine) return;
         if (_bundles.Count > 0 && bundles.Select(b => b.BundleId).SequenceEqual(_bundles.Select(b => b.BundleId))) return; // a refresh: keep the chosen bundle and the scroll position
         _bundles = bundles;
         _bundlePick.ItemsSource = _bundles.Select(b => $"{b.GatheredAt}  ({b.BundleId})").ToList();

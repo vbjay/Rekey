@@ -70,8 +70,14 @@ public class HostExposureTests
         Assert.Contains("same secret", s.ExposureOf(elsewhere.Id));
         Assert.Equal(CredentialStatus.NotExposed, Of(s, "login-b").Status);
 
+        Assert.Equal("uses 1 of the same secret(s)", Assert.Single(Assert.Single(s.AffectedBy("web01")).Reasons).Text);
+
         // The same login under another name.
         s.Link([Of(s, "login-a").Id, Of(s, "login-b").Id], "manual", null);
+        var affected = Assert.Single(s.AffectedBy("WEB01"));
+        Assert.Equal(("WEB02", HostVerdict.NotCompromised), (affected.Host, affected.Verdict));
+        Assert.Equal([[elsewhere.Id], [Of(s, "login-b").Id]], affected.Reasons.Select(r => r.Credentials));
+        Assert.Equal("WEB01", Assert.Single(s.AffectedBy("WEB02")).Host); // what would follow
         Assert.Equal(CredentialStatus.NeedsRotation, Of(s, "login-b").Status);
         s.Unlink(Of(s, "login-b").Id);
         Assert.Equal(CredentialStatus.NotExposed, Of(s, "login-b").Status);
@@ -126,6 +132,8 @@ public class HostExposureTests
         s.Ingest(B(1, "WEB01", new Finding { Analyzer = "t", FilePath = "/home/a/.ssh/id_rsa", Location = "line 1", Name = "key", Kind = CredentialKind.PrivateKey, Value = "the key", Metadata = new Dictionary<string, string> { [FindingKeys.SshKey] = print } }));
         s.Ingest(B(1, "DB01") with { Metadata = new JsonObject { ["sshTrust"] = JsonNode.Parse($$"""[{"file":"/home/ops/.ssh/authorized_keys","account":"ops","keys":[{"fingerprint":"{{print}}","limited":false}]}]""") } });
         Assert.Empty(s.WithinReach());
+        Assert.Equal("lets in 1 SSH key(s) from there as ops", Assert.Single(Assert.Single(s.AffectedBy("WEB01")).Reasons).Text);
+        Assert.Empty(s.AffectedBy("DB01"));
         s.JudgeHosts(["WEB01"], HostVerdict.Compromised);
         using var viewer = new FindingsViewer(s);
         var w = Assert.IsType<WithinReachWarning>(Assert.Single((await viewer.HostWarningsAsync("DB01")).Newest));

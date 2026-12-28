@@ -90,6 +90,9 @@ button.badge { border-radius:10px; padding:0 9px; font-size:12px; font-weight:60
 td.wide { min-width:240px; } .mono, code, pre { font-family:ui-monospace,Consolas,monospace; font-size:12px; word-break:break-all; } td.mono.nowrap, .list td.mono { white-space:nowrap; word-break:normal; }
 .status { font-size:11px; padding:2px 9px; border-radius:10px; background:linear-gradient(180deg,#fff8ec,#ffe9c7); color:var(--warn); white-space:nowrap; }
 .status.rotated, .status.current { background:linear-gradient(180deg,#f0fbf4,#d3f0de); color:var(--good); } .status.in_progress { background:linear-gradient(180deg,#eaf5ff,#c9e4fb); color:#145799; }
+.host-compromised, button.link.host-compromised { color:#b3261e; font-weight:600; } .host-not_compromised, button.link.host-not_compromised { color:var(--good); font-weight:600; }
+tr.verdict-compromised { background:#fdf0ef; } tr.verdict-not_compromised { background:#f1faf4; }
+tr.verdict-compromised td:first-child { box-shadow:inset 4px 0 #b3261e; } tr.verdict-not_compromised td:first-child { box-shadow:inset 4px 0 var(--good); }
 .status.compromised { background:linear-gradient(180deg,#fdeceb,#f8cfcc); color:#b3261e; }
 .status.false_positive, .status.accepted_risk, .status.not_exposed { background:linear-gradient(180deg,#f5f8fa,#e2e9ee); color:#4c6273; }
 dl { display:grid; grid-template-columns:110px 1fr; gap:5px 10px; margin:8px 0 0; } dt { color:var(--muted); } dd { margin:0; word-break:break-word; }

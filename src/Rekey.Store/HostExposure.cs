@@ -12,6 +12,9 @@ public static class HostVerdict
     /// <summary>For the viewers. Null and empty are "not judged yet".</summary>
     public static string Text(string? verdict) => verdict switch { Compromised => "yes", NotCompromised => "no", _ => "not judged" };
 
+    /// <summary>What the list of affected hosts is called.</summary>
+    public static string AffectedHeading(string? verdict, int count) => $"{(verdict == Compromised ? "Causes changes in" : "If compromised, would cause changes in")} {count} other host(s)";
+
     public const string Help = "Credentials that were on a compromised host need rotation, also where else they are used. Those found only on hosts that aren't compromised don't. Until a host is judged, its credentials count as needing rotation.";
 }
 
@@ -26,6 +29,14 @@ public sealed record VerdictResult(IReadOnlyList<string> Hosts, int ToRotate, in
         + (ToRotate == 0 && NotExposed == 0 ? "No status changed." : string.Join(" ", new[] { ToRotate > 0 ? $"{ToRotate} more to rotate." : "", NotExposed > 0 ? $"{NotExposed} no longer to rotate." : "" }.Where(t => t.Length > 0)))
         + (NotJudged > 0 ? $" {NotJudged} host(s) not judged yet: their credentials still count as to rotate." : "");
 }
+
+/// <summary>Another host that has to change something because of one that is compromised, or would.</summary>
+/// <param name="Reasons">What it is that ties them together.</param>
+public sealed record AffectedHost(string Host, string? Verdict, IReadOnlyList<AffectedReason> Reasons);
+
+/// <param name="Text">What it is, in words.</param>
+/// <param name="Credentials">Those of the affected host. For an SSH key it is that key.</param>
+public sealed record AffectedReason(string Text, IReadOnlyList<long> Credentials);
 
 /// <summary>Which credentials need rotation, going by the hosts they were on.</summary>
 public sealed partial class CredentialStore
@@ -140,6 +151,44 @@ public sealed partial class CredentialStore
         var verdicts = Verdicts();
         if (verdicts.Count == 0 || Exposures(verdicts).FirstOrDefault(e => e.Id == credentialId) is not { } e) return null;
         return e.Reason is { } r ? "⚠ It " + r : e.NotJudged.Count > 0 ? $"Not known yet: {string.Join(", ", e.NotJudged)} not judged." : "It was only on hosts that aren't compromised.";
+    }
+
+    /// <summary>
+    /// The other hosts where something has to change when this one is compromised: they use a secret that was on it, or another secret for a login that is linked with
+    /// one of them, or they let in one of its SSH keys. For a host that isn't marked as compromised it is what would follow.
+    /// </summary>
+    public IReadOnlyList<AffectedHost> AffectedBy(string machine)
+    {
+        var verdicts = Verdicts();
+        var compromised = verdicts.GetValueOrDefault(machine)?.State == HostVerdict.Compromised;
+        // What was replaced is done, and new values on a host that is known to be compromised came after that.
+        bool Open(string status) => status is not (CredentialStatus.Rotated or CredentialStatus.FalsePositive or CredentialStatus.AcceptedRisk) && !(compromised && status == CredentialStatus.Current);
+        var none = ValueFingerprint(null);
+        var all = Query<(long Id, long? GroupId, string Value, string Status, string Host)>("""
+                SELECT DISTINCT c.id, c.group_id, c.value_fingerprint, c.status, h.machine_name FROM credentials c JOIN findings f ON f.credential_id = c.id JOIN hosts h ON h.id = f.host_id
+                """).Where(c => Open(c.Status)).ToList();
+        bool Here(string host) => host.Equals(machine, StringComparison.OrdinalIgnoreCase);
+        var mine = all.Where(c => Here(c.Host)).ToList();
+        var values = mine.Where(c => c.Value != none).Select(c => c.Value).ToHashSet(StringComparer.Ordinal);
+        var logins = all.Where(c => c.GroupId is not null && (Here(c.Host) || values.Contains(c.Value))).Select(c => c.GroupId!.Value).ToHashSet();
+
+        var found = new Dictionary<string, List<AffectedReason>>(StringComparer.OrdinalIgnoreCase);
+        void Add(string host, string text, IEnumerable<long> ids) { if (!found.TryGetValue(host, out var why)) found[host] = why = []; why.Add(new(text, [.. ids.Distinct().Order()])); }
+        foreach (var h in all.Where(c => !Here(c.Host)).GroupBy(c => c.Host))
+        {
+            var same = h.Where(c => values.Contains(c.Value)).Select(c => c.Id).Distinct().ToList();
+            if (same.Count > 0) Add(h.Key, $"uses {same.Count} of the same secret(s)", same);
+            var linked = h.Where(c => c.GroupId is { } g && logins.Contains(g)).Select(c => c.Id).Except(same).ToList();
+            if (linked.Count > 0) Add(h.Key, $"has {linked.Count} other secret(s) linked with one there", linked);
+        }
+        var keys = mine.Select(c => c.Id).Distinct().SelectMany(id => FindingsFor(id).Where(f => f.Kind == nameof(CredentialKind.PrivateKey)).Select(f => (Id: id, Print: SshKeyOf(f.Metadata)))).Where(k => k.Print is not null).Distinct().ToList();
+        if (keys.Count > 0)
+            foreach (var (host, files) in TrustedSshKeys().Where(h => !Here(h.Key)))
+            {
+                var ways = files.SelectMany(f => f.Keys.SelectMany(k => keys.Where(x => x.Print == k.Fingerprint).Select(x => (x.Id, f.Account)))).ToList();
+                if (ways.Count > 0) Add(host, $"lets in {ways.Select(w => w.Id).Distinct().Count()} SSH key(s) from there{(ways.Select(w => w.Account).OfType<string>().Distinct().ToList() is { Count: > 0 } a ? " as " + string.Join(", ", a) : "")}", ways.Select(w => w.Id));
+            }
+        return [.. found.Select(f => new AffectedHost(f.Key, verdicts.GetValueOrDefault(f.Key)?.State, f.Value)).OrderBy(h => h.Host, StringComparer.OrdinalIgnoreCase)];
     }
 
     /// <summary>Hosts that let in an SSH key which was on a compromised one. Whoever has that key can have been there too.</summary>

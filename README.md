@@ -302,6 +302,8 @@ Not every credential that was found was stolen. Note which hosts someone got int
 * **Not compromised:** a credential found only on such hosts gets `not_exposed`: nothing to do.
 * **Not judged** is how each host starts. Its credentials count as needing rotation, so nothing is called safe because nobody looked.
 * **SSH keys:** a host that lets in a key from a compromised one gets a warning, since whoever has the key can have been there too. Rekey doesn't mark that host by itself: look at its logins and decide.
+* **Colors:** in both viewers a compromised host is red, one that isn't is green, and one that nobody judged has no color.
+* **Causes changes in:** the details of a host list the other hosts where something has to change because of it, and why: they use the same secret, have a login that is linked with one there, or let in one of its SSH keys. For a host that isn't compromised it shows what would follow.
 * The details of a credential say why it is exposed. The filter on the status `needs_rotation` is the list of what to do.
 * What you set yourself stays: `false_positive`, `accepted_risk`, and `needs_rotation`. So do `in_progress` and `rotated`. When a host is marked as compromised *after* a rotation, its new values need rotation again.
 * **After cleaning a host up**, rotate its credentials first, and only then change it to *No*. Changing it earlier would call secrets safe that were taken.

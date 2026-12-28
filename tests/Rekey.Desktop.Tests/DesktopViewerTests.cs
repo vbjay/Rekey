@@ -758,6 +758,19 @@ public class DesktopViewerTests
         await Shot("desktop-gatherer.png");
         Assert.True(Named("Save it...").IsEffectivelyVisible && Named("Build gatherer").IsEnabled);
         Assert.Contains(gathererForm.GetVisualDescendants().OfType<SelectableTextBlock>(), t => t.Text?.Contains("intake.example.test:8443") == true && t.IsEffectivelyVisible);
+        gathererMenu.Flyout.Hide();
+        // Someone got into a host: that colors it, and its details say which others have to change something.
+        foreach (var host in new[] { "SAME1", "SAME2" })
+            store.Ingest(new GatherBundle { GatheredAtUtc = DateTimeOffset.UtcNow, Host = new HostInfo { MachineName = host }, Findings = [key with { Value = "fake-not-real-same" }] });
+        await window.SelectHostAsync("SAME1");
+        await Until(() => window.GetVisualDescendants().OfType<Button>().Any(b => b.Content as string == "Yes" && b.IsEffectivelyVisible && b.IsEnabled));
+        await PressIn(On(window, "Yes"));
+        await Until(() => HasText("uses 1 of the same secret(s)"));
+        Assert.Equal(HostVerdict.Compromised, store.ListHosts().Single(h => h.MachineName == "SAME1").Verdict);
+        InDetails("Compromised: yes");
+        Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == "Causes changes in 1 other host(s)");
+        Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), t => t is not SelectableTextBlock && t.Text == "SAME1" && t.Foreground?.ToString() == "#ffb3261e");
+        await Shot("desktop-compromised.png");
 
         window.Close();
         viewer.Dispose();
