@@ -14,10 +14,10 @@ public sealed record RemediationMachineKey(long Set, bool Validation, IReadOnlyL
 /// <summary>The algorithms for new machine keys. An empty one leaves what each file says.</summary>
 public sealed record MachineKeyChoice(string Validation, string Decryption, string Compatibility)
 {
-    public static readonly MachineKeyChoice Recommended = new("HMACSHA256", "AES-256", "");
+    public static readonly MachineKeyChoice Recommended = new("HMACSHA384", "AES-256", "");
 
     public static readonly IReadOnlyList<(string Value, string Label)> Validations =
-        [("HMACSHA256", "HMACSHA256 (recommended)"), ("HMACSHA384", "HMACSHA384"), ("HMACSHA512", "HMACSHA512"), ("SHA1", "SHA1 (for ASP.NET 2.0 and 3.5)"), ("", "Keep what each file has")];
+        [("HMACSHA384", "HMACSHA384 (recommended)"), ("HMACSHA256", "HMACSHA256 (ASP.NET's default)"), ("HMACSHA512", "HMACSHA512"), ("SHA1", "SHA1 (for ASP.NET 2.0 and 3.5)"), ("", "Keep what each file has")];
     public static readonly IReadOnlyList<(string Value, string Label)> Decryptions =
         [("AES-256", "AES, 256-bit key (recommended)"), ("AES-192", "AES, 192-bit key"), ("AES-128", "AES, 128-bit key"), ("", "Keep what each file has")];
     public static readonly IReadOnlyList<(string Value, string Label)> Compatibilities =

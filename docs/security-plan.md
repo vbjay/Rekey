@@ -136,6 +136,19 @@ At the intake:
 * **Remediation scripts hold the new secrets**, encoded but not encrypted, and their backups hold the old ones. Both are readable to anyone who gets the file. Delete them after use.
 * **Logs and traces** go to the console and, if set, to Seq on the private network. They hold names, counts, times and outcomes. The intake's own keys and tokens are masked even inside error messages. A sender's trace id is ignored, so nobody can write into a trace of yours.
 
+## New machine keys
+
+ASP.NET signs and encrypts login cookies and view state with a site's `machineKey`. Whoever has it can forge a login, or run code on the server through view state. So Rekey makes new ones with these recommendations, which you can change in the *Machine key* box:
+
+| Setting | Recommended | Why |
+|---|---|---|
+| Validation | HMACSHA384, with a random 64-byte key | The NSA's [CNSA 2.0](https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/1/CSI_CNSA_2.0_FAQ_.PDF) asks for SHA-384 or SHA-512 in US national security systems. HMACSHA256 is [ASP.NET's default](https://learn.microsoft.com/en-us/dotnet/api/system.web.configuration.machinekeyvalidation), and Microsoft [approves it too](https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-cryptography). It has no known weakness here: SHA-384 is the wider margin, for slightly larger cookies and pages. |
+| Decryption | AES with a random 32-byte key | The largest key that `machineKey` takes for AES, and what CNSA 2.0 asks for. |
+| SHA1 | Only for ASP.NET 2.0 and 3.5 | Those versions don't have the SHA-2 choices. |
+
+* The keys come from the system's cryptographic random number generator, a separate pair for each site or machine level. All hosts of a web farm get the same pair, because they need it.
+* Changing only the algorithm isn't enough when a key may have leaked: a stolen key works with any algorithm.
+
 ## Operator checklist
 
 - [ ] Run `rekey setup` on a clean analyst machine, never on a system under investigation.
