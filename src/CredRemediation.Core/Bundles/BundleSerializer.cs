@@ -51,6 +51,8 @@ public static class BundleSerializer
         public string? EncryptedKey { get; init; }
         /// <summary>Which upload token signed the bundle.</summary>
         public string? TokenId { get; init; }
+        /// <summary>See <see cref="GatherBundle.CheckIn"/>. Null for a bundle with findings.</summary>
+        public bool? CheckIn { get; init; }
 
         /// <summary>From the seal: the signature (see <see cref="BundleSignature"/>). Null when unsigned.</summary>
         [JsonIgnore] public string? Signature { get; init; }
@@ -80,7 +82,7 @@ public static class BundleSerializer
         var key = RandomNumberGenerator.GetBytes(32);
         var env = new Envelope
         {
-            Encryption = EncryptionRsaAesGcm, KeyId = BundleKeys.KeyId(recipientPublicKey), BundleId = head.BundleId, Host = headerHost, GatheredAtUtc = headerTime,
+            Encryption = EncryptionRsaAesGcm, KeyId = BundleKeys.KeyId(recipientPublicKey), BundleId = head.BundleId, Host = headerHost, GatheredAtUtc = headerTime, CheckIn = head.CheckIn,
             EncryptedKey = Convert.ToBase64String(recipientPublicKey.Encrypt(key, RSAEncryptionPadding.OaepSHA256)),
             TokenId = token is null ? null : BundleSignature.TokenId(BundleSignature.TokenHash(token)),
         };

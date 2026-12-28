@@ -101,6 +101,35 @@ public class AllowedHostTests(MemoryIntakeFixture intake) : IClassFixture<Memory
         Assert.True(File.Exists(At("failed", again)) && File.Exists(At("failed", late)));
     }
 
+    [Fact]
+    public async Task A_check_in_holds_no_findings_and_ties_the_name_to_its_computer()
+    {
+        var (config, inbox) = (intake.Config, intake.Inbox);
+        GatherBundle Hello(string id) => new() { CheckIn = true, Host = new() { MachineName = "NEW01", Identity = [MachineIdentity.Item("os", id)] }, GatheredAtUtc = DateTimeOffset.UtcNow.AddDays(-2) }; // its clock doesn't matter
+        async Task<string> Send(GatherBundle b, string? forged = null)
+        {
+            var bytes = BundleSerializer.Write(b, intake.PublicKey, config.UploadToken);
+            Assert.Equal(202, (await intake.SendAsync(config, bytes)).StatusCode);
+            await intake.CheckInboxAsync();
+            var error = Path.Combine(inbox, "failed", $"{b.BundleId}.credbundle.error.txt");
+            return File.Exists(error) ? File.ReadAllText(error) : "";
+        }
+        Assert.Contains("wants to send its findings, but may not yet", await Send(Hello("a")));
+        intake.Store.AddAllowedHosts(["NEW01"]);
+        Assert.Equal("", await Send(Hello("a")));
+        Assert.DoesNotContain(intake.Store.ListHosts(), h => h.MachineName == "NEW01"); // that is for computers with findings
+        Assert.Contains("a different computer", await Send(Hello("b")));
+        Assert.Contains("a different computer", await Send(Hello("b") with { CheckIn = null, BundleId = Guid.NewGuid(), GatheredAtUtc = DateTimeOffset.UtcNow }));
+        Assert.Contains("only a check-in", await Send(Hello("a") with { Errors = [new("x", "y")] }));
+
+        // Closing the card turns the computer away: all its check-ins go.
+        await Send(Hello("b"));
+        using var viewer = new FindingsViewer(intake.Store, inbox: inbox);
+        var cards = (await viewer.WarningsAsync()).Newest.OfType<HeldUploadWarning>().Where(w => w.Upload is { CheckIn: true, Host: "NEW01" }).ToList();
+        await viewer.CloseWarningAsync(Assert.Single(cards));
+        Assert.DoesNotContain(HeldUploads.Read(inbox).Newest, h => h is { CheckIn: true, Host: "NEW01" });
+    }
+
     [Theory]
     [InlineData("10.0.0.5", "10.0.0.5", null)]
     [InlineData("::ffff:10.0.0.5", "10.0.0.5", null)]

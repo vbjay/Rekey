@@ -71,10 +71,10 @@ public sealed class WarningCards(Func<long, Task> openCredential, Func<string, T
 
     private Control[] HeldUpload(HeldUpload h)
     {
-        var parts = new List<Control> { Top(h.Host ?? "Unknown host", "Not loaded", h.ArrivedUtc, Amber), Text(h.Reason) };
+        var parts = new List<Control> { Top(h.Host ?? "Unknown host", h.CheckIn ? "Wants to send" : "Not loaded", h.ArrivedUtc, Amber), Text(h.Reason) };
         if (h is { NotListed: true, Host: { } host })
         {
-            parts.Add(Text("If bundles may come from it, add it. This bundle is then loaded, unless something else is wrong with it."));
+            parts.Add(Text(h.HowToAllow));
             parts.Add(Open("Add to allowed hosts", () => allowHost(host)));
         }
         else if (h.AcceptCommand is not null)

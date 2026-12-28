@@ -240,13 +240,13 @@ public class IntakeEndToEndTests
 
         async Task<(int Exit, string Output, string[] Left)> Gather(string host, params string[] more)
         {
-            using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+            using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(2));
             var outDir = dir.File("out-" + Guid.NewGuid().ToString("N"));
             using var p = System.Diagnostics.Process.Start(ToolFinder.Dotnet([TestHelpers.GathererDll, "--config", configFile,
                 "--root", dir.File("appsettings.json"), "--host-name", host, "--no-dns", "--dotnet-user-secrets", "Off", "--out", Path.Combine(outDir, "x.credbundle"), .. more])!)!;
             var (o, e) = (p.StandardOutput.ReadToEndAsync(limit.Token), p.StandardError.ReadToEndAsync(limit.Token));
             await p.WaitForExitAsync(limit.Token);
-            return (p.ExitCode, await o + await e, Directory.GetFiles(outDir).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal).ToArray());
+            return (p.ExitCode, await o + await e, (Directory.Exists(outDir) ? Directory.GetFiles(outDir) : []).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal).ToArray());
         }
         string[] both = ["x.credbundle", "x.credbundle.sha256"];
         void Check((int Exit, string Output, string[] Left) run, int exit, string[] left)
@@ -254,19 +254,33 @@ public class IntakeEndToEndTests
             Assert.True(run.Exit == exit, run.Output);
             Assert.Equal(left, run.Left);
         }
-        Check(await Gather("WEB01"), 9, both); // nobody is allowed yet
+        // Nobody is allowed yet: only the computer's name and fingerprint were sent, and nothing was gathered.
+        var turnedAway = await Gather("WEB01", "--wait", "0");
+        Check(turnedAway, 9, []);
+        Assert.Contains("nothing was gathered", turnedAway.Output);
+        Assert.DoesNotContain("Findings:", turnedAway.Output);
+        await Gather("WEB01", "--wait", "0");
+        var card = Assert.Single(HeldUploads.Read(deploy.Inbox).Newest); // one card, however often it asks
+        Assert.Equal((true, true, "WEB01"), (card.CheckIn, card.NotListed, card.Host));
+        var fingerprint = System.Text.RegularExpressions.Regex.Match(turnedAway.Output, "fingerprint ([0-9A-F-]{14})").Groups[1].Value;
+        Assert.Contains($"fingerprint {fingerprint} ", card.Reason);
+
+        // While it waits, someone allows it, and it goes on by itself.
+        var waiting = Gather("WEB01");
+        while (new DirectoryInfo(Path.Combine(deploy.Inbox, "failed")).GetFiles("*.error.txt").Length < 3) await Task.Delay(250, cts.Token);
         Setup.AllowHosts(dir.Path, ["WEB01", "WEB02"], []);
-        Check(await Gather("WEB01"), 0, []);
+        Check(await waiting, 0, []);
+        Assert.Empty(HeldUploads.Read(deploy.Inbox).Newest);
         Check(await Gather("WEB01", "--no-delete-after-upload"), 0, both);
         Check(await Gather("WEB01", "--no-upload"), 0, both);
 
-        // Another computer was known by this name first, so the intake holds this one's bundle.
+        // Another computer was known by this name first, so this one isn't let in.
         var other = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [dir.File("appsettings.json")], ResolveDns = false });
         other = other with { Host = other.Host with { MachineName = "WEB02", Identity = [MachineIdentity.Item("os", "other")] } };
         using var pub = BundleKeys.LoadPublic(config.PublicKeyPem);
         Assert.True((await BundleUploader.UploadAsync(config, BundleSerializer.Write(other, pub, config.UploadToken), "t", null, 1)).Ok);
         Assert.Equal(BundleState.Loaded, (await BundleUploader.WaitForResultAsync(config, other.BundleId, TimeSpan.FromSeconds(30))).State);
-        Check(await Gather("WEB02"), 9, both);
+        Check(await Gather("WEB02", "--wait", "0"), 9, []);
 
         await cts.CancelAsync();
         try { await server; } catch (OperationCanceledException) { }

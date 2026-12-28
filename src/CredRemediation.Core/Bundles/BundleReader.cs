@@ -37,6 +37,7 @@ public sealed class BundleReader : IDisposable
         _parts = Lines().GetEnumerator();
         Head = _parts.MoveNext() && _parts.Current.Head is { } head ? head : throw new InvalidDataException("The bundle doesn't start with its head.");
         if (Head.BundleId != _env.BundleId) throw new InvalidDataException("Bundle id in the envelope does not match the payload.");
+        if (Head.CheckIn != _env.CheckIn) throw new InvalidDataException("The envelope doesn't say correctly whether this is a check-in.");
         // The intake checks and logs the header before decrypting. The contents must be about the same machine and time.
         if (!string.Equals(Head.Host.MachineName, _env.Host, StringComparison.Ordinal) || Head.GatheredAtUtc != _env.GatheredAtUtc)
             throw new InvalidDataException("The machine or time in the envelope does not match the payload.");

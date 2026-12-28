@@ -70,12 +70,11 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
         var lap = TimeSpan.Zero;
         void Took(string part) { var now = clock.Elapsed; timings[part] = (long)(now - lap).TotalMilliseconds; lap = now; }
 
-        var host = Spans.Run("identify computer", _ => HostInfoCollector.Collect(options.ExtraDnsSuffixes));
-        if (!string.IsNullOrWhiteSpace(options.MachineNameOverride)) host = host with { MachineName = options.MachineNameOverride.Trim() };
+        var host = Spans.Run("identify computer", _ => HostInfoCollector.Collect(options.ExtraDnsSuffixes, options.MachineNameOverride));
 
         // Pre-scan probe: is a .NET SDK here? It decides whether 'dotnet user-secrets' can be used.
         var sdks = options.UserSecretsCli == UserSecretsCliMode.Off ? [] : Spans.Run("look for .NET SDK", _ => EnvironmentProbe.DotnetSdks(TimeSpan.FromSeconds(20)));
-        host = host with { DotnetSdks = sdks, Identity = MachineIdentity.Collect(), IdentityVersion = MachineIdentity.Version };
+        host = host with { DotnetSdks = sdks };
         _useCli = options.UserSecretsCli == UserSecretsCliMode.On || options.UserSecretsCli == UserSecretsCliMode.Auto && sdks.Count > 0;
         if (sdks.Count > 0) options.Log?.Information(".NET SDK found ({SdkCount}); dotnet user-secrets CLI {UserSecretsCli}", sdks.Count, _useCli ? "on" : "off");
         else options.Log?.Information("No .NET SDK found; user-secrets read from files{Note}", options.UserSecretsCli == UserSecretsCliMode.On ? " (CLI forced on, will fail quietly)" : "");
@@ -403,9 +402,10 @@ public static class HostInfoCollector
         return connectionSuffix?.Trim().Trim('.') is { Length: > 0 } c && Real("." + c) ? ($"{host}.{c}", "network connection") : (null, null);
     }
 
-    public static HostInfo Collect(IEnumerable<string>? extraSuffixes = null)
+    /// <param name="name">Reported instead of this computer's own name.</param>
+    public static HostInfo Collect(IEnumerable<string>? extraSuffixes = null, string? name = null)
     {
-        var machine = WslName.MachineName;
+        var machine = string.IsNullOrWhiteSpace(name) ? WslName.MachineName : name.Trim();
         var fqdn = FullName();
 
         var ips = new List<string>();
@@ -436,6 +436,7 @@ public static class HostInfoCollector
         {
             MachineName = machine,
             Fqdn = fqdn,
+            Identity = MachineIdentity.Collect(), IdentityVersion = MachineIdentity.Version,
             OsDescription = RuntimeInformation.OSDescription,
             UserName = Environment.UserDomainName + "\\" + Environment.UserName,
             IpAddresses = ips.Distinct().ToList(),

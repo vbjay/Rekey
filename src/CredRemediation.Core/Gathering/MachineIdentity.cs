@@ -39,6 +39,13 @@ public static class MachineIdentity
         return raw.Where(x => IsReal(x.Value)).Select(x => Item(x.Kind, x.Value!)).Distinct().ToList();
     }
 
+    /// <summary>A short form of the fingerprint, for a person to compare what the gatherer shows with what the viewer shows.</summary>
+    public static string Short(IEnumerable<string> identity)
+    {
+        var hash = Sha256Hex.Of(Encoding.UTF8.GetBytes(string.Join('|', identity.Order(StringComparer.Ordinal)))).ToUpperInvariant();
+        return $"{hash[..4]}-{hash[4..8]}-{hash[8..12]}";
+    }
+
     [SupportedOSPlatform("windows")]
     private static List<(string Kind, string? Value)> OnWindows() =>
     [

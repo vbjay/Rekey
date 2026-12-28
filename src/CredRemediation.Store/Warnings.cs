@@ -29,7 +29,8 @@ public sealed record HeldUploadWarning(HeldUpload Upload) : ViewerWarning("held:
 {
     public override (string, string) Label => ("upload not loaded", "uploads not loaded");
     public override bool CanClose => HeldUploads.IsBundle(Upload.File);
-    public override string AskBeforeClosing => "Delete this bundle? It can't be undone. To get its findings after all, gather again on that computer.";
+    public override string AskBeforeClosing => Upload.CheckIn ? "Turn this computer away? A credgather that is still waiting there stops, and nothing is gathered."
+        : "Delete this bundle? It can't be undone. To get its findings after all, gather again on that computer.";
 }
 
 /// <summary>A credential was marked rotated, but a later scan still found it. Gone once its status is changed.</summary>

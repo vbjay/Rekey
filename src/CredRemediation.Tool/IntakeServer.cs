@@ -327,7 +327,7 @@ internal static class IntakeServer
                 var name = $"{env.BundleId}.credbundle";
                 var held = Path.Combine(inbox, "failed", name);
                 var again = IsSame(held, hash); // 'credgather --resend': it was in time when it came first
-                if (!again && DateProblem(env, cfg.TimestampCertificates) is { } wrongDate)
+                if (!again && env.CheckIn != true && DateProblem(env, cfg.TimestampCertificates) is { } wrongDate)
                 {
                     refused.Warning("upload refused from {Remote}: bundle for '{Host}' is dated {GatheredAt:u}", remote, machine, env.GatheredAtUtc);
                     return Results.Json(new { message = wrongDate }, statusCode: 422);

@@ -19,6 +19,7 @@ var timeOpt = new Option<bool>("--timestamp") { Description = "Have a time serve
 var noTimeOpt = new Option<bool>("--no-timestamp") { Description = "Contact no time server in this run, whatever the config says. The intake then holds the bundle if you carry it by hand and it expects timestamps." };
 var keepOpt = new Option<bool>("--no-delete-after-upload") { Description = "Keep the local bundle after the intake has loaded it. Normally it is deleted then; it always stays when it wasn't sent, or the intake holds it or hasn't said." };
 var resendOpt = new Option<string?>("--resend") { Arity = ArgumentArity.ZeroOrOne, Description = "Scan nothing; send bundles that are still here once more, after the intake held or missed them. Give a bundle or a folder; without one, the 'bundles' folder under the current folder." };
+var waitOpt = new Option<int>("--wait") { Description = "How many minutes to wait for someone to allow this computer at the intake, if it isn't yet. Nothing is read before that. 0: don't wait.", DefaultValueFactory = _ => 3 };
 var keyIdOpt = new Option<string?>("--key-id") { Description = "Expected key id printed by 'credrem keygen'. The run stops if the public key file does not match (protects against a swapped key file on this machine)." };
 var noDnsOpt = new Option<bool>("--no-dns") { Description = "Do not resolve server names found in the configs." };
 var suffixOpt = new Option<string[]>("--dns-suffix")
@@ -49,7 +50,7 @@ var hostNameOpt = new Option<string?>("--host-name") { Description = "Machine na
 
 var cmd = new RootCommand("Credential Remediation Gatherer: finds the credentials in this machine's config files that need changing, and puts them in one encrypted bundle for 'credrem ingest'. --about explains more.")
 {
-    rootsOpt, outOpt, configOpt, keyOpt, keyIdOpt, noUploadOpt, keepOpt, resendOpt, timeOpt, noTimeOpt, noDnsOpt, suffixOpt, noLinksOpt, analyzerOpt, listOpt, aboutOpt, maxMbOpt, quietOpt, verboseOpt, hostNameOpt, cliSecretsOpt, vaultOpt, allVaultsOpt, subscriptionOpt,
+    rootsOpt, outOpt, configOpt, keyOpt, keyIdOpt, noUploadOpt, keepOpt, resendOpt, waitOpt, timeOpt, noTimeOpt, noDnsOpt, suffixOpt, noLinksOpt, analyzerOpt, listOpt, aboutOpt, maxMbOpt, quietOpt, verboseOpt, hostNameOpt, cliSecretsOpt, vaultOpt, allVaultsOpt, subscriptionOpt,
 };
 
 cmd.SetAction(async (parse, ct) =>
@@ -194,6 +195,15 @@ cmd.SetAction(async (parse, ct) =>
         Log = log,
     };
 
+    // The intake first hears only which computer this is. Without its go-ahead, nothing is read.
+    var send = config?.IntakeUrl is not null && !parse.GetValue(noUploadOpt);
+    if (send)
+    {
+        var (intakeConfig, _) = await BundleSender.FindAsync(config!, log, ct);
+        var host = HostInfoCollector.Collect(options.ExtraDnsSuffixes, options.MachineNameOverride);
+        if (await BundleSender.CheckInAsync(intakeConfig, host, rsa, TimeSpan.FromMinutes(Math.Clamp(parse.GetValue(waitOpt), 0, 7 * 24 * 60)), log, ct) is { } stop) return stop;
+    }
+
     // One timestamp before anything is read and one when the bundle is finished.
     var bundleId = Guid.NewGuid();
     var started = DateTimeOffset.UtcNow;
@@ -262,8 +272,8 @@ cmd.SetAction(async (parse, ct) =>
     if (dated is not null) Console.WriteLine($"Date:      {dated}");
     Console.WriteLine($"SHA-256:   {hash}  (also in {Path.GetFileName(outPath)}.sha256; send it separately to verify on intake)");
 
-    if (config?.IntakeUrl is null || parse.GetValue(noUploadOpt)) return done;
-    var (reached, alsoTried) = await BundleSender.FindAsync(config, log, ct);
+    if (!send) return done;
+    var (reached, alsoTried) = await BundleSender.FindAsync(config!, log, ct);
     var sent = await BundleSender.SendAsync(reached, alsoTried, outPath, bundle.BundleId, parse.GetValue(keepOpt), log, ct);
     return sent == 0 ? done : sent;
 });

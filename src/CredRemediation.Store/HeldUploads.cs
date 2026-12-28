@@ -7,8 +7,13 @@ namespace CredRemediation.Store;
 /// <summary>A bundle that arrived but was not loaded.</summary>
 /// <param name="Host">The computer the bundle says it is from; null when it can't be read. That may be the very thing in doubt.</param>
 /// <param name="AcceptCommand">Loads it anyway, when a person may decide that.</param>
+/// <param name="CheckIn">Only a computer's name and fingerprint; its gatherer waits for an answer before it reads anything.</param>
 /// <param name="NotListed">Its computer isn't on the list of allowed hosts, so adding it there may be all it needs.</param>
-public sealed record HeldUpload(string File, DateTime ArrivedUtc, string? Host, string Reason, string? AcceptCommand, bool NotListed = false);
+public sealed record HeldUpload(string File, DateTime ArrivedUtc, string? Host, string Reason, string? AcceptCommand, bool NotListed = false, bool CheckIn = false)
+{
+    public string HowToAllow => CheckIn ? "Nothing has been read there yet. Compare the fingerprint with the one credgather shows on that computer, then add it. If credgather is still waiting there, it goes on by itself; otherwise run it again."
+        : "If bundles may come from it, add it. This bundle is then loaded, unless something else is wrong with it.";
+}
 
 /// <summary>What the intake put in inbox/failed, so the viewers can say why an upload isn't among the findings.</summary>
 public static class HeldUploads
@@ -23,6 +28,8 @@ public static class HeldUploads
         {
             if (!Directory.Exists(folder)) return (0, []);
             var files = new DirectoryInfo(folder).GetFiles("*.credbundle").OrderByDescending(f => f.LastWriteTimeUtc).ToList();
+            var asked = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // one card for a computer, however often it asked
+            files = files.Where(f => About(f) is not (true, { } host) || asked.Add(host)).ToList();
             return (files.Count, files.Take(Most).Select(Describe).ToList());
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -41,9 +48,26 @@ public static class HeldUploads
         try
         {
             if (File.Exists(file) && File.GetLastWriteTimeUtc(file) != shown.ArrivedUtc) throw new InvalidOperationException($"{shown.File} has changed since it was shown, so it was not deleted. Look at it again.");
-            foreach (var f in new[] { file, file + ".sha256", file + ".error.txt" }) File.Delete(f); // no error when it is already gone
+            foreach (var gone in OtherCheckIns(file).Append(file))
+                foreach (var f in new[] { gone, gone + ".sha256", gone + ".error.txt" }) File.Delete(f); // no error when it is already gone
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new InvalidOperationException($"{shown.File} can't be deleted: {ex.Message}", ex); }
+    }
+
+    /// <summary>When this is a check-in: the same computer's others in the folder.</summary>
+    private static List<string> OtherCheckIns(string file) =>
+        !File.Exists(file) || About(new(file)) is not (true, { } host) ? []
+            : new DirectoryInfo(Path.GetDirectoryName(file)!).GetFiles("*.credbundle").Where(f => f.Name != Path.GetFileName(file) && About(f) is (true, { } h) && h.Equals(host, StringComparison.OrdinalIgnoreCase)).Select(f => f.FullName).ToList();
+
+    /// <summary>A computer that isn't allowed asks again on every run. Those nobody can still be waiting for go.</summary>
+    public static void DropOldCheckIns(string latest)
+    {
+        try
+        {
+            foreach (var old in OtherCheckIns(latest).Where(f => File.GetLastWriteTimeUtc(f) < DateTime.UtcNow.AddDays(-8)))
+                foreach (var f in new[] { old, old + ".error.txt" }) File.Delete(f);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // next time
     }
 
     /// <summary>Why a bundle from a computer nobody allowed is held.</summary>
@@ -60,7 +84,7 @@ public static class HeldUploads
         var count = 0;
         foreach (var f in new DirectoryInfo(folder).GetFiles("*.credbundle"))
         {
-            if (!Reason(f.FullName + ".error.txt").Contains(NotAllowed, StringComparison.Ordinal) || Host(f) is not { } host) continue;
+            if (!Reason(f.FullName + ".error.txt").Contains(NotAllowed, StringComparison.Ordinal) || About(f).Host is not { } host) continue;
             if (!allowed.Any(n => AllowedHosts.CanBe(n, host))) continue;
             try
             {
@@ -83,17 +107,18 @@ public static class HeldUploads
         if (reason.StartsWith(NotLoaded, StringComparison.Ordinal)) reason = reason[NotLoaded.Length..];
         if (reason.Length > 0) reason = char.ToUpperInvariant(reason[0]) + reason[1..];
         var at = reason.IndexOf(Accept, StringComparison.Ordinal);
-        return new HeldUpload(f.Name, f.LastWriteTimeUtc, Host(f), at < 0 ? reason : reason[..at].TrimEnd(), at < 0 ? null : reason[(at + Accept.Length)..].Trim(), reason.Contains(NotAllowed, StringComparison.Ordinal));
+        var (checkIn, host) = About(f);
+        return new HeldUpload(f.Name, f.LastWriteTimeUtc, host, at < 0 ? reason : reason[..at].TrimEnd(), at < 0 ? null : reason[(at + Accept.Length)..].Trim(), reason.Contains(NotAllowed, StringComparison.Ordinal), checkIn);
     }
 
     // The viewers ask every few seconds, and a bundle can be large.
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string, DateTime), string?> Hosts = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string, DateTime), (bool CheckIn, string? Host)> Hosts = new();
 
-    private static string? Host(FileInfo f)
+    private static (bool CheckIn, string? Host) About(FileInfo f)
     {
         if (Hosts.Count > 1000) Hosts.Clear();
-        try { return Hosts.GetOrAdd((f.FullName, f.LastWriteTimeUtc), _ => Clean(BundleSerializer.ReadHeader(f.FullName).Host)); }
-        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException) { return null; }
+        try { return Hosts.GetOrAdd((f.FullName, f.LastWriteTimeUtc), _ => BundleSerializer.ReadHeader(f.FullName) is var h ? (h.CheckIn == true, Clean(h.Host)) : default); }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException) { return default; }
     }
 
     private static string? Clean(string? host) => string.IsNullOrWhiteSpace(host) ? null : PlainText.OneLine(host.Trim() is { Length: > 100 } h ? h[..100] : host.Trim());

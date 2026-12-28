@@ -16,6 +16,57 @@ internal static class BundleSender
         return (reached, [.. alsoTried]);
     }
 
+    /// <summary>
+    /// Before anything is read: sends this computer's name and fingerprint, and waits until someone allows it. Null: go on. That is also the answer when the intake can't
+    /// be reached, because the bundle can then be carried by hand; the intake checks its computer all the same.
+    /// </summary>
+    public static async Task<int?> CheckInAsync(GathererConfig config, Core.Models.HostInfo host, System.Security.Cryptography.RSA key, TimeSpan wait, Serilog.ILogger log, CancellationToken ct)
+    {
+        var hello = new Core.Models.GatherBundle { CheckIn = true, Host = new() { MachineName = host.MachineName, Fqdn = host.Fqdn, Identity = host.Identity, IdentityVersion = host.IdentityVersion } };
+        using var bytes = new MemoryStream();
+        BundleSerializer.Write(bytes, hello, key, config.UploadToken);
+        var fingerprint = Core.Gathering.MachineIdentity.Short(host.Identity ?? []);
+        Console.WriteLine($"Check-in:  {host.MachineName}, fingerprint {fingerprint}. Nothing has been read yet.");
+        var sent = await BundleUploader.UploadAsync(config, bytes.ToArray(), $"{hello.BundleId}.credbundle", log, attempts: 1, ct: ct);
+        if (!sent.Ok && sent.StatusCode is >= 400 and < 500)
+        {
+            Console.Error.WriteLine($"Stopping, nothing was gathered: the intake refused this computer's check-in ({sent.StatusCode}): {PlainText.OneLine(sent.Message)}");
+            return Failed;
+        }
+        if (!sent.Ok)
+        {
+            Console.Error.WriteLine($"WARNING: the intake can't be asked whether this computer may send: {PlainText.OneLine(sent.Message)} Gathering anyway; the bundle stays here if it can't be sent.");
+            return null;
+        }
+        var said = false;
+        // Someone can only allow it once the intake has got to it, so that is when the wait begins.
+        for (var until = DateTime.UtcNow + TimeSpan.FromMinutes(10); ; await Task.Delay(TimeSpan.FromSeconds(3), ct))
+        {
+            var (state, reason) = await BundleUploader.WaitForResultAsync(config, hello.BundleId, TimeSpan.FromSeconds(30), ct);
+            if (state == BundleState.Loaded)
+            {
+                Console.WriteLine("Allowed:   the intake knows this computer. Gathering now.");
+                return null;
+            }
+            if (state is null)
+            {
+                Console.Error.WriteLine("Stopping, nothing was gathered: someone deleted this computer's check-in at the intake, or the intake can't be reached any more.");
+                return Held;
+            }
+            if (state == BundleState.Held && !said)
+            {
+                said = true;
+                until = DateTime.UtcNow + wait;
+                Console.Error.WriteLine($"Waiting:   {PlainText.OneLine((reason ?? "").Replace("NOT LOADED: ", ""))}");
+                if (wait > TimeSpan.Zero) Console.Error.WriteLine($"           Allow it on its warning card in the viewer, where the fingerprint must be {fingerprint} too. This waits up to {wait.TotalMinutes:0} minute(s) (--wait).");
+            }
+            if (DateTime.UtcNow < until) continue;
+            Console.Error.WriteLine(said ? "Stopping, nothing was gathered: this computer isn't allowed yet. Run this again once it is."
+                : "Stopping, nothing was gathered: the intake is too busy to answer. Run this again later.");
+            return Held;
+        }
+    }
+
     public static async Task<int> SendAsync(GathererConfig config, IReadOnlyList<Uri> alsoTried, string path, Guid bundleId, bool keep, Serilog.ILogger log, CancellationToken ct)
     {
         var result = await BundleUploader.UploadAsync(config, path, log, ct);

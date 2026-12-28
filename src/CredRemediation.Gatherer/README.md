@@ -42,13 +42,16 @@ Everything found is encrypted before it is written to disk, so this computer nev
 
 1. Check: before reading any file, it checks the public key, the signature of a built-in config, and that the intake is on a private network.
    If something is wrong, it stops.
-2. Timestamp: if a time server is used, it confirms when the scan started.
-3. Scan: it reads the configuration files, looks up server names, and records facts about the computer, including a fingerprint of its hardware.
-4. Encrypt: the results are compressed and encrypted with a new random key (AES-256). That key is encrypted with the public key
+2. Check-in: if its config names an intake, it sends only this computer's name and a fingerprint of its hardware, encrypted. If the intake doesn't
+   allow this computer yet, it waits 3 minutes (--wait) for someone there to do so, and otherwise stops. Nothing has been read by then.
+   If the intake can't be reached, it goes on, and the bundle stays here.
+3. Timestamp: if a time server is used, it confirms when the scan started.
+4. Scan: it reads the configuration files, looks up server names, and records facts about the computer, including a fingerprint of its hardware.
+5. Encrypt: the results are compressed and encrypted with a new random key (AES-256). That key is encrypted with the public key
    (RSA) that was made by whoever is handling the break-in. Only the matching private key opens the bundle, and the gatherer never has it.
-5. Sign: the upload token in the config signs the bundle, which shows which config it came from.
-6. Timestamp: if a time server is used, it confirms when the bundle was finished.
-7. Save: the bundle goes into the "bundles" folder under the current folder, or where --out says, with its SHA-256 in a file beside it.
+6. Sign: the upload token in the config signs the bundle, which shows which config it came from.
+7. Timestamp: if a time server is used, it confirms when the bundle was finished.
+8. Save: the bundle goes into the "bundles" folder under the current folder, or where --out says, with its SHA-256 in a file beside it.
 
 The computer's name, the time, and the ids of the bundle, key and token stay readable in the file. Everything found is encrypted.
 

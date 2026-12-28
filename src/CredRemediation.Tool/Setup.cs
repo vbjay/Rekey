@@ -560,7 +560,7 @@ internal static class Setup
     private static int Listed(Deployment d, CredentialStore store)
     {
         var again = HeldUploads.Retry(d.Inbox, store.AllowedNames());
-        if (again > 0) Console.WriteLine($"{again} held bundle(s) are back in the inbox; the intake loads them if nothing else is wrong.");
+        if (again > 0) Console.WriteLine($"{again} held upload(s) are back in the inbox; the intake loads them if nothing else is wrong.");
         Console.WriteLine(store.HostsAllowed().Text);
         return 0;
     }

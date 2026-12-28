@@ -31,7 +31,7 @@ public sealed record AllowedHosts(IReadOnlyList<AllowedHost> Hosts, IReadOnlyLis
     }
 
     /// <summary>What a viewer adds after changing the list.</summary>
-    public static string Retried(int bundles) => bundles == 0 ? "" : $" {bundles} held bundle{(bundles == 1 ? " is" : "s are")} being checked again.";
+    public static string Retried(int bundles) => bundles == 0 ? "" : $" {bundles} held upload{(bundles == 1 ? " is" : "s are")} being checked again.";
 
     private static string Label(string name) => name.Split('.')[0];
     private static bool Eq(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);

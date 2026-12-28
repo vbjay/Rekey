@@ -183,6 +183,8 @@ public sealed record GatherBundle
     public const int CurrentFormatVersion = 1;
     public int FormatVersion { get; init; } = CurrentFormatVersion;
     public Guid BundleId { get; init; } = Guid.NewGuid();
+    /// <summary>True when this only says which computer wants to send: its name and fingerprint, sent before anything is read. Holds no findings.</summary>
+    public bool? CheckIn { get; init; }
     public DateTimeOffset GatheredAtUtc { get; init; } = DateTimeOffset.UtcNow;
     /// <summary>When reading began, by this computer's clock. <see cref="GatheredAtUtc"/> is when it ended.</summary>
     public DateTimeOffset? StartedAtUtc { get; init; }

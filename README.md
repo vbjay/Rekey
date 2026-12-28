@@ -142,6 +142,10 @@ credrem hosts allowed --dir .                              # who has reported, a
 credrem hosts remove web01 --dir .
 ```
 
+**The gatherer asks first.** Before it reads anything, `credgather` sends the intake only its computer's name and fingerprint. If that computer isn't allowed yet, both viewers show a warning card with a short form of the fingerprint, which `credgather` shows too, so you can compare them.
+Press **Add to allowed hosts** on the card and the waiting gatherer goes on by itself: it scans and sends its bundle. It waits 3 minutes (`--wait <minutes>`, or 0 not to wait), then stops with exit code 9, having gathered nothing. Run it again once the host is allowed. Closing the card turns the computer away.
+From the first check-in that is let in, the name belongs to that computer's fingerprint. When the intake can't be reached at all, the gatherer still scans and keeps the encrypted bundle, to be carried by hand.
+
 A bundle from any other computer is held, also while the list is empty. Its warning card has **Add to allowed hosts**: that adds the host, and the intake loads the copy it held, so nothing has to be sent again.
 `credrem accept` adds the host too. (`credrem ingest` and `credrem watch` without `--upload-tokens` work on a database of their own; there the list only counts once it has a name on it.) The list stays when you start a new project. A name is only what the sender says it is, so the list works together with the token and the fingerprint.
 

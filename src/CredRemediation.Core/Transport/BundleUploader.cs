@@ -45,7 +45,7 @@ public static class BundleUploader
     public static Task<UploadResult> UploadAsync(GathererConfig config, string file, Serilog.ILogger? log, CancellationToken ct = default) =>
         UploadAsync(config, () => File.OpenRead(file), Path.GetFileName(file), log, 3, ct, null, null);
 
-    internal static Task<UploadResult> UploadAsync(GathererConfig config, byte[] bundle, string fileName, Serilog.ILogger? log,
+    public static Task<UploadResult> UploadAsync(GathererConfig config, byte[] bundle, string fileName, Serilog.ILogger? log,
         int attempts = 3, CancellationToken ct = default, HttpClient? http = null, TimeSpan? retryAfter = null) =>
         UploadAsync(config, () => new MemoryStream(bundle, writable: false), fileName, log, attempts, ct, http, retryAfter);
 
