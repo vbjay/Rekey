@@ -635,6 +635,7 @@ public sealed class MainWindow : Window
         var amber = Look.Status(CredentialStatus.NeedsRotation).Text;
         var card = new StackPanel { Spacing = 5, Children = { Text(d.Name, weight: FontWeight.SemiBold), Text($"Web farm {d.Farm}", amber, 12) } };
         if (d.Location != d.Name) card.Children.Add(Text(d.Location, Look.Muted, 12));
+        if (d.Advice is not null) card.Children.Add(Text(d.Advice));
         foreach (var (title, found) in d.ByValue())
         {
             card.Children.Add(Text(title, weight: FontWeight.SemiBold));
@@ -646,7 +647,7 @@ public sealed class MainWindow : Window
                     Spacing = 2, Margin = new Thickness(12, 0, 0, 0),
                     Children =
                     {
-                        Row(Text(v.Host), v.CredentialId == current ? Text($"#{v.CredentialId} (this one)") : Btn($"Open #{v.CredentialId}", () => SelectCredentialAsync(v.CredentialId)),
+                        !v.HasCredential ? Text($"{v.Host}, {v.Setting}: {v.Masked}") : Row(Text(v.Setting is null ? v.Host : $"{v.Host}, {v.Setting}"), v.CredentialId == current ? Text($"#{v.CredentialId} (this one)") : Btn($"Open #{v.CredentialId}", () => SelectCredentialAsync(v.CredentialId)),
                             Text(v.Masked), Look.Pill(v.Status, status.Back, status.Text)),
                         Text(v.FilePath, Look.Muted, 12),
                     },
@@ -1200,6 +1201,7 @@ public sealed class MainWindow : Window
         AddFact(facts, "Secret", secretRow);
         AddFact(facts, "Seen", new TextBlock { Text = $"{c.FirstSeen} to {c.LastSeen} on {c.Hosts} ({c.Occurrences} place(s))", TextWrapping = TextWrapping.Wrap });
         AddFact(facts, "Link group", new TextBlock { Text = c.GroupId is { } g ? $"{g}: {_groupNames.GetValueOrDefault(g)}" : "(not linked)" });
+        if (_current.MachineKey is { } use) AddFact(facts, "Used", new SelectableTextBlock { Text = use.Text, TextWrapping = TextWrapping.Wrap });
         if (_current.SameValue.Count > 0)
             AddFact(facts, "Possible reuse", new SelectableTextBlock { Text = "Same value, not linked: " + string.Join("; ", _current.SameValue.Select(o => $"#{o.Id} {o.DisplayName}")), TextWrapping = TextWrapping.Wrap });
         _detail.Children.Add(facts);

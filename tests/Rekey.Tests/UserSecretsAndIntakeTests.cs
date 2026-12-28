@@ -220,7 +220,7 @@ public class IntakeEndToEndTests
 
         using var store = CredentialStore.Open(StoreProvider.Sqlite, File.ReadAllText(deploy.Secret("db_connection")).Trim(), File.ReadAllText(deploy.Secret("db_key")).Trim(), false);
         Assert.Equal(18, store.ListCredentials().Count);
-        Assert.Empty(store.ListGroups()); // matches wait for approval
+        Assert.StartsWith("Machine key: ", Assert.Single(store.ListGroups()).Label); // all other matches wait for approval
     }
 
     [Fact]

@@ -185,6 +185,7 @@ public sealed partial class CredentialStore : IDisposable
 
         long files = 0, found = 0, errors = 0;
         int reappeared = 0, findings = 0;
+        var machineKeys = false;
         HashSet<long> created = [];
         HashSet<Guid> places = []; // a hash of each, because asking the database for every finding takes longer the more there are
         foreach (var part in parts)
@@ -197,6 +198,7 @@ public sealed partial class CredentialStore : IDisposable
         Exec("UPDATE bundles SET file_count = @files, finding_count = @found, error_count = @errors WHERE id = @bundleId", new { files, found, errors, bundleId });
 
         var (rotated, partly, replacements) = Spans.Run("detect rotations", _ => DetectRotations(bundleId, now));
+        if (machineKeys) Spans.Run("link machine keys", _ => { LinkMachineKeys(); return true; });
         scope.Commit();
         created.ExceptWith(replacements);
         _changes.RemoveAll(c => replacements.Contains(c.CredentialId));
@@ -219,11 +221,12 @@ public sealed partial class CredentialStore : IDisposable
 
         void AddFinding(Finding f)
         {
+            machineKeys |= f.Kind is CredentialKind.MachineKeyValidationKey or CredentialKind.MachineKeyDecryptionKey;
             var hash = f.Hash;
             if (hash is not null) CheckSalt(hash);
             var fingerprint = hash is null
                 ? Fingerprint($"novalue|{bundle.Host.MachineName}|{PathKey.Of(f.FilePath)}|{f.Location}", null)
-                : Fingerprint(f.Scope.Length > 0 ? f.Scope : SettingIdentity.Key(f.Name, f.Location, f.FilePath), hash);
+                : Fingerprint(MachineKeyKinds.Contains(f.Kind.ToString()) ? MachineKeyIdentity(bundle.Host.MachineName, f.Name, f.FilePath) : f.Scope.Length > 0 ? f.Scope : SettingIdentity.Key(f.Name, f.Location, f.FilePath), hash);
             var credId = Scalar<long?>("SELECT id FROM credentials WHERE fingerprint = @fingerprint", new { fingerprint });
             if (credId is null)
             {

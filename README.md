@@ -291,6 +291,8 @@ Each credential is identified by service + host + port/instance + login + secret
 
 Ports: a missing port means the service default (1433 for SQL Server). Named instances match by instance name, not port.
 
+* **Machine keys** are kept per site and per machine level (the .NET Framework's own `web.config` and `machine.config`, 32-bit and 64-bit together), on each host. In a web farm it is one site or machine level for all its hosts. All keys of one are linked automatically, also when they differ, because one new pair has to go everywhere. That follows when you change a farm. The same key for another site or on a host outside the farm is a credential of its own. Unlink one and it stays unlinked. The lists name each after what it is for, and *Group by what a machine key is for* puts them together.
+
 ## Web farms: hosts that should have the same settings
 
 Link the hosts that run the same sites, and rekey tells you when a setting has another secret on one of them, for example because a password was only changed on two of three servers.
@@ -298,6 +300,10 @@ Link the hosts that run the same sites, and rekey tells you when a setting has a
 * **Link:** on the Hosts tab, pick the hosts (check them in the web viewer, Ctrl or Shift+click in the desktop viewer), type a name if you like, and **Link as web farm**. Without a name they join the farm one of them is already in, or become "Web farm 1". Change the name later with the box above the list. A host is in one farm at most.
 * **Alerts:** the details of a credential and of a host have a warning section with a card for each setting that differs: which hosts agree on a value, with the credential, its status and the file. The Hosts tab says how many settings differ. The same is in the Markdown of a credential and in the full report, which also has a section about web farms. No secret is shown; hosts with the same value number have the same secret.
 * **What is compared:** the secret at the same place in the file of the same name, as each host had it in its latest scan. The site may be in another folder on each host. When one host has several files of that name, only files with the same path are compared.
+* **Machine keys** are compared per ASP.NET Framework site, not per file. A site uses its own `machineKey`, or else that of a site above it, the .NET Framework's root `web.config` or its `machine.config`, or else keys that ASP.NET makes itself.
+  In WSL the gatherer reads those of the Windows around it, under `/mnt/c/Windows`. IIS's list of sites may need WSL to be started from a terminal that runs as administrator: when it can't be read, the bundle says so and sites are matched by folder. On a Linux that only has a copy or a share of a site, a missing key counts as unknown, and nothing is said about that site.
+  You get a warning when a site's keys or algorithms aren't the same on every host. Keys that ASP.NET makes always differ, so a site that relies on them on several hosts gets one too; a site with its own `machineKey` doesn't.
+  The same site is found by its folder, then by its IIS name when the folders differ, never by site number. A site that only one host has isn't compared, nor are ASP.NET Core sites and those without a `system.web` section. A credential's details say which sites use a machine key.
 * **What isn't:** a setting that a host doesn't have, settings without a secret (or a connection string where only the server or login differs), Key Vault secrets, whole login files, and settings marked `false_positive` on all hosts.
 * Farms belong to the project: an export takes them along, and a new project starts without.
 

@@ -15,6 +15,9 @@ public sealed record FarmView(string Name, IReadOnlyList<string> Hosts, IReadOnl
 /// <param name="Location">Where in the file it is.</param>
 public sealed record FarmDifference(string Farm, string Name, string Location, IReadOnlyList<FarmValue> Values)
 {
+    /// <summary>What it means and what to do about it, when there is more to say than that they differ.</summary>
+    public string? Advice { get; init; }
+
     /// <summary>What a list of these is called.</summary>
     public static string Heading(int count) => $"{count} {(count == 1 ? "setting has" : "settings have")} different values";
 
@@ -28,7 +31,15 @@ public sealed record FarmDifference(string Farm, string Name, string Location, I
 }
 
 /// <param name="Value">Hosts with the same number have the same secret. 1 is what most of them have. Masked secrets can look alike when they aren't.</param>
-public sealed record FarmValue(int Value, string Host, string FilePath, long CredentialId, string Masked, string Status, string GatheredAt);
+public sealed record FarmValue(int Value, string Host, string FilePath, long CredentialId, string Masked, string Status, string GatheredAt)
+{
+    /// <summary>Which setting it is, when the difference is about several together.</summary>
+    public string? Setting { get; init; }
+
+    /// <summary>False for a key that ASP.NET makes itself: there is no credential to open then.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasCredential => CredentialId != 0;
+}
 
 /// <summary>Farms belong to the project: a new one starts without, and an exported one takes them along.</summary>
 public sealed partial class CredentialStore
@@ -64,6 +75,7 @@ public sealed partial class CredentialStore
         var members = farm.Hosts.Concat(picked).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
         if (members.Count < 2) throw new ArgumentException("A web farm needs at least two hosts.");
         SaveFarms([.. Without(farms, picked).Where(f => !Same(f, name)), farm with { Hosts = members }]);
+        LinkMachineKeys(); // for all its hosts together now
         scope.Commit();
         return farm.Name;
 
@@ -80,6 +92,7 @@ public sealed partial class CredentialStore
         if (clean.Length == 0) throw new ArgumentException("Enter a name for the web farm.");
         if (farms.Any(f => f != farm && f.Name.Equals(clean, StringComparison.OrdinalIgnoreCase))) throw new ArgumentException($"There already is a web farm '{clean}'.");
         SaveFarms(farms.Select(f => f == farm ? f with { Name = clean } : f));
+        LinkMachineKeys(); // the name is in theirs
         scope.Commit();
         return clean;
     }
@@ -91,6 +104,7 @@ public sealed partial class CredentialStore
         var farms = Farms();
         var after = Without(farms, hosts.Select(h => h.Trim()).ToList());
         SaveFarms(after);
+        LinkMachineKeys(); // for each host by itself again
         scope.Commit();
         return farms.Sum(f => f.Hosts.Count) - after.Sum(f => f.Hosts.Count);
     }
@@ -127,10 +141,20 @@ public sealed partial class CredentialStore
         var farms = Farms();
         if (farms.Count == 0) return [];
         var sightings = CurrentSightings(farms.SelectMany(f => f.Hosts).ToHashSet(StringComparer.OrdinalIgnoreCase));
-        return farms.Select(f => new FarmView(f.Name, f.Hosts, Differences(f, sightings.Where(s => f.Hosts.Contains(s.Host, StringComparer.OrdinalIgnoreCase))))).ToList();
+        var sites = SiteKeys(farms.SelectMany(f => f.Hosts).ToHashSet(StringComparer.OrdinalIgnoreCase));
+        return farms.Select(f => new FarmView(f.Name, f.Hosts, Differences(f, sightings, sites))).ToList();
     }
 
-    private static List<FarmDifference> Differences(Farm farm, IEnumerable<FarmSighting> sightings) =>
+    private static List<FarmDifference> Differences(Farm farm, List<FarmSighting> all, List<HostSite> allSites)
+    {
+        var sightings = all.Where(s => farm.Hosts.Contains(s.Host, StringComparer.OrdinalIgnoreCase)).ToList();
+        var sites = allSites.Where(s => farm.Hosts.Contains(s.Host, StringComparer.OrdinalIgnoreCase)).ToList();
+        // Machine keys are compared by site, wherever the site gets them from. A key that no site uses doesn't matter.
+        var known = sites.Select(s => s.Host).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return [.. MachineKeyDifferences(farm, sites, sightings), .. SettingDifferences(farm, sightings.Where(s => !(known.Contains(s.Host) && IsMachineKey(s.Location))))];
+    }
+
+    private static List<FarmDifference> SettingDifferences(Farm farm, IEnumerable<FarmSighting> sightings) =>
         sightings.GroupBy(s => (File: PathKey.FileName(s.FilePath), s.Location))
             // The site can be in another folder on each host. When a host has several files of that name, only the same path is the same setting.
             .SelectMany(g => g.GroupBy(s => s.Host, StringComparer.OrdinalIgnoreCase).Any(h => h.Select(s => PathKey.Of(s.FilePath)).Distinct().Count() > 1)

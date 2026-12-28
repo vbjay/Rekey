@@ -9,6 +9,7 @@
                 <li @key="(d.Farm, d.Location, d.Values[0].FilePath)">
                     <div class="warning-top"><strong>@d.Name</strong><span class="tag">Web farm @d.Farm</span></div>
                     @if (d.Location != d.Name) { <p class="mono">@d.Location</p> }
+                    @if (d.Advice is not null) { <p>@d.Advice</p> }
                     @foreach (var (title, found) in d.ByValue())
                     {
                         <p><strong>@title</strong></p>
@@ -16,8 +17,8 @@
                             @foreach (var v in found)
                             {
                                 <li>
-                                    @v.Host: @if (v.CredentialId == Current) { <span>#@v.CredentialId (this one)</span> } else { <button class="link" @onclick="() => Open.InvokeAsync(v.CredentialId)">#@v.CredentialId</button> }
-                                    <span class="mono">@v.Masked</span> <span class="status @v.Status">@v.Status</span><br /><span class="mono muted">@v.FilePath</span>
+                                    @v.Host@(v.Setting is null ? "" : $", {v.Setting}"): @if (!v.HasCredential) { } else if (v.CredentialId == Current) { <span>#@v.CredentialId (this one)</span> } else { <button class="link" @onclick="() => Open.InvokeAsync(v.CredentialId)">#@v.CredentialId</button> }
+                                    <span class="mono">@v.Masked</span> @if (v.HasCredential) { <span class="status @v.Status">@v.Status</span> }<br /><span class="mono muted">@v.FilePath</span>
                                 </li>
                             }
                         </ul>

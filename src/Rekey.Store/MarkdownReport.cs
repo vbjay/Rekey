@@ -96,7 +96,9 @@ public static class MarkdownReport
         if (c.Endpoint.Length > 0) sb.AppendLine($"- **Endpoint:** {Code(c.Endpoint)}");
         sb.AppendLine($"- **Secret:** {Code(c.Masked)} (masked)");
         sb.AppendLine($"- **Seen:** {Esc(c.FirstSeen)} to {Esc(c.LastSeen)} on {Esc(c.Hosts)}, {c.Occurrences} place(s)");
-        sb.AppendLine($"- **Link group:** {c.GroupId?.ToString() ?? "not linked"}").AppendLine();
+        sb.AppendLine($"- **Link group:** {c.GroupId?.ToString() ?? "not linked"}");
+        if (d.MachineKey is { } use) sb.AppendLine($"- **Used:** {Esc(use.Text)}");
+        sb.AppendLine();
 
         WriteDifferences(sb, d.Differences, level + 1);
         if (d.Findings.Count > 0)
@@ -133,8 +135,9 @@ public static class MarkdownReport
     {
         sb.AppendLine($"{new string('#', Math.Clamp(level, 1, 6))} {Esc(d.Name)}").AppendLine();
         sb.AppendLine(Esc(d.Text)).AppendLine();
+        if (d.Advice is not null) sb.AppendLine(Esc(d.Advice)).AppendLine();
         sb.AppendLine("| Host | Value | Credential | Masked | Status | File | Location |").AppendLine("|---|---:|---:|---|---|---|---|");
-        foreach (var v in d.Values) sb.AppendLine($"| {Cell(v.Host)} | {v.Value} | #{v.CredentialId} | {Code(v.Masked)} | {Cell(v.Status)} | {Code(v.FilePath)} | {Code(d.Location)} |");
+        foreach (var v in d.Values) sb.AppendLine($"| {Cell(v.Host)} | {v.Value} | {(v.HasCredential ? "#" + v.CredentialId : "")} | {(v.Setting is null ? "" : Cell(v.Setting) + ": ")}{Code(v.Masked)} | {Cell(v.Status)} | {Code(v.FilePath)} | {Code(d.Location)} |");
         sb.AppendLine();
     }
 

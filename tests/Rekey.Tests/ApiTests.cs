@@ -229,7 +229,7 @@ public class ApiTests
         Assert.All(secrets, s => Assert.DoesNotContain(s, lists));
         Assert.DoesNotContain(typeof(IFindings).GetMethods(), m => m.Name.Contains("reveal", StringComparison.OrdinalIgnoreCase));
         // New passwords for the scripts aren't kept or logged.
-        var entry = new RemediationEntry([all[0].Id], "x", "fake-new-value-123");
+        var entry = new RemediationEntry([all.First(c => c.GroupId is null).Id], "x", "fake-new-value-123");
         await viewer.MakeRemediationAsync([entry]);
         Assert.DoesNotContain(api.Log.Lines, l => l.Contains("fake-new-value-123", StringComparison.Ordinal));
     }

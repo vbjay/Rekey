@@ -161,7 +161,7 @@ public class LinkManagementTests
         using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
         store.Ingest(await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false }));
         using var viewer = new FindingsViewer(store);
-        var ids = (await viewer.CredentialsAsync()).Select(c => c.Id).ToList();
+        var ids = (await viewer.CredentialsAsync()).Where(c => c.GroupId is null).Select(c => c.Id).ToList();
         var g = await viewer.LinkAsync(ids[..3], null);
         store.Unlink(ids[0]); // for example 'rekey unlink'
         await Assert.ThrowsAsync<InvalidOperationException>(viewer.UndoLinkingAsync);

@@ -133,6 +133,8 @@ public sealed partial class CredentialStore
         // Where something linked to the credential still has another value than the new one, going by the latest bundle of each host.
         List<Sighting> NotChangedYet(long id, Sighting to) => latestOf.Where(s => s.CredentialId != id && state[s.CredentialId].Fingerprint != state[to.CredentialId].Fingerprint
             && state[s.CredentialId].Status is CredentialStatus.NeedsRotation or CredentialStatus.InProgress or CredentialStatus.Current
+            // The other key of a machineKey is another secret: this one is rotated without it.
+            && !(s.Kind != to.Kind && MachineKeyKinds.Contains(s.Kind) && MachineKeyKinds.Contains(to.Kind))
             && (state[id].GroupId is { } g && state[s.CredentialId].GroupId == g || SameOnFarm(id, s, to))).ToList();
 
         bool SameOnFarm(long id, Sighting s, Sighting to)

@@ -52,8 +52,9 @@ public class StoreTests
         Assert.True(s.Ingest(b1).AlreadyIngested);
 
         var r2 = s.Ingest(await ScanSamples("WEB02"));
-        // Same configs gathered from a second web server: nothing new, each credential now seen on two hosts.
-        Assert.Equal(0, r2.NewCredentials);
+        // Same configs gathered from a second web server: each credential is now seen on two hosts. Only machine keys are kept per host.
+        Assert.Equal(2, r2.NewCredentials);
+        Assert.Equal(4, s.ListCredentials().Count(c => c.Kind.StartsWith("MachineKey", StringComparison.Ordinal)));
         var stripe = s.ListCredentials(new CredentialFilter { Search = "StripeKey" }).Single();
         Assert.Equal(2, stripe.HostCount);
         Assert.True(stripe.Holds("sk_test_FAKEFAKEFAKEFAKE1234"));

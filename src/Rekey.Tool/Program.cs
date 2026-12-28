@@ -415,7 +415,8 @@ FarmCommand(new Command("list", "List the web farms, and the settings whose secr
         foreach (var d in f.Differences)
         {
             Console.WriteLine($"    DIFFERENT: {d.Name}");
-            foreach (var v in d.Values) Console.WriteLine($"        {v.Host}: value {v.Value}, #{v.CredentialId} {v.Masked} ({v.Status}) in {v.FilePath}, {d.Location}");
+            if (d.Advice is not null) Console.WriteLine($"        {d.Advice}");
+            foreach (var v in d.Values) Console.WriteLine($"        {v.Host}: value {v.Value}, {(v.Setting is null ? "" : v.Setting + ": ")}{(v.HasCredential ? $"#{v.CredentialId} {v.Masked} ({v.Status})" : v.Masked)} in {v.FilePath}, {d.Location}");
         }
     }
     return 0;
