@@ -1,6 +1,7 @@
 #!/bin/sh
 # The part of unlock.sh that needs root; docker-up.sh and docker-reset.sh run it with sudo. Keeps the unlock key sealed to this computer with systemd-creds, and makes a service
 # that unseals it into memory when the computer starts, and opens the encrypted disk, all before Docker.
+# A second service empties a volume's folder on that disk when Docker deletes the volume, as 'docker compose down -v' does: Docker itself leaves such a folder alone.
 # In WSL, Windows encrypts the key first (DPAPI, for the Windows account that runs WSL): a copy of the WSL disk, as 'wsl --export' makes, then doesn't open on another computer.
 # Usage, with the unlock key on the input:  seal.sh key  <unit> <user id> <powershell>          only the key. <powershell> is the path of powershell.exe in WSL, or - elsewhere
 #                                           seal.sh open <unit> <user id> <powershell>          and the disk that is there. Nothing changes when the key doesn't open it
@@ -10,16 +11,21 @@ set -eu; umask 077
 what="$1"; unit="$2"
 case "$unit" in rekey-unlock-*[!a-z0-9_-]* | rekey-unlock-) echo "error: bad name $unit" >&2; exit 1 ;; rekey-unlock-*) ;; *) echo "error: bad name $unit" >&2; exit 1 ;; esac
 sealed="/etc/rekey/$unit.cred"; service="/etc/systemd/system/$unit.service"; opener="/etc/rekey/$unit.sh"
+wiper="/etc/rekey/$unit-wipe.sh"; wipe="/etc/systemd/system/$unit-wipe.service"
 store=/var/lib/rekey; disk="$store/$unit.img"; at="$store/$unit"
 
 close_disk() {
-  if mountpoint -q "$at" 2>/dev/null; then umount "$at"; fi
-  if [ -e "/dev/mapper/$unit" ]; then cryptsetup close "$unit"; fi
+  local p
+  if [ ! -e "/dev/mapper/$unit" ]; then return 0; fi
+  # Every WSL session has its own list of what is mounted, and the disk stays in use until it is unmounted in all of them.
+  for p in $(lsns -n -r -t mnt -o PID); do nsenter -t "$p" -m umount "$at" 2>/dev/null || true; done
+  cryptsetup close "$unit" || { echo "error: something still uses the encrypted disk, so it was not deleted. Restart Linux (in WSL: 'wsl --shutdown' in Windows, which stops everything in WSL) and run this again." >&2; exit 1; }
 }
 if [ "$what" = forget ]; then
+  if [ -e "$wipe" ]; then systemctl disable --now --quiet "$unit-wipe.service"; fi
   if [ -e "$service" ]; then systemctl disable --now --quiet "$unit.service"; fi
   close_disk
-  rm -f "$service" "$sealed" "$opener" "$disk"
+  rm -f "$wipe" "$wiper" "$service" "$sealed" "$opener" "$disk"
   if [ -d "$at" ]; then rmdir "$at"; fi
   systemctl daemon-reload
   exit 0
@@ -109,3 +115,34 @@ systemctl daemon-reload
 systemctl enable --quiet "$unit.service"
 systemctl restart "$unit.service"
 [ "$(cat "/run/$unit/key")" = "$plain" ] || { echo "error: the unlock key could not be read back." >&2; exit 1; }
+if [ "$what" = key ]; then exit 0; fi
+
+cat > "$wiper" <<WIPE
+#!/bin/sh
+# Written by scripts/seal.sh. The service $unit-wipe runs this. It ends when Docker stops, and is started again.
+docker events --filter type=volume --filter event=destroy --format '{{.Actor.ID}}' | while read -r volume; do
+  case "\$volume" in ${unit#rekey-unlock-}_config | ${unit#rekey-unlock-}_pgdata | ${unit#rekey-unlock-}_seqdata) ;; *) continue ;; esac
+  folder="$at/\${volume#${unit#rekey-unlock-}_}"
+  if ! mountpoint -q $at || docker volume inspect "\$volume" >/dev/null 2>&1; then continue; fi
+  if find "\$folder" -xdev -mindepth 1 -delete; then chown 0:0 "\$folder"; chmod 755 "\$folder"; echo "Docker deleted the volume \$volume, so its files are deleted too."; fi
+done
+WIPE
+cat > "$wipe" <<UNIT
+[Unit]
+Description=Deletes the files of rekey volumes that Docker deletes
+Requires=$unit.service
+After=$unit.service docker.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/bin/sh $wiper
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+chmod 644 "$wipe"
+systemctl daemon-reload
+systemctl enable --quiet "$unit-wipe.service"
+systemctl restart "$unit-wipe.service"

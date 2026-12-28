@@ -47,6 +47,13 @@ encrypted_volumes() { # on the disk. With Compose's labels, so it takes them for
   done
 }
 
+disk_is_empty() { # its service (seal.sh) empties it when the volumes are deleted, which can take a moment
+  [ -s "$unlock_key" ] || return 1
+  # Asks Docker, because a WSL session may not see what is mounted. 'lost+found' is there when the disk is.
+  docker run --rm --user 0 --network none -v "${unlock_disk%.img}:/v:ro" --entrypoint sh "$(intake_image)" -c \
+    '[ -d /v/lost+found ] || exit 1; for n in 1 2 3 4 5 6 7 8 9 10; do [ -n "$(find /v/config /v/pgdata /v/seqdata -mindepth 1 -print -quit)" ] || exit 0; sleep 0.5; done; exit 1'
+}
+
 # The service failed or didn't run: once more, before asking for the key.
 try_again() {
   if [ ! -s "$unlock_key" ] && [ -e "/etc/systemd/system/$unlock_unit.service" ] && can_seal >/dev/null; then
@@ -61,11 +68,20 @@ prepare_unlock() {
   if ! $some; then
     if [ "$off" = off ] && [ ! -e "$unlock_disk" ]; then return 0; fi
     why="$(can_seal disk)" || no "the Docker volumes can't be encrypted: $why. To go on without: REKEY_LOCK=off scripts/docker-up.sh"
-    if [ -e "$unlock_disk" ]; then
+    if [ -e "$unlock_disk" ] && disk_is_empty; then # after 'docker compose down -v'
+      if [ "${1:-}" != prepare ]; then
+        encrypted_volumes
+        export REKEY_UNLOCK="$unlock_key" REKEY_LOCK_NEW=1
+        return 0
+      fi
+    elif [ -e "$unlock_disk" ]; then # the volumes went some other way, such as with Docker itself: that may not have been meant
       [ -t 0 ] || no "the Docker volumes are gone, but the encrypted disk they were on is still there. Run this in a terminal to choose, or delete it with scripts/docker-reset.sh."
-      echo "The Docker volumes are gone, but the encrypted disk they were on is still there ($unlock_disk)."
-      read -r -p "Type delete to delete it for good and start new, or press Enter to use it again: " answer || answer=""
-      if [ "$answer" != delete ]; then
+      echo
+      echo "The Docker volumes are gone, but their data is NOT: the keys, findings and logs of the earlier deployment are still on its encrypted disk, $unlock_disk"
+      echo "  delete   Recommended. Deletes that data for good and starts with an empty database."
+      echo "  keep     Uses it again: the old findings come back. Only for when the volumes were lost by mistake."
+      while [ "$answer" != delete ] && [ "$answer" != keep ]; do read -r -p "Type delete or keep: " answer || no "no answer, so nothing was changed."; done
+      if [ "$answer" = keep ]; then
         try_again
         if [ ! -s "$unlock_key" ]; then ask_key; printf %s "$key" | seal open; fi
         encrypted_volumes

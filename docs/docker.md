@@ -632,7 +632,8 @@ cat /run/rekey-unlock-rekey/key
 Volumes from before, and those that `docker compose up` makes without the script, are not encrypted, and can't be where they are; the script then locks only the two files. To change that, start over with `scripts/docker-reset.sh`, or [move them](#backup-and-restore). A deployment in a
 folder (`REKEY_DIR`) and one with plain `docker run` are not encrypted.
 
-After `docker compose down -v`, the disk with the deleted deployment is still there, encrypted. The next `scripts/docker-up.sh` asks whether to delete it or use it again; `scripts/docker-reset.sh` deletes it at once.
+`docker compose down -v` deletes the data here too. Docker itself would leave it on the disk, so a second service, `rekey-unlock-rekey-wipe`, deletes a volume's files as soon as Docker deletes the volume. The empty disk and its unlock key stay for the next deployment; `scripts/docker-reset.sh` deletes those as well. If the volumes
+are gone but their files aren't, such as after a new installation of Docker, `scripts/docker-up.sh` asks: `delete` (recommended) starts empty, `keep` brings the old findings back.
 
 ## Backup and restore
 
