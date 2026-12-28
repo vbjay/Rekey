@@ -78,6 +78,9 @@ public class MetadataTests
         if (OperatingSystem.IsWindows()) return;
         Assert.Equal("root (sudo by ann)", RunBy.From(null, null, "root", "ann").User);
         Assert.Equal("unknown", RunBy.From(null, null, "").User);
+        Assert.Equal("srv1.corp.example.test", RunBy.NameWithin(Task.FromResult<string?>("srv1.corp.example.test"), TimeSpan.Zero));
+        Assert.Null(RunBy.NameWithin(new TaskCompletionSource<string?>().Task, TimeSpan.FromMilliseconds(20))); // DNS doesn't answer
+        Assert.Null(RunBy.NameWithin(Task.FromException<string?>(new InvalidOperationException()), TimeSpan.Zero));
     }
 
     [Fact]

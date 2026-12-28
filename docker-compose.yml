@@ -196,6 +196,8 @@ services:
       - "127.0.0.1:${GUI_PORT:-8544}:8444"
     environment:
       CREDREM_API_URL: "https://api:8445"
+      CREDREM_HOST_USER: "${CREDREM_HOST_USER:-}"         # in its log entries
+      CREDREM_HOST_NAME: "${CREDREM_HOST_NAME:-}"
       CREDREM_LINK_FILE: /run/credrem/viewer-link
       CREDREM_GUI_PUBLISHED_PORT: "${GUI_PORT:-8544}"   # only used to print the right viewer link
     volumes:

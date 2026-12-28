@@ -448,6 +448,8 @@ through decrypting and storing to finding rotated secrets. Useful searches:
 **Who** is the name of the viewer config (`Viewer`), which the API takes from its token. The web viewer has one config for everybody who uses it, so give each person a config of their own (`credrem viewer-config`) when you need to tell people apart.
 `credrem` commands are recorded with the user and computer that ran them, and only with arguments that can't be secret. Setup commands aren't recorded.
 
+Every entry also has `MachineName` and `UserName`: the computer that part runs on (its full name, or the short one when it has no domain or DNS doesn't answer) and the account that started it, for example `Part = 'desktop viewer' and MachineName like 'LAPTOP1%'`. WSL has the same full name as the Windows it runs in. For the web viewer, the API and the intake that is whoever started them, not who uses them; the computer a bundle came from is `Host`. In Docker, `docker-up.sh` passes on the real names; with plain `docker compose up` they are the container's. A viewer says this itself, so for who did something go by `Viewer`.
+
 The viewers can't reach Seq. They hand their logs to the API, which passes them on and writes the part and the config's name itself. So an entry whose part is a viewer is what that viewer said; what the API did is under `Part = 'API'`.
 
 Seq is a log, not a vault: its administrator can delete entries. For an audit trail that must last, keep a copy elsewhere.

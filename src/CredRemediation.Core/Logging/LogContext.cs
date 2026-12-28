@@ -42,12 +42,28 @@ public static class LogContext
         public void Dispose() => _of.Value = _before;
     }
 
+    /// <summary>Which computer the program runs on (its full name if it has one), and as whom. In a container: those docker-up.sh told it.</summary>
+    public const string MachineName = "MachineName", UserName = "UserName";
+
     /// <param name="part">What the program is when nothing says otherwise.</param>
     internal sealed class Enricher(string part) : ILogEventEnricher
     {
+        private readonly string _user = Metadata.RunBy.Names(TimeSpan.FromSeconds(2)).User;
+        private volatile string? _machine;
+        private long _asked = Environment.TickCount64;
+
+        private string Machine()
+        {
+            if (_machine is { } known && Environment.TickCount64 - _asked < 1000) return known;
+            _asked = Environment.TickCount64;
+            return _machine = Metadata.RunBy.Names(TimeSpan.Zero).Machine; // the full name can still arrive
+        }
+
         public void Enrich(LogEvent e, ILogEventPropertyFactory properties)
         {
             e.AddPropertyIfAbsent(properties.CreateProperty(Part, CurrentPart.Value ?? part));
+            e.AddPropertyIfAbsent(properties.CreateProperty(MachineName, Machine()));
+            e.AddPropertyIfAbsent(properties.CreateProperty(UserName, _user));
             if (CurrentAnalyzer.Value is { } analyzer) e.AddPropertyIfAbsent(properties.CreateProperty(Analyzer, analyzer));
         }
     }

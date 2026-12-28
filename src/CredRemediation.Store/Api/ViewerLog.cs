@@ -44,7 +44,10 @@ public static class ViewerLog
             .Select(f => new LogEventProperty(f.Key, Value(f.Key, f.Value)))
             .Append(new(LogContext.Part, new ScalarValue(known ? part : "viewer")))
             .Append(new("Program", new ScalarValue(part switch { Parts.WebViewer => "credrem-web", Parts.DesktopViewer => "credrem-desktop", _ => "viewer" })))
-            .Append(new("Viewer", new ScalarValue(viewer)));
+            .Append(new("Viewer", new ScalarValue(viewer))).ToList();
+        // What the viewer didn't say must not be filled in with the API's own computer and account.
+        foreach (var name in new[] { LogContext.MachineName, LogContext.UserName })
+            if (!facts.Exists(f => f.Name == name)) facts.Add(new(name, new ScalarValue("unknown")));
         return new LogEvent(entry.At, Enum.IsDefined(entry.Level) ? entry.Level : LogEventLevel.Information, entry.Error is { } error ? new ViewerError(Short(error)) : null,
             new MessageTemplateParser().Parse(Short(entry.Text)), facts, Id(entry.Trace, 32) ? ActivityTraceId.CreateFromString(entry.Trace) : default, Id(entry.Span, 16) ? ActivitySpanId.CreateFromString(entry.Span) : default);
     }

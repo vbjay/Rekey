@@ -62,6 +62,8 @@ public class AuditTests
             var events = api.Log.Events.Where(e => (string?)Fact(e, "Program") == "credrem-desktop").ToList();
             Assert.Equal(2, events.Count);
             Assert.All(events, e => { Assert.Equal("alex", Fact(e, "Viewer")); Assert.Equal(Parts.DesktopViewer, Fact(e, LogContext.Part)); });
+            var here = CredRemediation.Core.Metadata.RunBy.Current;
+            Assert.All(api.Log.Events, e => Assert.Equal((here.Fqdn ?? here.Machine, here.User), ((string?)Fact(e, "MachineName"), (string?)Fact(e, "UserName"))));
             Assert.Equal((LogEventLevel.Warning, 3L), (events[1].Level, Fact(events[1], "Count")));
             Assert.Contains("broken", events[1].Exception!.ToString());
             Assert.DoesNotContain(config.Token, All(api.Log));
@@ -89,6 +91,7 @@ public class AuditTests
         Assert.IsType<System.Diagnostics.ActivitySpanId>(Fact(e, "ParentSpanId"));
         Assert.Equal("viewer", Fact(e, LogContext.Part));
         Assert.False(e.Properties.ContainsKey("not a name"));
+        Assert.Equal("unknown", Fact(e, LogContext.MachineName)); // not the API's
         Assert.Null(ViewerLog.Read(new(DateTimeOffset.UtcNow, LogEventLevel.Information, "x", facts, null, "zz", "0000000000000000"), Parts.WebViewer, "alex").TraceId is { } t && t != default ? t : null);
     }
 

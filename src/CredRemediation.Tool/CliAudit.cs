@@ -21,9 +21,8 @@ internal static class CliAudit
         {
             if (IntakeConfig.Load(config).SeqUrl is null) return;
             using var log = SeqLogs.ForDeployment("credrem", Parts.CommandLine, new KnownSecrets(), config);
-            log.Audit("RunCommand").ForContext("Outcome", exitCode == 0 ? "Done" : "Failed").Information("{Command} run by {User} on {Computer}, exit code {ExitCode}: {Arguments}", about.Command,
-                Environment.GetEnvironmentVariable("CREDREM_HOST_USER") is { Length: > 0 } user ? user : Environment.UserName,
-                Environment.GetEnvironmentVariable("CREDREM_HOST_NAME") is { Length: > 0 } computer ? computer : Environment.MachineName, exitCode, about.Arguments);
+            var (user, computer) = CredRemediation.Core.Metadata.RunBy.Names(TimeSpan.FromSeconds(2));
+            log.Audit("RunCommand").ForContext("Outcome", exitCode == 0 ? "Done" : "Failed").Information("{Command} run by {User} on {Computer}, exit code {ExitCode}: {Arguments}", about.Command, user, computer, exitCode, about.Arguments);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.Text.Json.JsonException) { } // the command itself worked
     }

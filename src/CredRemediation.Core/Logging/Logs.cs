@@ -63,6 +63,6 @@ public static class Logs
         }
 
         private static IEnumerable<string> Tags(LogEvent e) => e.Properties
-            .Where(p => p.Key is not (LogContext.Part or "Program" or "SpanStartTimestamp" or "ParentSpanId" or "SpanKind" or "SourceContext" or "ActivitySource")).Select(p => $"{p.Key}: {p.Value}");
+            .Where(p => p.Key is not (LogContext.Part or LogContext.MachineName or LogContext.UserName or "Program" or "SpanStartTimestamp" or "ParentSpanId" or "SpanKind" or "SourceContext" or "ActivitySource")).Select(p => $"{p.Key}: {p.Value}");
     }
 }
