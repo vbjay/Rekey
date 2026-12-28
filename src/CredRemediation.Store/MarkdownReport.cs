@@ -21,6 +21,7 @@ public static class MarkdownReport
         var creds = await viewer.CredentialsAsync(filter);
         var groups = await viewer.GroupsAsync();
         var hosts = await viewer.HostsAsync();
+        var farms = await viewer.FarmsAsync();
         var sb = new StringBuilder();
 
         sb.AppendLine("# Credential remediation report").AppendLine();
@@ -62,10 +63,22 @@ public static class MarkdownReport
         }
 
         sb.AppendLine("## Hosts").AppendLine();
-        sb.AppendLine("| Machine | FQDN | OS | Credentials | Bundles | Last gathered |").AppendLine("|---|---|---|---:|---:|---|");
+        sb.AppendLine("| Machine | FQDN | OS | Web farm | Credentials | Bundles | Last gathered |").AppendLine("|---|---|---|---|---:|---:|---|");
         foreach (var h in hosts)
-            sb.AppendLine($"| {Cell(h.MachineName)} | {Cell(h.Fqdn ?? "")} | {Cell(h.Os ?? "")} | {h.Credentials} | {h.Bundles} | {Cell(h.LastSeen)} |");
+            sb.AppendLine($"| {Cell(h.MachineName)} | {Cell(h.Fqdn ?? "")} | {Cell(h.Os ?? "")} | {Cell(h.Farm ?? "")} | {h.Credentials} | {h.Bundles} | {Cell(h.LastSeen)} |");
         sb.AppendLine();
+
+        if (farms.Count > 0)
+        {
+            sb.AppendLine("## Web farms").AppendLine();
+            foreach (var f in farms)
+            {
+                sb.AppendLine($"### {Esc(f.Name)}").AppendLine();
+                sb.AppendLine($"Hosts: {Esc(string.Join(", ", f.Hosts))}").AppendLine();
+                if (f.Differences.Count == 0) sb.AppendLine("No setting has different secrets on these hosts.").AppendLine();
+                WriteDifferences(sb, f.Differences, 4);
+            }
+        }
 
         sb.AppendLine("## Credential details").AppendLine();
         foreach (var c in creds.OrderBy(c => StatusOrder(c.Status)).ThenBy(c => c.Id))
@@ -85,6 +98,7 @@ public static class MarkdownReport
         sb.AppendLine($"- **Seen:** {Esc(c.FirstSeen)} to {Esc(c.LastSeen)} on {Esc(c.Hosts)}, {c.Occurrences} place(s)");
         sb.AppendLine($"- **Link group:** {c.GroupId?.ToString() ?? "not linked"}").AppendLine();
 
+        WriteDifferences(sb, d.Differences, level + 1);
         if (d.Findings.Count > 0)
         {
             sb.AppendLine("Where it was found:").AppendLine();
@@ -105,6 +119,23 @@ public static class MarkdownReport
             foreach (var x in d.History) sb.AppendLine($"| {Cell(x.ChangedAt)} | {Cell(x.OldStatus ?? "-")} | {Cell(x.NewStatus)} | {Cell(x.Note ?? "")} |");
             sb.AppendLine();
         }
+    }
+
+    /// <summary>One warning section, with a part for each setting.</summary>
+    private static void WriteDifferences(StringBuilder sb, IReadOnlyList<FarmDifference> differences, int level)
+    {
+        if (differences.Count == 0) return;
+        sb.AppendLine($"{new string('#', Math.Clamp(level, 1, 6))} ⚠ Different values").AppendLine();
+        foreach (var d in differences) WriteDifference(sb, d, level + 1);
+    }
+
+    private static void WriteDifference(StringBuilder sb, FarmDifference d, int level)
+    {
+        sb.AppendLine($"{new string('#', Math.Clamp(level, 1, 6))} {Esc(d.Name)}").AppendLine();
+        sb.AppendLine(Esc(d.Text)).AppendLine();
+        sb.AppendLine("| Host | Value | Credential | Masked | Status | File | Location |").AppendLine("|---|---:|---:|---|---|---|---|");
+        foreach (var v in d.Values) sb.AppendLine($"| {Cell(v.Host)} | {v.Value} | #{v.CredentialId} | {Code(v.Masked)} | {Cell(v.Status)} | {Code(v.FilePath)} | {Code(d.Location)} |");
+        sb.AppendLine();
     }
 
     private static int StatusOrder(string s) => s switch

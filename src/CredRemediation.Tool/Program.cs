@@ -369,6 +369,52 @@ hostInfo.SetAction(p =>
     return 0;
 });
 
+// ------------------------------------------------------------------ web farms
+var farm = new Command("farm", "Web farms: hosts that run the same sites, so their settings should be the same. Reports secrets that differ.");
+root.Subcommands.Add(farm);
+void FarmCommand(Command c, Func<CredentialStore, ParseResult, int> run)
+{
+    c.SetAction(p => { RequireDb(p); using var s = OpenStore(p); return run(s, p); });
+    farm.Subcommands.Add(c);
+}
+var farmHosts = new Argument<string[]>("hosts") { Description = "Machine names, as in 'credrem hosts'.", Arity = ArgumentArity.OneOrMore };
+var farmName = new Option<string?>("--name") { Description = "The farm's name. Default: the farm some of the hosts are in, or a new one." };
+FarmCommand(new Command("link", "Put hosts in one web farm. A host is in one at most.") { farmHosts, farmName }, (s, p) =>
+{
+    var name = s.LinkHosts(p.GetValue(farmHosts)!, p.GetValue(farmName));
+    var view = s.FarmViews().First(f => f.Name == name);
+    Console.WriteLine($"{name}: {string.Join(", ", view.Hosts)}. {view.Differences.Count} setting(s) with different values.");
+    return 0;
+});
+var farmOld = new Argument<string>("name") { Description = "Its present name." };
+var farmNew = new Argument<string>("new-name");
+FarmCommand(new Command("rename", "Give a web farm another name.") { farmOld, farmNew }, (s, p) =>
+{
+    Console.WriteLine($"The web farm is now called {s.RenameFarm(p.GetValue(farmOld)!, p.GetValue(farmNew))}.");
+    return 0;
+});
+FarmCommand(new Command("unlink", "Take hosts out of their web farm.") { farmHosts }, (s, p) =>
+{
+    Console.WriteLine($"{s.UnlinkHosts(p.GetValue(farmHosts)!)} host(s) taken out.");
+    return 0;
+});
+FarmCommand(new Command("list", "List the web farms, and the settings whose secret isn't the same on all of their hosts."), (s, _) =>
+{
+    var farms = s.FarmViews();
+    if (farms.Count == 0) Console.WriteLine("There are no web farms. Make one with 'credrem farm link <host> <host>'.");
+    foreach (var f in farms)
+    {
+        Console.WriteLine($"{f.Name}: {string.Join(", ", f.Hosts)}");
+        if (f.Differences.Count == 0) Console.WriteLine("    No differences found.");
+        foreach (var d in f.Differences)
+        {
+            Console.WriteLine($"    DIFFERENT: {d.Name}");
+            foreach (var v in d.Values) Console.WriteLine($"        {v.Host}: value {v.Value}, #{v.CredentialId} {v.Masked} ({v.Status}) in {v.FilePath}, {d.Location}");
+        }
+    }
+    return 0;
+});
+
 // ------------------------------------------------------------------ mark
 var mark = DbCommand("mark", "Set the status of credentials. A linked group moves together unless --no-group.");
 var idsArg = new Argument<long[]>("ids") { Arity = ArgumentArity.OneOrMore };

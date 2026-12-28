@@ -238,6 +238,23 @@ Each credential is identified by service + host + port/instance + login + secret
 
 Ports: a missing port means the service default (1433 for SQL Server). Named instances match by instance name, not port.
 
+## Web farms: hosts that should have the same settings
+
+Link the hosts that run the same sites, and credrem tells you when a setting has another secret on one of them, for example because a password was only changed on two of three servers.
+
+* **Link:** on the Hosts tab, pick the hosts (check them in the web viewer, Ctrl or Shift+click in the desktop viewer), type a name if you like, and **Link as web farm**. Without a name they join the farm one of them is already in, or become "Web farm 1". Change the name later with the box above the list. A host is in one farm at most.
+* **Alerts:** the details of a credential and of a host have a warning section with a card for each setting that differs: which hosts agree on a value, with the credential, its status and the file. The Hosts tab says how many settings differ. The same is in the Markdown of a credential and in the full report, which also has a section about web farms. Secrets stay masked; hosts with the same value number have the same secret.
+* **What is compared:** the secret at the same place in the file of the same name, as each host had it in its latest scan. The site may be in another folder on each host. When one host has several files of that name, only files with the same path are compared.
+* **What isn't:** a setting that a host doesn't have, settings without a secret (or a connection string where only the server or login differs), Key Vault secrets, whole login files, and settings marked `false_positive` on all hosts.
+* Farms belong to the project: an export takes them along, and a new project starts without.
+
+```sh
+credrem farm link web01 web02 web03 --name shop
+credrem farm rename shop webshop
+credrem farm list                    # the farms, and what differs
+credrem farm unlink web03
+```
+
 ## Azure Key Vault
 
 The gatherer can read Key Vault secrets through the Azure CLI, using the sign-in `az` already has (`az login`, a service principal or a managed identity). It never handles Azure credentials itself.
@@ -486,7 +503,7 @@ With several rows selected (desktop) or checked (web), Details shows one credent
 
 * **Show Markdown** on the details panel (both viewers) shows the credential as a formatted report; switch to **Markdown text** to see or select the source. It stays on as you pick other credentials.
 * **Copy as Markdown** copies one credential.
-* **Export Markdown report** (both viewers, or `credrem export --format markdown -o report.md`) writes every credential: summary, counts by status, a table of all credentials, linked groups, hosts, then each credential's details, where it was found and history.
+* **Export Markdown report** (both viewers, or `credrem export --format markdown -o report.md`) writes every credential: summary, counts by status, a table of all credentials, linked groups, hosts, web farms, then each credential's details, where it was found and history.
 * Secret values are always masked in Markdown, even with `--show-secrets`, and host-supplied text is escaped so it can't add links, images or HTML. A report is safe to attach to a ticket.
 
 ## Security

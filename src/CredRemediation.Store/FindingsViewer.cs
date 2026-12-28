@@ -20,7 +20,7 @@ public sealed record MemberView(CredentialView Credential, string LinkedBy);
 
 public sealed record CredentialDetail(CredentialView Credential, bool HasStoredValue, IReadOnlyList<FindingRow> Findings,
     IReadOnlyList<HistoryRow> History, IReadOnlyList<MemberView> Members,
-    IReadOnlyList<ValueChange> Changes, IReadOnlyList<CredentialView> SameValue);
+    IReadOnlyList<ValueChange> Changes, IReadOnlyList<CredentialView> SameValue, IReadOnlyList<FarmDifference> Differences);
 
 public sealed record GroupView(long GroupId, string? Label, string Statuses, IReadOnlyList<CredentialView> Members, IReadOnlyList<string> Reasons);
 
@@ -52,7 +52,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     public static IReadOnlyList<string> Statuses => CredentialStatus.All;
 
     /// <summary>Asked again on every refresh.</summary>
-    private static readonly HashSet<string> Reads = [nameof(SummaryAsync), nameof(CredentialsAsync), nameof(DetailAsync), nameof(GroupsAsync), nameof(GroupNamesAsync), nameof(HostsAsync), nameof(AllowedHostsAsync),
+    private static readonly HashSet<string> Reads = [nameof(SummaryAsync), nameof(CredentialsAsync), nameof(DetailAsync), nameof(GroupsAsync), nameof(GroupNamesAsync), nameof(HostsAsync), nameof(FarmsAsync), nameof(AllowedHostsAsync),
         nameof(BundlesAsync), nameof(SuffixesAsync), nameof(ResolutionsAsync), nameof(ProjectHasDataAsync), nameof(ProjectFilesAsync), nameof(WarningsAsync), nameof(QueueAsync), nameof(WatchQueueAsync)];
 
     /// <param name="call">As in the API: without Async.</param>
@@ -146,7 +146,8 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         // Same value but not linked: possible reuse, for a person to judge.
         var sameValue = c.SecretValue is null && c.Masked.Length == 0 ? [] : store.ListCredentials(new() { Replacements = true })
             .Where(o => o.Id != id && o.ValueFingerprint == c.ValueFingerprint && (o.GroupId is null || o.GroupId != c.GroupId)).Select(CredentialView.From).ToList();
-        return new CredentialDetail(CredentialView.From(c), c.SecretValue is not null, store.FindingsFor(id), store.HistoryFor(id), members, store.ValueChangesFor(id), sameValue);
+        return new CredentialDetail(CredentialView.From(c), c.SecretValue is not null, store.FindingsFor(id), store.HistoryFor(id), members, store.ValueChangesFor(id), sameValue,
+            store.FarmViews().SelectMany(f => f.Differences).Where(d => d.Values.Any(v => v.CredentialId == id)).ToList());
     });
 
     /// <summary>Returns the stored secret value (null when none is stored) and records that it was shown.</summary>
@@ -282,6 +283,32 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     });
 
     public Task<IReadOnlyList<HostRow>> HostsAsync() => Run(() => store.ListHosts());
+
+    public Task<IReadOnlyList<FarmView>> FarmsAsync() => Run(store.FarmViews);
+
+    public Task<string> LinkHostsAsync(IReadOnlyCollection<string> hosts, string? name) => Run(() =>
+    {
+        CheckProject();
+        var farm = store.LinkHosts(hosts, name);
+        Audit()?.Information("hosts {Hosts} put in web farm {Farm}", hosts, farm);
+        return farm;
+    });
+
+    public Task<string> RenameFarmAsync(string name, string? newName) => Run(() =>
+    {
+        CheckProject();
+        var farm = store.RenameFarm(name, newName);
+        Audit()?.Information("web farm {OldName} renamed to {Farm}", name, farm);
+        return farm;
+    });
+
+    public Task<int> UnlinkHostsAsync(IReadOnlyCollection<string> hosts) => Run(() =>
+    {
+        CheckProject();
+        var n = store.UnlinkHosts(hosts);
+        Audit()?.Information("hosts {Hosts} taken out of their web farms", hosts);
+        return n;
+    });
 
     public Task<AllowedHosts> AllowedHostsAsync() => Run(store.HostsAllowed);
 

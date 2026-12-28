@@ -62,7 +62,7 @@ public sealed record LinkRow(long GroupId, long CredentialId, string Method, str
 
 public sealed record HistoryRow(string? OldStatus, string NewStatus, string? Note, string ChangedAt);
 
-public sealed record HostRow(long Id, string MachineName, string? Fqdn, string? Os, string IpAddresses, string DnsSuffixes, string FirstSeen, string LastSeen, int Bundles, int Credentials);
+public sealed record HostRow(long Id, string MachineName, string? Fqdn, string? Os, string IpAddresses, string DnsSuffixes, string FirstSeen, string LastSeen, int Bundles, int Credentials, string? Farm = null);
 
 public sealed record CredentialFilter
 {

@@ -7,6 +7,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using CredRemediation.Core.Gathering;
+using CredRemediation.Core.Models;
 using CredRemediation.Store;
 using CredRemediation.Tool;
 using Microsoft.AspNetCore.Builder;
@@ -143,7 +144,12 @@ public class ApiTests
         await Same(v => v.RevealAsync(linked));
         await Same(v => v.GroupsAsync());
         await Same(v => v.GroupNamesAsync());
+        foreach (var host in new[] { "FARM1", "FARM2" })
+            api.Store.Ingest(new GatherBundle { Host = new HostInfo { MachineName = host }, Findings = [new() { Analyzer = "t", FilePath = "a.json", Location = "Smtp:Password", Name = "Smtp:Password", Kind = CredentialKind.Password, Value = "fake-" + host }] });
+        await there.LinkHostsAsync(["FARM1", "FARM2"], "farm");
+        Assert.Single(Assert.Single(await there.FarmsAsync()).Differences);
         await Same(v => v.HostsAsync());
+        await Same(v => v.FarmsAsync());
         await Same(v => v.BundlesAsync("WEB01"));
         await Same(v => v.SuffixesAsync());
         await Same(v => v.ResolutionsAsync());

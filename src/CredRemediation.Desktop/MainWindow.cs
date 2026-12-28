@@ -463,9 +463,12 @@ public sealed class MainWindow : Window
 
     private Control HostsTab()
     {
-        AddColumns(_hostsGrid, ("Machine", "MachineName"), ("FQDN", "Fqdn"), ("OS", "Os"), ("Credentials", "Credentials"), ("Bundles", "Bundles"), ("Last gathered", "LastSeen"));
+        AddColumns(_hostsGrid, ("Machine", "MachineName"), ("FQDN", "Fqdn"), ("Web farm", "Farm"), ("OS", "Os"), ("Credentials", "Credentials"), ("Bundles", "Bundles"), ("Last gathered", "LastSeen"));
+        _hostsGrid.SelectionMode = DataGridSelectionMode.Extended;
         _hostsGrid.SelectionChanged += async (_, _) =>
         {
+            UpdateFarmButtons();
+            if (_reloading) return;
             if (_hostsGrid.SelectedItem is not HostRow h) return;
             if (h.MachineName != _hostShown) ShowHost(true); // not just a refresh
             await LoadBundlesAsync(h.MachineName);
@@ -479,13 +482,138 @@ public sealed class MainWindow : Window
         _collapseAll = Btn("Collapse all", () => { _closedSections.UnionWith(JsonDisplay.Sections(PickedMetadata)); ShowMetadata(); return Task.CompletedTask; });
         _metadataAsText.IsCheckedChanged += (_, _) => ShowMetadata();
         _metadataScroll.Content = _metadata;
-        _hostDetail.Children.AddRange([_hostTitle, _hostFacts, _bundlePick, _portsPart, _metadataPart]);
+        _hostDetail.Children.AddRange([_hostTitle, _hostFacts, _farmPart, _bundlePick, _portsPart, _metadataPart]);
         foreach (var part in new[] { _portsPart, _metadataPart }) part.Resources["ExpanderContentBackground"] = Brushes.White;
         _portsPart.Content = _ports;
         _metadataPart.Content = new StackPanel { Spacing = 8, Children = { Row(_expandAll, _collapseAll, _metadataAsText), _metadataTree, _metadataScroll } };
         ShowMetadata();
         var list = Surface(_hostsGrid);
-        return new DockPanel { Margin = new Thickness(12), VerticalSpacing = 8, Children = { Dock(_allowedLine, Avalonia.Controls.Dock.Top), list } };
+        _linkHosts = Btn("Link as web farm", async () =>
+        {
+            var name = await _viewer.LinkHostsAsync(PickedHosts(), _farmName.Text);
+            _farmName.Text = "";
+            await RefreshAsync();
+            _farmNotice.Text = $"{name} saved: {string.Join(", ", _farms.FirstOrDefault(f => f.Name == name)?.Hosts ?? [])}.";
+        }, accent: true);
+        ToolTip.SetTip(_linkHosts, "These hosts should have the same settings. Secrets that differ between them are shown.");
+        _unlinkHosts = Btn("Take out of web farm", async () =>
+        {
+            var n = await _viewer.UnlinkHostsAsync(PickedHosts());
+            await RefreshAsync();
+            _farmNotice.Text = $"{n} {(n == 1 ? "host" : "hosts")} taken out.";
+        });
+        UpdateFarmButtons();
+        var farmBar = Row(_farmName, _linkHosts, _unlinkHosts, _farmNotice);
+        return new DockPanel { Margin = new Thickness(12), VerticalSpacing = 8, Children = { Dock(_allowedLine, Avalonia.Controls.Dock.Top), Dock(farmBar, Avalonia.Controls.Dock.Top), Dock(_farmList, Avalonia.Controls.Dock.Top), list } };
+    }
+
+    // ---------------------------------------------------------------- web farms
+
+    private IReadOnlyList<FarmView> _farms = [];
+    private readonly TextBox _farmName = new() { Width = 220, MaxLength = 80, PlaceholderText = "Web farm name (optional)" };
+    private readonly TextBlock _farmNotice = Muted("Ctrl or Shift+click to pick several hosts");
+    private readonly StackPanel _farmList = new() { Spacing = 6 };
+    private readonly StackPanel _farmPart = new() { Spacing = 8 };
+    private Button? _linkHosts, _unlinkHosts;
+    private string? _farmDrawn, _farmsShown;
+
+    private List<string> PickedHosts() => _hostsGrid.SelectedItems.OfType<HostRow>().Select(h => h.MachineName).ToList();
+
+    private void UpdateFarmButtons()
+    {
+        if (_linkHosts is null || _unlinkHosts is null) return;
+        _linkHosts.IsEnabled = _hostsGrid.SelectedItems.Count > 0;
+        _unlinkHosts.IsEnabled = _hostsGrid.SelectedItems.OfType<HostRow>().Any(h => h.Farm is not null);
+    }
+
+    private void ShowFarms(IReadOnlyList<FarmView> farms)
+    {
+        _farms = farms;
+        ShowHostFarm();
+        var shown = JsonSerializer.Serialize(farms);
+        if (shown == _farmsShown) return; // keeps a name that is being typed
+        _farmsShown = shown;
+        _farmList.IsVisible = farms.Count > 0;
+        _farmList.Children.Clear();
+        _farmList.Children.AddRange(farms.Select(FarmRow));
+    }
+
+    private StackPanel FarmRow(FarmView f)
+    {
+        var name = new TextBox { Text = f.Name, Width = 220, MaxLength = 80, PlaceholderText = "Web farm name" };
+        var row = new StackPanel { Spacing = 3, Children = { Row(new TextBlock { Text = "Web farm", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center }, name,
+            Btn("Save farm name", async () =>
+            {
+                var saved = await _viewer.RenameFarmAsync(f.Name, name.Text);
+                await RefreshAsync();
+                _farmNotice.Text = $"The web farm is now called {saved}.";
+            }), Muted(string.Join(", ", f.Hosts))) } };
+        if (f.Differences.Count > 0) row.Children.Add(new TextBlock
+        {
+            Text = $"⚠ {FarmDifference.Heading(f.Differences.Count)}. Select one of these hosts to see them.",
+            TextWrapping = TextWrapping.Wrap, FontSize = 13, Foreground = Look.Status(CredentialStatus.NeedsRotation).Text,
+        });
+        return row;
+    }
+
+    /// <summary>The part of the host's details about its farm.</summary>
+    private void ShowHostFarm()
+    {
+        var farm = _hostShown is null ? null : _farms.FirstOrDefault(f => f.Hosts.Contains(_hostShown, StringComparer.OrdinalIgnoreCase));
+        var state = JsonSerializer.Serialize(new { _hostShown, farm });
+        if (state == _farmDrawn) return; // keeps the scroll position and selected text
+        _farmDrawn = state;
+        _farmPart.Children.Clear();
+        if (farm is null) return;
+        _farmPart.Children.Add(new SelectableTextBlock { Text = $"Web farm {farm.Name}: {string.Join(", ", farm.Hosts)}", TextWrapping = TextWrapping.Wrap });
+        var differ = farm.Differences.Where(d => d.Values.Any(v => v.Host == _hostShown)).ToList();
+        if (differ.Count > 0) _farmPart.Children.Add(Differences(differ));
+    }
+
+    private bool _differencesOpen = true;
+
+    /// <summary>A warning about the settings whose secret isn't the same on all hosts of a farm, with a card for each setting.</summary>
+    /// <param name="current">The credential the panel is about, if it is about one.</param>
+    private Expander Differences(IReadOnlyCollection<FarmDifference> differences, long? current = null)
+    {
+        var amber = Look.Status(CredentialStatus.NeedsRotation);
+        var cards = new StackPanel { Spacing = 10 };
+        cards.Children.AddRange(differences.Select(d => DifferenceCard(d, current)));
+        var section = new Expander
+        {
+            Header = new TextBlock { Text = $"⚠ {FarmDifference.Heading(differences.Count)}", FontWeight = FontWeight.SemiBold, Foreground = amber.Text, TextWrapping = TextWrapping.Wrap },
+            Content = cards, IsExpanded = _differencesOpen, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 6),
+        };
+        section.Resources["ExpanderContentBackground"] = section.Resources["ExpanderHeaderBackground"] = amber.Back;
+        section.PropertyChanged += (_, e) => { if (e.Property == Expander.IsExpandedProperty) _differencesOpen = section.IsExpanded; };
+        return section;
+    }
+
+    private Border DifferenceCard(FarmDifference d, long? current)
+    {
+        SelectableTextBlock Text(string text, IBrush? color = null, double size = 13, FontWeight weight = FontWeight.Normal) => new() { Text = text, FontSize = size, FontWeight = weight, Foreground = color ?? Look.Ink, TextWrapping = TextWrapping.Wrap };
+        var amber = Look.Status(CredentialStatus.NeedsRotation).Text;
+        var card = new StackPanel { Spacing = 5, Children = { Text(d.Name, weight: FontWeight.SemiBold), Text($"Web farm {d.Farm}", amber, 12) } };
+        if (d.Location != d.Name) card.Children.Add(Text(d.Location, Look.Muted, 12));
+        foreach (var (title, found) in d.ByValue())
+        {
+            card.Children.Add(Text(title, weight: FontWeight.SemiBold));
+            foreach (var v in found)
+            {
+                var status = Look.Status(v.Status);
+                card.Children.Add(new StackPanel
+                {
+                    Spacing = 2, Margin = new Thickness(12, 0, 0, 0),
+                    Children =
+                    {
+                        Row(Text(v.Host), v.CredentialId == current ? Text($"#{v.CredentialId} (this one)") : Btn($"Open #{v.CredentialId}", () => SelectCredentialAsync(v.CredentialId)),
+                            Text(v.Masked), Look.Pill(v.Status, status.Back, status.Text)),
+                        Text(v.FilePath, Look.Muted, 12),
+                    },
+                });
+            }
+        }
+        return new Border { Padding = new Thickness(14, 10), Background = Brushes.White, Child = card, BorderBrush = amber, BorderThickness = new Thickness(4, 1, 1, 1), CornerRadius = new CornerRadius(10) };
     }
 
     private readonly TextBlock _allowedLine = new() { TextWrapping = TextWrapping.Wrap, FontSize = 13, IsVisible = false };
@@ -747,6 +875,8 @@ public sealed class MainWindow : Window
         _bundles = [];
         _bundlePick.ItemsSource = null;
         (_hostShown, _hostTitle.Text, _hostFacts.Text) = (null, "", "");
+        (_farmName.Text, _farmNotice.Text) = ("", "");
+        ShowHostFarm();
         ShowMetadata();
     }
 
@@ -775,8 +905,17 @@ public sealed class MainWindow : Window
             _host.SelectedItem = names.Contains(selectedHost ?? "") ? selectedHost : "Any host";
         }
         var openHost = (_hostsGrid.SelectedItem as HostRow)?.MachineName;
-        _hostsGrid.ItemsSource = hosts;
-        _hostsGrid.SelectedItem = hosts.FirstOrDefault(h => h.MachineName == openHost);
+        var pickedHosts = PickedHosts();
+        _reloading = true;
+        try
+        {
+            _hostsGrid.ItemsSource = hosts;
+            _hostsGrid.SelectedItem = hosts.FirstOrDefault(h => h.MachineName == openHost);
+            foreach (var h in hosts.Where(h => h.MachineName != openHost && pickedHosts.Contains(h.MachineName))) _hostsGrid.SelectedItems.Add(h);
+        }
+        finally { _reloading = false; }
+        UpdateFarmButtons();
+        ShowFarms(await _viewer.FarmsAsync());
         ShowQueue(await _viewer.QueueAsync());
         ShowWarnings(await _viewer.WarningsAsync());
         ShowAllowed(await _viewer.AllowedHostsAsync());
@@ -982,6 +1121,7 @@ public sealed class MainWindow : Window
         _detail.Children.Add(Row(Btn("Remediation...", () => { _space.Show(Remediation); return Task.CompletedTask; }), Btn("Unlink this one", () => UnlinkAsync([c.Id]))));
         UpdateDetailButtons();
 
+        if (_current.Differences.Count > 0) _detail.Children.Add(Differences(_current.Differences, c.Id));
         _detail.Children.Add(Section("Where it was found"));
         _detail.Children.Add(SmallGrid(_current.Findings, ("Host", "Host"), ("File", "FilePath"), ("Location", "Location"), ("Linked from", "LinkedFrom"), ("Note", "Note")));
         if (_current.Members.Count > 0)
@@ -1200,6 +1340,7 @@ public sealed class MainWindow : Window
     private Task LoadBundlesAsync(string machine) => Guard(async () =>
     {
         _hostShown = machine;
+        ShowHostFarm();
         var bundles = await _viewer.BundlesAsync(machine);
         if (_hostShown != machine) return; // another host was picked meanwhile
         if (_hostsGrid.SelectedItem is HostRow h && h.MachineName == machine)

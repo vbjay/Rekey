@@ -1,0 +1,36 @@
+@* A warning about the settings whose secret isn't the same on all hosts of a web farm, with a card for each setting. *@
+@if (Items.ToList() is { Count: > 0 } items)
+{
+    <details class="warnings differs" open>
+        <summary>⚠ @FarmDifference.Heading(items.Count)</summary>
+        <ul class="warning-cards" aria-label="Different values">
+            @foreach (var d in items)
+            {
+                <li @key="(d.Farm, d.Location, d.Values[0].FilePath)">
+                    <div class="warning-top"><strong>@d.Name</strong><span class="tag">Web farm @d.Farm</span></div>
+                    @if (d.Location != d.Name) { <p class="mono">@d.Location</p> }
+                    @foreach (var (title, found) in d.ByValue())
+                    {
+                        <p><strong>@title</strong></p>
+                        <ul>
+                            @foreach (var v in found)
+                            {
+                                <li>
+                                    @v.Host: @if (v.CredentialId == Current) { <span>#@v.CredentialId (this one)</span> } else { <button class="link" @onclick="() => Open.InvokeAsync(v.CredentialId)">#@v.CredentialId</button> }
+                                    <span class="mono">@v.Masked</span> <span class="status @v.Status">@v.Status</span><br /><span class="mono muted">@v.FilePath</span>
+                                </li>
+                            }
+                        </ul>
+                    }
+                </li>
+            }
+        </ul>
+    </details>
+}
+
+@code {
+    [Parameter, EditorRequired] public required IEnumerable<FarmDifference> Items { get; set; }
+    /// <summary>The credential the panel is about, if it is about one.</summary>
+    [Parameter] public long? Current { get; set; }
+    [Parameter] public EventCallback<long> Open { get; set; }
+}

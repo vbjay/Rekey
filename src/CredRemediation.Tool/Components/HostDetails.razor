@@ -9,8 +9,10 @@ else
         <dt>FQDN</dt><dd>@_host.Fqdn</dd>
         <dt>OS</dt><dd>@_host.Os</dd>
         <dt>Credentials</dt><dd>@_host.Credentials</dd>
+        @if (_farm is not null) { <dt>Web farm</dt><dd>@_farm.Name: @string.Join(", ", _farm.Hosts)</dd> }
         <dt>Last gathered</dt><dd>@_host.LastSeen</dd>
     </dl>
+    <Differences Items="@(_farm?.Differences.Where(d => d.Values.Any(v => v.Host == _host.MachineName)) ?? [])" Open="@(id => Link.Select(id))" />
     @if (_bundles.Count > 0)
     {
         <select aria-label="Bundle" @bind="_bundleId" @bind:after="Split">
@@ -57,6 +59,7 @@ else
 
     private ListLink? _joined;
     private HostRow? _host;
+    private FarmView? _farm;
     private IReadOnlyList<BundleView> _bundles = [];
     private string? _bundleId, _error;
     private readonly HashSet<string> _closedSections = []; // stays for the next host
@@ -84,8 +87,9 @@ else
         {
             var host = name is null ? null : (await Viewer.HostsAsync()).FirstOrDefault(h => h.MachineName == name);
             IReadOnlyList<BundleView> bundles = host is null ? [] : await Viewer.BundlesAsync(host.MachineName);
+            var farm = host?.Farm is null ? null : (await Viewer.FarmsAsync()).FirstOrDefault(f => f.Name == host.Farm);
             if (Link.Host != name) return; // another one was picked meanwhile
-            (_host, _bundles, _error) = (host, bundles, null);
+            (_host, _farm, _bundles, _error) = (host, farm, bundles, null);
             if (!_bundles.Any(b => b.BundleId == _bundleId)) _bundleId = _bundles.FirstOrDefault()?.BundleId;
             Split();
         }

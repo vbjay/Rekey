@@ -508,10 +508,11 @@ public sealed partial class CredentialStore : IDisposable
         var bundles = Query<long>("SELECT host_id FROM bundles").GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
         var creds = Query<(long HostId, long CredentialId)>("SELECT host_id, credential_id FROM findings")
             .GroupBy(x => x.HostId).ToDictionary(g => g.Key, g => g.Select(x => x.CredentialId).Distinct().Count());
+        var farms = Farms().SelectMany(f => f.Hosts.Select(h => (Host: h, f.Name))).DistinctBy(x => x.Host.ToLowerInvariant()).ToDictionary(x => x.Host, x => x.Name, StringComparer.OrdinalIgnoreCase);
         return Query<(long Id, string MachineName, string? Fqdn, string? Os, string IpAddresses, string DnsSuffixes, string FirstSeen, string LastSeen)>(
                 "SELECT id, machine_name, fqdn, os, ip_addresses, dns_suffixes, first_seen, last_seen FROM hosts ORDER BY machine_key")
             .Select(h => new HostRow(h.Id, h.MachineName, h.Fqdn, h.Os, h.IpAddresses, h.DnsSuffixes, h.FirstSeen, h.LastSeen,
-                bundles.GetValueOrDefault(h.Id), creds.GetValueOrDefault(h.Id)))
+                bundles.GetValueOrDefault(h.Id), creds.GetValueOrDefault(h.Id), farms.GetValueOrDefault(h.MachineName)))
             .ToList();
     }
 

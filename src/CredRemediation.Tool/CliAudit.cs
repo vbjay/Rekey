@@ -12,7 +12,7 @@ internal static class CliAudit
     private static readonly HashSet<string> Not = ["credrem serve", "credrem api", "credrem web", "credrem api-help", "credrem seq-key", "credrem get-viewer", "credrem setup", "credrem keygen"];
 
     /// <summary>What is noted besides the command. Nothing else, because it could be a password or a path to one.</summary>
-    private static readonly HashSet<string> Shown = ["id", "ids", "name", "status", "bundle", "group", "suffix", "target", "--name", "--status", "--show-secrets", "--group", "--host", "--dry-run", "--apply"];
+    private static readonly HashSet<string> Shown = ["hosts", "new-name", "id", "ids", "name", "status", "bundle", "group", "suffix", "target", "--name", "--status", "--show-secrets", "--group", "--host", "--dry-run", "--apply"];
 
     public static void Write(ParseResult parsed, string? dir, string? db, int exitCode)
     {

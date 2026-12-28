@@ -624,6 +624,26 @@ public class DesktopViewerTests
         window.ResetLayout();
         await Settle();
         Assert.All(new[] { "Project", "Allowed hosts", "DNS and linking", "Details", "Remediation" }, p => Assert.Equal(PanelPlace.Side, window.PlaceOf(p)));
+        // Two hosts of a web farm that don't agree about a password.
+        store.Ingest(new GatherBundle { GatheredAtUtc = DateTimeOffset.UtcNow, Host = new HostInfo { MachineName = "WEB03" }, Findings = [key with { Value = "fake-not-real-2" }] });
+        await viewer.LinkHostsAsync(["WEB02", "WEB03"], null);
+        await window.SelectHostAsync("WEB02");
+        await Settle();
+        await PressIn(On(window, "Refresh"));
+        await Settle();
+        var farmName = window.GetVisualDescendants().OfType<TextBox>().Single(t => t.Text == "Web farm 1");
+        farmName.Text = "Shop";
+        await PressIn(On(window, "Save farm name"));
+        await Settle();
+        Assert.Equal("Shop", Assert.Single(store.Farms()).Name);
+        await Shot("desktop-farm-host.png");
+        InDetails("Web farm Shop: WEB02, WEB03");
+        InDetails("Value 2 on WEB03");
+        await window.SelectCredentialAsync(store.ListCredentials().Single(c => c.SecretValue == "fake-not-real-2").Id);
+        await Settle();
+        InDetails("Value 2 on WEB03");
+        await Shot("desktop-farm-credential.png");
+        await viewer.UnlinkHostsAsync(["WEB02", "WEB03"]);
         await window.ShowTabAsync("Credentials");
         await window.ShowSideAsync("Project");
         await Settle();
@@ -635,7 +655,7 @@ public class DesktopViewerTests
         Assert.Empty(await viewer.CredentialsAsync());
         await Shot("desktop-project-new.png");
         await window.ImportProjectAsync((await viewer.ProjectFilesAsync())[0].Name);
-        Assert.Equal(19, (await viewer.CredentialsAsync()).Count);
+        Assert.Equal(20, (await viewer.CredentialsAsync()).Count);
         await Shot("desktop-project-imported.png");
         // Get gatherer, in the Project panel: asks once while building, then shows where the file is.
         Button Named(string text) => window.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == text);

@@ -20,7 +20,7 @@ public sealed record ProjectChange(string Project, int Credentials, int Hosts, s
 public sealed record ProjectFile(string Path, string Name, DateTime Saved, long Size);
 
 /// <summary>
-/// The database holds one project at a time: its findings, statuses, links, hosts and DNS settings. Exporting writes it to one encrypted file,
+/// The database holds one project at a time: its findings, statuses, links, hosts, web farms and DNS settings. Exporting writes it to one encrypted file,
 /// importing replaces the current project with such a file, and a new project starts empty.
 /// </summary>
 public sealed partial class CredentialStore
@@ -98,7 +98,7 @@ public sealed partial class CredentialStore
                     CopyProject(this, copy);
                     // The values stay encrypted with the project's own data key, which is locked with the database key.
                     SaveWrapped(copy._conn, copy._tx!, LoadWrapped(_conn, _tx), insert: false);
-                    foreach (var name in new[] { "project_name", "project_id", "created_at" })
+                    foreach (var name in new[] { "project_name", "project_id", "created_at", FarmsKey })
                         if (Meta(name) is { } value) copy.SetMeta(name, value);
                     scope.Commit();
                 }
@@ -160,6 +160,7 @@ public sealed partial class CredentialStore
                 // The values stay encrypted with the project's own data key; that key is now locked with this database's key.
                 SaveWrapped(_conn, _tx!, wrapped, insert: false);
                 SetMeta("project_name", name);
+                if (source.Meta(FarmsKey) is { } farms) SetMeta(FarmsKey, farms);
                 SetMeta("project_id", Guid.NewGuid().ToString("N"));
                 if (!Counts().SequenceEqual(source.Counts())) throw new InvalidOperationException("The import did not copy everything, so nothing was changed.");
                 scope.Commit();
@@ -245,6 +246,7 @@ public sealed partial class CredentialStore
 
     private void Clear(bool keepDnsSettings)
     {
+        Exec("DELETE FROM meta WHERE name = @name", new { name = FarmsKey });
         foreach (var t in ProjectTables.Reverse())
         {
             if (keepDnsSettings && t == "dns_suffixes") continue;

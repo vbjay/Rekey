@@ -67,6 +67,15 @@ public interface IFindings
     [Category("Findings"), Description("The bundles from one computer, with what the gatherer recorded about it.")]
     Task<IReadOnlyList<BundleView>> BundlesAsync(string machine);
 
+    [Category("Findings"), Description("The web farms: hosts that should have the same settings, and the settings whose secret differs between them. Secrets are masked.")]
+    Task<IReadOnlyList<FarmView>> FarmsAsync();
+    [Category("Findings"), Description("Puts hosts in one web farm, and returns its name. Without a name: the farm some of them are in, or a new one.")]
+    Task<string> LinkHostsAsync(IReadOnlyCollection<string> hosts, string? name);
+    [Category("Findings"), Description("Gives a web farm another name, and returns it as saved.")]
+    Task<string> RenameFarmAsync(string name, string? newName);
+    [Category("Findings"), Description("Takes hosts out of their web farm, and returns how many were in one. A farm with one host left is gone.")]
+    Task<int> UnlinkHostsAsync(IReadOnlyCollection<string> hosts);
+
     [Category("Findings"), Description("The computers bundles may come from, and which of them have reported.")]
     Task<AllowedHosts> AllowedHostsAsync();
     [Category("Findings"), Description("Adds computers to that list. Bundles from others are held. Returns how many held bundles are tried again because of it.")]

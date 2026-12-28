@@ -208,17 +208,35 @@
     @if (Shows("Hosts"))
     {
             @if (_allowed != AllowedHosts.None) { <p class="@(_allowed.NotListed.Count > 0 || _allowed.Hosts.Count == 0 ? "allowed-hosts attention" : "allowed-hosts")" role="status">@_allowed.Text</p> }
+            <div class="filters selection">
+                <strong>@_farmPick.Count checked</strong>
+                <input class="name" aria-label="Web farm name" placeholder="Web farm name (optional)" maxlength="80" @bind="_farmName" />
+                <button class="primary" @onclick="LinkHostsAsync" disabled="@(_farmPick.Count == 0)" title="These hosts should have the same settings. Secrets that differ between them are shown.">Link as web farm</button>
+                <button @onclick="UnlinkHostsAsync" disabled="@(!_hosts.Any(h => h.Farm is not null && _farmPick.Contains(h.MachineName)))">Take out of web farm</button>
+                <span class="muted" role="status">@_farmNotice</span>
+            </div>
+            @foreach (var f in _farms)
+            {
+                <div class="filters farm" @key="f.Name">
+                    <strong>Web farm</strong>
+                    <input class="name" aria-label="@($"Name of web farm {f.Name}")" maxlength="80" value="@_farmNames.GetValueOrDefault(f.Name, f.Name)" @onchange="e => _farmNames[f.Name] = e.Value as string ?? string.Empty" />
+                    <button @onclick="() => RenameFarmAsync(f.Name)">Save name</button>
+                    <span class="muted">@string.Join(", ", f.Hosts)</span>
+                    @if (f.Differences.Count > 0) { <span class="allowed-hosts attention">⚠ @FarmDifference.Heading(f.Differences.Count). Select one of these hosts to see them.</span> }
+                </div>
+            }
             <div class="list">
                 <table>
-                    <thead><tr><th>Machine</th><th>FQDN</th><th>Credentials</th><th>Bundles</th><th>Last gathered</th></tr></thead>
+                    <thead><tr><th></th><th>Machine</th><th>FQDN</th><th>Web farm</th><th>Credentials</th><th>Bundles</th><th>Last gathered</th></tr></thead>
                     <tbody>
                         @foreach (var h in _hosts)
                         {
                             <tr class="@(h.MachineName == _link.Host ? "selected" : "")" data-host="@h.MachineName" @onclick="() => _link.SelectHost(h.MachineName)">
-                                <td>@h.MachineName</td><td>@h.Fqdn</td><td>@h.Credentials</td><td>@h.Bundles</td><td>@h.LastSeen</td>
+                                <td class="check" @onclick:stopPropagation="true"><input type="checkbox" aria-label="@($"Pick {h.MachineName}")" checked="@_farmPick.Contains(h.MachineName)" @onchange="e => { if (e.Value is true) _farmPick.Add(h.MachineName); else _farmPick.Remove(h.MachineName); }" /></td>
+                                <td>@h.MachineName</td><td>@h.Fqdn</td><td>@h.Farm</td><td>@h.Credentials</td><td>@h.Bundles</td><td>@h.LastSeen</td>
                             </tr>
                         }
-                        @foreach (var name in _allowed.Waiting) { <tr class="waiting"><td>@name</td><td colspan="3"></td><td>waiting for its first bundle</td></tr> }
+                        @foreach (var name in _allowed.Waiting) { <tr class="waiting"><td></td><td>@name</td><td colspan="4"></td><td>waiting for its first bundle</td></tr> }
                     </tbody>
                 </table>
             </div>
@@ -245,6 +263,40 @@
     private IReadOnlyList<CredentialView> _credentials = [];
     private IReadOnlyList<HostRow> _hosts = [];
     private AllowedHosts _allowed = AllowedHosts.None;
+    private IReadOnlyList<FarmView> _farms = [];
+    private readonly HashSet<string> _farmPick = [];
+    private readonly Dictionary<string, string> _farmNames = []; // being typed
+    private string _farmName = "", _farmNotice = "";
+
+    private Task RenameFarmAsync(string name) => Guard(async () =>
+    {
+        if (!_farmNames.TryGetValue(name, out var typed)) return;
+        var saved = await Viewer.RenameFarmAsync(name, typed);
+        _farmNames.Remove(name);
+        await RefreshAsync();
+        _farmNotice = $"The web farm is now called {saved}.";
+    });
+
+    private Task LinkHostsAsync() => Guard(async () =>
+    {
+        var name = await Viewer.LinkHostsAsync(_farmPick.ToList(), Empty(_farmName));
+        await FarmsChangedAsync();
+        _farmNotice = $"{name} saved: {string.Join(", ", _farms.FirstOrDefault(f => f.Name == name)?.Hosts ?? [])}.";
+    });
+
+    private Task UnlinkHostsAsync() => Guard(async () =>
+    {
+        var n = await Viewer.UnlinkHostsAsync(_farmPick.ToList());
+        await FarmsChangedAsync();
+        _farmNotice = $"{n} {(n == 1 ? "host" : "hosts")} taken out.";
+    });
+
+    private async Task FarmsChangedAsync()
+    {
+        _farmPick.Clear();
+        _farmName = "";
+        await RefreshAsync();
+    }
     private IReadOnlyList<GroupView> _groups = [];
     private readonly HashSet<long> _checked = [];
     private readonly HashSet<string> _collapsed = [];
@@ -301,6 +353,8 @@
         _summary = await Viewer.SummaryAsync();
         if (_generation != Viewer.Generation) { _generation = Viewer.Generation; DropSelections(); }
         _hosts = await Viewer.HostsAsync();
+        _farms = await Viewer.FarmsAsync();
+        _farmPick.IntersectWith(_hosts.Select(h => h.MachineName));
         _allowed = await Viewer.AllowedHostsAsync();
         _queue = await Viewer.QueueAsync();
         _warnings = await Viewer.WarningsAsync();
@@ -539,8 +593,8 @@
         _link.Select(null);
         _link.SelectHost(null);
         _link.Turn(toHost: Shows("Hosts") && !Shows("Credentials"));
-        _checked.Clear(); _merge.Clear(); _groupStatus.Clear(); _names.Clear();
-        _host = "";
+        _checked.Clear(); _merge.Clear(); _groupStatus.Clear(); _names.Clear(); _farmPick.Clear(); _farmNames.Clear();
+        _host = _farmName = _farmNotice = "";
     }
 
     private string RowClass(CredentialView c) => (c.Id == _selected ? "selected " : "") + (c.Status is CredentialStatus.Rotated or CredentialStatus.Current or CredentialStatus.FalsePositive or CredentialStatus.AcceptedRisk ? "done" : "");
