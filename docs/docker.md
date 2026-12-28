@@ -33,7 +33,13 @@ repository. It does nothing when they already work, and `--check` only reports. 
 wsl -d Ubuntu -- bash scripts/setup-wsl-docker.sh
 ```
 
-Then, in the source folder:
+The volumes are [encrypted](#encrypted-volumes). That needs systemd and one more package:
+
+```sh
+sudo apt install cryptsetup-bin
+```
+
+Then, in the source folder, as yourself. The first run asks for your `sudo` password:
 
 ```sh
 scripts/docker-up.sh           # build, set up, start, and show the links

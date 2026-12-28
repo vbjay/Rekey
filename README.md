@@ -84,10 +84,13 @@ them you still get the config. It creates random secrets, the bundle key pair, a
 upload-token list, `docker-compose.yml` and `.env`.
 
 ```sh
-scripts/docker-up.sh                 # Docker: builds, sets up a Docker volume with defaults, starts, and shows the viewer's link
+scripts/docker-up.sh                 # Docker: builds, sets up encrypted volumes with defaults, starts, and shows the viewer's link
 scripts/docker-reset.sh              # Docker: deletes all of that again, keys and findings too, to start over
 credrem setup --dir C:\credrem       # no Docker: then 'credrem serve --config C:\credrem\config\intake.json'
 ```
+
+`docker-up.sh` asks for `sudo` once and needs `cryptsetup` (`sudo apt install cryptsetup-bin`), for the [encrypted volumes](docs/docker.md#encrypted-volumes).
+Run it as yourself, not with `sudo`.
 
 The database is SQLite, or with Docker a PostgreSQL container that comes along. It can also be a PostgreSQL or SQL Server you already run: see [Choosing a database](docs/docker.md#choosing-a-database).
 
