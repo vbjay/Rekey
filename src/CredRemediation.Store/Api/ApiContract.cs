@@ -12,7 +12,7 @@ public sealed class ApiException(string message, Exception? inner = null) : Inva
 
 /// <summary>What changes with a call besides its result.</summary>
 /// <param name="Project">The project this window has loaded.</param>
-public sealed record ApiState(string Project, string? NextUndo, bool CanExport, string? ProjectsFolder);
+public sealed record ApiState(string Project, string? NextUndo, string ProjectsFolder);
 
 public sealed record ApiProblem(string Kind, string Message);
 

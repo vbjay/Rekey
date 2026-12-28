@@ -554,17 +554,30 @@ public sealed partial class CredentialStore : IDisposable
     }
 
     /// <summary>Starts a transaction unless one is already open (nested calls join the outer one).</summary>
-    private TxScope Begin()
+    /// <param name="exclusive">For replacing or exporting the whole project: waits for every other writer, and they wait for this one.</param>
+    private TxScope Begin(bool exclusive = false)
     {
         if (_tx is not null) return new TxScope(this, null);
         _tx = _conn.BeginTransaction(IsolationLevel.ReadCommitted);
         var scope = new TxScope(this, _tx);
-        try { UseCurrentProject(); }
+        try
+        {
+            _dialect.LockProject(_conn, _tx, exclusive); // before looking which project it is, so nobody writes with the key of one that was just replaced
+            UseCurrentProject();
+        }
         catch { scope.Dispose(); throw; }
         return scope;
     }
 
-    private int Exec(string sql, object? param = null) { using var _ = Spans.Statement(sql); return _conn.Execute(sql, param, _tx); }
+    private int Exec(string sql, object? param = null)
+    {
+        using var scope = Begin(); // the caller's, or one for just this statement
+        using var _ = Spans.Statement(sql);
+        var rows = _conn.Execute(sql, param, _tx);
+        scope.Commit();
+        return rows;
+    }
+
     private IEnumerable<T> Query<T>(string sql, object? param = null) { using var _ = Spans.Statement(sql); return _conn.Query<T>(sql, param, _tx); }
     private T? QueryFirstOrDefault<T>(string sql, object? param = null) { using var _ = Spans.Statement(sql); return _conn.QueryFirstOrDefault<T>(sql, param, _tx); }
 

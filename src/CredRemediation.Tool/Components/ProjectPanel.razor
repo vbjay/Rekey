@@ -38,10 +38,11 @@
         <h3>Switch project</h3>
         @if (S.HasData)
         {
-            <p><label><input type="checkbox" @bind="S.SaveCurrent" disabled="@(!Viewer.CanExport)" /> Export the current project first</label></p>
-            @if (!SavesCurrent)
+            <p><label><input type="checkbox" @bind="S.SaveCurrent" /> Export the current project first</label></p>
+            @if (!S.SaveCurrent)
             {
-                <p class="error">The current project will be lost. <input @bind="S.DiscardWord" @bind:event="oninput" aria-label="Type DISCARD to confirm" placeholder="Type DISCARD to confirm" autocomplete="off" /></p>
+                <p class="error">@CredentialStore.DiscardWarning</p>
+                <p><label>To go on, type @CredentialStore.DiscardWord: <input @bind="S.DiscardWord" @bind:event="oninput" placeholder="@CredentialStore.DiscardWord" autocomplete="off" /></label></p>
             }
         }
         <h4>Start new</h4>
@@ -50,37 +51,31 @@
             <label><input type="checkbox" @bind="S.KeepDns" /> Keep DNS suffixes and aliases</label>
             <button class="primary" @onclick="NewProjectAsync" disabled="@(!CanReplace)">Start new project</button>
         </div>
-        @if (Viewer.CanExport)
+        <h4>Import</h4>
+        @if (_projectFiles.Count == 0) { <p class="muted">No exported projects yet. </p> }
+        else
         {
-            <h4>Import</h4>
-            @if (_projectFiles.Count == 0) { <p class="muted">No exported projects yet. To import one from elsewhere, put its .credproj file in the folder below.</p> }
-            else
-            {
-                <div class="stack">
-                    <select @bind="S.ImportFile" aria-label="Project to import">
-                        <option value="">Choose a project...</option>
-                        @foreach (var f in _projectFiles) { <option value="@f.Name">@f.Name (@f.Saved.ToString("g"))</option> }
-                    </select>
-                    <input type="password" @bind="S.ImportPassword" placeholder="Password, if it has one" aria-label="Import password" autocomplete="off" />
-                    <button class="primary" @onclick="ImportProjectAsync" disabled="@(!CanReplace || S.ImportFile.Length == 0)">Import</button>
-                </div>
-            }
+            <div class="stack">
+                <select @bind="S.ImportFile" aria-label="Project to import">
+                    <option value="">Choose a project...</option>
+                    @foreach (var f in _projectFiles) { <option value="@f.Name">@f.Name (@f.Saved.ToString("g"))</option> }
+                </select>
+                <input type="password" @bind="S.ImportPassword" placeholder="Password, if it has one" aria-label="Import password" autocomplete="off" />
+                <button class="primary" @onclick="ImportProjectAsync" disabled="@(!CanReplace || S.ImportFile.Length == 0)">Import</button>
+            </div>
         }
+        <p><label>From this computer: <InputFile OnChange="UploadProjectAsync" accept="@CredentialStore.ProjectExtension" disabled="@S.Busy" /></label></p>
     </section>
     <section class="card">
         <h3>Export</h3>
-        @if (Viewer.CanExport)
-        {
-            <div class="stack">
-                <input type="password" @bind="S.ExportPassword" placeholder="Password (optional)" aria-label="Export password" autocomplete="new-password" />
-                <input type="password" @bind="S.ExportRepeat" placeholder="Repeat password" aria-label="Repeat export password" autocomplete="new-password" />
-                <button @onclick="ExportProjectAsync" disabled="@S.Busy">Export project</button>
-                @if (S.Exported is { } made) { <a class="button" href="@($"projects/{Uri.EscapeDataString(made)}")" download="@made">Download @made</a> }
-            </div>
-            <p class="muted">Saves the whole project, secrets included, as one encrypted file. Add a password if you'll open it on another computer or send it to someone. Without one, it can only be opened from this database.</p>
-            <p class="muted path">@Viewer.ProjectsFolder</p>
-        }
-        else { <p class="muted">This database is on a server. Use the server's own backup tools.</p> }
+        <div class="stack">
+            <input type="password" @bind="S.ExportPassword" placeholder="Password (optional)" aria-label="Export password" autocomplete="new-password" />
+            <input type="password" @bind="S.ExportRepeat" placeholder="Repeat password" aria-label="Repeat export password" autocomplete="new-password" />
+            <button @onclick="ExportProjectAsync" disabled="@S.Busy">Export project</button>
+            @if (S.Exported is { } made) { <a class="button" href="@($"projects/{Uri.EscapeDataString(made)}")" download="@made">Download @made</a> }
+        </div>
+        <p class="muted">Saves the whole project, secrets included, as one encrypted file. Add a password if you'll open it on another computer or send it to someone. Without one, it can only be opened from this database.</p>
+        <p class="muted path">@Viewer.ProjectsFolder</p>
     </section>
 </div>
 
@@ -111,8 +106,7 @@
         Link.DataChanged(); // the panel may be in another tab by now
     }
 
-    private bool SavesCurrent => S.SaveCurrent && Viewer.CanExport;
-    private bool CanReplace => !S.Busy && (!S.HasData || SavesCurrent || S.DiscardWord.Trim() == CredentialStore.DiscardWord);
+    private bool CanReplace => !S.Busy && (!S.HasData || S.SaveCurrent || CredentialStore.IsDiscard(S.DiscardWord));
 
     private async Task Busy(Func<Task> f)
     {
@@ -151,7 +145,19 @@
         await ReplacedAsync("Imported", await Viewer.ImportProjectAsync(file.Name, S.ImportPassword, ReplaceOptions(), S.DiscardWord));
     });
 
-    private ProjectOptions ReplaceOptions() => new() { SaveCurrent = SavesCurrent, KeepDnsSettings = S.KeepDns };
+    /// <summary>Only puts the file with the exported projects and chooses it. Nothing is replaced until Import.</summary>
+    private Task UploadProjectAsync(InputFileChangeEventArgs e) => Busy(async () =>
+    {
+        await using var content = e.File.OpenReadStream(MaxProjectBytes);
+        var name = await Viewer.AddProjectFileAsync(e.File.Name, content);
+        _projectFiles = await Viewer.ProjectFilesAsync();
+        S.ImportFile = name;
+        S.ProjectNotice = $"{name} is ready to import.";
+    });
+
+    private const long MaxProjectBytes = 4L << 30;
+
+    private ProjectOptions ReplaceOptions() => new() { SaveCurrent = S.SaveCurrent, KeepDnsSettings = S.KeepDns };
 
     private Task ReplacedAsync(string verb, ProjectChange r)
     {

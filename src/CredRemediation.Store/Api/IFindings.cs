@@ -12,8 +12,8 @@ public interface IFindings
     int Generation { get; }
     /// <summary>What <see cref="UndoLinkingAsync"/> would undo, or null when there is nothing.</summary>
     string? NextUndo { get; }
-    bool CanExport { get; }
-    string? ProjectsFolder { get; }
+    /// <summary>Where exported projects are, as the program with the database sees it.</summary>
+    string ProjectsFolder { get; }
     /// <summary>Who reads along on the connection to the API, such as an antivirus program. Null: nobody.</summary>
     string? Wrapper { get; }
 

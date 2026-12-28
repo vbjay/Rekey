@@ -155,7 +155,7 @@ public class ApiTests
 
         var (w1, w2) = (await here.WarningsAsync(), await there.WarningsAsync());
         Assert.True(w1.Total > 0 && w1.Same(w2)); // the kinds survive the trip
-        Assert.Equal((here.CanExport, here.ProjectsFolder), (there.CanExport, there.ProjectsFolder));
+        Assert.Equal(here.ProjectsFolder, there.ProjectsFolder);
         Assert.Contains(w2.Newest, w => w is HeldUploadWarning);
         Assert.True(await there.CloseWarningAsync(w2.Newest.First(w => w is HeldUploadWarning)));
         Assert.False(File.Exists(api.Dir.File("failed/late.credbundle")));
@@ -285,7 +285,7 @@ public class ApiTests
         copy.Position = 0;
         var name = await viewer.AddProjectFileAsync(@"..\..\my & project.credproj", copy);
         Assert.Equal("my - project.credproj", name);
-        Assert.True(File.Exists(Path.Combine(viewer.ProjectsFolder!, name)));
+        Assert.True(File.Exists(Path.Combine(viewer.ProjectsFolder, name)));
         await viewer.ImportProjectAsync(name, "a-long-enough-password", new ProjectOptions { SaveCurrent = false }, CredentialStore.DiscardWord);
         Assert.Equal(before.Credentials, (await viewer.SummaryAsync()).Credentials);
 

@@ -372,7 +372,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     private string _project = project ?? store.ProjectId;
 
     /// <summary>The project this window has loaded.</summary>
-    public ApiState State => new(_project, NextUndo, CanExport, ProjectsFolder);
+    public ApiState State => new(_project, NextUndo, ProjectsFolder);
 
     /// <summary>Goes up when another project takes over, here or in another window. Credential numbers start over then, so selections must be dropped.</summary>
     public int Generation { get; private set; }
@@ -396,8 +396,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     }
 
     string? IFindings.Wrapper => null;
-    public bool CanExport => store.CanExport;
-    public string? ProjectsFolder => store.ProjectsFolder;
+    public string ProjectsFolder => store.ProjectsFolder;
 
     public Task<bool> ProjectHasDataAsync() => Run(() => store.ProjectHasData);
     public Task<IReadOnlyList<ProjectFile>> ProjectFilesAsync() => Run(() => store.ProjectFiles());
@@ -440,7 +439,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
 
     public async Task<string> AddProjectFileAsync(string name, Stream content)
     {
-        var folder = ProjectsFolder ?? throw new InvalidOperationException("Projects can't be imported into this database.");
+        var folder = ProjectsFolder;
         var stem = string.Concat(Path.GetFileNameWithoutExtension(name.Replace('\\', '/')).Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' or ' ' ? c : '-')).Trim();
         if (stem.Length is 0 or > 100) throw new ArgumentException("Give the project file a shorter, plain name.");
         Directory.CreateDirectory(folder);
@@ -489,7 +488,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     {
         CheckProject();
         var hadData = store.ProjectHasData;
-        if (hadData && !options.SaveCurrent && typed?.Trim() != CredentialStore.DiscardWord)
+        if (hadData && !options.SaveCurrent && !CredentialStore.IsDiscard(typed))
             throw new ArgumentException($"Type {CredentialStore.DiscardWord} to replace the current project without saving it.");
         var r = replace();
         FollowProject();

@@ -40,12 +40,28 @@ public interface IStoreDialect
     /// <summary>INSERT that returns the new row's id as a single scalar.</summary>
     string InsertReturningId(string table, string columns, string values);
 
+    /// <summary>Held until the transaction ends: shared by all who change something, exclusive for whoever copies or replaces the whole project.</summary>
+    void LockProject(DbConnection conn, DbTransaction tx, bool exclusive);
+
+    /// <summary>Around inserting rows that keep the ids they had: allows that, and makes later ids follow on.</summary>
+    void BeforeCopy(DbConnection conn, DbTransaction tx, string table);
+    void AfterCopy(DbConnection conn, DbTransaction tx, string table);
+
     /// <summary>Change the engine-level key (SQLCipher only; others do nothing).</summary>
     void RekeyDatabase(DbConnection conn, string newKey);
 }
 
 public static class Dialect
 {
+    internal const int LockSeconds = 300;
+
+    internal static void Run(DbConnection conn, DbTransaction tx, string sql)
+    {
+        using var cmd = conn.CreateCommand();
+        (cmd.CommandText, cmd.Transaction, cmd.CommandTimeout) = (sql, tx, LockSeconds + 10);
+        cmd.ExecuteNonQuery();
+    }
+
     public static IStoreDialect For(StoreProvider p) => p switch
     {
         StoreProvider.Sqlite => new SqliteCipherDialect(),
@@ -110,6 +126,11 @@ internal sealed class SqliteCipherDialect : IStoreDialect
 
     public string InsertReturningId(string table, string columns, string values) => $"INSERT INTO {table} ({columns}) VALUES ({values}) RETURNING id";
 
+    // One transaction writes at a time anyway, and the next id is always above the highest.
+    public void LockProject(DbConnection conn, DbTransaction tx, bool exclusive) { }
+    public void BeforeCopy(DbConnection conn, DbTransaction tx, string table) { }
+    public void AfterCopy(DbConnection conn, DbTransaction tx, string table) { }
+
     public void RekeyDatabase(DbConnection conn, string newKey)
     {
         using var q = conn.CreateCommand();
@@ -156,6 +177,15 @@ internal sealed class PostgresDialect : IStoreDialect
 
     public string InsertReturningId(string table, string columns, string values) => $"INSERT INTO {table} ({columns}) VALUES ({values}) RETURNING id";
 
+    public void LockProject(DbConnection conn, DbTransaction tx, bool exclusive) =>
+        Dialect.Run(conn, tx, $"SET LOCAL lock_timeout = '{Dialect.LockSeconds}s'; SELECT pg_advisory_xact_lock{(exclusive ? "" : "_shared")}(hashtext('credrem project'), hashtext(current_schema()))");
+
+    public void BeforeCopy(DbConnection conn, DbTransaction tx, string table) { }
+
+    // Never lowered: a sequence doesn't go back when the transaction is rolled back.
+    public void AfterCopy(DbConnection conn, DbTransaction tx, string table) =>
+        Dialect.Run(conn, tx, $"SELECT setval(s, GREATEST(nextval(s), (SELECT max(id) FROM {table}))) FROM (SELECT pg_get_serial_sequence('{table}', 'id')::regclass AS s) q");
+
     public void RekeyDatabase(DbConnection conn, string newKey) { }
 }
 
@@ -184,6 +214,16 @@ internal sealed class SqlServerDialect : IStoreDialect
     }
 
     public string InsertReturningId(string table, string columns, string values) => $"INSERT INTO {table} ({columns}) OUTPUT INSERTED.id VALUES ({values})";
+
+    public void LockProject(DbConnection conn, DbTransaction tx, bool exclusive) =>
+        Dialect.Run(conn, tx, $"""
+            DECLARE @name nvarchar(255) = N'credrem project ' + SCHEMA_NAME(), @result int;
+            EXEC @result = sp_getapplock @Resource = @name, @LockMode = '{(exclusive ? "Exclusive" : "Shared")}', @LockOwner = 'Transaction', @LockTimeout = {Dialect.LockSeconds * 1000};
+            IF @result < 0 RAISERROR('Another program is still working on this project. Try again.', 16, 1);
+            """);
+
+    public void BeforeCopy(DbConnection conn, DbTransaction tx, string table) => Dialect.Run(conn, tx, $"SET IDENTITY_INSERT {table} ON");
+    public void AfterCopy(DbConnection conn, DbTransaction tx, string table) => Dialect.Run(conn, tx, $"SET IDENTITY_INSERT {table} OFF"); // the next id is already above the highest
 
     public void RekeyDatabase(DbConnection conn, string newKey) { }
 }

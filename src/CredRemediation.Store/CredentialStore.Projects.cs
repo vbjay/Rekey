@@ -1,5 +1,7 @@
+using CredRemediation.Core.Logging;
 using Dapper;
 using Microsoft.Data.Sqlite;
+using System.Data.Common;
 
 namespace CredRemediation.Store;
 
@@ -29,16 +31,20 @@ public sealed partial class CredentialStore
     /// <summary>What a person types to replace a project without saving it.</summary>
     public const string DiscardWord = "DISCARD";
 
+    /// <summary>Whether someone typed that word, in capitals or not.</summary>
+    public static bool IsDiscard(string? typed) => string.Equals(typed?.Trim(), DiscardWord, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>What a viewer says when the current project won't be saved.</summary>
+    public const string DiscardWarning = "The current project will be lost.";
+
     // Parents before children, so foreign keys hold while copying; deletes run in reverse.
     private static readonly string[] ProjectTables =
         ["hosts", "bundles", "files", "gather_errors", "link_groups", "credentials", "findings", "credential_links", "status_history", "dns_resolutions", "dns_suffixes"];
 
     private string _loadedProject = "";
 
-    /// <summary>Export and import work on SQLite files. Server databases have their own backup tools.</summary>
-    public bool CanExport => Provider == StoreProvider.Sqlite;
-
-    public string? ProjectsFolder => CanExport ? Path.Combine(Path.GetDirectoryName(DatabasePath)!, "projects") : null;
+    /// <summary>Where exported projects go: beside a SQLite file. Whoever opens a database on a server says where; otherwise it is the current folder.</summary>
+    public string ProjectsFolder { get => field ??= Path.Combine(Provider == StoreProvider.Sqlite ? Path.GetDirectoryName(DatabasePath)! : Environment.CurrentDirectory, "projects"); set; }
 
     /// <summary>Changes each time another project takes over the database. Empty for a database that never had one replaced.</summary>
     public string ProjectId => Meta("project_id") ?? "";
@@ -58,24 +64,23 @@ public sealed partial class CredentialStore
         + Scalar<long>("SELECT count(*) FROM dns_resolutions WHERE source = 'manual'") > 0;
 
     public IReadOnlyList<ProjectFile> ProjectFiles() =>
-        ProjectsFolder is { } folder && Directory.Exists(folder)
-            ? new DirectoryInfo(folder).GetFiles("*" + ProjectExtension).OrderByDescending(f => f.LastWriteTimeUtc)
+        Directory.Exists(ProjectsFolder)
+            ? new DirectoryInfo(ProjectsFolder).GetFiles("*" + ProjectExtension).OrderByDescending(f => f.LastWriteTimeUtc)
                 .Select(f => new ProjectFile(f.FullName, f.Name, f.LastWriteTime, f.Length)).ToList()
             : [];
 
     /// <summary>
     /// Saves the whole project to one encrypted file and reads it back. Without a password the file opens with this database's key;
-    /// with one it can be imported into any other credrem database. Never overwrites a file.
+    /// with one it can be imported into any other credrem database. The file is the same whichever engine the project was in. Never overwrites a file.
     /// </summary>
     public string ExportProject(string? path = null, string? password = null)
     {
-        if (!CanExport) throw new InvalidOperationException($"Projects in a {Provider} database can't be exported here. Use the server's own backup tools.");
         if (password is not null && password.Length < MinProjectPassword)
             throw new ArgumentException($"Use at least {MinProjectPassword} characters for the export password: the file holds live secrets.");
         if (path is null)
         {
-            Directory.CreateDirectory(ProjectsFolder!);
-            var stem = Path.Combine(ProjectsFolder!, $"{Slug(ProjectName)}-{DateTime.Now:yyyyMMdd-HHmmss}");
+            Directory.CreateDirectory(ProjectsFolder);
+            var stem = Path.Combine(ProjectsFolder, $"{Slug(ProjectName)}-{DateTime.Now:yyyyMMdd-HHmmss}");
             path = stem + ProjectExtension;
             for (var n = 2; File.Exists(path); n++) path = $"{stem}-{n}{ProjectExtension}";
         }
@@ -85,15 +90,26 @@ public sealed partial class CredentialStore
         var partial = $"{path}.{Guid.NewGuid():N}.partial";
         try
         {
-            _conn.Execute("VACUUM INTO @partial", new { partial }); // SQLCipher encrypts the copy with this database's key
-            if (password is not null)
-                using (var copy = Open(partial, _key, createIfMissing: false)) copy.Rekey(_key, password);
+            using var still = Begin(exclusive: true); // nobody writes while this copies; reading goes on
+            using (var copy = Open(partial, _key)) // SQLCipher encrypts the file with this database's key
+            {
+                using (var scope = copy.Begin())
+                {
+                    CopyProject(this, copy);
+                    // The values stay encrypted with the project's own data key, which is locked with the database key.
+                    SaveWrapped(copy._conn, copy._tx!, LoadWrapped(_conn, _tx), insert: false);
+                    foreach (var name in new[] { "project_name", "project_id", "created_at" })
+                        if (Meta(name) is { } value) copy.SetMeta(name, value);
+                    scope.Commit();
+                }
+                if (password is not null) copy.Rekey(_key, password);
+            }
             using (var check = Open(partial, password ?? _key, createIfMissing: false))
-                if (check.Counts() != Counts()) throw new InvalidOperationException("The project changed while it was being exported. Try again.");
+                if (!check.Counts().SequenceEqual(Counts())) throw new InvalidOperationException("The export did not copy everything, so it was not kept.");
             File.Move(partial, path);
             return path;
         }
-        catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is DbException or IOException or UnauthorizedAccessException)
         {
             throw new InvalidOperationException($"Could not save the project to {path}: {ex.Message}", ex);
         }
@@ -103,10 +119,10 @@ public sealed partial class CredentialStore
     /// <summary>Starts an empty project. Keys, configuration and bundle files on disk are not touched.</summary>
     public ProjectChange NewProject(string? name, ProjectOptions options)
     {
-        var (saved, version) = SaveCurrent(options);
-        using (var scope = Begin())
+        string? saved;
+        using (var scope = Begin(exclusive: true))
         {
-            StopIfChanged(version, saved);
+            saved = SaveCurrent(options);
             Clear(options.KeepDnsSettings);
             SetMeta("project_name", CleanName(name));
             SetMeta("project_id", Guid.NewGuid().ToString("N"));
@@ -121,63 +137,97 @@ public sealed partial class CredentialStore
     /// <summary>Replaces the current project with an exported one. All or nothing, and the file itself is not changed.</summary>
     public ProjectChange ImportProject(string file, string? password, ProjectOptions options)
     {
-        if (!CanExport) throw new InvalidOperationException($"Projects can't be imported into a {Provider} database.");
         file = Path.GetFullPath(file);
         if (!File.Exists(file)) throw new InvalidOperationException($"{file} was not found.");
         if (string.Equals(file, DatabasePath, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("That is the database that is already open.");
         if (new FileInfo(file + "-wal") is { Exists: true, Length: > 0 }) throw new InvalidOperationException($"{file} is in use by another program. Close it first.");
 
-        var temp = Path.Combine(Path.GetDirectoryName(DatabasePath)!, $".import-{Guid.NewGuid():N}.partial"); // still encrypted
+        var temp = Path.Combine(Directory.CreateDirectory(Path.GetDirectoryName(ProjectsFolder)!).FullName, $".import-{Guid.NewGuid():N}.partial"); // still encrypted
         try
         {
             File.Copy(file, temp);
             File.SetAttributes(temp, FileAttributes.Normal);
             var key = password ?? _key;
-            KeyVault.Wrapped wrapped;
-            string name;
-            (long, long, long) counts;
-            try
+            using var source = OpenExported(temp, file, key, password is not null);
+            var wrapped = KeyVault.Rewrap(key, _key, LoadWrapped(source._conn, null));
+            var name = source.ProjectName;
+            string? saved;
+            using (var scope = Begin(exclusive: true))
             {
-                using var source = Open(temp, key, createIfMissing: false);
-                if (source.Meta("schema_version") is var v && v != Schema.Version.ToString())
-                    throw new InvalidOperationException($"{Path.GetFileName(file)} was made by a different version of credrem (format {v}, this one uses {Schema.Version}).");
-                source.ListCredentials(new() { Replacements = true }); // decrypts every stored value, so a damaged file is refused before anything is replaced
-                wrapped = KeyVault.Rewrap(key, _key, LoadWrapped(source._conn, null));
-                name = source.ProjectName;
-                counts = source.Counts();
-            }
-            catch (Exception ex) when (ex is InvalidDataException or SqliteException or System.Security.Cryptography.CryptographicException)
-            {
-                throw new InvalidOperationException($"Can't open {Path.GetFileName(file)}. " + (password is null
-                    ? "It isn't a credrem project, or it needs the password it was exported with."
-                    : "The password is wrong, or it isn't a credrem project. Leave the password empty if it was exported without one."), ex);
-            }
-
-            var (saved, version) = SaveCurrent(options);
-            _conn.Execute("ATTACH DATABASE @temp AS source KEY @key", new { temp, key });
-            try
-            {
-                using var scope = Begin();
-                StopIfChanged(version, saved);
+                saved = SaveCurrent(options);
                 Clear(keepDnsSettings: false);
-                foreach (var t in ProjectTables) Exec($"INSERT INTO main.{t} SELECT * FROM source.{t}");
+                CopyProject(source, this);
                 // The values stay encrypted with the project's own data key; that key is now locked with this database's key.
                 SaveWrapped(_conn, _tx!, wrapped, insert: false);
                 SetMeta("project_name", name);
                 SetMeta("project_id", Guid.NewGuid().ToString("N"));
-                if (Counts() != counts) throw new InvalidOperationException("The import did not copy everything, so nothing was changed.");
+                if (!Counts().SequenceEqual(source.Counts())) throw new InvalidOperationException("The import did not copy everything, so nothing was changed.");
                 scope.Commit();
             }
-            finally { _conn.Execute("DETACH DATABASE source"); }
             UseCurrentProject();
             Compact();
-            return new ProjectChange(name, (int)counts.Item1, (int)counts.Item2, saved);
+            return new ProjectChange(name, (int)Scalar<long>("SELECT count(*) FROM credentials"), (int)Scalar<long>("SELECT count(*) FROM hosts"), saved);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is DbException or IOException or UnauthorizedAccessException)
         {
-            throw new InvalidOperationException($"Could not import {file}: {ex.Message}", ex);
+            throw new InvalidOperationException($"Could not import {file}, so nothing was changed: {ex.Message}", ex);
         }
         finally { DeleteFiles(temp); }
+    }
+
+    /// <summary>Opens a copy of an exported project and reads every value in it, so a damaged file is refused before anything is replaced.</summary>
+    private static CredentialStore OpenExported(string temp, string file, string key, bool hasPassword)
+    {
+        CredentialStore? source = null;
+        try
+        {
+            source = Open(temp, key, createIfMissing: false);
+            if (source.Meta("schema_version") is var v && v != Schema.Version.ToString())
+                throw new InvalidOperationException($"{Path.GetFileName(file)} was made by a different version of credrem (format {v}, this one uses {Schema.Version}).");
+            source.ListCredentials(new() { Replacements = true });
+            return source;
+        }
+        catch (Exception ex)
+        {
+            source?.Dispose();
+            if (ex is not (InvalidDataException or SqliteException or System.Security.Cryptography.CryptographicException)) throw;
+            throw new InvalidOperationException($"Can't open {Path.GetFileName(file)}. " + (hasPassword
+                ? "The password is wrong, or it isn't a credrem project. Leave the password empty if it was exported without one."
+                : "It isn't a credrem project, or it needs the password it was exported with."), ex);
+        }
+    }
+
+    /// <summary>Copies every row, with its number, between databases of any engine. Both hold the same tables; only the column types differ.</summary>
+    private static void CopyProject(CredentialStore from, CredentialStore to)
+    {
+        foreach (var table in ProjectTables)
+            Spans.Run("copy table", span =>
+            {
+                using var read = from._conn.CreateCommand();
+                (read.CommandText, read.Transaction) = ($"SELECT * FROM {table}", from._tx);
+                using var rows = read.ExecuteReader();
+                var columns = Enumerable.Range(0, rows.FieldCount).Select(rows.GetName).ToList();
+                using var write = to._conn.CreateCommand();
+                (write.CommandText, write.Transaction) = ($"INSERT INTO {table} ({string.Join(", ", columns)}) VALUES ({string.Join(", ", columns.Select(c => "@" + c))})", to._tx);
+                var numbered = columns.Contains("id") && table != "bundles"; // a bundle's id is its GUID
+                if (numbered) to._dialect.BeforeCopy(to._conn, to._tx!, table);
+                var count = 0;
+                while (rows.Read())
+                {
+                    write.Parameters.Clear();
+                    for (var i = 0; i < columns.Count; i++)
+                    {
+                        var p = write.CreateParameter();
+                        (p.ParameterName, p.Value) = ("@" + columns[i], rows.GetValue(i));
+                        write.Parameters.Add(p);
+                    }
+                    write.ExecuteNonQuery();
+                    count++;
+                }
+                if (numbered) to._dialect.AfterCopy(to._conn, to._tx!, table);
+                span.With("Table", table).With("Rows", count);
+                return count;
+            });
     }
 
     /// <summary>An imported project brings its own data key. Every open connection (viewer, intake) notices here and switches to it.</summary>
@@ -191,22 +241,7 @@ public sealed partial class CredentialStore
         _loadedProject = id;
     }
 
-    private (string? SavedTo, long? Version) SaveCurrent(ProjectOptions options)
-    {
-        if (!options.SaveCurrent || !ProjectHasData) return (null, null);
-        var version = DataVersion();
-        return (ExportProject(), version);
-    }
-
-    private void StopIfChanged(long? version, string? saved)
-    {
-        // The write lock is held here, so nothing can arrive between this check and the change.
-        if (version is { } v && v != DataVersion())
-            throw new InvalidOperationException($"New data arrived while the current project was being saved, so nothing was replaced. Try again. (Saved so far: {saved}.)");
-    }
-
-    /// <summary>SQLite changes this number when another connection writes.</summary>
-    private long DataVersion() => Scalar<long>("PRAGMA main.data_version");
+    private string? SaveCurrent(ProjectOptions options) => options.SaveCurrent && ProjectHasData ? ExportProject() : null;
 
     private void Clear(bool keepDnsSettings)
     {
@@ -229,8 +264,7 @@ public sealed partial class CredentialStore
         catch (SqliteException) { }
     }
 
-    private (long Credentials, long Hosts, long History) Counts() =>
-        (Scalar<long>("SELECT count(*) FROM credentials"), Scalar<long>("SELECT count(*) FROM hosts"), Scalar<long>("SELECT count(*) FROM status_history"));
+    private List<long> Counts() => ProjectTables.Select(t => Scalar<long>($"SELECT count(*) FROM {t}")).ToList();
 
     private string? Meta(string name) => QueryFirstOrDefault<string>("SELECT value FROM meta WHERE name = @name", new { name });
 

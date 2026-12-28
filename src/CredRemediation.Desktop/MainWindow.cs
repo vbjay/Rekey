@@ -608,7 +608,7 @@ public sealed class MainWindow : Window
 
     private readonly TextBox _projectName = new() { PlaceholderText = "Name this project", MaxLength = 80 }, _newProject = new() { PlaceholderText = "Name (optional)", MaxLength = 80 };
     private readonly TextBox _exportPassword = Secret("Password (optional)"), _exportRepeat = Secret("Repeat password"), _importPassword = Secret("Password, if it has one");
-    private readonly TextBox _discardWord = new() { PlaceholderText = "Type DISCARD to confirm" };
+    private readonly TextBox _discardWord = new() { PlaceholderText = $"Type {CredentialStore.DiscardWord} to go on" };
     private readonly CheckBox _saveCurrent = new() { Content = "Export the current project first", IsChecked = true }, _keepDns = new() { Content = "Keep DNS suffixes and aliases", IsChecked = true };
     private readonly ComboBox _projectFiles = new() { PlaceholderText = "Choose a project...", DisplayMemberBinding = new Avalonia.Data.Binding("Name") };
     private readonly SelectableTextBlock _projectNotice = new() { TextWrapping = TextWrapping.Wrap, Foreground = Look.Good, Background = Look.GoodPanel, Padding = new Thickness(12, 9), FontSize = 13, IsVisible = false };
@@ -634,7 +634,7 @@ public sealed class MainWindow : Window
     {
         _startNew = Wide(Btn("Start new project", NewProjectAsync, accent: true));
         _import = Wide(Btn("Import", () => _projectFiles.SelectedItem is ProjectFile f ? ImportProjectAsync(f.Name) : Task.CompletedTask, accent: true));
-        _discardRow = new StackPanel { Spacing = 6, Children = { new TextBlock { Text = "The current project will be lost.", Foreground = Brushes.Firebrick }, _discardWord } };
+        _discardRow = new StackPanel { Spacing = 6, Children = { new TextBlock { Text = CredentialStore.DiscardWarning, Foreground = Brushes.Firebrick }, _discardWord } };
         _saveCurrent.IsCheckedChanged += (_, _) => UpdateProjectButtons();
         _discardWord.TextChanged += (_, _) => UpdateProjectButtons();
         _projectFiles.SelectionChanged += (_, _) => UpdateProjectButtons();
@@ -646,8 +646,7 @@ public sealed class MainWindow : Window
         _showExport.IsVisible = false;
 
         var replace = new List<Control> { _saveCurrent, _discardRow, Section("Start new"), _newProject, _keepDns, _startNew };
-        if (_viewer.CanExport) replace.AddRange([Section("Import"), _projectFiles, _importPassword, _import, Wide(Btn("Browse for a file...", BrowseProjectAsync))]);
-        else (_saveCurrent.IsChecked, _saveCurrent.IsEnabled) = (false, false);
+        replace.AddRange([Section("Import"), _projectFiles, _importPassword, _import, Wide(Btn("Browse for a file...", BrowseProjectAsync))]);
 
         return new StackPanel
         {
@@ -658,16 +657,14 @@ public sealed class MainWindow : Window
                 Card("Name", _projectName, Wide(Btn("Save name", async () => { await _viewer.RenameProjectAsync(_projectName.Text); await RefreshAsync(); ProjectNotice("Project name saved."); }))),
                 GathererCard(),
                 Card("Switch project", [.. replace]),
-                _viewer.CanExport
-                    ? Card("Export", _exportPassword, _exportRepeat, Wide(Btn("Export project", () => ExportProjectAsync(_exportPassword.Text, _exportRepeat.Text))), _saveExport, _showExport,
+                Card("Export", _exportPassword, _exportRepeat, Wide(Btn("Export project", () => ExportProjectAsync(_exportPassword.Text, _exportRepeat.Text))), _saveExport, _showExport,
                         Muted("Saves the whole project, secrets included, as one encrypted file. Add a password if you'll open it on another computer or send it to someone. Without one, it can only be opened from this database."),
-                        new SelectableTextBlock { Text = _viewer.ProjectsFolder, FontSize = 11, Foreground = Look.Muted, TextWrapping = TextWrapping.Wrap })
-                    : Card("Export", Muted("This database is on a server. Use the server's own backup tools.")),
+                        new SelectableTextBlock { Text = _viewer.ProjectsFolder, FontSize = 11, Foreground = Look.Muted, TextWrapping = TextWrapping.Wrap }),
             },
         };
     }
 
-    private bool CanReplace => !_hasData || _saveCurrent.IsChecked == true || _discardWord.Text?.Trim() == CredentialStore.DiscardWord;
+    private bool CanReplace => !_hasData || _saveCurrent.IsChecked == true || CredentialStore.IsDiscard(_discardWord.Text);
 
     private void UpdateProjectButtons()
     {
@@ -731,7 +728,7 @@ public sealed class MainWindow : Window
     private async Task ReplacedAsync(string verb, ProjectChange r)
     {
         _discardWord.Text = _newProject.Text = _importPassword.Text = "";
-        _saveCurrent.IsChecked = _viewer.CanExport;
+        _saveCurrent.IsChecked = true;
         await RefreshAsync();
         ProjectNotice($"{verb} {(r.Project.Length == 0 ? "an unnamed project" : r.Project)}{(r.Credentials > 0 ? $": {r.Credentials} credentials on {r.Hosts} hosts" : "")}." + (r.SavedTo is null ? "" : $" The previous project was saved to {r.SavedTo}"));
     }

@@ -524,7 +524,9 @@ internal static class Setup
     private static CredentialStore OpenStore(Deployment d)
     {
         var (provider, target, key) = IntakeConfigHost.Resolve(d.IntakeConfig);
-        return CredentialStore.Open(provider, target, key, createIfMissing: false);
+        var store = CredentialStore.Open(provider, target, key, createIfMissing: false);
+        store.ProjectsFolder = IntakeConfigHost.ProjectsFolder(d.IntakeConfig);
+        return store;
     }
 
     /// <summary>'credrem hosts add': the names, and those in the files ("-": what is piped in). Bundles held for want of them are loaded after all.</summary>

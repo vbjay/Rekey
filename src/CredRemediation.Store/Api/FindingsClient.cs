@@ -34,8 +34,7 @@ public class FindingsClient : DispatchProxy
         "get_" + nameof(IFindings.Generation) => _generation,
         "get_" + nameof(IFindings.Wrapper) => _connection.Wrapper,
         "get_" + nameof(IFindings.NextUndo) => _state?.NextUndo,
-        "get_" + nameof(IFindings.CanExport) => _state?.CanExport ?? false,
-        "get_" + nameof(IFindings.ProjectsFolder) => _state?.ProjectsFolder,
+        "get_" + nameof(IFindings.ProjectsFolder) => _state?.ProjectsFolder ?? "",
         nameof(IFindings.WatchQueueAsync) => EventsAsync<QueueStatus>(method, (CancellationToken)args![0]!),
         _ => CallOf.MakeGenericMethod(method.ReturnType.GetGenericArguments()[0]).Invoke(this, BindingFlags.DoNotWrapExceptions, null, [method, args ?? []], null),
     };

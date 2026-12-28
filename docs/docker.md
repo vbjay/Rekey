@@ -474,9 +474,9 @@ is for one user.
 | `SqlServer` with `--sqlserver-connection-file` | A SQL Server you already run. |
 
 Secret values are encrypted by credrem in all of them. With SQLite the whole file is encrypted; the others hold host names, logins and paths in clear.
-Only SQLite has the viewers' export and import of projects. A new project works with all of them; with PostgreSQL, [make a backup](#backup-and-restore) first.
+Projects can be exported from any of them and imported into any other, in the viewers or with `credrem project`. That is not a full backup: keys, tokens and config aren't in it, see [Backup and restore](#backup-and-restore).
 
-An existing deployment keeps its database. Running setup with another `--provider` starts an empty one: the findings are not copied.
+An existing deployment keeps its database. Running setup with another `--provider` starts an empty one. To take the findings along, export the project first and import it afterwards.
 
 ## Everyday commands
 

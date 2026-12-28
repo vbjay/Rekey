@@ -26,7 +26,9 @@ bool IsNewSqlite(ParseResult p) => p.GetValue(providerOpt) == StoreProvider.Sqli
 CredentialStore OpenStore(ParseResult p, bool create = false)
 {
     var key = Secrets.Get("Database key", Secrets.DbKeyEnv, p.GetValue(dbKeyFileOpt), confirm: create && IsNewSqlite(p));
-    return CredentialStore.Open(p.GetValue(providerOpt), DbTarget(p), key, createIfMissing: create);
+    var store = CredentialStore.Open(p.GetValue(providerOpt), DbTarget(p), key, createIfMissing: create);
+    if (GathererBuilder.InContainer && Directory.Exists("/data")) store.ProjectsFolder = "/data/projects"; // where the viewers look; the current folder is read-only there
+    return store;
 }
 
 var root = new RootCommand("credrem: tracks credentials found on compromised systems until they are rotated.");
@@ -129,13 +131,12 @@ ProjectOptions? ReplaceOptions(ParseResult p, CredentialStore s)
 {
     var discard = p.GetValue(prDiscard);
     if (!s.ProjectHasData) return new ProjectOptions { SaveCurrent = false };
-    if (!discard && !s.CanExport) throw new InvalidOperationException($"credrem can't export a {s.Provider} database. Back it up with the server's own tools, then add --discard-current.");
     if (discard && !p.GetValue(prYes))
     {
         if (Console.IsInputRedirected) throw new InvalidOperationException("Discarding a project needs confirmation: run it in a terminal, or add --yes.");
         ShowProject(s);
         Console.Write($"This project will NOT be saved and can't be brought back. Type {CredentialStore.DiscardWord} to continue: ");
-        if (Console.ReadLine()?.Trim() != CredentialStore.DiscardWord) { Console.Error.WriteLine("Nothing was changed."); return null; }
+        if (!CredentialStore.IsDiscard(Console.ReadLine())) { Console.Error.WriteLine("Nothing was changed."); return null; }
     }
     return new ProjectOptions { SaveCurrent = !discard };
 }
@@ -166,7 +167,7 @@ prNew.SetAction(p =>
     return 0;
 });
 
-var prOut = new Option<string?>("--out", "-o") { Description = "File to write. Default: the projects folder beside the database, with the project name and time." };
+var prOut = new Option<string?>("--out", "-o") { Description = "File to write. Default: the projects folder (beside a SQLite file, otherwise in the current folder), with the project name and time." };
 var prExport = new Command("export", "Save the current project, secrets included, to one encrypted file. Without a password, it can only be opened from this database.") { prOut, prPassword, prPasswordFile };
 prExport.SetAction(p =>
 {

@@ -52,16 +52,19 @@ public class ProjectTests
         Assert.False(s.ProjectHasData);
     }
 
-    [Fact]
-    public void New_project_saves_the_current_one_and_import_brings_it_back()
+    [Theory]
+    [MemberData(nameof(TestDb.Providers), MemberType = typeof(TestDb))]
+    public void New_project_saves_the_current_one_and_import_brings_it_back(StoreProvider provider)
     {
         using var dir = new TempDir();
-        using var s = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
+        using var db = new TestDb(provider);
+        using var s = db.Open();
+        s.ProjectsFolder = dir.File("projects");
         s.RenameProject("Contoso / web: tier?");
         Fill(s, Bundle());
         s.SetStatus([1], CredentialStatus.InProgress, "ticket 1");
         var saved = s.NewProject("Next", new ProjectOptions()).SavedTo!;
-        Assert.StartsWith(Path.Combine(s.ProjectsFolder!, "Contoso-web-tier-"), saved);
+        Assert.StartsWith(Path.Combine(s.ProjectsFolder, "Contoso-web-tier-"), saved);
         Assert.Equal(saved, Assert.Single(s.ProjectFiles()).Path);
         Assert.NotEqual("SQLite format 3", Encoding.ASCII.GetString(File.ReadAllBytes(saved), 0, 15));
         Assert.Throws<InvalidDataException>(() => CredentialStore.Open(saved, "wrong-key", createIfMissing: false));
@@ -76,7 +79,7 @@ public class ProjectTests
         Assert.Equal("ticket 1", s.GetCredential(1).StatusNote);
         Assert.Single(s.ListGroups());
         Assert.Equal(["corp.example.test"], s.ListDnsSuffixes());
-        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(s.DatabasePath)!, "*.partial*", SearchOption.AllDirectories));
+        Assert.Empty(Directory.GetFiles(dir.Path, "*.partial*", SearchOption.AllDirectories));
 
         // An empty project has nothing to save.
         s.NewProject(null, Discard with { KeepDnsSettings = false });
@@ -84,8 +87,9 @@ public class ProjectTests
         Assert.Equal("Next", s.ProjectName);
     }
 
-    [Fact]
-    public void A_password_export_opens_in_another_database_and_open_connections_follow()
+    [Theory]
+    [MemberData(nameof(TestDb.Providers), MemberType = typeof(TestDb))]
+    public void A_password_export_opens_in_another_database_and_open_connections_follow(StoreProvider provider)
     {
         using var dir = new TempDir();
         var file = dir.File("handover.credproj");
@@ -97,8 +101,9 @@ public class ProjectTests
             Assert.Throws<InvalidOperationException>(() => a.ExportProject(file, Password)); // never overwrites
         }
 
-        using var b = CredentialStore.Open(dir.File("b.db"), TestDb.Key);
-        using var intake = CredentialStore.Open(dir.File("b.db"), TestDb.Key); // like 'serve', opened before the import
+        using var db = new TestDb(provider);
+        using var b = db.Open();
+        using var intake = db.Open(); // like 'serve', opened before the import
         b.Ingest(Bundle("OLD", "fake-value-7"));
         foreach (var wrong in new[] { null, "wrong-password-here" })
             Assert.Throws<InvalidOperationException>(() => b.ImportProject(file, wrong, Discard));
@@ -112,8 +117,73 @@ public class ProjectTests
         Assert.Contains("fake-value-3", b.ListCredentials().Select(c => c.SecretValue));
         b.Dispose();
         intake.Dispose();
-        using var again = CredentialStore.Open(dir.File("b.db"), TestDb.Key);
+        using var again = db.Open();
         Assert.Equal(3, again.ListCredentials().Count);
+    }
+
+    [Theory]
+    [MemberData(nameof(TestDb.Providers), MemberType = typeof(TestDb))]
+    public void A_project_moves_between_engines_with_everything_in_it(StoreProvider provider)
+    {
+        using var dir = new TempDir();
+        using var db = new TestDb(provider);
+        using var server = db.Open();
+        server.ProjectsFolder = dir.File("projects");
+        server.Ingest(Bundle("GONE", "fake-value-0")); // so the numbers don't start at 1
+        server.NewProject("Moved", Discard);
+        Fill(server, Bundle());
+        server.SetStatus([server.ListCredentials()[0].Id], CredentialStatus.Rotated, "ticket 1");
+        var report = Everything(server);
+
+        using var file = CredentialStore.Open(dir.File("file.db"), TestDb.Key);
+        file.ImportProject(server.ExportProject(password: Password), Password, Discard);
+        Assert.Equal(report, Everything(file));
+
+        server.NewProject("Other", Discard with { KeepDnsSettings = false });
+        server.ImportProject(file.ExportProject(), null, Discard);
+        Assert.Equal(report, Everything(server));
+
+        // New rows get numbers of their own, also in tables that were only copied into.
+        var highest = server.ListCredentials().Max(c => c.Id);
+        server.Ingest(Bundle("WEB02", "fake-value-2"));
+        server.LinkBySecret(dryRun: false);
+        Assert.True(server.ListCredentials().Max(c => c.Id) > highest);
+    }
+
+    private static string Everything(CredentialStore s) => System.Text.Json.JsonSerializer.Serialize(new
+    {
+        s.ProjectName, Credentials = s.ListCredentials().Select(c => new { c, Findings = s.FindingsFor(c.Id), History = s.HistoryFor(c.Id) }),
+        Hosts = s.ListHosts(), Links = s.ListGroups().Select(g => s.LinksFor(g.GroupId)), Suffixes = s.ListDnsSuffixes(), Names = s.ListResolutions().Select(r => r.ToString()),
+    });
+
+    [Theory]
+    [MemberData(nameof(TestDb.Providers), MemberType = typeof(TestDb))]
+    public async Task Nothing_written_during_an_export_or_a_replacement_is_lost(StoreProvider provider)
+    {
+        using var dir = new TempDir();
+        using var db = new TestDb(provider);
+        using var s = db.Open();
+        s.ProjectsFolder = dir.File("projects");
+        s.Ingest(Bundle());
+        using var stop = new CancellationTokenSource();
+        var hosts = 0;
+        var writer = Task.Run(() =>
+        {
+            using var intake = db.Open();
+            while (!stop.IsCancellationRequested) intake.Ingest(Bundle($"H{++hosts:000}", $"fake-value-h{hosts}"));
+        });
+        var saved = Enumerable.Range(1, 4).Select(i => { Thread.Sleep(50); return s.NewProject($"p{i}", new ProjectOptions()).SavedTo; }).OfType<string>().ToList();
+        stop.Cancel();
+        await writer;
+        // Every host is in exactly one project, with a value that its key opens.
+        var values = s.ListCredentials().Select(c => c.SecretValue).ToList();
+        foreach (var f in saved)
+        {
+            using var old = CredentialStore.Open(f, TestDb.Key, createIfMissing: false);
+            values.AddRange(old.ListCredentials().Select(c => c.SecretValue));
+        }
+        Assert.Equal(2 * (hosts + 1), values.Count);
+        Assert.Equal(hosts + 1, values.Distinct().Count());
     }
 
     [Fact]
@@ -138,7 +208,7 @@ public class ProjectTests
         Assert.Throws<InvalidOperationException>(() => s.ImportProject(dir.File("missing.credproj"), null, new ProjectOptions()));
         Assert.Throws<InvalidOperationException>(() => s.ImportProject(s.DatabasePath, null, new ProjectOptions()));
         Assert.Empty(s.ProjectFiles());
-        File.WriteAllText(s.ProjectsFolder!, "a file where the folder should go");
+        File.WriteAllText(s.ProjectsFolder, "a file where the folder should go");
         Assert.ThrowsAny<Exception>(() => s.NewProject("x", new ProjectOptions()));
         Assert.Equal(2, s.ListCredentials().Count);
     }
@@ -154,10 +224,10 @@ public class ProjectTests
         using var viewer = new FindingsViewer(s, log.Logger);
         using var other = new FindingsViewer(s2);
         await viewer.LinkAsync([1, 2], null);
-        await Assert.ThrowsAsync<ArgumentException>(() => viewer.NewProjectAsync("n", Discard, "discard"));
+        await Assert.ThrowsAsync<ArgumentException>(() => viewer.NewProjectAsync("n", Discard, "yes"));
         Assert.Equal(2, s.ListCredentials().Count);
         var generation = viewer.Generation;
-        await viewer.NewProjectAsync("n", Discard, "DISCARD");
+        await viewer.NewProjectAsync("n", Discard, " discard ");
         Assert.NotEqual(generation, viewer.Generation);
         Assert.Null(viewer.NextUndo);
         Assert.Contains(log.Lines, l => l.Contains("NOT saved"));

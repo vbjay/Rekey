@@ -50,7 +50,12 @@ internal static class IntakeServer
     internal static Task<WebApplication> StartApiAsync(IntakeConfig cfg, IPAddress bind, string dbTarget, string dbKey, Deployment? deployment, string? intakeCertificateSha256,
         X509Certificate2 certificate, IReadOnlyList<UploadToken> own, Serilog.ILogger log, CancellationToken ct) =>
         ApiHost.StartAsync(new(bind, cfg.ApiPortInUse, certificate, () => [.. own, .. UploadToken.Load(cfg.ApiTokensFile)],
-            () => CredentialStore.Open(cfg.Provider, dbTarget, dbKey, createIfMissing: false), cfg.Inbox, new GathererMaker(deployment, cfg, intakeCertificateSha256), log), ct);
+            () =>
+            {
+                var store = CredentialStore.Open(cfg.Provider, dbTarget, dbKey, createIfMissing: false);
+                if (deployment is not null) store.ProjectsFolder = IntakeConfigHost.ProjectsFolder(deployment.IntakeConfig);
+                return store;
+            }, cfg.Inbox, new GathererMaker(deployment, cfg, intakeCertificateSha256), log), ct);
 
     internal static X509Certificate2 ApiCertificateOf(IntakeConfig cfg, Func<string, string> readSecretFile, KnownSecrets secrets)
     {

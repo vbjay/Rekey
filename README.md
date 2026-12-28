@@ -322,13 +322,15 @@ credrem project export --db data/findings.db --password        # same, with a pa
 credrem project import --db data/findings.db Contoso-20260105-101500.credproj
 ```
 
-* **Nothing is lost by default:** `new` and `import` first export the current project to `projects/` beside the database. If that fails, nothing is replaced. To skip it, untick the box (or `--discard-current`) and type DISCARD.
+* **Works with every database**, and an export from one opens in another: a project from PostgreSQL can be imported into SQLite and back.
+* **Nothing is lost by default:** `new` and `import` first export the current project to `data/projects/` of the setup folder (with only `--db`: `projects/` beside the SQLite file, or in the current folder for a server). If that fails, nothing is replaced. To skip it, untick the box (or `--discard-current`) and type DISCARD.
 * **Who can open an export:** without a password, only a database with the same key (as it was at the time; `rekey` doesn't change old exports). With a password (12 characters or more), any credrem database.
 * **An export holds the live secrets**, encrypted. Store it like the database, and delete it when it is no longer needed.
 * **Not part of a project:** the database key, key pair, tokens, `config/` and bundle files (`bundles/`, `inbox/processed/`). Delete old bundle files yourself.
 * **Intake:** uploads go into whichever project is open. A bundle already in `inbox/processed/` is refused as a duplicate even in a new project; move it back to `inbox/` to load it again.
 * A new project keeps your DNS suffixes and aliases unless you untick it (`--clear-dns`). An imported one brings its own.
-* PostgreSQL (the default in Docker) and SQL Server: `new --discard-current` works; for export and import use the server's own tools, see [Backup and restore](docs/docker.md#backup-and-restore).
+* **Meanwhile** nothing else can write: uploads wait until an export or import is done.
+* **In Docker** the files are in the `credrem_config` volume. Use **Download** in the viewers to get one out, and **From this computer** (web) or **Browse for a file** (desktop) to bring one in.
 
 ## Analyzers
 

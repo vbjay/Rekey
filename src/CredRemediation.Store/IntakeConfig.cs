@@ -149,6 +149,9 @@ public static class IntakeConfigHost
         return (cfg.Provider, target, key);
     }
 
+    /// <summary>Where a deployment keeps exported projects, whatever its database: data/projects, in Docker too.</summary>
+    public static string ProjectsFolder(string configPath) => Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(configPath))) ?? ".", "data", "projects");
+
     /// <summary>In a container, the names of the other containers work, and localhost is the container itself.</summary>
     internal static bool InContainer => Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true";
 
