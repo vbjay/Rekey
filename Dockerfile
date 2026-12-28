@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # Builds both programs from source. Targets:
 #   intake   - rekey (the main tool; runs 'serve' in docker compose, also 'setup' and every other command)
+#   demo     - the intake image with python3, for 'rekey demo' (scripts/demo.sh)
 #   gatherer - rekey-scan (Linux container; on Windows/IIS servers use the single-file .exe instead, see README)
 #   desktop  - rekey-desktop for WSL and Linux desktops, shown in a window there (scripts/desktop-wsl.sh opens it)
 #
@@ -54,6 +55,14 @@ USER 1654
 # Without arguments: sets up /deploy the first time, then serves. With arguments: that rekey command.
 ENTRYPOINT ["/bin/sh", "/app/start.sh"]
 CMD []
+
+# 'rekey demo' also runs the remediation script it makes, and those need python3.
+FROM intake AS demo
+LABEL org.opencontainers.image.title="rekey demo"
+USER root
+RUN command -v python3 >/dev/null || { apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*; }
+USER 1654
+ENTRYPOINT ["dotnet", "/app/rekey.dll", "demo"]
 
 FROM build AS desktop-build
 RUN AVALONIA_TELEMETRY_OPTOUT=1 dotnet publish src/Rekey.Desktop/Rekey.Desktop.csproj -c Release --use-current-runtime --self-contained \

@@ -6,6 +6,7 @@ inbox/
 bundles/
 outbox/
 scan/
+/demo/
 *.credbundle
 *.credproj
 *.credbundle.sha256

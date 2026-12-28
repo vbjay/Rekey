@@ -119,7 +119,7 @@ Bundle names end in the bundle's GUID, so two runs never use the same one. Keep 
 
 ### Docker
 
-One command sets up and starts everything, in Linux or WSL. The image also works alone, with `docker run`: each person who starts it gets their own keys and config. The [Docker guide](docs/docker.md) has the first start, ports and settings, updates, backup, starting over and troubleshooting.
+One command sets up and starts everything, in Linux or WSL. The image also works alone, with `docker run`: each person who starts it gets their own keys and config. To see it work on made-up credentials, from the scan to the new values, run `bash scripts/demo.sh`. The [Docker guide](docs/docker.md) has the first start, ports and settings, updates, backup, starting over and troubleshooting.
 
 ### Logs and Seq
 

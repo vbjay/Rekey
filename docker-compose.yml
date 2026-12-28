@@ -292,6 +292,46 @@ services:
     cap_add: [DAC_READ_SEARCH]
     tmpfs: [/tmp]
 
+  # Try it out:  scripts/demo.sh, or without the desktop viewer: docker compose run --rm demo
+  # On sample files with made-up credentials: builds the Linux gatherer, scans, makes a remediation script, runs it and scans again. 'up' never starts it.
+  # To keep the files and look at them:  mkdir demo && docker compose run --rm -v ./demo:/samples demo --folder /samples
+  demo:
+    profiles: [demo]
+    image: rekey/demo:latest
+    pull_policy: never
+    build: { context: ., target: demo }       # holds the .NET 10 SDK, the gatherer's source, and python3 for the remediation script
+    hostname: rekey-demo                      # the remediation script runs only on the computer it was made for
+    depends_on:
+      setup: { condition: service_completed_successfully }
+      db: { condition: service_healthy, required: false }
+      intake: { condition: service_started }
+    entrypoint: ["dotnet", "/app/rekey.dll", "demo", "--dir", "/", "--url", "https://intake:8443"]
+    command: []
+    environment:
+      REKEY_HOST_USER: "${REKEY_HOST_USER:-}"
+      REKEY_HOST_NAME: "${REKEY_HOST_NAME:-}"
+    volumes:
+      - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
+      - { type: volume, source: config, target: /run/secrets/db_key.txt, read_only: true, volume: { subpath: secrets/db_key.txt, nocopy: true } }
+      - { type: volume, source: config, target: /run/secrets/db_connection.txt, read_only: true, volume: { subpath: secrets/db_connection.txt, nocopy: true } }
+      - { type: volume, source: config, target: /run/secrets/seq, read_only: true, volume: { subpath: secrets/seq, nocopy: true } }
+      - { type: volume, source: config, target: /tls/intake.sha256, read_only: true, volume: { subpath: tls/intake.sha256, nocopy: true } }
+      - { type: volume, source: config, target: /keys/rekey.pub.pem, read_only: true, volume: { subpath: keys/rekey.pub.pem, nocopy: true } }
+      - { type: volume, source: config, target: /keys/config-signing.key.pem, read_only: true, volume: { subpath: keys/config-signing.key.pem, nocopy: true } }
+      - { type: volume, source: config, target: /keys/config-signing.pub.pem, read_only: true, volume: { subpath: keys/config-signing.pub.pem, nocopy: true } }
+      - { type: volume, source: config, target: /config, volume: { subpath: config, nocopy: true } }            # the demo's upload token, gone when it ends
+      - { type: volume, source: config, target: /gatherers, volume: { subpath: gatherers, nocopy: true } }
+      - { type: volume, source: config, target: /data, volume: { subpath: data, nocopy: true } }
+      - /etc/machine-id:/etc/machine-id:ro   # the intake wants to know which computer a bundle comes from
+    networks: [backend, logs]   # it reaches the intake through the database's network, so it has no way out
+    restart: "no"
+    mem_limit: "${REKEY_MEMORY:-3g}"
+    user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    tmpfs: ["/tmp:exec"]        # the gatherer is built and run here
+
   # The desktop viewer, in a window of this computer (WSL or a Linux desktop). scripts/desktop-wsl.sh opens it. It has only its viewer config, and asks the API.
   desktop:
     profiles: [desktop]

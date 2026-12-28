@@ -9,11 +9,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source="$PWD"
-open=false; interactive=false; prepare=""; args=()
+open=false; interactive=false; links_later=false; prepare=""; args=()
 for a in "$@"; do
   case "$a" in
     --open) open=true ;;
     --prepare) prepare=prepare ;;
+    --no-links) links_later=true ;; # for scripts/demo.sh, which shows them itself
     -i | --interactive) interactive=true ;;
     *) args+=("$a") ;;
   esac
@@ -88,6 +89,7 @@ if [ -z "$folder" ] && ! grep -qs '^REKEY_UID=' .env; then save_env; fi
 keep_unlock
 if [ -n "$earlier" ]; then echo; echo "$earlier"; fi
 echo
+if $links_later; then exit 0; fi
 if ! $open && ! $interactive; then exec docker compose exec -T intake get-viewer; fi
 
 # One viewer that is off or can't open doesn't keep the others from opening.

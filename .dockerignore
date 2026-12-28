@@ -16,6 +16,7 @@ new-gatherers/
 **/.env.*
 bundles/
 outbox/
+demo/
 **/*.credbundle
 **/*.credproj
 **/*.db

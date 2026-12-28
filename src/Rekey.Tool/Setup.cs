@@ -521,7 +521,7 @@ internal static class Setup
         return 0;
     }
 
-    private static CredentialStore OpenStore(Deployment d)
+    internal static CredentialStore OpenStore(Deployment d)
     {
         var (provider, target, key) = IntakeConfigHost.Resolve(d.IntakeConfig);
         var store = CredentialStore.Open(provider, target, key, createIfMissing: false);

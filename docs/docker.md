@@ -59,6 +59,40 @@ To have the keys and config in a folder instead, put `REKEY_DIR=/opt/rekey` in f
 
 In WSL, keep a window open while the intake runs: Windows can shut WSL down, containers included, soon after the last one closes.
 
+### Try it with made-up credentials
+
+```sh
+bash scripts/demo.sh
+```
+
+This starts everything, opens the desktop viewer, and shows the links of the web viewer and the log viewer. Then it goes through a whole round:
+
+1. It writes a folder of sample files with made-up credentials, at least one for each analyzer: a `web.config`, a `.env`, scripts, a private key, a zip file and more.
+2. It builds the Linux gatherer, scans the folder with it and sends the findings to your intake, the same way a real server does. They are under the computer `rekey-demo`.
+3. It waits, so you can look at them in the viewers.
+4. When you say so, it makes up a new value for each credential and a remediation script, and does a dry run.
+5. When you say so, it runs the script for real. A script can't change the private key and the zip file, so the demo does those as you would by hand.
+6. It scans again, and shows each credential's status before and now.
+
+| Option | What it does |
+|---|---|
+| `--yes` | Asks nothing and does the whole round. |
+| `--no-approve` | Waits until you allow the demo's computer in a viewer. Otherwise it allows it itself. |
+| `--no-desktop` | Doesn't open the desktop viewer. |
+| `--mix` | Runs even when the project has findings of other computers. |
+
+To keep the sample files and look at them, make a folder for them first. This runs only the demo itself, with everything started already:
+
+```sh
+mkdir demo
+docker compose run --rm -v ./demo:/samples demo --folder /samples
+```
+
+* Only the sample folder is read. The demo's container has no way out to the internet.
+* Its gatherer, its upload token and its place on the list of allowed hosts are gone when it ends.
+* It stops when the project already has findings of other computers, because made-up ones would get lost among them.
+* Before you scan your own computers, start an empty project: `docker compose exec intake rekey project new`, or the project panel in the viewers.
+
 ## What runs
 
 ```mermaid
