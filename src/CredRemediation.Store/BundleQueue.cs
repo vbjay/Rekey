@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace CredRemediation.Store;
 
 /// <summary>
@@ -7,6 +9,8 @@ namespace CredRemediation.Store;
 public static class BundleQueue
 {
     public const string Pending = ".pending";
+    /// <summary>The folder in the inbox for the bundle that passed all checks and is being loaded.</summary>
+    public const string Processing = "processing";
 
     /// <summary>First come, first served: by the files' own time, so the order survives a restart.</summary>
     public static IReadOnlyList<FileInfo> InOrder(string inbox) =>
@@ -25,6 +29,40 @@ public static class BundleQueue
             File.SetLastWriteTimeUtc(pending, _last);
             File.Move(pending, complete);
         }
+    }
+
+    /// <summary>
+    /// An event at once and whenever something arrives in the inbox, leaves it or gets its final name. Several changes together are one event.
+    /// There is also one after <paramref name="atLatest"/> without any, for folders whose changes the system doesn't tell, such as network shares.
+    /// </summary>
+    public static async IAsyncEnumerable<DateTime> ChangesAsync(string? inbox, TimeSpan atLatest, [EnumeratorCancellation] CancellationToken ct)
+    {
+        using var changed = new SemaphoreSlim(0);
+        using var watcher = Watcher(inbox, () => { try { changed.Release(); } catch (ObjectDisposedException) { } });
+        while (true)
+        {
+            while (changed.Wait(0, CancellationToken.None)) { }
+            yield return DateTime.UtcNow;
+            await Task.Delay(TimeSpan.FromMilliseconds(200), ct); // there can be many a second
+            await changed.WaitAsync(watcher is null && atLatest > TimeSpan.FromSeconds(2) ? TimeSpan.FromSeconds(2) : atLatest, ct);
+        }
+    }
+
+    private static FileSystemWatcher? Watcher(string? inbox, Action changed)
+    {
+        if (inbox is null || !Directory.Exists(inbox)) return null;
+        FileSystemWatcher? w = null;
+        try
+        {
+            w = new FileSystemWatcher(inbox);
+            w.Created += (_, _) => changed();
+            w.Deleted += (_, _) => changed();
+            w.Renamed += (_, _) => changed();
+            w.Error += (_, _) => changed(); // too many at once
+            w.EnableRaisingEvents = true;
+            return w;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { w?.Dispose(); return null; }
     }
 
     /// <summary>Two people can use the same name for different bundles: the second becomes "name-2".</summary>

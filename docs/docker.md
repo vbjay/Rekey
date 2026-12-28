@@ -205,7 +205,7 @@ So `down` is safe, and `down -v` deletes everything: make a [backup](#backup-and
 | `keys/` | the private key that opens bundles, and the key that signs gatherer configs | read-only |
 | `tls/` | the certificates of the intake and the API | read-only |
 | `config/` | `intake.json`, upload and API tokens (only their hashes) | writable |
-| `inbox/` | bundles waiting to be loaded, in order of arrival (`.pending`: still being uploaded), then `processed/` and `failed/` | writable |
+| `inbox/` | bundles waiting to be loaded, in order of arrival (`.pending`: still being uploaded), then `processing/` and `processed/`, or `failed/` | writable |
 | `data/` | the SQLite database, if you chose that | writable |
 | `gatherers/` | gatherer configs and finished programs. **They hold upload tokens.** | writable |
 | `viewers/` | the configs of the viewers. **Each opens every finding.** | writable |
@@ -630,5 +630,5 @@ Start with `docker compose ps -a` and `docker compose logs setup intake api web`
 | `the certificate does not match` on a gatherer | It was built before the certificate changed (build it again), or antivirus on that computer opens HTTPS (exclude the intake there). |
 | `Also tried https://...` on a gatherer | It found no intake on either side: see [Intake and gatherer on different sides](#intake-and-gatherer-on-different-sides). |
 | A bundle was uploaded but isn't in the viewer | It is held. The warnings panel and `inbox/failed/` say why; `accept` loads it. |
-| `the intake stopped 2 times while it was loading this bundle` | It probably needs more memory than `CREDREM_MEMORY` allows. If you know where it came from, raise that in `.env`, run `docker compose up -d`, and `accept` it. |
+| `the intake stopped twice while it was loading this bundle` | It probably needs more memory than `CREDREM_MEMORY` allows. If you know where it came from, raise that in `.env`, run `docker compose up -d`, and `accept` it. |
 | The desktop viewer doesn't open | `~/.local/share/credrem/desktop.log`. In WSL: `wsl --update`, then `wsl --shutdown`, which stops everything in WSL. |

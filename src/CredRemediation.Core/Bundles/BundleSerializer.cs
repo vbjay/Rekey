@@ -1,6 +1,5 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using CredRemediation.Core.Models;
@@ -8,16 +7,21 @@ using CredRemediation.Core.Models;
 namespace CredRemediation.Core.Bundles;
 
 /// <summary>
-/// The on-disk gatherer output (.credbundle). A small JSON envelope around the gzip-compressed bundle JSON.
-/// Always encrypted: AES-256-GCM with a random key, that key wrapped with the analyst's RSA public key (OAEP-SHA256).
-/// The envelope header is authenticated (GCM associated data), so tampering with any part fails decryption.
+/// The gatherer's output (.credbundle), written and read as a stream, so a bundle can hold any number of findings and never has to fit in memory:
+/// a line of JSON (the <see cref="Envelope"/>), the gzip-compressed contents in encrypted pieces (<see cref="BundlePieces"/>), and the seal: a line of JSON with the signature and timestamp.
+/// The contents are one JSON line for each <see cref="BundlePart"/>.
+/// Always encrypted: AES-256-GCM with a random key, that key wrapped with the analyst's RSA public key (OAEP-SHA256). Every piece is bound to the header, so tampering with any part fails.
 /// There is deliberately no plaintext mode: a bundle is never readable on the machine that wrote it.
 /// </summary>
 public static class BundleSerializer
 {
     public const string FormatName = "credrem-bundle";
-    public const int EnvelopeVersion = 1;
+    public const int EnvelopeVersion = 2;
     public const string EncryptionRsaAesGcm = "rsa-oaep-sha256+aes-256-gcm";
+
+    /// <summary>The most one line may hold: one finding, or what is known about one computer. There is no limit on how many lines there are.</summary>
+    public const int MostHeader = 64 << 10;
+    internal const int MostSeal = 256 << 10, MostPart = 16 << 20;
 
     public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -26,17 +30,15 @@ public static class BundleSerializer
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
-    /// <summary>For bundles from elsewhere: a null where a value belongs is an error, not a surprise later.</summary>
-    private static readonly JsonSerializerOptions StrictOptions = new(JsonOptions) { RespectNullableAnnotations = true };
+    /// <summary>For bundles from elsewhere: a null or nothing where a value belongs, or a kind that doesn't exist, is an error and not a surprise later.</summary>
+    internal static readonly JsonSerializerOptions StrictOptions = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter(namingPolicy: null, allowIntegerValues: false) },
+        RespectNullableAnnotations = true,
+        RespectRequiredConstructorParameters = true,
+    };
 
-    private static readonly JsonSerializerOptions IndentedOptions = new(JsonOptions) { WriteIndented = true };
-
-    /// <summary>
-    /// The most a bundle may hold, checked before anything is made from it: a few hundred bytes can unpack to gigabytes, and small JSON becomes
-    /// objects many times its size. A real bundle of a large server is a few megabytes.
-    /// </summary>
-    public const int MaxDecompressedBytes = 128 << 20, MaxJsonTokens = 5_000_000, MaxFindings = 100_000;
-
+    /// <summary>What can be known about a bundle without its key.</summary>
     public sealed record Envelope
     {
         public string Format { get; init; } = FormatName;
@@ -47,159 +49,149 @@ public static class BundleSerializer
         public string? Host { get; init; }
         public DateTimeOffset GatheredAtUtc { get; init; }
         public string? EncryptedKey { get; init; }
-        public string? Nonce { get; init; }
-        public string? Tag { get; init; }
-        /// <summary>Which upload token signed the bundle, and the signature (see <see cref="BundleSignature"/>). Null when unsigned.</summary>
+        /// <summary>Which upload token signed the bundle.</summary>
         public string? TokenId { get; init; }
-        public string? Signature { get; init; }
-        /// <summary>RFC 3161 timestamp over everything else in the file (see <see cref="BundleTimestamp"/>). Null when no time server is set.</summary>
-        public string? Timestamp { get; init; }
-        /// <summary>Base64 of gzip(bundle JSON), encrypted unless Encryption is "none".</summary>
-        public required string Payload { get; init; }
+
+        /// <summary>From the seal: the signature (see <see cref="BundleSignature"/>). Null when unsigned.</summary>
+        [JsonIgnore] public string? Signature { get; init; }
+        /// <summary>From the seal: an RFC 3161 timestamp over everything else in the file (see <see cref="BundleTimestamp"/>). Null when no time server is set.</summary>
+        [JsonIgnore] public string? Timestamp { get; init; }
+        /// <summary>SHA-256 of the header and the encrypted pieces, as they are in the file. Null when only the header was read.</summary>
+        [JsonIgnore] public string? ContentHash { get; init; }
+        /// <summary>Where the seal starts.</summary>
+        [JsonIgnore] public long ContentLength { get; init; }
+        /// <summary>SHA-256 of the whole file, for checking it arrived unchanged.</summary>
+        [JsonIgnore] public string FileHash { get; init; } = "";
     }
+
+    private sealed record Seal(string? Signature, string? Timestamp);
+
+    // ---------------------------------------------------------------- writing
 
     /// <param name="token">The config's upload token, which signs the bundle. Null when there is none (offline config or only a public key).</param>
-    public static byte[] Write(GatherBundle bundle, RSA recipientPublicKey, string? token = null)
-    {
-        var json = JsonSerializer.SerializeToUtf8Bytes(bundle, JsonOptions);
-        if (bundle.Findings.Count > MaxFindings || json.Length > MaxDecompressedBytes || Tokens(json) > MaxJsonTokens)
-            throw new InvalidDataException($"This is too much for one bundle ({bundle.Findings.Count} findings, {json.Length >> 20} MB), and the intake would refuse it. Scan fewer folders at a time, with a run of credgather for each (--root).");
-        return Write(bundle, recipientPublicKey, bundle.Host.MachineName, bundle.GatheredAtUtc, token);
-    }
+    public static void Write(Stream to, GatherBundle bundle, RSA recipientPublicKey, string? token = null) =>
+        Write(to, bundle, BundlePart.Of(bundle), recipientPublicKey, bundle.Host.MachineName, bundle.GatheredAtUtc, token);
 
     /// <summary>The header normally repeats the bundle's machine and time. Tests use this to forge a header that doesn't.</summary>
-    internal static byte[] Write(GatherBundle bundle, RSA recipientPublicKey, string headerHost, DateTimeOffset headerTime, string? token = null)
+    internal static void Write(Stream to, GatherBundle head, IEnumerable<BundlePart> parts, RSA recipientPublicKey, string headerHost, DateTimeOffset headerTime, string? token = null)
     {
         ArgumentNullException.ThrowIfNull(recipientPublicKey);
         if (recipientPublicKey.KeySize < 3072) throw new CryptographicException("The recipient key must be RSA 3072 bits or larger.");
-        var compressed = Compress(JsonSerializer.SerializeToUtf8Bytes(bundle, JsonOptions));
         var key = RandomNumberGenerator.GetBytes(32);
-        var nonce = RandomNumberGenerator.GetBytes(12);
-        var tag = new byte[16];
-        var cipher = new byte[compressed.Length];
-        var header = new Envelope
+        var env = new Envelope
         {
-            Encryption = EncryptionRsaAesGcm, KeyId = BundleKeys.KeyId(recipientPublicKey), BundleId = bundle.BundleId,
-            Host = headerHost, GatheredAtUtc = headerTime, Payload = "",
-        };
-        using (var aes = new AesGcm(key, 16))
-            aes.Encrypt(nonce, compressed, cipher, tag, AssociatedData(header));
-        var env = header with
-        {
+            Encryption = EncryptionRsaAesGcm, KeyId = BundleKeys.KeyId(recipientPublicKey), BundleId = head.BundleId, Host = headerHost, GatheredAtUtc = headerTime,
             EncryptedKey = Convert.ToBase64String(recipientPublicKey.Encrypt(key, RSAEncryptionPadding.OaepSHA256)),
-            Nonce = Convert.ToBase64String(nonce),
-            Tag = Convert.ToBase64String(tag),
-            Payload = Convert.ToBase64String(cipher),
+            TokenId = token is null ? null : BundleSignature.TokenId(BundleSignature.TokenHash(token)),
         };
+        byte[] header = [.. JsonSerializer.SerializeToUtf8Bytes(env, JsonOptions), (byte)'\n'];
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        to.Write(header);
+        hash.AppendData(header);
+        using (var pieces = new EncryptingStream(to, key, SHA256.HashData(header), hash))
+        {
+            using (var zip = new GZipStream(pieces, CompressionLevel.SmallestSize, leaveOpen: true))
+                foreach (var part in parts.Prepend(new BundlePart { Head = head with { Files = [], Findings = [], DnsResolutions = [], Errors = [] } }))
+                {
+                    JsonSerializer.Serialize(zip, part, JsonOptions);
+                    zip.WriteByte((byte)'\n');
+                }
+            pieces.Finish();
+        }
         CryptographicOperations.ZeroMemory(key);
-        CryptographicOperations.ZeroMemory(compressed);
-        if (token is not null) env = BundleSignature.Sign(env, token);
-        return Serialize(env);
+        env = env with { ContentHash = Convert.ToHexStringLower(hash.GetHashAndReset()) };
+        WriteSeal(to, token is null ? env : BundleSignature.Sign(env, token));
     }
 
-    internal static byte[] Serialize(Envelope env) => JsonSerializer.SerializeToUtf8Bytes(env, IndentedOptions);
+    internal static void WriteSeal(Stream to, Envelope env) => JsonSerializer.Serialize(to, new Seal(env.Signature, env.Timestamp), JsonOptions);
 
-    public static Envelope ReadEnvelope(byte[] fileBytes)
+    // ---------------------------------------------------------------- reading
+
+    /// <summary>Only the header: quick, but nothing in it is checked yet.</summary>
+    public static Envelope ReadHeader(string file)
     {
+        using var s = File.OpenRead(file);
+        return Header(s).Envelope;
+    }
+
+    public static Envelope ReadEnvelope(string file)
+    {
+        using var s = File.OpenRead(file);
+        return ReadEnvelope(s);
+    }
+
+    /// <summary>Goes through the whole file once, for its hashes and the seal at its end. Keeps one piece in memory.</summary>
+    public static Envelope ReadEnvelope(Stream file)
+    {
+        using var content = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var (env, header) = Header(file);
+        content.AppendData(header);
+        long length = header.Length;
+        var piece = BundlePieces.NewBuffer();
+        for (var last = false; !last;)
+        {
+            (var n, last) = BundlePieces.Read(file, piece);
+            n += 4 + BundlePieces.TagSize;
+            content.AppendData(piece, 0, n);
+            length += n;
+        }
+        var contentHash = content.GetCurrentHash();
+
+        var seal = new byte[MostSeal + 1];
+        var size = file.ReadAtLeast(seal, seal.Length, throwOnEndOfStream: false);
+        if (size > MostSeal) throw new InvalidDataException("The bundle is damaged: there is more after its end.");
+        Seal s;
+        try { s = JsonSerializer.Deserialize<Seal>(seal.AsSpan(0, size), JsonOptions) ?? throw new JsonException(); }
+        catch (JsonException ex) { throw new InvalidDataException("The bundle is damaged or incomplete: its end can't be read.", ex); }
+        content.AppendData(seal, 0, size); // the hash goes on, so it is now that of the whole file
+        return env with { Signature = s.Signature, Timestamp = s.Timestamp, ContentHash = Convert.ToHexStringLower(contentHash), ContentLength = length, FileHash = Convert.ToHexStringLower(content.GetHashAndReset()) };
+    }
+
+    public static (Envelope Envelope, byte[] Bytes) Header(Stream file)
+    {
+        var line = new List<byte>(1024);
+        for (int b; (b = file.ReadByte()) != '\n'; line.Add((byte)b))
+            if (b < 0 || line.Count == MostHeader) throw new InvalidDataException("Not a credential bundle file.");
+        line.Add((byte)'\n');
+        var bytes = line.ToArray();
         Envelope? env;
-        try
-        {
-            env = JsonSerializer.Deserialize<Envelope>(fileBytes, JsonOptions);
-        }
-        catch (JsonException ex)
-        {
-            throw new InvalidDataException("Not a credential bundle file.", ex);
-        }
+        try { env = JsonSerializer.Deserialize<Envelope>(bytes, JsonOptions); }
+        catch (JsonException ex) { throw new InvalidDataException("Not a credential bundle file.", ex); }
         if (env is null || env.Format != FormatName) throw new InvalidDataException("Not a credential bundle file.");
-        if (env.Version != EnvelopeVersion) throw new InvalidDataException($"Unsupported bundle envelope version {env.Version}.");
-        if (env.Encryption == EncryptionRsaAesGcm && !(HasBytes(env.EncryptedKey) && HasBytes(env.Nonce, 12) && HasBytes(env.Tag, 16) && HasBytes(env.Payload) && !string.IsNullOrWhiteSpace(env.Host)))
+        if (env.Version != EnvelopeVersion) throw new InvalidDataException($"Unsupported bundle version {env.Version}. Gather again with the credgather that belongs to this credrem.");
+        if (env.Encryption != EncryptionRsaAesGcm) throw new InvalidDataException($"Unsupported bundle encryption '{env.Encryption}'. Only encrypted bundles are accepted.");
+        if (string.IsNullOrWhiteSpace(env.Host) || string.IsNullOrEmpty(env.EncryptedKey) || !System.Buffers.Text.Base64.IsValid(env.EncryptedKey))
             throw new InvalidDataException("The bundle is damaged or incomplete: part of its header is missing or malformed.");
-        return env;
+        return (env, bytes);
     }
 
-    private static bool HasBytes(string? base64, int? length = null) =>
-        !string.IsNullOrEmpty(base64) && System.Buffers.Text.Base64.IsValid(base64, out var n) && n > 0 && (length is null || n == length);
+    /// <summary>Opens a bundle with the analyst's private key, to read it part by part.</summary>
+    /// <param name="checkedAs">What <see cref="ReadEnvelope(Stream)"/> found in this file. Reading fails when the file has changed since.</param>
+    public static BundleReader Open(Stream file, RSA? privateKey, Envelope checkedAs) => new(file, privateKey, checkedAs);
 
-    /// <summary>Reads (decrypts) a bundle with the analyst's private key.</summary>
-    public static GatherBundle Read(byte[] fileBytes, RSA? privateKey)
-    {
-        var env = ReadEnvelope(fileBytes);
-        byte[] compressed;
-        if (env.Encryption == EncryptionRsaAesGcm)
-        {
-            if (privateKey is null) throw new CryptographicException("This bundle is encrypted; a private key is required.");
-            var expected = BundleKeys.KeyId(privateKey);
-            if (!string.Equals(expected, env.KeyId, StringComparison.OrdinalIgnoreCase))
-                throw new CryptographicException($"Bundle was encrypted for key {env.KeyId}, but the private key given is {expected}.");
-            var key = privateKey.Decrypt(Convert.FromBase64String(env.EncryptedKey!), RSAEncryptionPadding.OaepSHA256);
-            var cipher = Convert.FromBase64String(env.Payload);
-            compressed = new byte[cipher.Length];
-            try
-            {
-                using var aes = new AesGcm(key, 16);
-                aes.Decrypt(Convert.FromBase64String(env.Nonce!), cipher, Convert.FromBase64String(env.Tag!), compressed,
-                    AssociatedData(env with { EncryptedKey = null, Nonce = null, Tag = null, Payload = "" }));
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(key);
-            }
-        }
-        else
-        {
-            throw new InvalidDataException($"Unsupported bundle encryption '{env.Encryption}'. Only encrypted bundles are accepted.");
-        }
+    // ---------------------------------------------------------------- in memory, for tests
 
-        var json = Decompress(compressed);
-        if (Tokens(json) > MaxJsonTokens) throw TooLarge();
-        var bundle = JsonSerializer.Deserialize<GatherBundle>(json, StrictOptions)
-                     ?? throw new InvalidDataException("Bundle payload is empty.");
-        if (bundle.Findings.Count > MaxFindings) throw TooLarge();
-        if (bundle.BundleId != env.BundleId) throw new InvalidDataException("Bundle id in the envelope does not match the payload.");
-        // The intake checks and logs the header before decrypting. The contents must be about the same machine and time.
-        if (!string.Equals(bundle.Host.MachineName, env.Host, StringComparison.Ordinal) || bundle.GatheredAtUtc != env.GatheredAtUtc)
-            throw new InvalidDataException("The machine or time in the envelope does not match the payload.");
-        return bundle;
-    }
+    internal static byte[] Write(GatherBundle bundle, RSA recipientPublicKey, string? token = null) => Write(bundle, recipientPublicKey, bundle.Host.MachineName, bundle.GatheredAtUtc, token);
 
-    /// <summary>SHA-256 of the bundle file as written, for checking it arrived unchanged.</summary>
-    public static string FileHash(byte[] fileBytes) => Sha256Hex.Of(fileBytes);
-
-    private static byte[] AssociatedData(Envelope header) =>
-        Encoding.UTF8.GetBytes($"{header.Format}|{header.Version}|{header.Encryption}|{header.KeyId}|{header.BundleId}|{header.Host}|{header.GatheredAtUtc:O}");
-
-    private static byte[] Compress(byte[] data)
+    internal static byte[] Write(GatherBundle bundle, RSA recipientPublicKey, string headerHost, DateTimeOffset headerTime, string? token = null)
     {
         using var ms = new MemoryStream();
-        using (var gz = new GZipStream(ms, CompressionLevel.SmallestSize, leaveOpen: true)) gz.Write(data);
+        Write(ms, bundle, BundlePart.Of(bundle), recipientPublicKey, headerHost, headerTime, token);
         return ms.ToArray();
     }
 
-    private static InvalidDataException TooLarge() => new("The bundle holds more than an intake accepts, so it was not read. If it is real, gather again with fewer folders in each run.");
+    internal static Envelope ReadEnvelope(byte[] file) => ReadEnvelope(new MemoryStream(file));
 
-    /// <summary>Reads it twice: first only to measure it, so nothing larger than allowed is ever kept.</summary>
-    private static byte[] Decompress(byte[] data)
+    internal static GatherBundle Read(byte[] file, RSA? privateKey)
     {
-        var length = 0;
-        using (var measure = new GZipStream(new MemoryStream(data), CompressionMode.Decompress))
+        using var reader = Open(new MemoryStream(file), privateKey, ReadEnvelope(file));
+        var parts = reader.Parts().ToList();
+        return reader.Head with
         {
-            var buffer = new byte[81920];
-            int read;
-            while ((read = measure.Read(buffer)) > 0)
-                if ((length += read) > MaxDecompressedBytes) throw TooLarge();
-        }
-        var all = new byte[length];
-        using var input = new GZipStream(new MemoryStream(data), CompressionMode.Decompress);
-        input.ReadExactly(all);
-        return all;
+            Files = [.. parts.Select(p => p.File).OfType<ScannedFile>()], Errors = [.. parts.Select(p => p.Error).OfType<GatherError>()],
+            DnsResolutions = [.. parts.Select(p => p.Dns).OfType<DnsResolution>()], Findings = [.. parts.Select(p => p.Finding).OfType<Finding>()],
+        };
     }
 
-    /// <summary>How many parts the JSON has, counted without making any of them.</summary>
-    private static int Tokens(byte[] json)
-    {
-        var reader = new Utf8JsonReader(json);
-        var n = 0;
-        while (n <= MaxJsonTokens && reader.Read()) n++;
-        return n;
-    }
+    internal static string FileHash(byte[] file) => Sha256Hex.Of(file);
 }

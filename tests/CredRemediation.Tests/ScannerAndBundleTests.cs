@@ -8,28 +8,6 @@ namespace CredRemediation.Tests;
 
 public class RegistryTests
 {
-    [Theory]
-    [InlineData("size")]
-    [InlineData("parts")]
-    [InlineData("findings")]
-    public void Bundles_that_unpack_to_too_much_are_refused(string what)
-    {
-        using var key = System.Security.Cryptography.RSA.Create(3072);
-        var bundle = new GatherBundle { Host = new HostInfo { MachineName = "A" } };
-        bundle = what switch
-        {
-            "size" => bundle with { Metadata = new() { ["x"] = new string('a', BundleSerializer.MaxDecompressedBytes) } },
-            "parts" => bundle with { Roots = [.. Enumerable.Repeat("", BundleSerializer.MaxJsonTokens)] },
-            _ => bundle with { Findings = [.. Enumerable.Repeat(new Finding { Analyzer = "a", FilePath = "f", Location = "l", Name = "n", Kind = CredentialKind.Password }, BundleSerializer.MaxFindings + 1)] },
-        };
-        // The gatherer says so itself...
-        Assert.Contains("Scan fewer folders", Assert.Throws<InvalidDataException>(() => BundleSerializer.Write(bundle, key)).Message);
-        // ...and the intake doesn't rely on that.
-        var bytes = BundleSerializer.Write(bundle, key, bundle.Host.MachineName, bundle.GatheredAtUtc);
-        Assert.True(bytes.Length < 4_000_000);
-        Assert.Contains("more than an intake accepts", Assert.Throws<InvalidDataException>(() => BundleSerializer.Read(bytes, key)).Message);
-    }
-
     [Fact]
     public void Default_registry_discovers_built_in_analyzers()
     {
@@ -152,9 +130,71 @@ public class BundleTests
     {
         var keys = BundleKeys.Generate(null);
         using var pub = BundleKeys.LoadPublic(keys.PublicKeyPem);
-        var text = System.Text.Encoding.UTF8.GetString(BundleSerializer.Write(Sample(), pub)).Replace("WEB01", "WEB02");
         using var priv = BundleKeys.LoadPrivate(keys.PrivateKeyPem, null);
-        Assert.ThrowsAny<CryptographicException>(() => BundleSerializer.Read(System.Text.Encoding.UTF8.GetBytes(text), priv));
+        Assert.ThrowsAny<CryptographicException>(() => BundleSerializer.Read(TestHelpers.Header(BundleSerializer.Write(Sample(), pub), "host", "WEB02"), priv));
+    }
+
+    private static BundlePart Part(int i) => new() { Finding = new Finding { Analyzer = "a", FilePath = "f" + i, Location = "l", Name = "n", Kind = CredentialKind.Password, Value = Guid.NewGuid().ToString() } };
+
+    [Fact]
+    public void A_bundle_is_written_and_read_piece_by_piece()
+    {
+        using var key = RSA.Create(3072);
+        var (made, most) = (0, 40_000);
+        using var file = new MemoryStream();
+        long writtenHalfway = 0;
+        IEnumerable<BundlePart> Findings()
+        {
+            for (; made < most; made++) { if (made == most / 2) writtenHalfway = file.Length; yield return Part(made); }
+        }
+        var head = Sample();
+        BundleSerializer.Write(file, head, Findings(), key, head.Host.MachineName, head.GatheredAtUtc);
+        Assert.InRange(writtenHalfway, file.Length / 3, file.Length * 2 / 3); // not kept until all was there
+
+        file.Position = 0;
+        using var reader = BundleSerializer.Open(file, key, BundleSerializer.ReadEnvelope(file));
+        using var parts = reader.Parts().GetEnumerator();
+        for (var i = 0; i < 100; i++) Assert.True(parts.MoveNext());
+        Assert.True(file.Position < file.Length / 5, $"{file.Position} of {file.Length} bytes were read for the first 100 findings");
+        var n = 100;
+        while (parts.MoveNext()) n++;
+        Assert.Equal(most, n);
+    }
+
+    [Fact]
+    public void Pieces_that_are_missing_swapped_or_changed_are_noticed()
+    {
+        using var key = RSA.Create(3072);
+        var bundle = Sample() with { Findings = [.. Enumerable.Range(0, 8000).Select(i => Part(i).Finding!)] };
+        var good = BundleSerializer.Write(bundle, key);
+        Assert.Equal(8000, BundleSerializer.Read(good, key).Findings.Count);
+
+        var env = BundleSerializer.ReadEnvelope(good);
+        var start = Array.IndexOf(good, (byte)'\n') + 1;
+        const int piece = 4 + BundlePieces.Size + BundlePieces.TagSize;
+        Assert.True(env.ContentLength > start + 3 * piece);
+        var (header, a, b, rest) = (good[..start], good[start..(start + piece)], good[(start + piece)..(start + 2 * piece)], good[(start + 2 * piece)..]);
+        byte[] flipped = [.. good];
+        flipped[start + piece + 100] ^= 1;
+        byte[] last = [.. a]; // says that nothing follows
+        last[0] |= 0x80;
+        foreach (var bad in new byte[][] { [.. header, .. b, .. a, .. rest], [.. header, .. b, .. rest], [.. header, .. a, .. a, .. b, .. rest], flipped, [.. header, .. last, .. good[(int)env.ContentLength..]] })
+            Assert.ThrowsAny<CryptographicException>(() => BundleSerializer.Read(bad, key));
+        foreach (var cut in new[] { good[..start], good[..(start + piece)], good[..(start + piece + 500)], good[..(int)env.ContentLength], good[..^1], [.. good, 1] })
+            Assert.Throws<InvalidDataException>(() => BundleSerializer.Read(cut, key));
+
+        // Changed after it was checked, with everything in it valid: another bundle in its place.
+        using var other = BundleSerializer.Open(new MemoryStream(BundleSerializer.Write(bundle, key)), key, env);
+        Assert.Contains("changed while", Assert.Throws<InvalidDataException>(() => other.Parts().Count()).Message);
+    }
+
+    [Fact]
+    public void One_entry_cant_take_all_the_memory()
+    {
+        using var key = RSA.Create(3072);
+        var bytes = BundleSerializer.Write(Sample() with { Metadata = new() { ["x"] = new string('a', 40 << 20) } }, key);
+        Assert.True(bytes.Length < 200_000);
+        Assert.Contains("larger than 16 MB", Assert.Throws<InvalidDataException>(() => BundleSerializer.Read(bytes, key)).Message);
     }
 
     [Fact]
@@ -170,7 +210,7 @@ public class BundleTests
     public void There_is_no_plaintext_mode()
     {
         Assert.Throws<ArgumentNullException>(() => BundleSerializer.Write(Sample(), null!));
-        var plain = System.Text.Encoding.UTF8.GetBytes("{\"format\":\"credrem-bundle\",\"version\":1,\"encryption\":\"none\",\"payload\":\"\"}");
+        var plain = System.Text.Encoding.UTF8.GetBytes("{\"format\":\"credrem-bundle\",\"version\":2,\"encryption\":\"none\"}\n");
         Assert.Throws<InvalidDataException>(() => BundleSerializer.Read(plain, null));
     }
 

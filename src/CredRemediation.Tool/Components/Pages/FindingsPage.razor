@@ -259,6 +259,7 @@
     private bool _apiError; // goes away by itself once the API answers
     private string _search = "", _status = "", _kind = "", _host = "";
     private string _refreshed = "";
+    private DateTime _reloaded;
     private bool _auto = true;
     private int _generation;
     private Timer? _timer;
@@ -282,10 +283,10 @@
         }
     }
 
-    /// <summary>The API says when the queue changes. When the last bundle is done, its findings are shown.</summary>
+    /// <summary>The API says when the queue changes. When a bundle is done, its findings are shown.</summary>
     private Task ShowQueueAsync(QueueStatus q) => InvokeAsync(async () =>
     {
-        var done = _queue.Busy && !q.Busy;
+        var done = q.ShouldReload(_queue, DateTime.UtcNow - _reloaded);
         _queue = q;
         if (done && _auto) await RefreshAsync();
         StateHasChanged();
@@ -301,6 +302,7 @@
         await LoadTabAsync();
         if (_apiError) (_error, _apiError) = (null, false);
         _link.DataChanged();
+        _reloaded = DateTime.UtcNow;
         _refreshed = $"refreshed {DateTime.Now:T}";
     });
 

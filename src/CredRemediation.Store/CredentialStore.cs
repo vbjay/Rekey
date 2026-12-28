@@ -1,3 +1,4 @@
+using CredRemediation.Core.Bundles;
 using CredRemediation.Core.Logging;
 using System.Data;
 using System.Data.Common;
@@ -137,10 +138,15 @@ public sealed partial class CredentialStore : IDisposable
     /// A place whose value changed since an earlier gather marks the old value rotated (see DetectRotations).
     /// </summary>
     public IngestResult Ingest(GatherBundle bundle, string? sourceFile = null, bool storeSecretValues = true, string? sourceSha256 = null) =>
+        Ingest(bundle, BundlePart.Of(bundle), sourceFile, storeSecretValues, sourceSha256);
+
+    /// <summary>The same for a bundle that is still being read: each part is stored as it comes. When reading fails, even at the very end, nothing of it stays.</summary>
+    /// <param name="bundle">Everything but the lists, which come from <paramref name="parts"/>.</param>
+    public IngestResult Ingest(GatherBundle bundle, IEnumerable<BundlePart> parts, string? sourceFile, bool storeSecretValues, string? sourceSha256) =>
         Spans.Run("store bundle", span =>
         {
-            span.With("BundleId", bundle.BundleId).With("Host", bundle.Host.MachineName).With("Files", bundle.Files.Count);
-            var r = IngestCore(bundle, sourceFile, storeSecretValues, sourceSha256);
+            span.With("BundleId", bundle.BundleId).With("Host", bundle.Host.MachineName);
+            var r = IngestCore(bundle, parts, sourceFile, storeSecretValues, sourceSha256);
             span.With("AlreadyIngested", r.AlreadyIngested).With("Findings", r.Findings).With("NewCredentials", r.NewCredentials)
                 .With("Rotated", r.Rotated).With("PartlyRotated", r.PartlyRotated).With("Reappeared", r.Reappeared);
             return r;
@@ -149,7 +155,7 @@ public sealed partial class CredentialStore : IDisposable
     /// <summary>The part of a bundle's metadata that the intake writes.</summary>
     public const string IntakeSection = "intake";
 
-    private IngestResult IngestCore(GatherBundle bundle, string? sourceFile, bool storeSecretValues, string? sourceSha256)
+    private IngestResult IngestCore(GatherBundle bundle, IEnumerable<BundlePart> parts, string? sourceFile, bool storeSecretValues, string? sourceSha256)
     {
         var bundleId = bundle.BundleId.ToString();
         if (Scalar<long>("SELECT count(*) FROM bundles WHERE id = @bundleId", new { bundleId }) > 0)
@@ -169,22 +175,38 @@ public sealed partial class CredentialStore : IDisposable
 
         Exec("""
             INSERT INTO bundles (id, host_id, gathered_at, ingested_at, source_file, source_sha256, gatherer_version, gathered_by, roots, metadata, file_count, finding_count, error_count)
-            VALUES (@bundleId, @hostId, @gatheredAt, @now, @sourceFile, @sourceSha256, @ver, @by, @roots, @metadata, @fc, @nc, @ec)
+            VALUES (@bundleId, @hostId, @gatheredAt, @now, @sourceFile, @sourceSha256, @ver, @by, @roots, @metadata, 0, 0, 0)
             """,
             new
             {
                 bundleId, hostId, gatheredAt, now, sourceFile, sourceSha256, ver = bundle.GathererVersion, by = bundle.Host.UserName,
-                roots = JsonSerializer.Serialize(bundle.Roots), metadata = metadata.ToJsonString(), fc = (long)bundle.Files.Count, nc = (long)bundle.Findings.Count, ec = (long)bundle.Errors.Count,
+                roots = JsonSerializer.Serialize(bundle.Roots), metadata = metadata.ToJsonString(),
             });
 
-        foreach (var f in bundle.Files)
+        long files = 0, found = 0, errors = 0;
+        int reappeared = 0, findings = 0;
+        HashSet<long> created = [];
+        HashSet<Guid> places = []; // a hash of each, because asking the database for every finding takes longer the more there are
+        foreach (var part in parts)
+        {
+            if (part.File is { } file) { AddFile(file); files++; }
+            else if (part.Error is { } error) { Exec("INSERT INTO gather_errors (bundle_id, path, message) VALUES (@bundleId, @p, @m)", new { bundleId, p = error.Path, m = error.Message }); errors++; }
+            else if (part.Dns is { } dns) AddDns(dns);
+            else if (part.Finding is { } finding) { AddFinding(finding); found++; }
+        }
+        Exec("UPDATE bundles SET file_count = @files, finding_count = @found, error_count = @errors WHERE id = @bundleId", new { files, found, errors, bundleId });
+
+        var (rotated, partly, replacements) = Spans.Run("detect rotations", _ => DetectRotations(bundleId, now));
+        scope.Commit();
+        created.ExceptWith(replacements);
+        _changes.RemoveAll(c => replacements.Contains(c.CredentialId));
+        return new IngestResult(bundle.BundleId, bundle.Host.MachineName, false, findings, created.Count, reappeared, (int)errors, rotated, partly) { Changes = [.. _changes] };
+
+        void AddFile(ScannedFile f) =>
             Exec("INSERT INTO files (bundle_id, host_id, path, analyzer, size, last_write, sha256, finding_count) VALUES (@bundleId, @hostId, @p, @a, @s, @w, @x, @n)",
                 new { bundleId, hostId, p = f.Path, a = f.Analyzer, s = f.Size, w = Iso(f.LastWriteUtc), x = f.Sha256, n = (long)f.FindingCount });
 
-        foreach (var e in bundle.Errors)
-            Exec("INSERT INTO gather_errors (bundle_id, path, message) VALUES (@bundleId, @p, @m)", new { bundleId, p = e.Path, m = e.Message });
-
-        foreach (var d in bundle.DnsResolutions)
+        void AddDns(DnsResolution d)
         {
             var name = d.Name.ToLowerInvariant();
             if (d.Addresses.Count == 0)
@@ -195,9 +217,7 @@ public sealed partial class CredentialStore : IDisposable
                     new { name, a, hostId, bundleId, gatheredAt });
         }
 
-        int reappeared = 0, findings = 0;
-        HashSet<long> created = [];
-        foreach (var f in bundle.Findings)
+        void AddFinding(Finding f)
         {
             var value = f.Value;
             var fingerprint = value is null
@@ -253,9 +273,7 @@ public sealed partial class CredentialStore : IDisposable
                 }
             }
 
-            var exists = Scalar<long>("SELECT count(*) FROM findings WHERE bundle_id = @bundleId AND file_path = @p AND location = @l AND kind = @k",
-                new { bundleId, p = f.FilePath, l = f.Location, k = f.Kind.ToString() }) > 0;
-            if (exists) continue;
+            if (!places.Add(new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"{f.Kind}\0{f.FilePath}\0{f.Location}")).AsSpan(0, 16)))) return;
             Exec("""
                 INSERT INTO findings (credential_id, bundle_id, host_id, file_path, location, name, analyzer, kind, metadata, note, linked_from, gathered_at)
                 VALUES (@credId, @bundleId, @hostId, @p, @l, @n, @a, @k, @m, @note, @lf, @gatheredAt)
@@ -267,12 +285,6 @@ public sealed partial class CredentialStore : IDisposable
                 });
             findings++;
         }
-
-        var (rotated, partly, replacements) = Spans.Run("detect rotations", _ => DetectRotations(bundleId, now));
-        scope.Commit();
-        created.ExceptWith(replacements);
-        _changes.RemoveAll(c => replacements.Contains(c.CredentialId));
-        return new IngestResult(bundle.BundleId, bundle.Host.MachineName, false, findings, created.Count, reappeared, bundle.Errors.Count, rotated, partly) { Changes = [.. _changes] };
     }
 
     /// <summary>

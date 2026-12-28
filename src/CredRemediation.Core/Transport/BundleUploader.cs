@@ -41,33 +41,44 @@ public static class BundleUploader
         return new HttpClient(handler) { Timeout = timeout };
     }
 
-    public static async Task<UploadResult> UploadAsync(GathererConfig config, byte[] bundleBytes, string fileName, Serilog.ILogger? log,
-        int attempts = 3, CancellationToken ct = default, HttpClient? http = null, TimeSpan? retryAfter = null)
+    /// <summary>Sends the file straight from disk.</summary>
+    public static Task<UploadResult> UploadAsync(GathererConfig config, string file, Serilog.ILogger? log, CancellationToken ct = default) =>
+        UploadAsync(config, () => File.OpenRead(file), Path.GetFileName(file), log, 3, ct, null, null);
+
+    internal static Task<UploadResult> UploadAsync(GathererConfig config, byte[] bundle, string fileName, Serilog.ILogger? log,
+        int attempts = 3, CancellationToken ct = default, HttpClient? http = null, TimeSpan? retryAfter = null) =>
+        UploadAsync(config, () => new MemoryStream(bundle, writable: false), fileName, log, attempts, ct, http, retryAfter);
+
+    private static async Task<UploadResult> UploadAsync(GathererConfig config, Func<Stream> open, string fileName, Serilog.ILogger? log,
+        int attempts, CancellationToken ct, HttpClient? http, TimeSpan? retryAfter)
     {
-        using var span = Logging.Spans.Start("send bundle", System.Diagnostics.ActivityKind.Client).With("Bytes", bundleBytes.Length);
-        var result = await SendAsync(config, bundleBytes, fileName, log, attempts, ct, http, retryAfter);
+        using var span = Logging.Spans.Start("send bundle", System.Diagnostics.ActivityKind.Client);
+        var result = await SendAsync(config, open, fileName, log, attempts, ct, http, retryAfter);
         span.With("StatusCode", result.StatusCode);
         if (!result.Ok) span.Fail("not accepted");
         return result;
     }
 
-    private static async Task<UploadResult> SendAsync(GathererConfig config, byte[] bundleBytes, string fileName, Serilog.ILogger? log,
+    private static async Task<UploadResult> SendAsync(GathererConfig config, Func<Stream> open, string fileName, Serilog.ILogger? log,
         int attempts, CancellationToken ct, HttpClient? http, TimeSpan? retryAfter)
     {
         if (config.IntakeUrl is null) throw new InvalidOperationException("The config has no intake URL.");
         using var own = http is null ? CreateClient(config.ServerCertificateSha256!, TimeSpan.FromMinutes(5)) : null;
         var client = http ?? own!; // tests pass one that answers without a network
         var url = new Uri(new Uri(config.IntakeUrl.TrimEnd('/') + "/"), UploadPath);
-        var hash = BundleSerializer.FileHash(bundleBytes);
+        string hash;
+        long bytes;
+        await using (var file = open()) (hash, bytes) = (Convert.ToHexStringLower(await SHA256.HashDataAsync(file, ct)), file.Length);
+        System.Diagnostics.Activity.Current?.With("Bytes", bytes);
 
         UploadResult last = new(false, 0, "not attempted");
         var waits = 0;
         for (var attempt = 1; attempt <= attempts; attempt++)
         {
-            log?.Debug("Sending {Bytes} bytes to {Url}, attempt {Attempt} of {MaxAttempts}", bundleBytes.Length, url, attempt, attempts);
+            log?.Debug("Sending {Bytes} bytes to {Url}, attempt {Attempt} of {MaxAttempts}", bytes, url, attempt, attempts);
             try
             {
-                using var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = new ByteArrayContent(bundleBytes) };
+                using var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StreamContent(open()) };
                 req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", config.UploadToken);
                 req.Headers.Add("X-Bundle-Sha256", hash);

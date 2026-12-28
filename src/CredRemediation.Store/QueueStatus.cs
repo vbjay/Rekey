@@ -20,6 +20,10 @@ public sealed record QueueStatus(bool Known, int Waiting, int Uploading, string?
     public int Finished => Loaded + Held;
     public int Total => Finished + Waiting + (Current is null ? 0 : 1);
 
+    /// <summary>Whether a viewer that last showed <paramref name="before"/> should load the findings again: a bundle was finished. In a long queue not for each one, but every few seconds and at the end.</summary>
+    public bool ShouldReload(QueueStatus before, TimeSpan sinceReload) =>
+        LatestUtc != before.LatestUtc && (!Busy || sinceReload > TimeSpan.FromSeconds(3)) || before.Busy && !Busy;
+
     /// <summary>What both viewers show beside the bar.</summary>
     public string Text => string.Join(", ", new[]
     {
@@ -53,36 +57,15 @@ public sealed record QueueStatus(bool Known, int Waiting, int Uploading, string?
         }
     }
 
-    /// <summary>The state now, and again whenever it changes. The system says when the folder changes; now and then it looks by itself too, because time alone can change the state.</summary>
+    /// <summary>The state now, and again whenever it changes. Now and then it looks without an event too, because time alone can change the state.</summary>
     internal static async IAsyncEnumerable<QueueStatus> WatchAsync(string? inbox, [EnumeratorCancellation] CancellationToken ct)
     {
-        using var changed = new SemaphoreSlim(0);
-        using var watcher = Watcher(inbox, () => { try { changed.Release(); } catch (ObjectDisposedException) { } });
         QueueStatus? last = null;
-        while (!ct.IsCancellationRequested)
+        await foreach (var _ in BundleQueue.ChangesAsync(inbox, TimeSpan.FromSeconds(10), ct))
         {
-            while (changed.Wait(0, CancellationToken.None)) { } // many changes, one look
             var now = Read(inbox);
             if (now != last) yield return last = now;
-            await Task.Delay(200, ct); // an upload changes the folder many times a second
-            await changed.WaitAsync(TimeSpan.FromSeconds(watcher is null ? 2 : 10), ct);
         }
-    }
-
-    private static FileSystemWatcher? Watcher(string? inbox, Action changed)
-    {
-        if (inbox is null || !Directory.Exists(inbox)) return null;
-        FileSystemWatcher? w = null;
-        try
-        {
-            w = new FileSystemWatcher(inbox);
-            w.Created += (_, _) => changed();
-            w.Deleted += (_, _) => changed();
-            w.Renamed += (_, _) => changed();
-            w.EnableRaisingEvents = true;
-            return w;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { w?.Dispose(); return null; }
     }
 
     /// <summary>For the viewers: shows every event until <paramref name="ct"/>, and asks again when the connection is lost.</summary>
@@ -96,6 +79,8 @@ public sealed record QueueStatus(bool Known, int Waiting, int Uploading, string?
         }
     }
 
+    private static FileInfo? Existing(string file) => new FileInfo(file) is { Exists: true } f ? f : null;
+
     public static QueueStatus Read(string? inbox)
     {
         if (inbox is null || !Directory.Exists(inbox)) return Unknown;
@@ -104,7 +89,8 @@ public sealed record QueueStatus(bool Known, int Waiting, int Uploading, string?
             var p = Progress.Read(inbox);
             var files = BundleQueue.InOrder(inbox);
             var now = DateTime.UtcNow;
-            var current = files.FirstOrDefault(f => f.Name == p.Current);
+            // It is in the inbox while it is checked, and then in processing/. Look in that order, because it can move in between.
+            var current = p.Current is null ? null : files.FirstOrDefault(f => f.Name == p.Current) ?? Existing(Path.Combine(inbox, BundleQueue.Processing, p.Current));
             // Moved away, but the intake hasn't written so yet. Without this the total would drop by one for a moment.
             if (p.Current is not null && current is null) p = File.Exists(Path.Combine(inbox, "failed", p.Current)) ? p with { Held = p.Held + 1 } : p with { Loaded = p.Loaded + 1 };
             var waiting = files.Where(f => f != current).ToList();

@@ -202,15 +202,19 @@ cmd.SetAction(async (parse, ct) =>
 
     var bundle = await new ConfigScanner(registry).ScanAsync(options, ct) with { BundleId = bundleId, StartedAtUtc = started, StartTimestamp = startTimestamp };
 
-    byte[] bytes;
-    try { bytes = BundleSerializer.Write(bundle, rsa, config?.UploadToken); }
-    catch (InvalidDataException ex) { Console.Error.WriteLine($"ERROR: no bundle was written. {ex.Message}"); return 10; }
+    var outPath = parse.GetValue(outOpt)
+                  ?? Path.Combine("bundles", $"credgather-{bundle.Host.MachineName}-{bundle.GatheredAtUtc:yyyyMMddTHHmmssZ}-{bundle.BundleId}.credbundle");
+    Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outPath))!);
+    // Compressed and encrypted on its way to the disk. Under a temporary name until it is complete, so an intake watching this folder never sees a half-written bundle.
+    var tmp = outPath + ".partial";
+    await using var file = new FileStream(tmp, FileMode.Create, FileAccess.ReadWrite);
+    BundleSerializer.Write(file, bundle, rsa, config?.UploadToken);
     var dated = parse.GetValue(noTimeOpt) ? $"not confirmed, because of --no-timestamp{ifCarried}" : null;
     if (timeServer is not null)
     {
         try
         {
-            (bytes, var stamp) = await BundleTimestamp.AddAsync(bytes, timeServer, ct);
+            var stamp = await BundleTimestamp.AddAsync(file, timeServer, ct);
             dated = startConfirmed is { } s ? $"read from {s:u} to {stamp.Time:u}, confirmed by the time server"
                 : $"finished {stamp.Time:u}, confirmed by the time server; the start is not{ifCarried}";
             if ((stamp.Time - DateTimeOffset.UtcNow).Duration() > TimeSpan.FromMinutes(5))
@@ -222,13 +226,9 @@ cmd.SetAction(async (parse, ct) =>
             Console.Error.WriteLine($"WARNING: no timestamp from {(timeServer == PublicTimeServers.Setting ? "the public time servers" : timeServer)}: {ex.Message}");
         }
     }
-    var outPath = parse.GetValue(outOpt)
-                  ?? Path.Combine("bundles", $"credgather-{bundle.Host.MachineName}-{bundle.GatheredAtUtc:yyyyMMddTHHmmssZ}-{bundle.BundleId}.credbundle");
-    Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outPath))!);
-    // Write under a temporary name and rename, so an intake watching this folder never sees a half-written bundle.
-    var hash = BundleSerializer.FileHash(bytes);
-    var tmp = outPath + ".partial";
-    await File.WriteAllBytesAsync(tmp, bytes, ct);
+    file.Position = 0;
+    var hash = Sha256Hex.Of(file);
+    await file.DisposeAsync();
     await File.WriteAllTextAsync(outPath + ".sha256", $"{hash}  {Path.GetFileName(outPath)}\n", ct);
     File.Move(tmp, outPath, overwrite: true);
 
@@ -254,7 +254,7 @@ cmd.SetAction(async (parse, ct) =>
     var (reached, alsoTried) = await IntakeFinder.FindAsync(config, log, ct);
     Console.WriteLine($"Uploading to {reached.IntakeUrl} ...{(reached == config ? "" : $" (from here, that is {config.IntakeUrl})")}");
     config = reached;
-    var result = await BundleUploader.UploadAsync(config, bytes, Path.GetFileName(outPath), log, ct: ct);
+    var result = await BundleUploader.UploadAsync(config, outPath, log, ct);
     if (!result.Ok)
     {
         Console.Error.WriteLine($"Upload FAILED ({(result.StatusCode == 0 ? "no response" : result.StatusCode.ToString())}): {result.Message}");

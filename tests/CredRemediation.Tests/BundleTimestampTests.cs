@@ -91,7 +91,13 @@ public class BundleTimestampTests
         var intake = New(clock.CertificateSha256);
         async Task<GatherBundle> Started(TimeServer server) { var id = Guid.NewGuid(); return New2(id, (await BundleTimestamp.StartAsync(id, server.Url)).Timestamp); }
         GatherBundle New2(Guid id, string? start) => new() { BundleId = id, StartTimestamp = start, StartedAtUtc = DateTimeOffset.UtcNow, Host = new HostInfo { MachineName = "A", Identity = MachineIdentity.Collect() } };
-        async Task<byte[]> Finish(GatherBundle b, TimeServer server) => (await BundleTimestamp.AddAsync(BundleSerializer.Write(b, pub, "t"), server.Url)).Bundle;
+        async Task<byte[]> Finish(GatherBundle b, TimeServer server)
+        {
+            using var ms = new MemoryStream();
+            BundleSerializer.Write(ms, b, pub, "t");
+            await BundleTimestamp.AddAsync(ms, server.Url);
+            return ms.ToArray();
+        }
         byte[] Make(TimeSpan age) => BundleSerializer.Write(new GatherBundle { GatheredAtUtc = DateTimeOffset.UtcNow - age, Host = new HostInfo { MachineName = "A", Identity = MachineIdentity.Collect() } }, pub, "t");
         async Task<byte[]> Stamped(TimeSpan age, TimeServer server) => await Finish(await Started(server) with { GatheredAtUtc = DateTimeOffset.UtcNow - age }, server);
         string Load(Intake i, byte[] b, bool accept = false)
@@ -155,11 +161,9 @@ public class BundleTimestampTests
         Assert.StartsWith(DateTimeOffset.UtcNow.AddHours(-2).ToString("yyyy-MM-dd HH"), (string)dates["readingStarted"]!);
 
         // A stamp from one bundle can't be moved to another.
-        var (one, two) = (JsonNode.Parse(await Stamped(TimeSpan.Zero, clock))!.AsObject(), JsonNode.Parse(Make(TimeSpan.Zero))!.AsObject());
-        two["timestamp"] = (string)one["timestamp"]!;
-        Assert.Contains("not valid for this bundle", Held(Encoding.UTF8.GetBytes(two.ToJsonString())));
-        two["timestamp"] = "AAAA";
-        Assert.Contains("not valid for this bundle", Held(Encoding.UTF8.GetBytes(two.ToJsonString())));
+        var other = BundleSerializer.ReadEnvelope(await Stamped(TimeSpan.Zero, clock)).Timestamp;
+        foreach (var stamp in new[] { other, "AAAA" })
+            Assert.Contains("not valid for this bundle", Held(TestHelpers.Seal(Make(TimeSpan.Zero), "timestamp", stamp)));
 
         // Stamped a month ago and carried in now: fine, and dated a month ago.
         clock.ClockOffset = TimeSpan.FromDays(-30);
@@ -193,7 +197,7 @@ public class BundleTimestampTests
             var (o, e) = (p.StandardOutput.ReadToEndAsync(), p.StandardError.ReadToEndAsync());
             await p.WaitForExitAsync();
             await Task.WhenAll(o, e);
-            return (p.ExitCode, File.Exists(bundle) && BundleSerializer.ReadEnvelope(File.ReadAllBytes(bundle)).Timestamp is not null);
+            return (p.ExitCode, File.Exists(bundle) && BundleSerializer.ReadEnvelope(bundle).Timestamp is not null);
         }
         Assert.Equal((0, true), await Gather("with.json"));
         Assert.Equal((0, true), await Gather("with.json", "--timestamp")); // the config's server, not the public ones

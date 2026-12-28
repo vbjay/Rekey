@@ -88,6 +88,7 @@ public sealed class MainWindow : Window
     private readonly Border _queueStrip = new() { IsVisible = false, BorderBrush = Look.Line, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(16, 6) };
     private readonly CancellationTokenSource _closed = new();
     private QueueStatus _queue = QueueStatus.Unknown;
+    private DateTime _reloaded;
     private WarningList _warningsShown = WarningList.None;
 
     public MainWindow(IFindings viewer)
@@ -738,13 +739,14 @@ public sealed class MainWindow : Window
         await LoadProjectAsync(s);
         await LoadDnsAsync();
         await LoadTabAsync();
+        _reloaded = DateTime.UtcNow;
         _refreshed.Text = $"refreshed {DateTime.Now:T}";
     });
 
-    /// <summary>The API says when the queue changes. When the last bundle is done, its findings are shown.</summary>
+    /// <summary>The API says when the queue changes. When a bundle is done, its findings are shown.</summary>
     private Task QueueChangedAsync(QueueStatus q) => Dispatcher.UIThread.InvokeAsync(async () =>
     {
-        var done = _queue.Busy && !q.Busy;
+        var done = q.ShouldReload(_queue, DateTime.UtcNow - _reloaded);
         ShowQueue(q);
         if (done && _auto.IsChecked == true && _secret is null) await RefreshAsync();
     });

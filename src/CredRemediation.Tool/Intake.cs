@@ -7,7 +7,36 @@ using CredRemediation.Store;
 namespace CredRemediation.Tool;
 
 /// <summary>What became of a bundle that was loaded: the line to show, and the facts for the log.</summary>
-internal sealed record IngestOutcome(string Summary, IngestResult Result, string? TokenName, GatherBundle Bundle);
+internal sealed record IngestOutcome(string Summary, IngestResult Result, string? TokenName, LoadedParts Parts);
+
+/// <summary>What went by while a bundle was loaded, for the log: counts, and the first findings and problems without their values.</summary>
+internal sealed class LoadedParts
+{
+    public const int Most = 2000;
+    public int FilesRead { get; private set; }
+    public int FindingsRead { get; private set; }
+    public List<Finding> Findings { get; } = [];
+    public List<GatherError> Errors { get; } = [];
+    public SortedDictionary<string, (int Findings, HashSet<int> Files)> Analyzers { get; } = new(StringComparer.Ordinal);
+
+    public IEnumerable<BundlePart> Of(IEnumerable<BundlePart> parts)
+    {
+        foreach (var p in parts)
+        {
+            if (p.File is not null) FilesRead++;
+            if (p.Error is { } e && Errors.Count < Most) Errors.Add(e);
+            if (p.Finding is { } f)
+            {
+                FindingsRead++;
+                var (n, files) = Analyzers.TryGetValue(f.Analyzer, out var a) ? a : (0, []);
+                files.Add(f.FilePath.GetHashCode()); // only to count them
+                Analyzers[f.Analyzer] = (n + 1, files);
+                if (Findings.Count < Most) Findings.Add(f with { Value = null });
+            }
+            yield return p;
+        }
+    }
+}
 
 /// <summary>Decrypts and loads bundle files; shared by 'ingest' and the long-running 'watch' intake.</summary>
 /// <param name="timestampCertificates">Time servers trusted to confirm dates. When there are any, bundles that weren't uploaded need a timestamp.</param>
@@ -16,8 +45,8 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
     IReadOnlyCollection<string>? timestampCertificates = null)
 {
     private const int MaxAttempts = 5;
-    /// <summary>How often a bundle may be the one being loaded when the intake dies. Once can be a restart at a bad moment.</summary>
-    private const int MostInterruptions = 2;
+    /// <summary>Beside a bundle's place in processing/: the intake stopped while it was loading it, once.</summary>
+    private const string Again = ".again";
     private RSA? _rsa;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Diagnostics.ActivityContext> _uploaded = new();
     private Serilog.ILogger? _log;
@@ -26,8 +55,10 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
     public void Uploaded(string fileHash, string? name = null)
     {
         _uploaded[fileHash] = System.Diagnostics.Activity.Current?.Context ?? default;
-        if (name is not null) _complete[name] = true;
+        if (name is not null) (_complete[name], _traces[name]) = (true, System.Diagnostics.Activity.Current?.Context ?? default);
     }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Diagnostics.ActivityContext> _traces = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Files the server wrote itself: nobody is still copying them.</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _complete = new(StringComparer.OrdinalIgnoreCase);
@@ -43,12 +74,22 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
     public string IngestFile(string file, string? expectedSha256 = null, bool accept = false) =>
         Spans.Run("load bundle", _ =>
         {
-            var bytes = File.ReadAllBytes(file);
-            return Load(file, bytes, BundleSerializer.FileHash(bytes), expectedSha256, accept).Summary;
+            using var s = File.OpenRead(file);
+            return Load(file, s, Check(file, s, expectedSha256, accept)).Summary;
         });
 
-    private IngestOutcome Load(string file, byte[] bytes, string hash, string? expectedSha256 = null, bool accept = false)
+    /// <param name="Head">The bundle without its lists, with the confirmed dates.</param>
+    /// <param name="Reasons">Why it would have been held, had nobody accepted it.</param>
+    private sealed record Checked(BundleSerializer.Envelope Envelope, GatherBundle Head, bool HashKnown, string Signer, string? TokenName, DateTimeOffset? Started, DateTimeOffset? Finished, IReadOnlyList<string> Reasons, bool Accepted);
+
+    /// <summary>
+    /// Everything that decides whether a bundle may be loaded: its hash, signature, dates and computer. Goes through the whole file but keeps none of it,
+    /// and decrypts only the first entry. The database isn't changed.
+    /// </summary>
+    private Checked Check(string file, Stream content, string? expectedSha256 = null, bool accept = false)
     {
+        var env = BundleSerializer.ReadEnvelope(content);
+        var hash = env.FileHash;
         var sidecar = file + ".sha256";
         if (File.Exists(sidecar))
         {
@@ -60,12 +101,12 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
         if (expectedSha256 is not null && !string.Equals(expectedSha256.Trim(), hash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException($"{Path.GetFileName(file)}: SHA-256 is {hash}, expected {expectedSha256}. The file changed in transit; not ingested.");
 
-        var env = BundleSerializer.ReadEnvelope(bytes);
+        var (signer, tokenName, held) = Spans.Run("check signature", _ => CheckSignature(env, hash)); // before anything is decrypted
         _rsa ??= privateKey();
-        var bundle = Spans.Run("decrypt bundle", span => { span.With("Bytes", bytes.Length); return BundleSerializer.Read(bytes, _rsa); });
+        using var reader = BundleSerializer.Open(content, _rsa, env);
+        var bundle = reader.Head;
         System.Diagnostics.Activity.Current?.With("BundleId", bundle.BundleId).With("Host", IntakeServer.Printable(bundle.Host.MachineName));
-        _log?.Debug("Bundle {BundleId}: {Files} file(s), {Findings} finding(s), {GatherErrors} gather error(s), {DnsNames} name(s) looked up, made by credgather {GathererVersion}",
-            bundle.BundleId, bundle.Files.Count, bundle.Findings.Count, bundle.Errors.Count, bundle.DnsResolutions.Count, bundle.GathererVersion);
+        _log?.Debug("Bundle {BundleId}: {Bytes} bytes, made by credgather {GathererVersion}", bundle.BundleId, content.Length, bundle.GathererVersion);
         // Without a time server set, none is needed, but timestamps from the public ones still count ('credgather --timestamp').
         var needed = timestampCertificates is { Count: > 0 };
         var trusted = needed ? timestampCertificates! : [PublicTimeServers.Setting];
@@ -100,7 +141,6 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
         var version = bundle.Host.IdentityVersion;
         if (identity.Count > 0 && !Core.Gathering.MachineIdentity.IsKnownVersion(version))
             throw new InvalidDataException($"NOT LOADED: this bundle for {IntakeServer.Printable(name)} uses machine fingerprint version {version}, which this credrem doesn't know. Update credrem, then ingest it again.");
-        var (signer, tokenName, held) = Spans.Run("check signature", _ => CheckSignature(env, hash));
         var reasons = new List<string>();
         if (held is not null) reasons.Add(held);
         // An upload without a timestamp had its date checked against this computer's clock when it arrived.
@@ -113,15 +153,26 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
         if (reasons.Count > 0 && !accept)
             throw new InvalidDataException($"NOT LOADED: this bundle for {IntakeServer.Printable(name)} is held because {string.Join(", and ", reasons)}. " +
                 $"If you know where it came from, accept it: credrem accept {bundle.BundleId} --dir <setup folder>");
-        var r = store.Ingest(bundle, Path.GetFullPath(file), storeSecretValues, hash);
-        store.RememberMachine(name, identity, version, replace: accept);
+        return new(env, bundle, expectedSha256 is not null, signer, tokenName, startStamped, stamped, reasons, accept);
+    }
+
+    /// <summary>Reads a checked bundle entry by entry into the database. When the file isn't the one that was checked, or any entry is bad, nothing of it stays.</summary>
+    private IngestOutcome Load(string file, Stream content, Checked ok)
+    {
+        var (bundle, hash, startStamped, stamped, reasons) = (ok.Head, ok.Envelope.FileHash, ok.Started, ok.Finished, ok.Reasons);
+        var name = bundle.Host.MachineName;
+        using var reader = BundleSerializer.Open(content, _rsa, ok.Envelope);
+        var parts = new LoadedParts();
+        var r = store.Ingest(bundle, parts.Of(reader.Parts()), Path.GetFullPath(file), storeSecretValues, hash);
+        _log?.Debug("Bundle {BundleId}: {Files} file(s), {Findings} finding(s) and {GatherErrors} gather error(s) read", bundle.BundleId, parts.FilesRead, parts.FindingsRead, r.Errors);
+        store.RememberMachine(name, bundle.Host.Identity ?? [], bundle.Host.IdentityVersion, replace: ok.Accepted);
         _uploaded.TryRemove(hash, out _);
         return new(r.AlreadyIngested
             ? $"{Path.GetFileName(file)}: already ingested (bundle {r.BundleId})"
-            : $"{Path.GetFileName(file)} (sha256 {hash[..16]}…, {(expectedSha256 is null ? "not verified" : "verified")}, {signer}{(stamped is null ? "" : startStamped is null ? $", timestamped {stamped:u}, start not confirmed" : $", read from {startStamped:u} to {stamped:u}")}): host {r.Host}, " +
+            : $"{Path.GetFileName(file)} (sha256 {hash[..16]}…, {(ok.HashKnown ? "verified" : "not verified")}, {ok.Signer}{(stamped is null ? "" : startStamped is null ? $", timestamped {stamped:u}, start not confirmed" : $", read from {startStamped:u} to {stamped:u}")}): host {r.Host}, " +
               $"{r.Findings} finding(s), {r.NewCredentials} new credential(s)" +
               (r.Rotated > 0 ? $", {r.Rotated} rotated (value changed)" : "") + (r.PartlyRotated > 0 ? $", {r.PartlyRotated} partly rotated (old value still elsewhere)" : "") +
-              (r.Reappeared > 0 ? $", {r.Reappeared} SEEN AGAIN AFTER ROTATION" : "") + (r.Errors > 0 ? $", {r.Errors} gather error(s)" : "") + (reasons.Count > 0 ? $"; accepted although {string.Join(", and ", reasons)}" : ""), r, tokenName, bundle);
+              (r.Reappeared > 0 ? $", {r.Reappeared} SEEN AGAIN AFTER ROTATION" : "") + (r.Errors > 0 ? $", {r.Errors} gather error(s)" : "") + (reasons.Count > 0 ? $"; accepted although {string.Join(", and ", reasons)}" : ""), r, ok.TokenName, parts);
     }
 
     /// <summary>Who signed the bundle, and why it should be held, if it should. A wrong signature (changed or forged file) or a revoked token is never loaded.</summary>
@@ -158,8 +209,8 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
     public void Dispose() => _rsa?.Dispose();
 
     /// <summary>
-    /// Watches a folder: each *.credbundle that has stopped changing is loaded, one at a time, first come first served; then the file
-    /// moves to processed/ (or failed/ with a .error.txt beside it). Uploads being written have another ending (see <see cref="BundleQueue"/>).
+    /// Watches a folder: each *.credbundle that has stopped changing is checked, one at a time, first come first served. When it may be loaded it moves to
+    /// processing/, from there into the database, and then to processed/. Otherwise it moves to failed/, with a .error.txt beside it. Uploads being written have another ending (see <see cref="BundleQueue"/>).
     /// Senders should copy under another name and rename to .credbundle when complete.
     /// </summary>
     public async Task WatchAsync(string inbox, TimeSpan interval, bool once, bool autoLink, Serilog.ILogger log, CancellationToken ct)
@@ -167,14 +218,28 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
         _log = log;
         var processed = Directory.CreateDirectory(Path.Combine(inbox, "processed")).FullName;
         var failed = Directory.CreateDirectory(Path.Combine(inbox, "failed")).FullName;
+        var processing = Directory.CreateDirectory(Path.Combine(inbox, BundleQueue.Processing)).FullName;
         foreach (var left in new DirectoryInfo(inbox).GetFiles("*" + BundleQueue.Pending).Where(f => f.LastWriteTimeUtc < DateTime.UtcNow.AddHours(-1))) left.Delete(); // cut off long ago
         var seen = new Dictionary<string, (long Length, DateTime Written, DateTime Looked, DateTime Came)>(StringComparer.OrdinalIgnoreCase);
         var progress = QueueStatus.Progress.Read(inbox) with { Current = null, Loaded = 0, Held = 0 };
         progress.Save(inbox);
         var attempts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        log.Information("Watching {Inbox} every {Seconds:0}s for *.credbundle", Path.GetFullPath(inbox), interval.TotalSeconds);
-        while (!ct.IsCancellationRequested)
+        foreach (var left in BundleQueue.InOrder(processing)) Interrupted(left.FullName);
+        log.Information("Watching {Inbox} for *.credbundle, and looking every {Seconds:0}s in any case", Path.GetFullPath(inbox), interval.TotalSeconds);
+        try
         {
+            await foreach (var _ in BundleQueue.ChangesAsync(inbox, interval, ct))
+            {
+                if (!await RoundAsync()) await Task.Delay(interval, ct); // moving it back is an event too, and it needs some time
+                if (once) return;
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+
+        // False: a bundle has to be tried again later.
+        async Task<bool> RoundAsync()
+        {
+            var again = false;
             // Whatever goes wrong with one bundle or one round, the intake keeps running for the others.
             try
             {
@@ -186,7 +251,7 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
                     progress = progress with { Current = null };
                     if (loaded is { } ok) progress = progress with { Loaded = progress.Loaded + (ok ? 1 : 0), Held = progress.Held + (ok ? 0 : 1), LatestUtc = DateTime.UtcNow };
                     progress.Save(inbox);
-                    if (loaded is null) break; // it keeps its place, and the others wait for it
+                    if (again = loaded is null) break; // it keeps its place, and the others wait for it
                     if (loaded == true) ingested++;
                 }
                 // The next ones are counted from zero.
@@ -204,8 +269,7 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
             {
                 log.Error("The inbox check stopped early and will run again: {ErrorType}: {Error}", ex.GetType().Name, ex.Message);
             }
-            if (once) return;
-            try { await Task.Delay(interval, ct); } catch (OperationCanceledException) { return; }
+            return !again || once;
         }
 
         // The one that came first, of those that are complete.
@@ -225,33 +289,28 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
         // True: loaded. False: set aside. Null: not now.
         bool? Process(string file)
         {
-            var marker = file + ".loading";
             var name = Path.GetFileName(file);
+            var at = file; // moves along
             var about = Guid.TryParse(Path.GetFileNameWithoutExtension(file), out var id) ? log.ForContext("BundleId", id) : log; // uploads are named after their bundle
             System.Diagnostics.Activity? span = null;
             try
             {
-                // Still there when the intake died while it loaded this one. Without this, a bundle that takes the intake down would do so after every restart.
-                var interrupted = File.Exists(marker) ? int.TryParse(File.ReadAllText(marker), out var n) ? n : 1 : 0;
-                if (interrupted >= MostInterruptions)
-                    throw new InvalidDataException($"NOT LOADED: the intake stopped {interrupted} times while it was loading this bundle, so it was set aside. It may need more memory than the intake has. " +
-                        $"If you know where it came from, accept it: credrem accept {BundleSerializer.ReadEnvelope(File.ReadAllBytes(file)).BundleId} --dir <setup folder>");
-                File.WriteAllText(marker, $"{interrupted + 1}");
-                var bytes = File.ReadAllBytes(file);
-                var hash = BundleSerializer.FileHash(bytes);
                 // Part of the upload's trace when it came that way.
-                span = Spans.Start("load bundle", parent: _uploaded.TryGetValue(hash, out var upload) ? upload : default).With("File", name);
-                var loaded = Load(file, bytes, hash);
+                span = Spans.Start("load bundle", parent: _traces.TryGetValue(name, out var upload) ? upload : default).With("File", name);
+                Checked ok;
+                using (var content = File.OpenRead(at)) ok = Spans.Run("check bundle", _ => Check(at, content));
+                at = Move(at, processing);
+                IngestOutcome loaded;
+                using (var content = File.OpenRead(at)) loaded = Load(file, content, ok);
                 span.With("Outcome", loaded.Result.AlreadyIngested ? "AlreadyLoaded" : "Loaded");
                 var r = loaded.Result;
-                Details(log, r, loaded.Bundle);
+                Details(log, r, loaded.Parts);
                 log.Audit("Load").ForContext("BundleId", r.BundleId).ForContext("Host", r.Host).ForContext("TokenName", loaded.TokenName)
                     .ForContext("Findings", r.Findings).ForContext("NewCredentials", r.NewCredentials).ForContext("Rotated", r.Rotated)
                     .ForContext("Reappeared", r.Reappeared).ForContext("GatherErrors", r.Errors).ForContext("Outcome", r.AlreadyIngested ? "AlreadyLoaded" : "Loaded")
                     .Information("{Summary}", loaded.Summary);
-                Move(file, processed);
-                attempts.Remove(file);
-                _complete.TryRemove(name, out _);
+                at = Move(at, processed);
+                Forget();
                 return true;
             }
             catch (Exception ex)
@@ -262,6 +321,8 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
                 if (ex is IOException or UnauthorizedAccessException or System.Data.Common.DbException && tries < MaxAttempts && !once)
                 {
                     about.ForContext("Outcome", "Retry").Warning("{File}: not loaded yet, will try again ({Attempt} of {MaxAttempts}) - {Error}", name, tries, MaxAttempts, ex.Message);
+                    try { if (at != file) Move(at, inbox); } // the file's own time keeps its place
+                    catch (Exception move) when (move is IOException or UnauthorizedAccessException) { about.Error("{File}: could not be moved back to the inbox - {Error}", name, move.Message); }
                     return null;
                 }
                 var reason = ex is InvalidDataException or CryptographicException or IOException or FormatException or UnauthorizedAccessException or System.Data.Common.DbException
@@ -269,10 +330,8 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
                 about.Audit("Load").ForContext("Outcome", reason.StartsWith("NOT LOADED", StringComparison.Ordinal) ? "NotLoaded" : "Failed").Warning("{File}: FAILED - {Reason}", name, reason);
                 try
                 {
-                    var to = Move(file, failed);
-                    File.WriteAllText(to + ".error.txt", reason + Environment.NewLine);
-                    attempts.Remove(file);
-                    _complete.TryRemove(name, out _);
+                    SetAside(at, reason);
+                    Forget();
                 }
                 catch (Exception move) when (move is IOException or UnauthorizedAccessException)
                 {
@@ -284,30 +343,60 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
             finally
             {
                 span?.Dispose();
-                try { File.Delete(marker); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
+
+            void Forget()
+            {
+                attempts.Remove(file);
+                _complete.TryRemove(name, out _);
+                _traces.TryRemove(name, out _);
+                File.Delete(Path.Combine(processing, name + Again));
+            }
+        }
+
+        void SetAside(string file, string reason) => File.WriteAllText(Move(file, failed) + ".error.txt", reason + Environment.NewLine);
+
+        // Still in processing/ at the start: the intake stopped while it loaded this one. That can be a restart at a bad moment, so it gets a second chance.
+        // Not a third, or a bundle that takes the intake down would do so after every restart.
+        void Interrupted(string file)
+        {
+            var name = Path.GetFileName(file);
+            var again = Path.Combine(processing, name + Again);
+            try
+            {
+                if (!File.Exists(again))
+                {
+                    File.WriteAllText(again, "");
+                    _complete[Path.GetFileName(Move(file, inbox))] = true;
+                    log.Warning("{File}: the intake stopped while it was loading this, so it is loaded again", name);
+                    return;
+                }
+                const string reason = "NOT LOADED: the intake stopped twice while it was loading this bundle, so it was set aside. It may need more memory than the intake has.";
+                log.Audit("Load").ForContext("Outcome", "NotLoaded").Warning("{File}: FAILED - {Reason}", name, reason);
+                SetAside(file, $"{reason} If you know where it came from, accept it: credrem accept {BundleSerializer.ReadHeader(file).BundleId} --dir <setup folder>");
+                File.Delete(again);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { log.Error("{File}: could not be moved out of processing/ - {Error}", name, ex.Message); }
         }
     }
 
-    private const int MostDetails = 2000;
-
     /// <summary>What the bundle held and did, one entry for each finding, status and problem: which analyzer, which setting, where. Never a value.</summary>
-    private void Details(Serilog.ILogger log, IngestResult r, GatherBundle bundle)
+    private void Details(Serilog.ILogger log, IngestResult r, LoadedParts parts)
     {
         if (r.AlreadyIngested) return;
         var about = log.ForContext("BundleId", r.BundleId).ForContext("Host", r.Host);
-        foreach (var a in bundle.Findings.GroupBy(f => f.Analyzer).OrderBy(a => a.Key))
-            about.ForContext(LogContext.Analyzer, a.Key).Information("{Analyzer} found {Findings} credential(s) in {Files} file(s) on {Host}", a.Key, a.Count(), a.Select(f => f.FilePath).Distinct().Count(), r.Host);
-        foreach (var f in bundle.Findings.Take(MostDetails))
+        foreach (var (analyzer, (findings, files)) in parts.Analyzers)
+            about.ForContext(LogContext.Analyzer, analyzer).Information("{Analyzer} found {Findings} credential(s) in {Files} file(s) on {Host}", analyzer, findings, files.Count, r.Host);
+        foreach (var f in parts.Findings)
             about.ForContext(LogContext.Analyzer, f.Analyzer).ForContext("Kind", f.Kind.ToString()).Debug("{Analyzer} found {Name} at {Location} in {Path} on {Host}", f.Analyzer, f.Name, f.Location, f.FilePath, r.Host);
         // The message can quote the file, so it stays in the viewers.
-        foreach (var e in bundle.Errors.Take(MostDetails))
+        foreach (var e in parts.Errors)
             about.Warning("{Analyzer} had a problem with {Path} on {Host}; the host's details say which", e.Analyzer ?? "the gatherer", e.Path, r.Host);
-        var names = store.CredentialNames(r.Changes.Select(c => c.CredentialId).Distinct().Take(MostDetails));
-        foreach (var c in r.Changes.Take(MostDetails))
+        var names = store.CredentialNames(r.Changes.Select(c => c.CredentialId).Distinct().Take(LoadedParts.Most));
+        foreach (var c in r.Changes.Take(LoadedParts.Most))
             if (c.From is null) about.Audit("NewCredential").Information("new credential #{CredentialId} {Name} on {Host}", c.CredentialId, names.GetValueOrDefault(c.CredentialId), r.Host);
             else about.Audit("StatusByGathering").Information("status of #{CredentialId} {Name} went from {OldStatus} to {Status}, because of what was gathered on {Host}", c.CredentialId, names.GetValueOrDefault(c.CredentialId), c.From, c.To, r.Host);
-        if (bundle.Findings.Count > MostDetails || bundle.Errors.Count > MostDetails || r.Changes.Count > MostDetails) about.Warning("Only the first {Most} of each kind are logged one by one", MostDetails);
+        if (parts.FindingsRead > LoadedParts.Most || r.Errors > LoadedParts.Most || r.Changes.Count > LoadedParts.Most) about.Warning("Only the first {Most} of each kind are logged one by one", LoadedParts.Most);
     }
 
     /// <summary>Moves a bundle with its checksum, under another name when that one is taken. Returns the new path.</summary>

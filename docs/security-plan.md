@@ -72,7 +72,9 @@ At the intake:
 * **Upload-only tokens**, one per batch. Only their hash is stored. A stolen one can send, never read.
 * **Revoking works everywhere.** A revoked token can't upload, and bundles it signed are not loaded from the inbox either. Nobody can wave that through.
 * **Held, not dropped.** Unsigned bundles, unknown tokens, unconfirmed dates and changed computers wait in `inbox/failed/` with the reason, shown in both viewers. `credrem accept` loads one.
-* **Limits.** 30 uploads per minute per address, 64 MB per bundle (`maxBundleMegabytes`). Uploads go straight to disk and are checked and loaded one at a time. A bundle may unpack to 128 MB, 5 million JSON parts and 100,000 findings; that is measured before anything is made from it. In Docker every container has a memory limit.
+* **Limits.** 30 uploads per minute per address, 64 MB per bundle (`maxBundleMegabytes`). Uploads go straight to disk and are checked and loaded one at a time. The number of findings in a bundle isn't limited. In Docker every container has a memory limit.
+* **Read as a stream.** A bundle is encrypted in pieces of 64 KB, each checked before it is used; a missing, swapped, repeated or cut-off piece is noticed. It is unpacked and loaded one entry at a time, and one entry may be 16 MB at most, so a small file that unpacks to gigabytes doesn't fill the memory. Everything goes into one database transaction: when anything is wrong, even at the very end, nothing of the bundle stays.
+* **Checked before opened.** The first line of an upload names its key and token; when they are wrong, the rest isn't received. The intake then checks the hash, signature, dates and computer, and only then moves the bundle to `inbox/processing/` and loads it.
 * **No crash loop.** A bundle that was being loaded both times the intake stopped is held, and the ones behind it load.
 * **Separation.** The request handler only writes files to the inbox. It uses neither the private key nor the database.
 
@@ -120,6 +122,7 @@ At the intake:
 
 ## Known limits
 
+* **A bundle can fill the disk.** Nothing limits how much one bundle, or one token, adds to the database. Someone with a stolen upload token can use that until it is revoked. Watch the free space.
 * **A compromised target can lie about itself.** Treat findings as a floor, not a complete list. One that already held the real old secret gets the new one too: clean up the host before rotating.
 * **Fingerprints can be copied** by someone who already read those values on that computer, and a name is free until its real computer has reported once.
 * **The source code can be changed.** Someone who builds their own version, or carries a bundle off the machine themselves, isn't stopped by the private-network rule.

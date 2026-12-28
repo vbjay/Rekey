@@ -44,7 +44,7 @@ public class TracingTests(MemoryIntakeFixture intake) : IClassFixture<MemoryInta
         var request = log.Events.First(e => IsSpan(e) && Equals(Fact(e, "RequestMethod"), "POST"));
         Assert.Equal((bundle.BundleId.ToString(), 202), (Fact(request, "BundleId")?.ToString(), Fact(request, "StatusCode")));
         Assert.NotEqual("11111111111111111111111111111111", request.TraceId!.Value.ToHexString());
-        foreach (var step in new[] { "load bundle", "decrypt bundle", "store bundle", "detect rotations", "sql" })
+        foreach (var step in new[] { "load bundle", "check bundle", "store bundle", "detect rotations", "sql" })
             Assert.Contains(log.Events, e => IsSpan(e) && e.RenderMessage() == step && e.TraceId == request.TraceId);
         Assert.Equal(request.TraceId, log.Events.Single(e => Equals(Fact(e, "Outcome"), "Loaded") && !IsSpan(e)).TraceId);
         Assert.Equal(LogEventLevel.Error, Span(log, "viewer: Detail").Level);

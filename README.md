@@ -69,6 +69,15 @@ decrypted and ingested; files move to `inbox/processed` or `inbox/failed`. The H
 database or the private key. Bundles copied into `./inbox` by hand are ingested the same way.
 
 **Many at once is fine.** Both viewers show the queue: a progress bar, how many bundles wait or are still uploading, and the id of the one being loaded. The inbox is a queue: bundles are loaded one at a time, in order of arrival, also after a restart. An upload is written under a name ending in `.pending` and renamed when it is complete; pending files are never picked up.
+
+| Folder | What is in it |
+| --- | --- |
+| `inbox/` | Bundles that arrived, waiting for their turn |
+| `inbox/processing/` | The bundle that passed the checks (hash, signature, date, computer) and is being loaded |
+| `inbox/processed/` | Loaded |
+| `inbox/failed/` | Didn't pass, or couldn't be read, with the reason in a file beside it |
+
+A bundle can hold any number of findings. It is compressed, encrypted, sent and loaded as a stream, so its size doesn't decide how much memory that takes. The viewers show new findings as soon as a bundle is loaded; during a long queue, every few seconds.
 Several computers can upload together, a script can run `credgather` several times with a different `--root` each, and several people can copy files in. A run says nothing about folders it didn't read, and the bundles' own dates decide which value is newer, not the order they are loaded in.
 Bundle names end in the bundle's GUID, so two runs never use the same one. Keep those names when copying: a file with the same name would overwrite one that is still waiting. When one address uploads more than 30 bundles in a minute, its gatherers wait for their turn.
 
@@ -222,7 +231,6 @@ credgather --config gatherer.json --all-key-vaults --azure-subscription "Product
 * With `--key-vault` or `--all-key-vaults` and no `--root`, only the vaults are read. Add `--root` to scan files in the same run.
 * The account needs permission to list and get secrets. The current version of each enabled secret is read; disabled secrets and older versions are not. Each read shows up in the vault's own logs.
 * Values go only into the encrypted bundle. A key found in a config file and in a vault is treated as one only when the setting name, login or server matches too.
-* Exit code 10: the scan found more than one bundle may hold, so none was written; scan fewer folders in each run.
 * Exit code 5: `az` is not installed. 6: the bundle was written, but some vault or secret could not be read (the reasons are printed and stored).
 
 ## Detecting rotated secrets

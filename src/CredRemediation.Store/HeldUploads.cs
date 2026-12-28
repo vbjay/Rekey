@@ -62,24 +62,33 @@ public static class HeldUploads
     private static string? Host(FileInfo f)
     {
         if (Hosts.Count > 1000) Hosts.Clear();
-        try { return Hosts.GetOrAdd((f.FullName, f.LastWriteTimeUtc), _ => Clean(BundleSerializer.ReadEnvelope(File.ReadAllBytes(f.FullName)).Host)); }
+        try { return Hosts.GetOrAdd((f.FullName, f.LastWriteTimeUtc), _ => Clean(BundleSerializer.ReadHeader(f.FullName).Host)); }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException) { return null; }
     }
 
     private static string? Clean(string? host) => string.IsNullOrWhiteSpace(host) ? null : PlainText.OneLine(host.Trim() is { Length: > 100 } h ? h[..100] : host.Trim());
 
+    // A gatherer asks every two seconds while it waits, and the signature is about the whole file.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string, long, DateTime), BundleSerializer.Envelope> Envelopes = new();
+
+    private static BundleSerializer.Envelope Envelope(FileInfo f)
+    {
+        if (Envelopes.Count > 1000) Envelopes.Clear();
+        return Envelopes.GetOrAdd((f.Name, f.Length, f.LastWriteTimeUtc), _ => BundleSerializer.ReadEnvelope(f.FullName) with { Timestamp = null }); // the same file in every folder it moves to
+    }
+
     /// <summary>What became of an uploaded bundle; null when it isn't in this inbox or wasn't signed with <paramref name="token"/>, so nobody can ask about another sender's.</summary>
     public static (string State, string? Reason, int Ahead)? StateOf(string inbox, Guid bundleId, UploadToken token)
     {
         var name = $"{bundleId}.credbundle";
-        foreach (var (folder, state) in new[] { ("", BundleState.Pending), ("processed", BundleState.Loaded), ("failed", BundleState.Held) })
+        foreach (var (folder, state) in new[] { ("", BundleState.Pending), (BundleQueue.Processing, BundleState.Pending), ("processed", BundleState.Loaded), ("failed", BundleState.Held) })
         {
             var file = Path.Combine(inbox, folder, name);
             try
             {
                 if (!File.Exists(file)) continue;
-                if (!BundleSignature.Verify(BundleSerializer.ReadEnvelope(File.ReadAllBytes(file)), token.Sha256)) return null;
-                if (state != BundleState.Held) return (state, null, state == BundleState.Pending ? BundleQueue.InOrder(inbox).TakeWhile(f => f.Name != name).Count() : 0);
+                if (!BundleSignature.Verify(Envelope(new FileInfo(file)), token.Sha256)) return null;
+                if (state != BundleState.Held) return (state, null, state == BundleState.Pending ? folder == "" ? BundleQueue.InOrder(inbox).TakeWhile(f => f.Name != name).Count() : 0 : 0);
                 return File.Exists(file + ".error.txt") ? (state, Reason(file + ".error.txt"), 0) : (BundleState.Pending, null, 0); // the reason is written just after the move
             }
             catch (InvalidDataException) { return null; }

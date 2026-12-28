@@ -170,19 +170,15 @@ public class IntakeEndToEndTests
         var heldCopy = Path.Combine(deploy.Inbox, "failed", "from-usb.credbundle.error.txt");
         while (!File.Exists(heldCopy)) await Task.Delay(250, cts.Token);
         Assert.Contains("isn't signed", File.ReadAllText(heldCopy));
+        File.WriteAllBytes(Path.Combine(deploy.Inbox, "failed", "a-cut-off.credbundle"), File.ReadAllBytes(heldCopy[..^".error.txt".Length])[..^300]); // the first try to copy it
         Assert.Equal(0, Setup.Accept(dir.Path, carried.BundleId.ToString()));
         Assert.True(File.Exists(Path.Combine(deploy.Inbox, "processed", "from-usb.credbundle")) && !File.Exists(heldCopy));
         Assert.Throws<FileNotFoundException>(() => Setup.Accept(dir.Path, Guid.NewGuid().ToString()));
 
         // Malformed uploads are refused, and one that only shows its fault once decrypted doesn't stop the intake.
-        var good = System.Text.Json.Nodes.JsonNode.Parse(bytes)!.AsObject();
-        foreach (var (field, bad) in new[] { ("encryptedKey", null), ("nonce", "AAAA"), ("tag", "not base64!"), ("payload", ""), ("host", (string?)null) })
-        {
-            var broken = good.DeepClone().AsObject();
-            broken[field] = bad;
-            broken["bundleId"] = Guid.NewGuid().ToString();
-            Assert.Equal(400, await Send(System.Text.Encoding.UTF8.GetBytes(broken.ToJsonString())));
-        }
+        foreach (var broken in new[] { TestHelpers.Header(bytes, "encryptedKey", null), TestHelpers.Header(bytes, "encryptedKey", "not base64!"), TestHelpers.Header(bytes, "host", null), bytes[..^40], bytes[..(bytes.Length / 2)], [.. bytes, 1] })
+            Assert.Equal(400, await Send(broken));
+        Assert.Equal(422, await Send(TestHelpers.Header(bytes, "bundleId", Guid.NewGuid().ToString()))); // the signature covers it
         var hollow = Forged(Environment.MachineName, now) with { Findings = [null!] };
         Assert.Equal(202, await Send(BundleSerializer.Write(hollow, pub, config.UploadToken)));
         while (!File.Exists(Path.Combine(deploy.Inbox, "failed", $"{hollow.BundleId}.credbundle.error.txt"))) await Task.Delay(250, cts.Token);

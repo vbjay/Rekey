@@ -28,7 +28,6 @@ public class BundleSignatureTests(KeyPairFixture keys) : IClassFixture<KeyPairFi
             return intake.IngestFile(f, accept: accept);
         }
         string Refused(byte[] b, bool accept = false) => Assert.Throws<InvalidDataException>(() => Load(b, accept)).Message;
-        byte[] Change(byte[] b, string field, string? value) { var j = JsonNode.Parse(b)!.AsObject(); j[field] = value; return Encoding.UTF8.GetBytes(j.ToJsonString()); }
 
         var good = Make("token-a");
         Assert.DoesNotContain("token-a", Encoding.UTF8.GetString(good));
@@ -36,17 +35,20 @@ public class BundleSignatureTests(KeyPairFixture keys) : IClassFixture<KeyPairFi
         Assert.Contains("signed with token 'site-a'", Load(good));
 
         Assert.Contains("isn't signed", Refused(Make(null)));
-        Assert.Contains("isn't signed", Refused(Change(Make("token-a"), "signature", null)));
+        Assert.Contains("isn't signed", Refused(TestHelpers.Seal(Make("token-a"), "signature", null)));
         Assert.Contains("didn't issue", Refused(Make("stolen")));
         Assert.Contains("accepted although it isn't signed", Load(Make(null), accept: true));
 
         // Changed or forged files stay out even when accepted: another token's id, or anything else in the file.
-        Assert.Contains("signature is wrong", Refused(Change(Make("token-a"), "tokenId", BundleSignature.TokenId(other.Sha256)), accept: true));
-        Assert.Contains("signature is wrong", Refused(Change(Make("token-a"), "signature", "AAAA"), accept: true));
-        var env = BundleSerializer.ReadEnvelope(Make("token-a"));
+        Assert.Contains("signature is wrong", Refused(TestHelpers.Header(Make("token-a"), "tokenId", BundleSignature.TokenId(other.Sha256)), accept: true));
+        Assert.Contains("signature is wrong", Refused(TestHelpers.Seal(Make("token-a"), "signature", "AAAA"), accept: true));
+        var signed = Make("token-a");
+        var env = BundleSerializer.ReadEnvelope(signed);
         Assert.True(BundleSignature.Verify(env, issued.Sha256));
-        foreach (var changed in new[] { env with { Host = "B" }, env with { Payload = "AAAA" }, env with { Nonce = "AAAA" }, env with { Tag = "AAAA" }, env with { EncryptedKey = "AAAA" }, env with { BundleId = Guid.NewGuid() }, env with { GatheredAtUtc = env.GatheredAtUtc.AddDays(1) } })
-            Assert.False(BundleSignature.Verify(changed, issued.Sha256));
+        foreach (var (field, value) in new[] { ("host", "B"), ("encryptedKey", "AAAA"), ("bundleId", Guid.NewGuid().ToString()), ("gatheredAtUtc", "2026-01-01T00:00:00+00:00"), ("keyId", "x") })
+            Assert.False(BundleSignature.Verify(BundleSerializer.ReadEnvelope(TestHelpers.Header(signed, field, value)), issued.Sha256));
+        signed[env.ContentLength - 1] ^= 1; // the encrypted contents
+        Assert.False(BundleSignature.Verify(BundleSerializer.ReadEnvelope(signed), issued.Sha256));
 
         issued.RevokedAtUtc = DateTimeOffset.UtcNow;
         Assert.Contains("was revoked", Refused(Make("token-a")));
@@ -54,7 +56,7 @@ public class BundleSignatureTests(KeyPairFixture keys) : IClassFixture<KeyPairFi
         var arrived = Make("token-a"); // uploaded before the token was revoked, loaded after
         intake.Uploaded(BundleSerializer.FileHash(arrived));
         Assert.Contains("signed with token 'site-a'", Load(arrived));
-        Assert.Contains("signature is wrong", Refused(Change(Make("token-a"), "signature", "AAAA")));
+        Assert.Contains("signature is wrong", Refused(TestHelpers.Seal(Make("token-a"), "signature", "AAAA")));
         Assert.Contains("site-b", Load(Make("token-b"))); // the same computer with a new config is still the same computer
         intake.Dispose();
     }

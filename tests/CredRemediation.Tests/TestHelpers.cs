@@ -9,6 +9,27 @@ namespace CredRemediation.Tests;
 
 internal static class TestHelpers
 {
+    /// <summary>A bundle with something else in its first line.</summary>
+    public static byte[] Header(byte[] bundle, string field, string? value)
+    {
+        var end = Array.IndexOf(bundle, (byte)'\n');
+        return [.. Changed(bundle[..end], field, value), .. bundle[end..]];
+    }
+
+    /// <summary>A bundle with something else in the line after its contents: the signature or timestamp.</summary>
+    public static byte[] Seal(byte[] bundle, string field, string? value)
+    {
+        var start = (int)CredRemediation.Core.Bundles.BundleSerializer.ReadEnvelope(bundle).ContentLength;
+        return [.. bundle[..start], .. Changed(bundle[start..], field, value)];
+    }
+
+    private static byte[] Changed(byte[] json, string field, string? value)
+    {
+        var j = System.Text.Json.Nodes.JsonNode.Parse(json)!.AsObject();
+        j[field] = value;
+        return System.Text.Encoding.UTF8.GetBytes(j.ToJsonString());
+    }
+
     public static string SamplesDir => TestFiles.Folder;
 
     public static string Sample(params string[] parts) => Path.Combine([SamplesDir, .. parts]);

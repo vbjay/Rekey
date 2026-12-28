@@ -21,13 +21,19 @@ public static class BundleTimestamp
         public bool PubliclyTrusted { get; init; }
     }
 
-    /// <summary>Returns the bundle with a timestamp added. Sign first: the timestamp covers the signature too.</summary>
-    public static async Task<(byte[] Bundle, Stamp Stamp)> AddAsync(byte[] bundle, string url, CancellationToken ct = default)
+    /// <summary>Adds a timestamp to a finished bundle. It covers the signature too. Without an answer the bundle stays as it is.</summary>
+    public static async Task<Stamp> AddAsync(Stream bundle, string url, CancellationToken ct = default)
     {
+        bundle.Position = 0;
         var env = BundleSerializer.ReadEnvelope(bundle);
         var hash = HashOf(env);
         var token = await RequestAsync(url, hash, ct);
-        return (BundleSerializer.Serialize(env with { Timestamp = Convert.ToBase64String(token) }), Read(token, hash));
+        var stamp = Read(token, hash);
+        bundle.SetLength(env.ContentLength);
+        bundle.Position = env.ContentLength;
+        BundleSerializer.WriteSeal(bundle, env with { Timestamp = Convert.ToBase64String(token) });
+        await bundle.FlushAsync(ct);
+        return stamp;
     }
 
     /// <summary>Taken before the first file is read. Belongs to one bundle id, so it can't be used for another bundle.</summary>
@@ -70,7 +76,7 @@ public static class BundleTimestamp
             : (null, "its timestamp comes from a time server this intake doesn't trust");
     }
 
-    private static byte[] HashOf(BundleSerializer.Envelope env) => SHA256.HashData(BundleSignature.Contents(env, "credrem-timestamp-1", env.Signature));
+    private static byte[] HashOf(BundleSerializer.Envelope env) => SHA256.HashData(BundleSignature.Contents(env, "credrem-timestamp-2", env.Signature));
 
     /// <summary>Checks the timestamp's own signature, that it is for this hash, and that its certificate is meant for timestamps and was valid then.</summary>
     private static Stamp Read(byte[] token, byte[] hash)

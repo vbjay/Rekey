@@ -576,11 +576,14 @@ internal static class Setup
     private static string? HeldBundle(string failed, string id)
     {
         if (!Guid.TryParse(id, out var wanted) || !Directory.Exists(failed)) return null;
-        return Directory.EnumerateFiles(failed, "*.credbundle").FirstOrDefault(f =>
+        var found = Directory.EnumerateFiles(failed, "*.credbundle").Where(f => Readable(() => BundleSerializer.ReadHeader(f).BundleId == wanted)).ToList();
+        return found.FirstOrDefault(f => Readable(() => BundleSerializer.ReadEnvelope(f).BundleId == wanted)) ?? found.FirstOrDefault(); // a copy that was cut off has the same id
+
+        static bool Readable(Func<bool> read)
         {
-            try { return BundleSerializer.ReadEnvelope(File.ReadAllBytes(f)).BundleId == wanted; }
+            try { return read(); }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException) { return false; }
-        });
+        }
     }
 
     public static int TokenRevoke(string dir, string name, bool api = false)

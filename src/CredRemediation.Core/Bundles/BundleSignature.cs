@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -21,27 +20,22 @@ public static class BundleSignature
     public static BundleSerializer.Envelope Sign(BundleSerializer.Envelope env, string token)
     {
         var hash = TokenHash(token);
-        env = env with { TokenId = TokenId(hash) };
-        return env with { Signature = Convert.ToBase64String(Compute(env, hash)) };
+        return env with { TokenId = TokenId(hash), Signature = Convert.ToBase64String(Compute(env, hash)) };
     }
 
     public static bool Verify(BundleSerializer.Envelope env, string tokenHash)
     {
-        if (env.TokenId != TokenId(tokenHash) || env.Signature is null) return false;
+        if (env.TokenId != TokenId(tokenHash) || env.Signature is null || env.ContentHash is null) return false;
         var given = new byte[32];
         return Convert.TryFromBase64String(env.Signature, given, out var n) && n == 32 && CryptographicOperations.FixedTimeEquals(given, Compute(env, tokenHash));
     }
 
     private static byte[] Compute(BundleSerializer.Envelope e, string tokenHash) =>
-        HMACSHA256.HashData(Convert.FromHexString(tokenHash), Contents(e, "credrem-signature-1", null));
+        HMACSHA256.HashData(Convert.FromHexString(tokenHash), Contents(e, "credrem-signature-2", null));
 
-    /// <summary>The whole file as bytes to sign. JSON keeps the fields apart whatever they contain.</summary>
+    /// <summary>Stands for the whole file: the hash covers its header, with the token's id, and all of its contents.</summary>
     internal static byte[] Contents(BundleSerializer.Envelope e, string purpose, string? signature) =>
-        JsonSerializer.SerializeToUtf8Bytes(new[]
-        {
-            purpose, e.Format, e.Version.ToString(CultureInfo.InvariantCulture), e.Encryption, e.KeyId, e.BundleId.ToString(), e.Host,
-            e.GatheredAtUtc.ToString("O", CultureInfo.InvariantCulture), e.TokenId, e.EncryptedKey, e.Nonce, e.Tag, e.Payload, signature,
-        });
+        JsonSerializer.SerializeToUtf8Bytes(new[] { purpose, e.ContentHash ?? throw new InvalidOperationException("Only the header of this bundle was read."), signature });
 
     private static string Hex(byte[] b) => Convert.ToHexString(b).ToLowerInvariant();
 }
