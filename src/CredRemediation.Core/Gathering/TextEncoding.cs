@@ -14,12 +14,13 @@ public static partial class TextEncoding
 
     static TextEncoding() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
-    /// <summary>A reader for a file at its start. The stream has to allow going back.</summary>
+    /// <summary>A reader for a file at its start.</summary>
     public static StreamReader Open(Stream file)
     {
         var sample = new byte[SampleBytes];
         var n = file.ReadAtLeast(sample, sample.Length, throwOnEndOfStream: false);
-        file.Position = 0;
+        if (file.CanSeek) file.Position = 0;
+        else file = new RejoinedStream(sample.AsMemory(0, n), file);
         return new StreamReader(file, Detect(sample.AsSpan(0, n)), detectEncodingFromByteOrderMarks: true, SampleBytes);
     }
 

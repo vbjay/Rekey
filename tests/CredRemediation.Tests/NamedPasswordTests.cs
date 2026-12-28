@@ -40,6 +40,7 @@ public class NamedPasswordTests
     [InlineData("password = \"${DB_PASSWORD}\"\npassword = '%DB_PW%'\npassword='<your password>'\npassword=\"{0}\"\npassword: ********")]
     [InlineData("key: value1\nprimaryKey: \"order_id\"\ntoken = \"identifier\"\napiKey: \"yourkey\"")]
     [InlineData("\"NuGet.Credentials\": \"7.9.1-rc.57119\", \"token\": \"^2.0.1\"")]
+    [InlineData("ask_password = on/off\n<see token=\"0x2700072C\" />")]
     [InlineData("A user is identified by the login name.\nEach is identified by one token.")]
     [InlineData("curl https://x.example.test/?token=abc123def&x=1")]
     [InlineData("password_file = \"/run/secrets/db1\"\npassword: /run/secrets/db1\npassword = C:\\secrets\\pw1.txt")]

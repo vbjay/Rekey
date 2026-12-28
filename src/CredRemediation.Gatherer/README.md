@@ -23,6 +23,8 @@ The aim is to make stolen credentials worthless. It isn't to collect credentials
 
 - Opens the files in the folders it scans, reads those that are text, whatever their names, and picks out passwords, keys and connection strings.
 - Looks in the usual places, such as websites and their servers, and in folders that whoever built it added.
+- Looks inside archives (zip, gzip, tar, and documents and packages that are zip inside) without unpacking them to the disk, and stops with any that is too deep,
+  too large or holds too many files.
 - Turns each secret it finds into a hash right away. The secret itself is never written down or sent, only the hash, its length and where it was.
 - Lists the files and folders it wasn't allowed to read, so nobody takes "nothing found" for "nothing there".
 - Counts what it left out, such as programs and pictures. --skipped writes a list of every one to a file on this computer.

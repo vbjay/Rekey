@@ -19,6 +19,12 @@ public sealed class ScanOptions
     public IReadOnlyCollection<GatherError> EarlierErrors { get; init; } = [];
     /// <summary>Larger files are skipped, and listed as such. Below it, a file over <see cref="LargeFileReader.WholeFileBytes"/> is read in pieces.</summary>
     public long MaxFileBytes { get; init; } = 2L * 1024 * 1024 * 1024;
+    /// <summary>How many archives inside each other are opened: 1 opens only those on the disk, 0 none. A .tar.gz counts as one.</summary>
+    public int ArchiveDepth { get; init; } = 4;
+    /// <summary>How much may be unpacked from one archive on the disk, with all the archives in it.</summary>
+    public long ArchiveBytes { get; init; } = 1024L * 1024 * 1024;
+    /// <summary>How many files one archive on the disk may hold, with all the archives in it.</summary>
+    public int ArchiveEntries { get; init; } = 100_000;
     public HashSet<string> ExcludedDirectoryNames { get; init; } = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git", ".svn", ".hg", "node_modules", "$Recycle.Bin", "System Volume Information", "WinSxS", ".vs", "packages",
@@ -55,7 +61,7 @@ public sealed class ScanOptions
 }
 
 /// <summary>Walks the roots, runs the matching analyzers on each file and builds a <see cref="GatherBundle"/>.</summary>
-public sealed class ConfigScanner(AnalyzerRegistry registry)
+public sealed partial class ConfigScanner(AnalyzerRegistry registry)
 {
     private bool _useCli;
 
@@ -69,6 +75,8 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
         public HashSet<string> SeenFiles { get; } = new(SamePath);
         public List<string> Roots { get; } = [];
         public int Seen { get; set; }
+        /// <summary>What an archive says about other files has nothing to do with the files on this computer.</summary>
+        public bool InArchive { get; set; }
     }
 
     public Task<GatherBundle> ScanAsync(ScanOptions options, CancellationToken ct = default) => Spans.RunAsync("scan", async span =>
@@ -217,6 +225,13 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
             var head = new byte[FileContent.HeadBytes];
             head = head[..await file.ReadAtLeastAsync(head, head.Length, throwOnEndOfStream: false, ct)];
             file.Position = 0;
+            if (FileContent.ArchiveOf(head) is { } archive)
+            {
+                if (scan.Options.ArchiveDepth < 1) scan.Skipped.Add(path, SkippedFiles.Archive, size);
+                else if (size > scan.Options.MaxFileBytes) scan.Errors.Add(TooLarge(path, size, scan.Options.MaxFileBytes));
+                else await ScanArchiveAsync(path, file, archive, info.LastWriteTimeUtc, scan, ct);
+                return;
+            }
             await ScanStreamAsync(path, file, head, size, info.LastWriteTimeUtc, scan, ct);
         }
         catch (UnauthorizedAccessException ex) { scan.Errors.Add(new GatherError(path, ex.Message)); } // someone has to know that something may be missing
@@ -273,8 +288,8 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
                 FilePath = path,
                 Content = content,
                 MachineName = scan.Host.MachineName,
-                ReadUserSecretsViaCli = _useCli ? id => UserSecretsLocator.ReadViaCli(id, TimeSpan.FromSeconds(30)) : null,
-                ReadLinkedFile = options.FollowLinkedFiles
+                ReadUserSecretsViaCli = _useCli && !scan.InArchive ? id => UserSecretsLocator.ReadViaCli(id, TimeSpan.FromSeconds(30)) : null,
+                ReadLinkedFile = options.FollowLinkedFiles && !scan.InArchive
                     ? linked =>
                     {
                         var text = ReadText(linked, options, scan.Errors, out var li);

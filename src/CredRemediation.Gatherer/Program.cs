@@ -32,6 +32,9 @@ var analyzerOpt = new Option<string[]>("--analyzer", "-a") { Description = "Only
 var listOpt = new Option<bool>("--list-analyzers") { Description = "List the available analyzers and exit." };
 var aboutOpt = new Option<bool>("--about") { Description = "Explain what this program is for and what it does and doesn't do, and exit. Nothing is scanned." };
 var maxMbOpt = new Option<int>("--max-file-mb") { Description = "Skip files larger than this many MB. Files over 10 MB are read in pieces, so memory use stays low.", DefaultValueFactory = _ => 2048 };
+var archiveDepthOpt = new Option<int>("--archive-depth") { Description = "How many archives inside each other to open (zip, gzip, tar, and files that are zip inside, such as .docx and .jar). 0 opens none.", DefaultValueFactory = _ => 4 };
+var archiveMbOpt = new Option<int>("--archive-mb") { Description = "Stop with an archive once this many MB were unpacked from it. Protects against archives made to fill a computer.", DefaultValueFactory = _ => 1024 };
+var archiveFilesOpt = new Option<int>("--archive-files") { Description = "Stop with an archive after this many files.", DefaultValueFactory = _ => 100_000 };
 var skippedOpt = new Option<string?>("--skipped") { Description = "Write every file and folder that is left out to this file, with the reason. Without it, the bundle has their number per kind and a few examples." };
 var verboseOpt = new Option<bool>("--verbose", "-v") { Description = "Show every step with how long it took. Never shows secret values." };
 var quietOpt = new Option<bool>("--quiet", "-q") { Description = "Only print the summary." };
@@ -51,7 +54,7 @@ var hostNameOpt = new Option<string?>("--host-name") { Description = "Machine na
 
 var cmd = new RootCommand("Credential Remediation Gatherer: finds the credentials in this machine's config files that need changing, and puts them in one encrypted bundle for 'credrem ingest'. --about explains more.")
 {
-    rootsOpt, outOpt, configOpt, keyOpt, keyIdOpt, noUploadOpt, keepOpt, resendOpt, waitOpt, timeOpt, noTimeOpt, noDnsOpt, suffixOpt, noLinksOpt, analyzerOpt, listOpt, aboutOpt, maxMbOpt, skippedOpt, quietOpt, verboseOpt, hostNameOpt, cliSecretsOpt, vaultOpt, allVaultsOpt, subscriptionOpt,
+    rootsOpt, outOpt, configOpt, keyOpt, keyIdOpt, noUploadOpt, keepOpt, resendOpt, waitOpt, timeOpt, noTimeOpt, noDnsOpt, suffixOpt, noLinksOpt, analyzerOpt, listOpt, aboutOpt, maxMbOpt, archiveDepthOpt, archiveMbOpt, archiveFilesOpt, skippedOpt, quietOpt, verboseOpt, hostNameOpt, cliSecretsOpt, vaultOpt, allVaultsOpt, subscriptionOpt,
 };
 
 cmd.SetAction(async (parse, ct) =>
@@ -183,6 +186,9 @@ cmd.SetAction(async (parse, ct) =>
         EarlierErrors = DefaultRoots.Problems,
         Roots = roots,
         MaxFileBytes = parse.GetValue(maxMbOpt) * 1024L * 1024L,
+        ArchiveDepth = parse.GetValue(archiveDepthOpt),
+        ArchiveBytes = Math.Max(0, parse.GetValue(archiveMbOpt)) * 1024L * 1024L,
+        ArchiveEntries = Math.Max(0, parse.GetValue(archiveFilesOpt)),
         FollowLinkedFiles = !parse.GetValue(noLinksOpt),
         ResolveDns = !parse.GetValue(noDnsOpt),
         ExtraDnsSuffixes = (parse.GetValue(suffixOpt) ?? []).Concat(config?.DnsSuffixes ?? []).ToList(),

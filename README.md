@@ -473,6 +473,10 @@ How they decide:
 
 * **By content, not only by name.** A file with a name an analyzer knows goes to that analyzer. Every other file is opened, and its first 4 KB tell whether it is text. Text goes to the analyzer
   that recognizes it, by the name it had before somebody copied it (`web.config.bak`) or by how it starts (JSON, a `<configuration>`, `#!/bin/sh`, `name = value` lines), and otherwise to `text`.
+* **Archives are opened.** Zip, gzip and tar, also inside each other, and files that are zip inside, such as `.docx`, `.xlsx`, `.jar` and `.nupkg`. A finding's file is then `C:\backup\site.zip!/app/web.config`.
+  Nothing is unpacked to the disk. Because an archive can be made to fill a computer (a zip bomb), each one on the disk is stopped at 4 archives inside each other (`--archive-depth`; 0 opens none),
+  1024 MB unpacked (`--archive-mb`) or 100,000 files (`--archive-files`). What counts is what really comes out, not what the archive says. One that is stopped, damaged or password-protected
+  is listed among the scan's errors, so somebody can look at it. Remediation scripts don't change archives.
 * **What is left out is said.** Programs, pictures and other files that aren't text, formats it can't open (7z, RAR, PDF, older Office files), files in use, files that are only in the cloud (OneDrive; reading would download them),
   links, and folders such as `node_modules`. The host's metadata has their number per kind under `skipped`, with examples; `--skipped <file>` lists every one on the scanned computer.
 * **By name and by format.** A name such as `DB_PASS` or `ClientSecret`, or one of about 50 key formats (AWS, GitHub, Slack, Stripe, Azure SAS...). Some formats count only beside a keyword, such as `datadog`,

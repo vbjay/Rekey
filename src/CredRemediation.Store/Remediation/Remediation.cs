@@ -178,6 +178,7 @@ public sealed partial class CredentialStore
         if (KeyVaultCollector.IsVaultPath(f.FilePath))
             return c.Kind == nameof(CredentialKind.PrivateKey) ? "It belongs to a certificate. Renew the certificate in the vault; its secret changes with it."
                 : VaultPlace(f.FilePath) is null ? "The vault or secret has a name that isn't valid in Azure. Change it by hand." : null;
+        if (inside?.StartsWith("archive", StringComparison.Ordinal) == true) return "It is in an archive. Delete the archive if nobody needs it. Otherwise unpack it, change the secret, and pack it again. The new value alone doesn't help here: changing the login or key itself does.";
         if (inside is not null) return $"It is inside another text ({inside}) in this setting. Decode that, change the secret in it, and put it back.";
         if (f.Kind == nameof(CredentialKind.SqlLogin)) return "It is in a script or on a command line. Change the login's password on the database server (ALTER LOGIN or ALTER USER), and take the old one out of this file: use a variable that is filled in when it runs.";
         if (f.Analyzer is not ("web.config" or "appsettings.json")) return $"There are no scripts for what '{f.Analyzer}' finds. Change it by hand.";

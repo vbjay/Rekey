@@ -122,7 +122,7 @@ public static partial class SecretHeuristics
     {
         var v = value.Trim();
         if (v.Length < 4 || ProseOrCode().IsMatch(v) || Version().IsMatch(v)) return false;
-        if (!v.All(c => char.IsLetter(c) || c is '_' or '-' or '.')) return quoted || !(Member().IsMatch(v) || Number().IsMatch(v) || PathOrOption().IsMatch(v)); // it has a digit or a sign
+        if (!v.All(c => char.IsLetter(c) || c is '_' or '-' or '.' or '/' or '|')) return quoted || !(Member().IsMatch(v) || Number().IsMatch(v) || PathOrOption().IsMatch(v)); // it has a digit or a sign
         // Only letters: "changeme" can be a password. "Passwort", "newPassword" and "user.password" are labels and names.
         return quoted && v.All(char.IsAsciiLetterLower) && ClassifyName(v) is null && v is not ("string" or "text" or "hidden" or "input" or "required" or "optional" or "field" or "basic" or "object" or "number"
             or "undefined" or "value" or "enter" or "invalid" or "empty" or "user" or "username" or "login" or "email" or "bearer" or "current" or "confirm" or "show" or "hide" or "reset" or "forgot" or "default" or "boolean" or "integer");
@@ -138,8 +138,8 @@ public static partial class SecretHeuristics
     /// <summary>request.password, this->pw1, Config::KEY1, _password1</summary>
     [GeneratedRegex(@"^[A-Za-z_]\w*(?:(?:\.|->|::)[A-Za-z_]\w*)+$|^_\w+$", RegexOptions.CultureInvariant)]
     private static partial Regex Member();
-    /// <summary>2.0.1, ^1.4.0, 7.9.1-rc.57119</summary>
-    [GeneratedRegex(@"^[v^~=]?\d+(?:\.\d+)+(?:[-.+]?(?:alpha|beta|rc|preview|pre|dev|canary|nightly|final|release|post)[\w.+-]*)?$", RegexOptions.CultureInvariant)]
+    /// <summary>2.0.1, ^1.4.0, 7.9.1-rc.57119, and short numbers such as 0x2700072C</summary>
+    [GeneratedRegex(@"^0x[0-9A-Fa-f]{1,8}$|^[v^~=]?\d+(?:\.\d+)+(?:[-.+]?(?:alpha|beta|rc|preview|pre|dev|canary|nightly|final|release|post)[\w.+-]*)?$", RegexOptions.CultureInvariant)]
     private static partial Regex Version();
     /// <summary>A date, an address or a version.</summary>
     [GeneratedRegex(@"^v?\d+(?:[.:/,_-]\d+)+[a-z]?$", RegexOptions.CultureInvariant)]

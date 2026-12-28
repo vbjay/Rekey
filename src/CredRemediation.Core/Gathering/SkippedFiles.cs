@@ -10,6 +10,7 @@ public sealed class SkippedFiles(TextWriter? list = null)
 {
     public const string NotText = "not text";
     public const string CantOpen = "a format this program can't open";
+    public const string Archive = "an archive, and those aren't opened in this run";
     public const string InUse = "in use by another program";
     public const string CloudOnly = "only in the cloud, and opening it would download it";
     public const string LeftOut = "folder that is always left out";

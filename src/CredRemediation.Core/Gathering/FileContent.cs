@@ -16,6 +16,12 @@ public static class FileContent
         ([.. "%PDF-"u8], "PDF"),
     ];
 
+    /// <summary>Whether this is an archive that can be opened. Many files are zip files under another name: .docx, .xlsx, .nupkg, .jar, .war.</summary>
+    public static ArchiveKind? ArchiveOf(ReadOnlySpan<byte> head) =>
+        head.StartsWith("PK\x03\x04"u8) || head.StartsWith("PK\x05\x06"u8) ? ArchiveKind.Zip
+        : head.StartsWith((ReadOnlySpan<byte>)[0x1F, 0x8B, 8]) ? ArchiveKind.Gzip
+        : head.Length >= 512 && head[257..].StartsWith("ustar"u8) ? ArchiveKind.Tar : null;
+
     /// <summary>A format that holds readable text, but that this program can't open. Null for anything else.</summary>
     public static string? Unopened(ReadOnlySpan<byte> head)
     {

@@ -82,6 +82,8 @@ The gatherer hashes each secret in memory. Only the hash, the length, and where 
 * **Output stays on the machine.** `--out` must be a local folder. Each bundle's SHA-256 is printed and written beside it, and checked when it is loaded. Once the intake has loaded an uploaded bundle, the local copy is deleted (`--no-delete-after-upload` keeps it).
 * **Nothing is tried out.** The gatherer never uses a key or password it finds, and never contacts the service it belongs to. It has no database drivers.
 * **Hostile files.** XML is read without DTDs, YAML aliases aren't expanded, nesting and layers of encoding have limits, every search pattern has a time limit, and large files are read in pieces.
+* **Hostile archives.** Zip, gzip and tar files are read as streams and never unpacked to the disk, so the names in them can't lead anywhere. Each archive on the disk, with all those inside it, may be 4 deep, unpack to 1024 MB and hold
+  100,000 files. The bytes that come out are counted, because the sizes an archive states can be false. One that goes over is stopped and listed as an error. A web.config inside an archive can't make the gatherer read this computer's files.
 * **Trusted programs.** `dotnet` and `az` run by full path from a system folder, never from the current folder or from beside the gatherer. `dotnet user-secrets` is used by id only, so no project code runs.
 * **Chosen analyzers only.** Analyzer packs are fixed when the gatherer is built. A DLL put beside it is not loaded. An added pack's code sees every file it reads: add only what you trust.
 * **Says what it couldn't read.** Files, folders and web server configs that this account may not read are listed in the bundle with the reason, and the viewers show them as a warning for that host. So "nothing found" isn't mistaken for "nothing there".
@@ -161,6 +163,8 @@ At the intake:
 * **Behind NAT, a reverse proxy or Docker Desktop** the intake sees the forwarder's address, not the sender's. The address check then warns, or in Docker leaves the sender out.
 * **Not code-signed.** The built-in config is signed, but Windows can't tell who made the program. Compare the SHA-256 shown when it was built.
 * **A weak password can be guessed from its hash.** Whoever gets past the encryption can try guesses, slowly and only for this deployment. A long random key can't be found that way; `Summer2026!` can. So bundles and the database stay secret.
+* **Hostile archives cost time.** One that unpacks to the limit can take several minutes, and many of them add up. If a scan hangs on such a folder, lower `--archive-mb` or use `--archive-depth 0`.
+* **Not everything is opened.** 7z, RAR, PDF, older Office files and anything encrypted are only counted or listed. Passwords known just by the word before them are a guess, so some are missed and some aren't passwords.
 * **Secrets in memory.** The gatherer holds them until they are hashed, and .NET can't guarantee they are wiped.
 * **Docker's volumes** are on an encrypted disk whose key is sealed to the computer (`systemd-creds`, and in WSL also Windows DPAPI). Root, Docker access, or your Windows account on the running computer still open them, and so does the disk of a Linux computer without a TPM. See [Encrypted volumes](docker.md#encrypted-volumes).
 * **Metadata in clear on server databases**, and so by default with Docker. Use SQLite (`--provider Sqlite`) or server-side encryption if host names and logins matter.
