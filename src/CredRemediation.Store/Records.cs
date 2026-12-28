@@ -73,6 +73,8 @@ public sealed record CredentialFilter
     public string? Status { get; init; }
     public string? Host { get; init; }
     public string? Kind { get; init; }
+    /// <summary>Only those at least this certain: Low, Medium or High.</summary>
+    public string? Confidence { get; init; }
     public long? GroupId { get; init; }
     public string? Search { get; init; }
     /// <summary>Also the new values of rotated credentials. They aren't findings of their own.</summary>

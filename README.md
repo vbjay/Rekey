@@ -64,6 +64,7 @@ export CREDREM_DB_KEY=...            # or --db-key-file, or you are prompted
 credrem init   --db findings.db
 credrem ingest --db findings.db --private-key keys/credrem.key.pem bundles/   # verifies .sha256 sidecars, counts possible links
 credrem list   --db findings.db --status needs_rotation
+credrem list   --db findings.db --confidence medium                           # leaves out what may only look like a password
 credrem show   --db findings.db 12
 credrem mark   --db findings.db 12 --status rotated --note "CHG-1234"         # linked group moves together
 credrem export --db findings.db --out rotation.csv                            # CSV; holds no secrets
@@ -569,6 +570,7 @@ With several rows selected (desktop) or checked (web), Details shows one credent
 
 * **Show Markdown** on the details panel (both viewers) shows the credential as a formatted report; switch to **Markdown text** to see or select the source. It stays on as you pick other credentials.
 * **Copy as Markdown** copies one credential.
+* **Confidence filter** (both viewers, or `credrem list --confidence medium`) leaves out findings that may only look like a password. They stay in the project. One that later turns up in a settings file becomes more certain.
 * **Export Markdown report** (both viewers, or `credrem export --format markdown -o report.md`) writes every credential: summary, counts by status, a table of all credentials, linked groups, hosts, web farms, then each credential's details, where it was found and history.
 * No secret is in a report, and host-supplied text is escaped so it can't add links, images or HTML. A report is safe to attach to a ticket.
 

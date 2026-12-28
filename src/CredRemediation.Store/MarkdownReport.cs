@@ -26,8 +26,8 @@ public static class MarkdownReport
 
         sb.AppendLine("# Credential remediation report").AppendLine();
         sb.AppendLine($"Generated {(now ?? DateTimeOffset.UtcNow).UtcDateTime:yyyy-MM-dd HH:mm} UTC from the {Esc(summary.Provider)} database. Secret values are masked.").AppendLine();
-        if (filter is not null && (filter.Status ?? filter.Kind ?? filter.Host ?? filter.Search) is not null)
-            sb.AppendLine($"Filtered: {Esc(string.Join(", ", new[] { filter.Status, filter.Kind, filter.Host, filter.Search }.Where(x => x is not null)))}.").AppendLine();
+        if (filter is not null && (filter.Status ?? filter.Kind ?? filter.Host ?? filter.Search ?? filter.Confidence) is not null)
+            sb.AppendLine($"Filtered: {Esc(string.Join(", ", new[] { filter.Status, filter.Kind, filter.Host, filter.Search, filter.Confidence is { } c ? $"at least {c.ToLowerInvariant()} confidence" : null }.Where(x => x is not null)))}.").AppendLine();
 
         sb.AppendLine("## Summary").AppendLine();
         sb.AppendLine("| Measure | Count |").AppendLine("|---|---:|");

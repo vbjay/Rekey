@@ -34,7 +34,7 @@ public sealed class MainWindow : Window
 
     // credentials tab
     private readonly TextBox _search = new() { PlaceholderText = "Search name, server or login", Width = 260 };
-    private readonly ComboBox _status = new() { Width = 150 }, _kind = new() { Width = 210 }, _host = new() { Width = 150 }, _groupBy = new() { Width = 230 };
+    private readonly ComboBox _status = new() { Width = 150 }, _kind = new() { Width = 210 }, _host = new() { Width = 150 }, _confidence = new() { Width = 200 }, _groupBy = new() { Width = 230 };
     private readonly DataGrid _grid = Grid(true);
     private List<CredentialListRow> _rows = [];
     private CredentialGroupBy _rowsGroupedBy;
@@ -359,7 +359,8 @@ public sealed class MainWindow : Window
     {
         _status.ItemsSource = new[] { "Any status" }.Concat(FindingsViewer.Statuses).ToList();
         _kind.ItemsSource = new[] { "Any kind" }.Concat(Enum.GetNames<CredentialKind>()).ToList();
-        _status.SelectedIndex = _kind.SelectedIndex = 0;
+        _confidence.ItemsSource = FindingsViewer.ConfidenceFilters.Select(o => o.Label).ToList();
+        _status.SelectedIndex = _kind.SelectedIndex = _confidence.SelectedIndex = 0;
         _host.ItemsSource = new[] { "Any host" };
         _host.SelectedIndex = 0;
         _groupBy.ItemsSource = CredentialGrouping.Options.Select(o => o.Label).ToList();
@@ -367,7 +368,7 @@ public sealed class MainWindow : Window
         _newStatus.ItemsSource = FindingsViewer.Statuses;
         _newStatus.SelectedItem = CredentialStatus.Rotated;
         _search.TextChanged += async (_, _) => await LoadCredentialsAsync();
-        foreach (var c in new[] { _status, _kind, _host, _groupBy }) c.SelectionChanged += async (_, _) => await LoadCredentialsAsync();
+        foreach (var c in new[] { _status, _kind, _confidence, _host, _groupBy }) c.SelectionChanged += async (_, _) => await LoadCredentialsAsync();
 
         _grid.SelectionMode = DataGridSelectionMode.Extended;
         _grid.LoadingRowGroup += (_, e) => { e.RowGroupHeader.IsPropertyNameVisible = false; e.RowGroupHeader.IsItemCountVisible = true; };
@@ -383,7 +384,7 @@ public sealed class MainWindow : Window
             else UpdateDetailButtons();
         };
 
-        var filters = Row(_search, _status, _kind, _host, _groupBy, new TextBlock { Text = "Ctrl or Shift+click to pick several", Foreground = Look.Muted });
+        var filters = Row(_search, _status, _kind, _confidence, _host, _groupBy, new TextBlock { Text = "Ctrl or Shift+click to pick several", Foreground = Look.Muted });
         filters.Margin = new Thickness(12, 8);
         var selection = Row(_picked, _link, _unlink, _clear, _undo, _notice);
         selection.Margin = new Thickness(12, 0, 12, 8);
@@ -1078,6 +1079,7 @@ public sealed class MainWindow : Window
             Status = _status.SelectedIndex > 0 ? _status.SelectedItem as string : null,
             Kind = _kind.SelectedIndex > 0 ? _kind.SelectedItem as string : null,
             Host = _host.SelectedIndex > 0 ? _host.SelectedItem as string : null,
+            Confidence = _confidence.SelectedIndex > 0 ? FindingsViewer.ConfidenceFilters[_confidence.SelectedIndex].Value : null,
         });
         _groupNames = await _viewer.GroupNamesAsync();
         ShowRows(rows, CredentialGrouping.Options[Math.Max(0, _groupBy.SelectedIndex)].Value, _host.SelectedIndex > 0 ? _host.SelectedItem as string : null);
@@ -1142,7 +1144,7 @@ public sealed class MainWindow : Window
     private async Task ShowGroupRowsAsync(long groupId)
     {
         _search.Text = "";
-        _status.SelectedIndex = _kind.SelectedIndex = _host.SelectedIndex = 0;
+        _status.SelectedIndex = _kind.SelectedIndex = _host.SelectedIndex = _confidence.SelectedIndex = 0;
         await ShowTabAsync("Credentials");
         await SelectGroupAsync(groupId);
     }

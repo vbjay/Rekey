@@ -297,14 +297,15 @@ var hostOpt = new Option<string?>("--host") { Description = "Only credentials fo
 var kindOpt = new Option<string?>("--kind") { Description = "Only this kind (e.g. ConnectionStringPassword, ApiKey, MachineKeyValidationKey)." };
 var groupOpt = new Option<long?>("--group", "-g") { Description = "Only this link group." };
 var searchOpt = new Option<string?>("--search", "-q") { Description = "Text to match in name, server or login." };
-foreach (var o in new Option[] { stOpt, hostOpt, kindOpt, groupOpt, searchOpt }) list.Options.Add(o);
+var confidenceOpt = new Option<string?>("--confidence") { Description = "Only those at least this certain: Low, Medium or High. Medium leaves out what may only look like a password." };
+foreach (var o in new Option[] { stOpt, hostOpt, kindOpt, confidenceOpt, groupOpt, searchOpt }) list.Options.Add(o);
 list.SetAction(p =>
 {
     RequireDb(p);
     using var s = OpenStore(p);
     var rows = s.ListCredentials(new CredentialFilter
     {
-        Status = p.GetValue(stOpt), Host = p.GetValue(hostOpt), Kind = p.GetValue(kindOpt), GroupId = p.GetValue(groupOpt), Search = p.GetValue(searchOpt),
+        Status = p.GetValue(stOpt), Host = p.GetValue(hostOpt), Kind = p.GetValue(kindOpt), GroupId = p.GetValue(groupOpt), Search = p.GetValue(searchOpt), Confidence = p.GetValue(confidenceOpt),
     });
     Output.Table(["ID", "GROUP", "STATUS", "KIND", "CREDENTIAL", "MASKED", "HOSTS", "SEEN"],
         rows.Select(c => (IReadOnlyList<string?>)[c.Id.ToString(), c.GroupId?.ToString(), c.Status, c.Kind, c.DisplayName,

@@ -88,6 +88,9 @@
                 <option value="">Any kind</option>
                 @foreach (var k in Enum.GetNames<CredRemediation.Core.Models.CredentialKind>()) { <option value="@k">@k</option> }
             </select>
+            <select @bind="_confidence" @bind:after="LoadCredentialsAsync" aria-label="Confidence">
+                @foreach (var o in FindingsViewer.ConfidenceFilters) { <option value="@o.Value">@o.Label</option> }
+            </select>
             <select @bind="_host" @bind:after="LoadCredentialsAsync">
                 <option value="">Any host</option>
                 @foreach (var h in _hosts) { <option value="@h.MachineName">@h.MachineName</option> }
@@ -297,7 +300,7 @@
     private long? _selected => _link.Selected;
     private string? _error;
     private bool _apiError; // goes away by itself once the API answers
-    private string _search = "", _status = "", _kind = "", _host = "";
+    private string _search = "", _status = "", _kind = "", _host = "", _confidence = "";
     private string _refreshed = "";
     private DateTime _reloaded;
     private bool _auto = true;
@@ -462,7 +465,7 @@
     {
         _credentials = await Viewer.CredentialsAsync(new CredentialFilter
         {
-            Status = Empty(_status), Kind = Empty(_kind), Host = Empty(_host), Search = Empty(_search),
+            Status = Empty(_status), Kind = Empty(_kind), Host = Empty(_host), Search = Empty(_search), Confidence = Empty(_confidence),
         });
         _checked.IntersectWith(_credentials.Select(c => c.Id));
         _groupNames = await Viewer.GroupNamesAsync();
@@ -471,7 +474,7 @@
     private async Task OpenCredentialAsync(long id)
     {
         await ShowPartAsync("Credentials");
-        _search = _status = _kind = _host = "";
+        _search = _status = _kind = _host = _confidence = "";
         _collapsed.Clear(); // so the opened credential is visible
         await LoadCredentialsAsync();
         _link.Select(id);
@@ -533,7 +536,7 @@
     private async Task ShowGroupRowsAsync(long groupId)
     {
         await ShowPartAsync("Credentials");
-        _search = _status = _kind = _host = "";
+        _search = _status = _kind = _host = _confidence = "";
         await LoadCredentialsAsync();
         await CheckGroupAsync(groupId);
     }

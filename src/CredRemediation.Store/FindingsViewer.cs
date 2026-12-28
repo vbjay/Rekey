@@ -496,6 +496,9 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
 
     public Task<GathererInfo> GathererAsync() => Task.FromResult(gatherers?.Info ?? new GathererInfo("The API wasn't started from a credrem setup folder.", ""));
 
+    /// <summary>What both viewers offer to filter by.</summary>
+    public static IReadOnlyList<(string Value, string Label)> ConfidenceFilters { get; } = [("", "Any confidence"), (nameof(Core.Models.Confidence.Medium), "Without low confidence"), (nameof(Core.Models.Confidence.High), "High confidence only")];
+
     public Task<SetupChoices> SetupChoicesAsync() => Run(() => store.SetupChoices(gatherers));
 
     public Task<IReadOnlyList<string>> GathererFoldersAsync() => Run(store.GathererFolders);

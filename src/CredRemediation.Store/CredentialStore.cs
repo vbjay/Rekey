@@ -258,6 +258,9 @@ public sealed partial class CredentialStore : IDisposable
                         first_seen = CASE WHEN first_seen > @gatheredAt THEN @gatheredAt ELSE first_seen END
                     WHERE id = @credId
                     """, new { gatheredAt, credId });
+                // Found in a better place than before: then it is certain, whatever a note says.
+                if (f.Confidence > Confidence.Low)
+                    Exec("UPDATE credentials SET confidence = @c WHERE id = @credId AND (confidence = 'Low' OR confidence = 'Medium' AND @c = 'High')", new { c = f.Confidence.ToString(), credId });
                 // Named by the last part of its key only, before the full key was recorded.
                 if (f.Name.Contains(':') && Scalar<string>("SELECT name FROM credentials WHERE id = @credId", new { credId }) is { } shortName && f.Name.EndsWith(":" + shortName, StringComparison.Ordinal))
                     Exec("UPDATE credentials SET name = @name, display_name = @display WHERE id = @credId", new { name = f.Name, display = DisplayName(f), credId });
@@ -417,6 +420,11 @@ public sealed partial class CredentialStore : IDisposable
         {
             var kind = Enum.TryParse<CredentialKind>(filter.Kind, ignoreCase: true, out var k) ? k.ToString() : filter.Kind;
             where.Add("c.kind = @kind"); p.Add("kind", kind);
+        }
+        if (filter.Confidence is not null)
+        {
+            var least = Enum.TryParse<Confidence>(filter.Confidence, ignoreCase: true, out var x) && Enum.IsDefined(x) ? x : throw new ArgumentException($"'{Core.PlainText.OneLine(filter.Confidence)}' is not Low, Medium or High.");
+            where.Add("c.confidence IN @confidences"); p.Add("confidences", Enum.GetValues<Confidence>().Where(v => v >= least).Select(v => v.ToString()).ToArray());
         }
         // Asked for by status or group, they are what somebody wants to see.
         if (!filter.Replacements && filter.GroupId is null && filter.Status?.Trim().ToLowerInvariant() != CredentialStatus.Current) where.Add($"NOT {IsReplacement}");
