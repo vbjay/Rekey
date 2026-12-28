@@ -29,7 +29,7 @@ credrem keygen --out keys            # prompts for a private key password; print
 credgather --public-key credrem.pub.pem --key-id <key id from step 1> [--root D:\Sites] [--dns-suffix corp.example.com]
 #   or, with an intake running: credgather --config gatherer.json   (see "Deploying the intake")
 #   Run it as administrator (Linux: sudo). Without --root it finds this computer's websites itself, see "Where it looks".
-#   Writes bundles/credgather-<MACHINE>-<time>.credbundle and .credbundle.sha256 under the current folder (--out to change)
+#   Writes bundles/credgather-<MACHINE>-<time>-<bundle id>.credbundle and .credbundle.sha256 under the current folder (--out to change)
 
 # 3. Back on the workstation
 export CREDREM_DB_KEY=...            # or --db-key-file, or you are prompted
@@ -67,6 +67,10 @@ The database is SQLite, or with Docker a PostgreSQL container that comes along. 
 The intake (`credrem serve`) is an HTTPS upload endpoint plus the inbox watcher. Uploads are written to `./inbox`, then
 decrypted and ingested; files move to `inbox/processed` or `inbox/failed`. The HTTP side never opens the
 database or the private key. Bundles copied into `./inbox` by hand are ingested the same way.
+
+**Many at once is fine.** The inbox is a queue: bundles are loaded one at a time, in order of arrival, also after a restart. An upload is written under a name ending in `.pending` and renamed when it is complete; pending files are never picked up.
+Several computers can upload together, a script can run `credgather` several times with a different `--root` each, and several people can copy files in. A run says nothing about folders it didn't read, and the bundles' own dates decide which value is newer, not the order they are loaded in.
+Bundle names end in the bundle's GUID, so two runs never use the same one. Keep those names when copying: a file with the same name would overwrite one that is still waiting. When one address uploads more than 30 bundles in a minute, its gatherers wait for their turn.
 
 ### Docker
 
@@ -122,7 +126,7 @@ This stops another server from using a known name. It can't stop someone who has
 
 Bundles are also signed with the config's upload token, over the whole encrypted file. The header holds a token id, not the token. An upload must be signed with the token that sends it, and bundles copied into the inbox by hand are checked the same way.
 Unsigned bundles (`--offline` configs, or `--public-key` without a config) and bundles signed with a token this intake didn't issue are held in `inbox/failed/` until you run `credrem accept`; a wrong signature is never accepted.
-Both viewers have a warnings panel, urgent ones first: rotated secrets that a later scan still found, bundles that were not loaded (with the reason), hosts whose latest scan had errors, and hosts whose latest scan ran without administrator or root rights. Close a card with its ×. For a bundle that was not loaded, that **deletes the bundle** (it asks first, and it can't be undone); the others are only hidden, for everyone, until it happens again. The gatherer waits up to 30 seconds after uploading to say whether its bundle was loaded or held, and why (exit code 9 when held; the local copy is kept).
+Both viewers have a warnings panel, urgent ones first: rotated secrets that a later scan still found, bundles that were not loaded (with the reason), hosts whose latest scan had errors, and hosts whose latest scan ran without administrator or root rights. Close a card with its ×. For a bundle that was not loaded, that **deletes the bundle** (it asks first, and it can't be undone); the others are only hidden, for everyone, until it happens again. The gatherer waits 30 seconds after uploading, or longer while bundles ahead of it are being loaded, to say whether its bundle was loaded or held, and why (exit code 9 when held; the local copy is kept).
 WSL has the same host name as Windows, so the gatherer adds the distro there: `PC01-WSL-Ubuntu`. `--host-name` sets another name.
 Revoking a token blocks both routes: uploads with it are refused, bundles it signed are not loaded from the inbox, and `credrem accept` can't override that. Gather again with a new config. Uploads received before the token was revoked still load.
 `credrem ingest` and `credrem watch` check signatures when given `--upload-tokens <setup folder>/config/upload-tokens.json`.
@@ -146,7 +150,7 @@ Scanned computers must be able to reach one of them on port 80 without a proxy. 
 The time server sees only hashes. The two times show that the bundle was made between them; someone who changes the gatherer could still put in files read earlier. Without a time server, the dates of hand-carried bundles are not confirmed.
 
 On a target: `credgather --config site-a.json` scans, encrypts and uploads. Once the intake has loaded the bundle, the local copy is deleted; `--no-delete-after-upload` keeps it.
-It also stays when the intake hasn't said within 30 seconds that it loaded it, when the intake holds it (exit code 9), and when the upload fails (exit code 4), for carrying by hand.
+It also stays when the intake hasn't said in time that it loaded it (30 seconds, or longer while bundles ahead of it are being loaded), when the intake holds it (exit code 9), and when the upload fails (exit code 4), for carrying by hand.
 `--offline` makes a config with only the public key; its bundles are unsigned, so each needs `credrem accept`.
 
 A Linux target can also run it in a container: see [Gatherers](docs/docker.md#gatherers).
@@ -201,11 +205,11 @@ Each credential is identified by service + host + port/instance + login + secret
 * Ingest follows the same rule: findings with no login or server are one credential only when the value and setting name match (and the file, for common names). A database from an older version is split up this way as machines are gathered again; links already made stay until you unlink them.
 * `credrem link 3 14 --note "same service account"` / `credrem unlink 3` / `credrem groups`.
 * `ingest` and the intake only count possible links after loading bundles; you approve them in the viewers' DNS and linking panel (or run the commands above). To link without asking, use `ingest --auto-link` or `"autoLink": true` in intake.json.
+* **Same login, different secrets:** one side is out of date, or a computer lies about its settings to be sent the next password. Such a match has a warning that names the hosts. It is never linked automatically, *Check all* skips it, and `link-dns` only links it with `--different-secrets`.
 
 Ports: a missing port means the service default (1433 for SQL Server). Named instances match by instance name, not port.
 
 ## Azure Key Vault
-* **Same login, different secrets:** one side is out of date, or a computer lies about its settings to be sent the next password. Such a match has a warning that names the hosts. It is never linked automatically, *Check all* skips it, and `link-dns` only links it with `--different-secrets`.
 
 The gatherer can read Key Vault secrets through the Azure CLI, using the sign-in `az` already has (`az login`, a service principal or a managed identity). It never handles Azure credentials itself.
 
@@ -218,6 +222,7 @@ credgather --config gatherer.json --all-key-vaults --azure-subscription "Product
 * With `--key-vault` or `--all-key-vaults` and no `--root`, only the vaults are read. Add `--root` to scan files in the same run.
 * The account needs permission to list and get secrets. The current version of each enabled secret is read; disabled secrets and older versions are not. Each read shows up in the vault's own logs.
 * Values go only into the encrypted bundle. A key found in a config file and in a vault is treated as one only when the setting name, login or server matches too.
+* Exit code 10: the scan found more than one bundle may hold, so none was written; scan fewer folders in each run.
 * Exit code 5: `az` is not installed. 6: the bundle was written, but some vault or secret could not be read (the reasons are printed and stored).
 
 ## Detecting rotated secrets

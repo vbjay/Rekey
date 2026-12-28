@@ -69,7 +69,7 @@ public static class HeldUploads
     private static string? Clean(string? host) => string.IsNullOrWhiteSpace(host) ? null : PlainText.OneLine(host.Trim() is { Length: > 100 } h ? h[..100] : host.Trim());
 
     /// <summary>What became of an uploaded bundle; null when it isn't in this inbox or wasn't signed with <paramref name="token"/>, so nobody can ask about another sender's.</summary>
-    public static (string State, string? Reason)? StateOf(string inbox, Guid bundleId, UploadToken token)
+    public static (string State, string? Reason, int Ahead)? StateOf(string inbox, Guid bundleId, UploadToken token)
     {
         var name = $"{bundleId}.credbundle";
         foreach (var (folder, state) in new[] { ("", BundleState.Pending), ("processed", BundleState.Loaded), ("failed", BundleState.Held) })
@@ -79,11 +79,11 @@ public static class HeldUploads
             {
                 if (!File.Exists(file)) continue;
                 if (!BundleSignature.Verify(BundleSerializer.ReadEnvelope(File.ReadAllBytes(file)), token.Sha256)) return null;
-                if (state != BundleState.Held) return (state, null);
-                return File.Exists(file + ".error.txt") ? (state, Reason(file + ".error.txt")) : (BundleState.Pending, null); // the reason is written just after the move
+                if (state != BundleState.Held) return (state, null, state == BundleState.Pending ? BundleQueue.InOrder(inbox).TakeWhile(f => f.Name != name).Count() : 0);
+                return File.Exists(file + ".error.txt") ? (state, Reason(file + ".error.txt"), 0) : (BundleState.Pending, null, 0); // the reason is written just after the move
             }
             catch (InvalidDataException) { return null; }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return (BundleState.Pending, null); } // being moved right now
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return (BundleState.Pending, null, 0); } // being moved right now
         }
         return null;
     }

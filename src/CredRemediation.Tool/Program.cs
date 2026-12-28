@@ -255,7 +255,7 @@ ingest.SetAction(async (p, ct) =>
 });
 
 // ------------------------------------------------------------------ watch (long-running intake, used by docker compose)
-var watch = DbCommand("watch", "Keep running: ingest every bundle dropped in an inbox folder, then move it to processed/ or failed/.");
+var watch = DbCommand("watch", "Keep running: load every bundle dropped in an inbox folder, one at a time in order of arrival, then move it to processed/ or failed/.");
 var inboxOpt = new Option<string>("--inbox", "-i") { Description = "Folder to watch.", Required = true };
 var intervalOpt = new Option<int>("--interval") { Description = "Seconds between checks.", DefaultValueFactory = _ => 10 };
 var onceOpt = new Option<bool>("--once") { Description = "Process what is there now, then exit." };

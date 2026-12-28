@@ -18,8 +18,8 @@ using Serilog;
 namespace CredRemediation.Tool;
 
 /// <summary>
-/// 'credrem serve': an HTTPS endpoint that accepts encrypted bundles from gatherers and drops them in the inbox, plus the
-/// inbox watcher that ingests them. The HTTP side never touches the database or the private key.
+/// 'credrem serve': an HTTPS endpoint that accepts encrypted bundles from gatherers and puts them in the inbox, plus the
+/// watcher that loads them in order. The HTTP side never touches the database or the private key.
 /// </summary>
 internal static class IntakeServer
 {
@@ -242,10 +242,11 @@ internal static class IntakeServer
     }
 
     /// <summary>What gatherers talk to. Kept apart from the listener, so tests can call it without opening a port.</summary>
-    /// <param name="uploaded">Told the hash of each file accepted here, before the watcher can see the file.</param>
-    internal static void MapEndpoints(WebApplication app, IntakeConfig cfg, string inbox, string expectedKeyId, Action<string> uploaded, Serilog.ILogger log)
+    /// <param name="uploaded">Told the hash and name of each file accepted here, before the watcher can see the file.</param>
+    internal static void MapEndpoints(WebApplication app, IntakeConfig cfg, string inbox, string expectedKeyId, Action<string, string> uploaded, Serilog.ILogger log)
     {
         var refused = log.Audit("Refuse").ForContext("Outcome", "Refused");
+        var oneAtATime = new SemaphoreSlim(1); // however many arrive together, only one is in memory
         app.Use(async (http, next) =>
         {
             using var part = LogContext.InPart(Parts.Intake);
@@ -267,7 +268,7 @@ internal static class IntakeServer
         app.MapGet("/api/v1/bundles/{id:guid}", (Guid id, HttpContext http) =>
             Sender(http) is not { } sender ? Results.Json(new { message = "Unknown or revoked upload token." }, statusCode: 401)
             : HeldUploads.StateOf(inbox, id, sender) is not { } s ? Results.Json(new { message = "No such bundle from this token." }, statusCode: 404)
-            : Results.Json(new { state = s.State, reason = s.Reason })).RequireRateLimiting("status");
+            : Results.Json(new { state = s.State, reason = s.Reason, ahead = s.Ahead })).RequireRateLimiting("status");
 
         app.MapPost("/api/v1/bundles", async (HttpContext http) =>
         {
@@ -279,62 +280,69 @@ internal static class IntakeServer
                 return Results.Json(new { message = "Unknown or revoked upload token." }, statusCode: 401);
             }
 
-            using var ms = new MemoryStream();
-            await http.Request.Body.CopyToAsync(ms, http.RequestAborted);
-            var bytes = ms.ToArray();
-            var hash = BundleSerializer.FileHash(bytes);
-            var claimed = http.Request.Headers["X-Bundle-Sha256"].ToString();
-            if (claimed.Length > 0 && !string.Equals(claimed, hash, StringComparison.OrdinalIgnoreCase))
+            // Straight to disk, under a name the watcher doesn't look at.
+            var tmp = Path.Combine(inbox, $"{Guid.NewGuid()}{BundleQueue.Pending}");
+            var turn = false;
+            try
             {
-                refused.Warning("upload refused from {Remote} with token '{TokenName}': it changed on the way", remote, sender.Name);
-                return Results.Json(new { message = "Body does not match X-Bundle-Sha256; it changed in transit." }, statusCode: 400);
-            }
+                await using (var to = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write)) await http.Request.Body.CopyToAsync(to, http.RequestAborted);
+                await oneAtATime.WaitAsync(http.RequestAborted);
+                turn = true;
+                var bytes = await File.ReadAllBytesAsync(tmp, http.RequestAborted);
+                var hash = BundleSerializer.FileHash(bytes);
+                var claimed = http.Request.Headers["X-Bundle-Sha256"].ToString();
+                if (claimed.Length > 0 && !string.Equals(claimed, hash, StringComparison.OrdinalIgnoreCase))
+                {
+                    refused.Warning("upload refused from {Remote} with token '{TokenName}': it changed on the way", remote, sender.Name);
+                    return Results.Json(new { message = "Body does not match X-Bundle-Sha256; it changed in transit." }, statusCode: 400);
+                }
 
-            log.Debug("upload from {Remote} with token '{TokenName}': {Bytes} bytes, sha256 {Sha256}", remote, sender.Name, bytes.Length, hash);
-            BundleSerializer.Envelope env;
-            try { env = BundleSerializer.ReadEnvelope(bytes); }
-            catch (InvalidDataException ex) { refused.Warning("upload refused from {Remote}: malformed bundle", remote); return Results.Json(new { message = ex.Message }, statusCode: 400); }
-            if (env.Encryption != BundleSerializer.EncryptionRsaAesGcm || !string.Equals(env.KeyId, expectedKeyId, StringComparison.OrdinalIgnoreCase))
+                log.Debug("upload from {Remote} with token '{TokenName}': {Bytes} bytes, sha256 {Sha256}", remote, sender.Name, bytes.Length, hash);
+                BundleSerializer.Envelope env;
+                try { env = BundleSerializer.ReadEnvelope(bytes); }
+                catch (InvalidDataException ex) { refused.Warning("upload refused from {Remote}: malformed bundle", remote); return Results.Json(new { message = ex.Message }, statusCode: 400); }
+                if (env.Encryption != BundleSerializer.EncryptionRsaAesGcm || !string.Equals(env.KeyId, expectedKeyId, StringComparison.OrdinalIgnoreCase))
+                {
+                    refused.Warning("upload refused from {Remote} with token '{TokenName}': not encrypted to this intake's key", remote, sender.Name);
+                    return Results.Json(new { message = $"Bundle is not encrypted to this intake's key ({expectedKeyId})." }, statusCode: 422);
+                }
+
+                if (!BundleSignature.Verify(env, sender.Sha256))
+                {
+                    refused.Warning("upload refused from {Remote}: bundle not signed with token '{TokenName}'", remote, sender.Name);
+                    return Results.Json(new { message = env.Signature is null ? "The bundle is not signed. Gather again with the current credgather and this config."
+                        : "The bundle's signature doesn't match this config's token. Gather again with this config." }, statusCode: 422);
+                }
+
+                // Whether it really is that machine is checked when the bundle is decrypted (Intake.IngestFile).
+                var machine = Printable(env.Host);
+                if (DateProblem(env, cfg.TimestampCertificates) is { } wrongDate)
+                {
+                    refused.Warning("upload refused from {Remote}: bundle for '{Host}' is dated {GatheredAt:u}", remote, machine, env.GatheredAtUtc);
+                    return Results.Json(new { message = wrongDate }, statusCode: 422);
+                }
+
+                System.Diagnostics.Activity.Current?.With("BundleId", env.BundleId).With("Host", machine).With("TokenName", sender.Name).With("Bytes", bytes.Length);
+                var name = $"{env.BundleId}.credbundle";
+                if (File.Exists(Path.Combine(inbox, name)) || File.Exists(Path.Combine(inbox, "processed", name)))
+                {
+                    log.Audit("Upload").ForContext("Outcome", "AlreadyReceived").Information("bundle {BundleId} from {Remote} (host {Host}, token '{TokenName}') was already here", env.BundleId, remote, machine, sender.Name);
+                    return Results.Json(new { message = "Already received.", bundleId = env.BundleId, sha256 = hash }, statusCode: 200);
+                }
+
+                using var saving = Spans.Start("save upload").With("Bytes", bytes.Length);
+                await File.WriteAllTextAsync(Path.Combine(inbox, name + ".sha256"), $"{hash}  {name}\n", http.RequestAborted);
+                uploaded(hash, name);
+                BundleQueue.Add(tmp, Path.Combine(inbox, name));
+                log.Audit("Upload").ForContext("Outcome", "Received").Information("received bundle {BundleId} from {Remote} (host {Host}, token '{TokenName}', {Bytes} bytes, sha256 {Sha256Start}…)",
+                    env.BundleId, remote, machine, sender.Name, bytes.Length, hash[..16]);
+                return Results.Json(new { message = "Received.", bundleId = env.BundleId, sha256 = hash }, statusCode: 202);
+            }
+            finally
             {
-                refused.Warning("upload refused from {Remote} with token '{TokenName}': not encrypted to this intake's key", remote, sender.Name);
-                return Results.Json(new { message = $"Bundle is not encrypted to this intake's key ({expectedKeyId})." }, statusCode: 422);
+                if (turn) oneAtATime.Release();
+                File.Delete(tmp); // still there when it was refused or cut off
             }
-
-            if (!BundleSignature.Verify(env, sender.Sha256))
-            {
-                refused.Warning("upload refused from {Remote}: bundle not signed with token '{TokenName}'", remote, sender.Name);
-                return Results.Json(new { message = env.Signature is null ? "The bundle is not signed. Gather again with the current credgather and this config."
-                    : "The bundle's signature doesn't match this config's token. Gather again with this config." }, statusCode: 422);
-            }
-
-            // Whether it really is that machine is checked when the bundle is decrypted (Intake.IngestFile).
-            var machine = Printable(env.Host);
-            if (DateProblem(env, cfg.TimestampCertificates) is { } wrongDate)
-            {
-                refused.Warning("upload refused from {Remote}: bundle for '{Host}' is dated {GatheredAt:u}", remote, machine, env.GatheredAtUtc);
-                return Results.Json(new { message = wrongDate }, statusCode: 422);
-            }
-
-            System.Diagnostics.Activity.Current?.With("BundleId", env.BundleId).With("Host", machine).With("TokenName", sender.Name).With("Bytes", bytes.Length);
-            var name = $"{env.BundleId}.credbundle";
-            var dest = Path.Combine(inbox, name);
-            if (File.Exists(dest) || File.Exists(Path.Combine(inbox, "processed", name)))
-            {
-                log.Audit("Upload").ForContext("Outcome", "AlreadyReceived").Information("bundle {BundleId} from {Remote} (host {Host}, token '{TokenName}') was already here", env.BundleId, remote, machine, sender.Name);
-                return Results.Json(new { message = "Already received.", bundleId = env.BundleId, sha256 = hash }, statusCode: 200);
-            }
-
-            using var saving = Spans.Start("save upload").With("Bytes", bytes.Length);
-            // Write under a temporary name, then rename, so the watcher never sees a partial file.
-            var tmp = Path.Combine(inbox, $".{name}.{Guid.NewGuid():N}.partial");
-            await File.WriteAllBytesAsync(tmp, bytes, http.RequestAborted);
-            await File.WriteAllTextAsync(dest + ".sha256", $"{hash}  {name}\n", http.RequestAborted);
-            uploaded(hash);
-            File.Move(tmp, dest);
-            File.SetLastWriteTimeUtc(dest, DateTime.UtcNow.AddMinutes(-1)); // complete: let the watcher take it at once
-            log.Audit("Upload").ForContext("Outcome", "Received").Information("received bundle {BundleId} from {Remote} (host {Host}, token '{TokenName}', {Bytes} bytes, sha256 {Sha256Start}…)",
-                env.BundleId, remote, machine, sender.Name, bytes.Length, hash[..16]);
-            return Results.Json(new { message = "Received.", bundleId = env.BundleId, sha256 = hash }, statusCode: 202);
         }).RequireRateLimiting("upload");
     }
 

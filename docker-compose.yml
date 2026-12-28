@@ -68,6 +68,7 @@ services:
       timeout: 3s
       retries: 20
     restart: unless-stopped
+    mem_limit: "${CREDREM_DB_MEMORY:-2g}"
 
   # Runs first and stops again: creates the deployment when there is none.
   setup:
@@ -102,6 +103,7 @@ services:
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
     tmpfs: [/tmp]
     restart: "no"
+    mem_limit: "${CREDREM_MEMORY:-3g}"
 
   # Takes in bundles, over HTTPS from the private network. Nobody can read findings here.
   intake:
@@ -132,6 +134,7 @@ services:
       - { type: volume, source: config, target: /data, volume: { subpath: data, nocopy: true } }
     networks: [backend, front, logs]
     restart: unless-stopped
+    mem_limit: "${CREDREM_MEMORY:-3g}"    # the most it may use, so nothing sent to it can take the whole computer down
     # Runs as the host user that owns these folders (setup writes the ids to .env): file secrets keep host permissions.
     user: "${CREDREM_UID:-1000}:${CREDREM_GID:-1000}"
     read_only: true
@@ -172,6 +175,7 @@ services:
       - { type: volume, source: config, target: /data, volume: { subpath: data, nocopy: true } }
     networks: [backend, viewers, logs]
     restart: unless-stopped
+    mem_limit: "${CREDREM_MEMORY:-3g}"
     user: "${CREDREM_UID:-1000}:${CREDREM_GID:-1000}"
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -199,6 +203,7 @@ services:
       - { type: volume, source: config, target: /run/credrem, volume: { subpath: run, nocopy: true } }        # its link, for get-viewer
     networks: [viewers]
     restart: unless-stopped
+    mem_limit: "1g"
     user: "${CREDREM_UID:-1000}:${CREDREM_GID:-1000}"
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -229,6 +234,7 @@ services:
       - { type: volume, source: seqdata, target: /data, volume: { nocopy: true } }
     networks: [logs]
     restart: unless-stopped
+    mem_limit: "${CREDREM_SEQ_MEMORY:-2g}"
     user: "${CREDREM_UID:-1000}:${CREDREM_GID:-1000}"
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -250,6 +256,7 @@ services:
       - { type: volume, source: config, target: /config/intake.json, read_only: true, volume: { subpath: config/intake.json, nocopy: true } }
     networks: [logs]
     restart: "no"
+    mem_limit: "512m"
     user: "${CREDREM_UID:-1000}:${CREDREM_GID:-1000}"
     read_only: true
     security_opt: ["no-new-privileges:true"]

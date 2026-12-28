@@ -31,8 +31,11 @@ public static class BundleSerializer
 
     private static readonly JsonSerializerOptions IndentedOptions = new(JsonOptions) { WriteIndented = true };
 
-    /// <summary>Upper bound on a decompressed bundle, so a malformed file cannot exhaust memory.</summary>
-    public const long MaxDecompressedBytes = 1L << 30;
+    /// <summary>
+    /// The most a bundle may hold, checked before anything is made from it: a few hundred bytes can unpack to gigabytes, and small JSON becomes
+    /// objects many times its size. A real bundle of a large server is a few megabytes.
+    /// </summary>
+    public const int MaxDecompressedBytes = 128 << 20, MaxJsonTokens = 5_000_000, MaxFindings = 100_000;
 
     public sealed record Envelope
     {
@@ -56,8 +59,13 @@ public static class BundleSerializer
     }
 
     /// <param name="token">The config's upload token, which signs the bundle. Null when there is none (offline config or only a public key).</param>
-    public static byte[] Write(GatherBundle bundle, RSA recipientPublicKey, string? token = null) =>
-        Write(bundle, recipientPublicKey, bundle.Host.MachineName, bundle.GatheredAtUtc, token);
+    public static byte[] Write(GatherBundle bundle, RSA recipientPublicKey, string? token = null)
+    {
+        var json = JsonSerializer.SerializeToUtf8Bytes(bundle, JsonOptions);
+        if (bundle.Findings.Count > MaxFindings || json.Length > MaxDecompressedBytes || Tokens(json) > MaxJsonTokens)
+            throw new InvalidDataException($"This is too much for one bundle ({bundle.Findings.Count} findings, {json.Length >> 20} MB), and the intake would refuse it. Scan fewer folders at a time, with a run of credgather for each (--root).");
+        return Write(bundle, recipientPublicKey, bundle.Host.MachineName, bundle.GatheredAtUtc, token);
+    }
 
     /// <summary>The header normally repeats the bundle's machine and time. Tests use this to forge a header that doesn't.</summary>
     internal static byte[] Write(GatherBundle bundle, RSA recipientPublicKey, string headerHost, DateTimeOffset headerTime, string? token = null)
@@ -142,8 +150,11 @@ public static class BundleSerializer
             throw new InvalidDataException($"Unsupported bundle encryption '{env.Encryption}'. Only encrypted bundles are accepted.");
         }
 
-        var bundle = JsonSerializer.Deserialize<GatherBundle>(Decompress(compressed), StrictOptions)
+        var json = Decompress(compressed);
+        if (Tokens(json) > MaxJsonTokens) throw TooLarge();
+        var bundle = JsonSerializer.Deserialize<GatherBundle>(json, StrictOptions)
                      ?? throw new InvalidDataException("Bundle payload is empty.");
+        if (bundle.Findings.Count > MaxFindings) throw TooLarge();
         if (bundle.BundleId != env.BundleId) throw new InvalidDataException("Bundle id in the envelope does not match the payload.");
         // The intake checks and logs the header before decrypting. The contents must be about the same machine and time.
         if (!string.Equals(bundle.Host.MachineName, env.Host, StringComparison.Ordinal) || bundle.GatheredAtUtc != env.GatheredAtUtc)
@@ -164,17 +175,31 @@ public static class BundleSerializer
         return ms.ToArray();
     }
 
+    private static InvalidDataException TooLarge() => new("The bundle holds more than an intake accepts, so it was not read. If it is real, gather again with fewer folders in each run.");
+
+    /// <summary>Reads it twice: first only to measure it, so nothing larger than allowed is ever kept.</summary>
     private static byte[] Decompress(byte[] data)
     {
-        using var input = new GZipStream(new MemoryStream(data), CompressionMode.Decompress);
-        using var ms = new MemoryStream();
-        var buffer = new byte[81920];
-        int read;
-        while ((read = input.Read(buffer)) > 0)
+        var length = 0;
+        using (var measure = new GZipStream(new MemoryStream(data), CompressionMode.Decompress))
         {
-            ms.Write(buffer, 0, read);
-            if (ms.Length > MaxDecompressedBytes) throw new InvalidDataException("Bundle payload is too large.");
+            var buffer = new byte[81920];
+            int read;
+            while ((read = measure.Read(buffer)) > 0)
+                if ((length += read) > MaxDecompressedBytes) throw TooLarge();
         }
-        return ms.ToArray();
+        var all = new byte[length];
+        using var input = new GZipStream(new MemoryStream(data), CompressionMode.Decompress);
+        input.ReadExactly(all);
+        return all;
+    }
+
+    /// <summary>How many parts the JSON has, counted without making any of them.</summary>
+    private static int Tokens(byte[] json)
+    {
+        var reader = new Utf8JsonReader(json);
+        var n = 0;
+        while (n <= MaxJsonTokens && reader.Read()) n++;
+        return n;
     }
 }

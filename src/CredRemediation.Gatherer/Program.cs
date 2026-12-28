@@ -11,7 +11,7 @@ var rootsOpt = new Option<string[]>("--root", "-r")
     Description = "Folder or file to scan. Repeatable. Default on Windows: inetpub, IIS config, .NET Framework config, every IIS site path, and Apache, nginx, Tomcat, WampServer, XAMPP or Laragon if installed. Default on Linux: the configuration and sites of nginx, Apache, Caddy and Tomcat, and the folders of services; the current folder when there are none.",
     AllowMultipleArgumentsPerToken = true,
 };
-var outOpt = new Option<string?>("--out", "-o") { Description = "Output bundle path. Default: bundles/credgather-<machine>-<utc time>.credbundle under the current folder. Missing folders are created." };
+var outOpt = new Option<string?>("--out", "-o") { Description = "Output bundle path. Default: bundles/credgather-<machine>-<utc time>-<bundle id>.credbundle under the current folder. Missing folders are created." };
 var configOpt = new Option<string?>("--config", "-c") { Description = "gatherer.json from 'credrem gatherer-config': holds the public key and, if set up, the intake to upload to." };
 var keyOpt = new Option<string?>("--public-key", "-k") { Description = "Analyst public key (PEM) from 'credrem keygen', when not using --config. The bundle is encrypted to it and cannot be read on this machine." };
 var noUploadOpt = new Option<bool>("--no-upload") { Description = "With --config: write the bundle locally but do not send it to the intake." };
@@ -202,7 +202,9 @@ cmd.SetAction(async (parse, ct) =>
 
     var bundle = await new ConfigScanner(registry).ScanAsync(options, ct) with { BundleId = bundleId, StartedAtUtc = started, StartTimestamp = startTimestamp };
 
-    var bytes = BundleSerializer.Write(bundle, rsa, config?.UploadToken);
+    byte[] bytes;
+    try { bytes = BundleSerializer.Write(bundle, rsa, config?.UploadToken); }
+    catch (InvalidDataException ex) { Console.Error.WriteLine($"ERROR: no bundle was written. {ex.Message}"); return 10; }
     var dated = parse.GetValue(noTimeOpt) ? $"not confirmed, because of --no-timestamp{ifCarried}" : null;
     if (timeServer is not null)
     {
@@ -221,7 +223,7 @@ cmd.SetAction(async (parse, ct) =>
         }
     }
     var outPath = parse.GetValue(outOpt)
-                  ?? Path.Combine("bundles", $"credgather-{bundle.Host.MachineName}-{bundle.GatheredAtUtc:yyyyMMddTHHmmssZ}.credbundle");
+                  ?? Path.Combine("bundles", $"credgather-{bundle.Host.MachineName}-{bundle.GatheredAtUtc:yyyyMMddTHHmmssZ}-{bundle.BundleId}.credbundle");
     Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outPath))!);
     // Write under a temporary name and rename, so an intake watching this folder never sees a half-written bundle.
     var hash = BundleSerializer.FileHash(bytes);
@@ -269,7 +271,7 @@ cmd.SetAction(async (parse, ct) =>
         return 9; // the local copy stays
     }
     Console.WriteLine(state == BundleState.Loaded ? "Loaded:    the findings are in the intake's database."
-        : "           It hasn't said yet whether it loaded it. If it doesn't, the viewer shows why.");
+        : $"           It hasn't said yet whether it loaded it. {(state == BundleState.Pending ? reason : null) ?? "If it doesn't, the viewer shows why."}");
     if (parse.GetValue(keepOpt) || state != BundleState.Loaded)
     {
         Console.WriteLine($"Kept:      {Path.GetFullPath(outPath)}");

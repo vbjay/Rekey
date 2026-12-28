@@ -22,6 +22,7 @@ public static class BundleState
 public static class BundleUploader
 {
     public const string UploadPath = "api/v1/bundles";
+    private const int MostWaits = 20; // five minutes
 
     public sealed record UploadResult(bool Ok, int StatusCode, string Message);
 
@@ -60,6 +61,7 @@ public static class BundleUploader
         var hash = BundleSerializer.FileHash(bundleBytes);
 
         UploadResult last = new(false, 0, "not attempted");
+        var waits = 0;
         for (var attempt = 1; attempt <= attempts; attempt++)
         {
             log?.Debug("Sending {Bytes} bytes to {Url}, attempt {Attempt} of {MaxAttempts}", bundleBytes.Length, url, attempt, attempts);
@@ -74,7 +76,15 @@ public static class BundleUploader
                 var body = await resp.Content.ReadAsStringAsync(ct);
                 last = new UploadResult(resp.IsSuccessStatusCode, (int)resp.StatusCode, Summarize(body));
                 log?.Debug("The intake answered {StatusCode}: {Answer}", last.StatusCode, last.Message);
-                // 4xx means the intake refused it (bad token, wrong key...): retrying will not help.
+                // Many computers behind one address, or a script with many runs: the intake takes only so many a minute.
+                if (resp.StatusCode == HttpStatusCode.TooManyRequests && waits++ < MostWaits)
+                {
+                    log?.Warning("The intake is getting many uploads from this address; waiting for a turn.");
+                    await Task.Delay((retryAfter ?? TimeSpan.FromSeconds(15)) + TimeSpan.FromMilliseconds(Random.Shared.Next(1000)), ct);
+                    attempt--;
+                    continue;
+                }
+                // Any other 4xx means the intake refused it (bad token, wrong key...): retrying will not help.
                 if (resp.IsSuccessStatusCode || (int)resp.StatusCode is >= 400 and < 500) return last;
             }
             catch (HttpRequestException ex) when (ex.InnerException is InternetAddressException refused)
@@ -100,13 +110,15 @@ public static class BundleUploader
         return last;
     }
 
-    /// <summary>Asks the intake until it has checked the bundle. State is null when it can't say (an older intake, or no connection), and still pending when the time is up.</summary>
+    /// <summary>Asks the intake until it has checked the bundle. State is null when it can't say (an older intake, or no connection), and still pending when the time is up. Waits longer while bundles ahead of it in the queue are being loaded.</summary>
     public static async Task<(string? State, string? Reason)> WaitForResultAsync(GathererConfig config, Guid bundleId, TimeSpan wait, CancellationToken ct = default)
     {
         using var client = CreateClient(config.ServerCertificateSha256!, TimeSpan.FromSeconds(10));
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", config.UploadToken);
         var url = new Uri(new Uri(config.IntakeUrl!.TrimEnd('/') + "/"), $"{UploadPath}/{bundleId}");
         string? state = null;
+        int? ahead = null;
+        var last = DateTime.UtcNow + wait * 20;
         for (var until = DateTime.UtcNow + wait; ; await Task.Delay(TimeSpan.FromSeconds(2), ct))
         {
             try
@@ -117,11 +129,16 @@ public static class BundleUploader
                     using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
                     state = doc.RootElement.GetProperty("state").GetString();
                     if (state != BundleState.Pending) return (state, doc.RootElement.TryGetProperty("reason", out var r) ? r.GetString() : null);
+                    if (doc.RootElement.TryGetProperty("ahead", out var a) && a.TryGetInt32(out var n) && n != ahead)
+                    {
+                        if (ahead is not null) until = DateTime.UtcNow + wait < last ? DateTime.UtcNow + wait : last; // the queue moves
+                        ahead = n;
+                    }
                 }
                 else if (resp.StatusCode != HttpStatusCode.TooManyRequests && (int)resp.StatusCode < 500) return (null, null);
             }
             catch (Exception ex) when (ex is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException || ex is TaskCanceledException && !ct.IsCancellationRequested) { }
-            if (DateTime.UtcNow >= until) return (state, null);
+            if (DateTime.UtcNow >= until) return (state, ahead > 0 ? $"{ahead} other bundle(s) are ahead of it in the queue." : null);
         }
     }
 

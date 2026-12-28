@@ -24,7 +24,7 @@ public sealed record IntakeConfig
     public required string TlsCertificate { get; init; }
     public required string TlsCertificatePasswordFile { get; init; }
     public required string UploadTokensFile { get; init; }
-    public int MaxBundleMegabytes { get; init; } = 256;
+    public int MaxBundleMegabytes { get; init; } = 64;
     public int WatchIntervalSeconds { get; init; } = 5;
     public bool StoreSecretValues { get; init; } = true;
     /// <summary>Link matching credentials after each ingest without asking. Off by default: matches wait to be approved in a viewer.</summary>

@@ -26,6 +26,18 @@ internal sealed class FakeConnection(Func<HttpRequestMessage, string, HttpRespon
 public class MockedUploadTests(MemoryIntakeFixture intake) : IClassFixture<MemoryIntakeFixture>
 {
     [Fact]
+    public async Task Many_uploads_at_once_are_all_queued_and_loaded()
+    {
+        var bundles = Enumerable.Range(0, 8).Select(_ => new GatherBundle { Host = new() { MachineName = "BUSY", Identity = MachineIdentity.Collect() }, GatheredAtUtc = DateTimeOffset.UtcNow }).ToList();
+        var sent = bundles.Append(bundles[0]).Select(b => BundleSerializer.Write(b, intake.PublicKey, intake.Config.UploadToken)).Select(b => Task.Run(() => intake.SendAsync(intake.Config, b)));
+        Assert.All(await Task.WhenAll(sent), r => Assert.True(r.Ok, r.Message));
+        Assert.Empty(Directory.GetFiles(intake.Inbox, "*" + BundleQueue.Pending));
+        Assert.Equal(bundles.Select(b => $"{b.BundleId}.credbundle").Order(StringComparer.Ordinal), BundleQueue.InOrder(intake.Inbox).Select(f => f.Name).Order(StringComparer.Ordinal));
+        await intake.CheckInboxAsync();
+        Assert.All(bundles, b => Assert.True(File.Exists(Path.Combine(intake.Inbox, "processed", $"{b.BundleId}.credbundle"))));
+    }
+
+    [Fact]
     public async Task Uploads_are_checked_loaded_refused_and_logged()
     {
         var (config, pub, inbox, log) = (intake.Config, intake.PublicKey, intake.Inbox, intake.Log);
@@ -89,6 +101,8 @@ public class MockedUploadTests(MemoryIntakeFixture intake) : IClassFixture<Memor
         Assert.Equal("Upload attempt 1 failed (cable unplugged); retrying.", recovered.Log.Lines.First());
         Assert.Equal(1, (await Send(HttpStatusCode.Unauthorized)).Calls);
         Assert.False((await Send(null, null, null)).Result.Ok);
+        var waited = await Send(HttpStatusCode.TooManyRequests, null, null, HttpStatusCode.Accepted); // waiting for a turn isn't a failed attempt
+        Assert.Equal((true, 4), (waited.Result.Ok, waited.Calls));
     }
 
     [Fact]

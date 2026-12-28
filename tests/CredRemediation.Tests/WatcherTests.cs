@@ -63,4 +63,89 @@ public class WatcherTests(KeyPairFixture keys) : IClassFixture<KeyPairFixture>
         await watch;
         intake.Dispose();
     }
+
+    private static GatherBundle From(string host, params Finding[] findings) =>
+        new() { Host = new HostInfo { MachineName = host, Identity = MachineIdentity.Collect() }, Findings = [.. findings] };
+
+    [Fact]
+    public async Task Bundles_are_loaded_in_order_of_arrival_whatever_they_are_called()
+    {
+        using var inbox = new TempDir();
+        using var db = new TestDb(StoreProvider.Sqlite);
+        using var s = db.Open();
+        string[] hosts = ["THIRD-BY-NAME", "A", "M", "B"];
+        foreach (var host in hosts)
+        {
+            File.WriteAllBytes(inbox.File(host + ".pending"), BundleSerializer.Write(From(host), keys.Public));
+            BundleQueue.Add(inbox.File(host + ".pending"), inbox.File(host + ".credbundle"));
+        }
+        File.WriteAllBytes(inbox.File("still-uploading.pending"), BundleSerializer.Write(From("UNFINISHED"), keys.Public));
+
+        var intake = keys.OpenIntake(s);
+        await intake.WatchAsync(inbox.Path, TimeSpan.Zero, once: true, autoLink: false, new TestLog().Logger, default);
+        intake.Dispose();
+        Assert.Equal(hosts, s.ListHosts().OrderBy(h => h.Id).Select(h => h.MachineName));
+        Assert.Equal("still-uploading.pending", Path.GetFileName(Assert.Single(Directory.GetFiles(inbox.Path))));
+    }
+
+    [Fact]
+    public async Task Different_bundles_with_the_same_name_are_all_loaded_and_kept()
+    {
+        using var inbox = new TempDir();
+        using var db = new TestDb(StoreProvider.Sqlite);
+        using var s = db.Open();
+        var intake = keys.OpenIntake(s);
+        foreach (var host in new[] { "ONE", "TWO", "THREE" })
+        {
+            File.WriteAllBytes(inbox.File("scan.credbundle"), BundleSerializer.Write(From(host), keys.Public));
+            await intake.WatchAsync(inbox.Path, TimeSpan.Zero, once: true, autoLink: false, new TestLog().Logger, default);
+        }
+        intake.Dispose();
+        Assert.Equal(3, s.ListHosts().Count);
+        Assert.Equal(["scan-2.credbundle", "scan-3.credbundle", "scan.credbundle"], Directory.GetFiles(inbox.File("processed")).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_run_over_one_folder_says_nothing_about_another_folder()
+    {
+        using var inbox = new TempDir();
+        using var db = new TestDb(StoreProvider.Sqlite);
+        using var s = db.Open();
+        Finding F(string file, string value) => new() { Analyzer = "appsettings.json", FilePath = file, Location = "Smtp:Password", Name = "Smtp:Password", Kind = CredentialKind.Password, Value = value };
+        // Loaded newest first: the dates decide, not the order.
+        var now = DateTimeOffset.UtcNow;
+        File.WriteAllBytes(inbox.File("1.credbundle"), BundleSerializer.Write(From("WEB01", F("/srv/a/appsettings.json", "a-new")) with { GatheredAtUtc = now }, keys.Public));
+        File.WriteAllBytes(inbox.File("2.credbundle"), BundleSerializer.Write(From("WEB01", F("/srv/b/appsettings.json", "b-value")) with { GatheredAtUtc = now.AddMinutes(-1) }, keys.Public));
+        File.WriteAllBytes(inbox.File("3.credbundle"), BundleSerializer.Write(From("WEB01", F("/srv/a/appsettings.json", "a-old")) with { GatheredAtUtc = now.AddMinutes(-2) }, keys.Public));
+        var intake = keys.OpenIntake(s);
+        await intake.WatchAsync(inbox.Path, TimeSpan.Zero, once: true, autoLink: false, new TestLog().Logger, default);
+        intake.Dispose();
+        string Status(string value) => s.ListCredentials(new() { Replacements = true }).Single(c => c.SecretValue == value).Status;
+        Assert.Equal((CredentialStatus.Rotated, CredentialStatus.NeedsRotation), (Status("a-old"), Status("b-value")));
+        Assert.Single(s.ListHosts());
+    }
+
+    [Theory]
+    [InlineData("1", true)]  // a restart at a bad moment
+    [InlineData("2", false)] // it stopped the intake twice
+    public async Task A_bundle_that_was_loading_when_the_intake_died_is_set_aside_the_second_time(string marker, bool loads)
+    {
+        using var inbox = new TempDir();
+        using var db = new TestDb(StoreProvider.Sqlite);
+        using var s = db.Open();
+        var bundle = From("WEB01");
+        File.WriteAllBytes(inbox.File("carried.credbundle"), BundleSerializer.Write(bundle, keys.Public));
+        File.WriteAllText(inbox.File("carried.credbundle.loading"), marker);
+        File.WriteAllBytes(inbox.File("next.credbundle"), BundleSerializer.Write(From("WEB02"), keys.Public));
+        var intake = keys.OpenIntake(s);
+        await intake.WatchAsync(inbox.Path, TimeSpan.Zero, once: true, autoLink: false, new TestLog().Logger, default);
+        intake.Dispose();
+        Assert.Equal(loads, s.ListHosts().Any(h => h.MachineName == "WEB01"));
+        Assert.Contains(s.ListHosts(), h => h.MachineName == "WEB02"); // the ones behind it still load
+        Assert.Empty(Directory.GetFiles(inbox.Path));
+        if (loads) return;
+        var held = Assert.Single(HeldUploads.Read(inbox.Path).Newest);
+        Assert.Contains("stopped 2 times", held.Reason);
+        Assert.Contains($"accept {bundle.BundleId}", held.AcceptCommand);
+    }
 }

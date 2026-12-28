@@ -72,7 +72,8 @@ At the intake:
 * **Upload-only tokens**, one per batch. Only their hash is stored. A stolen one can send, never read.
 * **Revoking works everywhere.** A revoked token can't upload, and bundles it signed are not loaded from the inbox either. Nobody can wave that through.
 * **Held, not dropped.** Unsigned bundles, unknown tokens, unconfirmed dates and changed computers wait in `inbox/failed/` with the reason, shown in both viewers. `credrem accept` loads one.
-* **Limits.** 30 uploads per minute per address, 256 MB per bundle.
+* **Limits.** 30 uploads per minute per address, 64 MB per bundle (`maxBundleMegabytes`). Uploads go straight to disk and are checked and loaded one at a time. A bundle may unpack to 128 MB, 5 million JSON parts and 100,000 findings; that is measured before anything is made from it. In Docker every container has a memory limit.
+* **No crash loop.** A bundle that was being loaded both times the intake stopped is held, and the ones behind it load.
 * **Separation.** The request handler only writes files to the inbox. It uses neither the private key nor the database.
 
 ## Analyst side
@@ -96,9 +97,9 @@ At the intake:
 * **API help page.** Off until someone types `api help` in the window of `credrem serve` or `docker-up.sh -i`; in Docker it then runs in a container of its own, with only the web viewer's config, until that window closes. It has a port of its own on 127.0.0.1 and a link that changes with every start, lends nobody a token, and its Content-Security-Policy lets it contact nothing else.
 * **Web viewer.** On 127.0.0.1 only, with a new access link at every start. Other sites' requests are refused, a Content-Security-Policy allows only its own scripts, and it can't be framed.
 * **Host text stays text** in both viewers, and is escaped in Markdown reports. Those are always masked.
-* **Remediation scripts hold the new secrets**, encoded but not encrypted, and their backups hold the old ones. Both are readable to anyone who gets the file. Delete them after use.
 * **A new secret goes only where the old one was.** A computer can claim any server and login, but not know the password. Credentials that match by name with different secrets are never linked automatically, and even when linked, remediation leaves them out, names their hosts, and refuses one new value for both. This is checked where the scripts are made, not only in the viewers.
 * **The Linux script runs Python isolated** (`-I`), so files in the current folder or `PYTHON*` variables can't change what it does.
+* **Remediation scripts hold the new secrets**, encoded but not encrypted, and their backups hold the old ones. Both are readable to anyone who gets the file. Delete them after use.
 * **Logs and traces** go to the console and, if set, to Seq on the private network. They hold names, counts, times and outcomes. The intake's own keys and tokens are masked even inside error messages. A sender's trace id is ignored, so nobody can write into a trace of yours.
 
 ## Operator checklist
@@ -112,8 +113,8 @@ At the intake:
 - [ ] Run the gatherer as administrator or root, so every profile, site and program behind a web port is readable. The viewers warn about a host where it wasn't.
 - [ ] Look at held bundles before accepting them: is there a reason that computer changed?
 - [ ] Review with secrets masked. Share the Markdown report, not a CSV with secrets.
-- [ ] Run remediation scripts as a dry run first, then delete them and their backups when the change works.
 - [ ] Before ticking a credential that remediation left out, check on that host that it really uses the login.
+- [ ] Run remediation scripts as a dry run first, then delete them and their backups when the change works.
 - [ ] After rotating, gather again: anything still present goes back to "needs rotation" by itself.
 - [ ] At the end, revoke all tokens, stop the intake, and archive or destroy the database and keys.
 

@@ -158,6 +158,7 @@ Settings are variables. For the first run, put them in front of the command; aft
 | `CREDREM_IMAGE`, `CREDREM_PULL_POLICY` | `credrem/intake:latest`, `never` | Use a [published image](#publishing-the-image) instead of building one: its name, and `missing`. |
 | `INTAKE_GUI` | `web` | `none` turns the web viewer off. |
 | `SEQ_REPLICAS`, `DB_REPLICAS` | `1` | Set by setup when Seq or PostgreSQL isn't wanted; don't change them by hand. |
+| `CREDREM_MEMORY`, `CREDREM_DB_MEMORY`, `CREDREM_SEQ_MEMORY` | `3g`, `2g`, `2g` | The most memory the intake and the API (each), PostgreSQL and Seq may use. Building a gatherer needs most of the 3 GB. |
 | `CREDREM_LOG_LEVEL` | (empty) | `Debug` or `Verbose` shows more in `docker compose logs`. A deployment made before this setting needs setup run again once. |
 
 ```sh
@@ -204,7 +205,7 @@ So `down` is safe, and `down -v` deletes everything: make a [backup](#backup-and
 | `keys/` | the private key that opens bundles, and the key that signs gatherer configs | read-only |
 | `tls/` | the certificates of the intake and the API | read-only |
 | `config/` | `intake.json`, upload and API tokens (only their hashes) | writable |
-| `inbox/` | arriving bundles, then `processed/` and `failed/` | writable |
+| `inbox/` | bundles waiting to be loaded, in order of arrival (`.pending`: still being uploaded), then `processed/` and `failed/` | writable |
 | `data/` | the SQLite database, if you chose that | writable |
 | `gatherers/` | gatherer configs and finished programs. **They hold upload tokens.** | writable |
 | `viewers/` | the configs of the viewers. **Each opens every finding.** | writable |
@@ -629,4 +630,5 @@ Start with `docker compose ps -a` and `docker compose logs setup intake api web`
 | `the certificate does not match` on a gatherer | It was built before the certificate changed (build it again), or antivirus on that computer opens HTTPS (exclude the intake there). |
 | `Also tried https://...` on a gatherer | It found no intake on either side: see [Intake and gatherer on different sides](#intake-and-gatherer-on-different-sides). |
 | A bundle was uploaded but isn't in the viewer | It is held. The warnings panel and `inbox/failed/` say why; `accept` loads it. |
+| `the intake stopped 2 times while it was loading this bundle` | It probably needs more memory than `CREDREM_MEMORY` allows. If you know where it came from, raise that in `.env`, run `docker compose up -d`, and `accept` it. |
 | The desktop viewer doesn't open | `~/.local/share/credrem/desktop.log`. In WSL: `wsl --update`, then `wsl --shutdown`, which stops everything in WSL. |

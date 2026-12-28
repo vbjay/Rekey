@@ -8,6 +8,28 @@ namespace CredRemediation.Tests;
 
 public class RegistryTests
 {
+    [Theory]
+    [InlineData("size")]
+    [InlineData("parts")]
+    [InlineData("findings")]
+    public void Bundles_that_unpack_to_too_much_are_refused(string what)
+    {
+        using var key = System.Security.Cryptography.RSA.Create(3072);
+        var bundle = new GatherBundle { Host = new HostInfo { MachineName = "A" } };
+        bundle = what switch
+        {
+            "size" => bundle with { Metadata = new() { ["x"] = new string('a', BundleSerializer.MaxDecompressedBytes) } },
+            "parts" => bundle with { Roots = [.. Enumerable.Repeat("", BundleSerializer.MaxJsonTokens)] },
+            _ => bundle with { Findings = [.. Enumerable.Repeat(new Finding { Analyzer = "a", FilePath = "f", Location = "l", Name = "n", Kind = CredentialKind.Password }, BundleSerializer.MaxFindings + 1)] },
+        };
+        // The gatherer says so itself...
+        Assert.Contains("Scan fewer folders", Assert.Throws<InvalidDataException>(() => BundleSerializer.Write(bundle, key)).Message);
+        // ...and the intake doesn't rely on that.
+        var bytes = BundleSerializer.Write(bundle, key, bundle.Host.MachineName, bundle.GatheredAtUtc);
+        Assert.True(bytes.Length < 4_000_000);
+        Assert.Contains("more than an intake accepts", Assert.Throws<InvalidDataException>(() => BundleSerializer.Read(bytes, key)).Message);
+    }
+
     [Fact]
     public void Default_registry_discovers_built_in_analyzers()
     {
