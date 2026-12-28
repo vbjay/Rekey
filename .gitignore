@@ -13,6 +13,7 @@ scan/
 *.db-wal
 *.db-shm
 .env
+desktop.json
 config/
 tls/
 data/

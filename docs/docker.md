@@ -36,7 +36,7 @@ Then, in the source folder:
 
 ```sh
 scripts/docker-up.sh           # build, set up, start, and show the links
-scripts/docker-up.sh --open    # the same, then open the web viewer, the log viewer and the desktop viewer
+scripts/docker-up.sh --open    # open the web viewer, the log viewer and the desktop viewer, then show the links
 scripts/docker-up.sh -i        # the same, then stay in this terminal and take commands (--interactive)
 ```
 
@@ -393,12 +393,13 @@ Setup makes two, `viewers/web.json` for the web viewer and `viewers/desktop.json
 
 **The desktop viewer in Windows**, or anywhere else on this computer, while the containers run:
 
-```powershell
-wsl -d Ubuntu --cd <source folder in WSL> -- docker compose cp intake:/viewers/desktop.json .
-credrem-desktop.exe --config desktop.json
+```sh
+# in WSL, from the source folder; scripts/publish.ps1 has built dist/win-x64
+docker compose cp intake:/viewers/desktop.json dist/win-x64/
+dist/win-x64/credrem-desktop.exe
 ```
 
-That config opens every finding and secret. Keep it in a folder only you can read; it stays valid when the containers are updated. Beside `credrem-desktop.exe` it is found without `--config`. When the containers aren't running, the viewer says so and waits.
+That config opens every finding and secret. Keep it in a folder only you can read; it stays valid when the containers are updated. Beside `credrem-desktop.exe` it is found without `--config`, so you can also start that from Explorer. Publishing again empties `dist`: copy the config again then. When the containers aren't running, the viewer says so and waits.
 
 One more viewer, for another person on this computer, gets its own config, which can be taken back without the others noticing:
 
@@ -419,7 +420,7 @@ The web viewer runs in Docker, and its link also works in a browser in Windows.
 
 In WSL the desktop viewer runs in a container and shares only your home folder: save files there. Its "Open its folder" buttons then open that folder in Windows Explorer, or in the file manager of a Linux desktop.
 
-`scripts/docker-up.sh --open` opens all three. When one can't open, the others still do, and the script ends with exit code 1.
+`scripts/docker-up.sh --open` opens all three, then shows what `get-viewer` shows. The browser has used up its link by then, so the one you see is a new one that still works. When one can't open, the others still do, and the script ends with exit code 1.
 
 ## Logs and traces
 

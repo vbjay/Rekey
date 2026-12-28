@@ -9,6 +9,7 @@ config/
 data/
 gatherers/
 **/.env
+**/desktop.json
 **/.env.*
 bundles/
 outbox/

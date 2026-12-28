@@ -14,12 +14,10 @@ internal static class ViewerLink
     public static string Command => GathererBuilder.Alone ? $"docker exec {Environment.MachineName} get-viewer" : "docker compose exec intake get-viewer";
 
     public const string DesktopHelp = """
-        Desktop viewer in WSL (run it there, from the source folder):
+        Desktop viewer, from the source folder:
           bash scripts/desktop-wsl.sh
           For a deployment in a folder, put CREDREM_DIR=<folder> in front.
-        Desktop viewer in Windows: get its config once. It opens every finding, so keep it private and don't share it:
-          docker compose cp intake:/viewers/desktop.json .
-          credrem-desktop --config desktop.json
+          To use the Windows program instead, see "How viewers get the findings" in docs/docker.md.
         """;
 
     /// <summary>Where to read the logs, or null when they only go to the console. </summary>

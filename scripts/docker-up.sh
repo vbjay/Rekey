@@ -3,7 +3,7 @@
 # The first time it also sets everything up with defaults and new keys, in the Docker volume credrem_config. CREDREM_DIR=<folder> before it uses a folder instead.
 # Extra options go to 'docker compose up'. Once a day it looks for newer versions of Seq, PostgreSQL and the .NET images.
 # Usage: scripts/docker-up.sh            start and show the links
-#        scripts/docker-up.sh --open     then open them all: web viewer and log viewer in the browser, and the desktop viewer
+#        scripts/docker-up.sh --open     open them all: web viewer and log viewer in the browser, and the desktop viewer. Then show the links, with a new one for the web viewer
 #        scripts/docker-up.sh -i         (--interactive) then stay in this terminal, like 'credrem serve': shows what happens and takes commands; ? lists them
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -18,14 +18,14 @@ for a in "$@"; do
 done
 if $interactive && [ ! -t 0 ]; then echo "error: --interactive needs a terminal to type in" >&2; exit 1; fi
 
-browse() { # name, address
+browse() { # name, address. Fails when no browser opened.
   if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then # WSL: the browser is in Windows
     local win; win="$(command -v rundll32.exe || echo /mnt/c/Windows/System32/rundll32.exe)"
     if (cd / && "$win" url.dll,FileProtocolHandler "$2") >/dev/null 2>&1; then echo "Opened the $1."; return; fi
   elif command -v xdg-open >/dev/null && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
     xdg-open "$2" >/dev/null 2>&1 & echo "Opened the $1."; return
   fi
-  echo "Couldn't open a browser for the $1. Its link is above." >&2
+  echo "Couldn't open a browser for the $1. Open its link yourself." >&2; return 1
 }
 . scripts/volume.sh
 folder="${CREDREM_DIR:-}"
@@ -87,7 +87,7 @@ if ! $open && ! $interactive; then exec docker compose exec -T intake get-viewer
 rc=0
 links="$(docker compose exec -T intake get-viewer)" || rc=$?
 links="${links//$'\r'/}"
-printf '%s\n\n' "$links"
+if ! $open; then printf '%s\n\n' "$links"; fi
 address() { printf '%s\n' "$links" | sed -n "/^$1/{n;s/^ *//p;}"; }
 open_desktop() {
   echo "Building and opening the desktop viewer..."
@@ -95,9 +95,20 @@ open_desktop() {
 }
 if $open; then
   web="$(address 'Web viewer')"; logs="$(address 'Log viewer')"
-  if [ -n "$web" ]; then browse "web viewer" "$web"; fi
-  if [ -n "$logs" ]; then browse "log viewer" "$logs"; fi
+  used=false
+  if [ -n "$web" ] && browse "web viewer" "$web"; then used=true; fi
+  if [ -n "$logs" ]; then browse "log viewer" "$logs" || true; fi
   open_desktop || rc=1
+  # The browser uses up the link it opened. There is a new one as soon as it has, so the link shown here still works.
+  if $used; then
+    for _ in $(seq 20); do
+      links="$(docker compose exec -T intake get-viewer < /dev/null)" || true
+      links="${links//$'\r'/}"
+      if [ "$(address 'Web viewer')" != "$web" ]; then break; fi
+      sleep 1
+    done
+  fi
+  printf '\n%s\n\n' "$links"
 fi
 if ! $interactive; then exit "$rc"; fi
 
@@ -119,7 +130,7 @@ open_link() { # name, heading in get-viewer's answer
   links="${links//$'\r'/}"
   local url; url="$(address "$2")"
   if [ -z "$url" ]; then echo "The $1 is off."; return; fi
-  echo "  $url"; browse "$1" "$url"
+  echo "  $url"; browse "$1" "$url" || true
 }
 helper=""
 open_api_help() { # in a container of its own that has only the web viewer's config, and only while this window is open
@@ -138,7 +149,7 @@ open_api_help() { # in a container of its own that has only the web viewer's con
     return
   fi
   echo "API help, on this computer only. Trying a call needs the token of a viewer config ('docker compose exec intake credrem viewer-config --name <you>'):"
-  echo "  http://$port$url"; browse "API help" "http://$port$url"
+  echo "  http://$port$url"; browse "API help" "http://$port$url" || true
 }
 
 shown=""
