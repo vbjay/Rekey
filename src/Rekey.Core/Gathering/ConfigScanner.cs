@@ -57,6 +57,8 @@ public sealed class ScanOptions
     public string? AzureSubscription { get; init; }
     /// <summary>How to run the Azure CLI. Needed when key vaults are asked for.</summary>
     public AzureCliRunner? AzureCli { get; init; }
+    /// <summary>Where IIS and the .NET Framework keep their configuration. In WSL that of the Windows around it; null without a Windows.</summary>
+    public string? WindowsFolder { get; init; } = MachineKeyReader.WindowsHere();
     public Serilog.ILogger? Log { get; init; }
 }
 
@@ -75,6 +77,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         public HashSet<string> SeenFiles { get; } = new(SamePath);
         public List<string> Roots { get; } = [];
         public int Seen { get; set; }
+        public MachineKeyReader MachineKeys { get; } = new(Options.WindowsFolder);
         /// <summary>What an archive says about other files has nothing to do with the files on this computer.</summary>
         public bool InArchive { get; set; }
     }
@@ -130,6 +133,11 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
                 }
                 span.With("FilesSeen", scan.Seen - seenBefore).With("FilesAnalyzed", files.Count - filesBefore).With("Findings", findings.Count - findingsBefore);
             }
+        // A site without a machine key of its own uses the computer's, so that is read whatever folders were asked for.
+        foreach (var file in scan.MachineKeys.MachineLevelFiles())
+            await ScanFileAsync(file, registry.For(file).Where(a => !a.IsFallback).ToList(), scan, ct);
+        var machineKeySites = scan.MachineKeys.Sites();
+        if (scan.MachineKeys.Problem is { } problem && errors.All(x => !SamePath.Equals(x.Path, problem.Path))) errors.Add(problem);
         errors.AddRange(options.EarlierErrors.Where(e => errors.All(x => !SamePath.Equals(x.Path, e.Path))).ToList());
         Took("readFilesMs");
         timings["filesSeen"] = scan.Seen;
@@ -162,6 +170,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         timings["totalMs"] = clock.ElapsedMilliseconds;
         metadata["timings"] = timings;
         metadata["skipped"] = scan.Skipped.ToJson();
+        if (machineKeySites.Count > 0) metadata[SiteMachineKeys.Section] = SiteMachineKeys.ToJson(machineKeySites);
         foreach (var e in errors) options.Log?.Debug("Not read: {Path}: {Error}", e.Path, e.Message);
 
         return new GatherBundle
@@ -281,6 +290,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
     private bool Analyze(string path, string content, long size, DateTimeOffset lastWrite, IReadOnlyList<IFileAnalyzer> analyzers, bool guessed, Scan scan, bool weigh = false)
     {
         var (options, understood) = (scan.Options, true);
+        if (!guessed && !scan.InArchive && MachineKeyReader.Knows(path)) scan.MachineKeys.Add(path, content);
         foreach (var analyzer in analyzers)
         {
             var ctx = new FileAnalysisContext
@@ -295,6 +305,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
                         var text = ReadText(linked, options, scan.Errors, out var li);
                         if (text is not null && scan.SeenFiles.Add(linked) && li is not null)
                             scan.Files.Add(new ScannedFile { Path = linked, Analyzer = analyzer.Name + " (linked)", Size = li.Length, LastWriteUtc = li.LastWriteTimeUtc });
+                        if (text is not null) scan.MachineKeys.AddLinked(linked, text);
                         return text;
                     }
                     : null,
