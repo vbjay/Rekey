@@ -4,6 +4,22 @@ Designed by [Jay Asbury](https://github.com/vbjay) with [Claude](https://claude.
 
 What this tool protects, from whom, and what you have to do yourself. For running it in containers, see the [Docker guide](docker.md).
 
+## Purpose
+
+After a break-in, every credential on the affected systems counts as stolen. This tool exists to find them all and follow each one until it is replaced, so that what the attacker took stops working. It is for systems you own or are authorized to check, and for nothing else.
+
+That makes the tool itself a risk twice over: it could be *used* as a credential stealer, and what it collects is worth stealing. Each control below answers one of these questions:
+
+| Question | Answer | Why this way |
+| --- | --- | --- |
+| Can someone run it to steal credentials? | It writes only ciphertext, for a key that isn't there, and sends only to private networks. It has no hiding, no spreading, no staying behind, and never tries a login. | A stealer needs readable output, a way out and a way to stay unseen. Leaving those out costs a clean-up nothing. |
+| Can someone redirect a gatherer that we made? | Its config, with the key and the address, is signed and built in, and checked at each start. The intake's certificate is pinned. | A gatherer lies around on servers where an attacker may be. Editing it must not turn it into theirs. |
+| Can someone add or fake computers? | Only allowed computers are loaded, each known by its fingerprint. Everything else waits for a person. | A false "it was changed" would leave a stolen password in use. |
+| Can someone read what was collected? | Secrets are encrypted in the database, and Docker's volumes as a whole. The key is sealed to the computer. | Backups, copied disks and exported WSL images go to places nobody watches. |
+| Can someone inside misuse it? | Values are masked, revealing one is logged by name, and viewer tokens can be revoked one by one. | People who do the work need the list, rarely the values. |
+
+These controls don't bind someone who changes the source and builds their own; see [Known limits](#known-limits). Who may run the tool, and where, stays a decision for your organization.
+
 ## Threat model
 
 The gatherer runs on machines that may still have an attacker on them, so nothing it writes there may be readable there. Only the analyst's side, which holds the private key, can open a bundle.

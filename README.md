@@ -14,6 +14,33 @@ Both programs parse arguments with **System.CommandLine** (`--help` on any comma
 Guides: [running with Docker](docs/docker.md) and the [security plan](docs/security-plan.md).
 The [gatherer's own README](src/CredRemediation.Gatherer/README.md) explains the goal to whoever finds it on a server. It is built into the program; `credgather --about` shows it.
 
+## Why this exists
+
+When a system has been broken into, every password and key on it has to be treated as stolen. Changing them is what stops the attacker from coming back, and one forgotten connection string is enough to undo that work. Nobody remembers all the places: config files, old sites, scheduled scripts, the same login on five servers.
+
+This tool finds them, shows which belong together, and keeps each one on a list until it has really been replaced everywhere. **The goal is that the secrets it finds stop working.**
+
+**Use it only on systems you own or are authorized to check.** Tell the people who run them: the program says what it is (`credgather --about`), and has nothing to hide itself with.
+
+### Why it works the way it does
+
+A program that collects credentials is dangerous in the wrong hands. These choices make this one useful for cleaning up and a poor choice for stealing:
+
+| It does this | Because |
+| --- | --- |
+| Encrypts everything it finds, always, for one key that isn't on the scanned computer | Whoever is still on that computer, or runs the gatherer without the key, gets nothing readable |
+| Sends only to private networks. There is no option to change that | Findings must not leave your network. The only internet contact is with public time servers, which get hashes; you can turn it off |
+| Never tries a password or key it finds | Finding out what an account can reach is what an attacker does. To replace it, you don't need to know |
+| Loads results only from computers a person allowed | Nobody can quietly add computers, or report in another one's name |
+| Has its config signed and built in | A gatherer that was made for you can't be pointed at someone else |
+| Runs once, visibly, and only reads. It installs nothing, doesn't spread and doesn't stay | It is a check, not an implant |
+| Shows secrets masked, and logs who revealed one | Most of the work doesn't need the value, and looking at one should leave a trace |
+| Makes remediation scripts that change nothing until told to | The point is to replace secrets, without breaking what uses them |
+| Encrypts its own database, and with Docker its volumes | One place with all those secrets is itself a target |
+
+**What this can't do:** the source is open to whoever has it, so someone determined can build a version without these limits. They protect against misuse of the program as it is, against mistakes, and against theft of what it collected. They are no substitute for deciding who may run it.
+The [security plan](docs/security-plan.md) has the details and the known limits.
+
 ## Quick start (command line)
 
 ```sh
