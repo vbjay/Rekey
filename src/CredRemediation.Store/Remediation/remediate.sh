@@ -437,7 +437,14 @@ for path, edits in files.items():
         if apply:
             if backup is None:
                 backup = os.path.join(os.path.dirname(os.path.abspath(os.environ.get('CREDREM_SCRIPT', '.'))), 'credrem-backup-%s-%s' % (name, datetime.datetime.now().strftime('%Y%m%d-%H%M%S')))
-                os.mkdir(backup, 0o700)
+                base, n = backup, 1
+                while True:
+                    try:
+                        os.mkdir(backup, 0o700)
+                        break
+                    except FileExistsError:  # from a run in the same second
+                        n += 1
+                        backup = '%s-%d' % (base, n)
             count += 1
             copy = '%03d-%s' % (count, os.path.basename(path))
             with open(os.open(os.path.join(backup, copy), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as f:

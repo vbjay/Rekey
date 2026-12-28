@@ -258,10 +258,11 @@ public class RemediationTests
         Assert.Contains("NOT FOUND  B:Password", output);
         Assert.Equal("""{ "A": { "Password": "changed-since" }, "C": { "Password": "new-value-C" } }""", File.ReadAllText(file));
 
-        // A file that can't be written is reported before applying.
+        // A file that can't be written is reported before applying. Root on Linux can write to it anyway, so there it would be wrong to say so.
         File.WriteAllText(file, """{ "C": { "Password": "old-value-3" } }""");
         File.SetAttributes(file, FileAttributes.ReadOnly);
-        Assert.Contains("CAN'T WRITE", Run(script, dir.File("run"), false, shell).Output);
+        var canWrite = !OperatingSystem.IsWindows() && Environment.IsPrivilegedProcess;
+        Assert.Equal(!canWrite, Run(script, dir.File("run"), false, shell).Output.Contains("CAN'T WRITE", StringComparison.Ordinal));
         File.SetAttributes(file, FileAttributes.Normal);
 
         File.Delete(file);
@@ -287,8 +288,19 @@ public class RemediationTests
         Assert.Contains("old-value-3", File.ReadAllText(file));
         if (shell == OperatingSystem.IsWindows()) return; // each kind reads the id of its own system
         Remember(MachineIdentity.Collect());
-        Assert.Contains("value(s) changed", Run(Again(), dir.File("run"), true, shell).Output);
-        Assert.Contains("new-value-C", File.ReadAllText(file));
+        // Also several times in one second: every run gets a backup folder of its own, and none replaces an earlier one.
+        var again = Again();
+        var backups = Directory.GetDirectories(dir.File("run")).Length;
+        for (var i = 1; i <= 4; i++)
+        {
+            var old = $$"""{ "C": { "Password": "old-value-3" }, "Run": {{i}} }""";
+            File.WriteAllText(file, old);
+            output = Run(again, dir.File("run"), true, shell).Output;
+            Assert.Contains("1 value(s) changed", output);
+            Assert.Contains("new-value-C", File.ReadAllText(file));
+            Assert.Equal(backups + i, Directory.GetDirectories(dir.File("run")).Length);
+            Assert.Single(Directory.GetFiles(dir.File("run"), "001-*", SearchOption.AllDirectories), f => File.ReadAllText(f) == old);
+        }
     }
 
     [Fact]

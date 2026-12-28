@@ -403,6 +403,8 @@ foreach ($group in @($plan.edits | Where-Object { $_.kind -ne 'text' } | Group-O
         if ($Apply) {
             if (-not $backup) {
                 $backup = Join-Path $PSScriptRoot ("credrem-backup-{0}-{1:yyyyMMdd-HHmmss}" -f $name, (Get-Date))
+                $base = $backup; $n = 1
+                while (Test-Path -LiteralPath $backup) { $n++; $backup = "$base-$n" } # from a run in the same second
                 Protect-Folder $backup
             }
             $count++
