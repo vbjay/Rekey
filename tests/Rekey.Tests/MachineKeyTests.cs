@@ -149,7 +149,7 @@ public class MachineKeyTests
         s.Ingest(Host("WEB02", 1, [Site(Folder("extra"), null), Site(Folder("shop"), Folder("shop"), "Shop"), Site(Folder("blog"), Folder("blog"))], [.. Keys(Folder("shop"), 'C'), .. Keys(Folder("blog"), 'B'), .. Keys(Machine, 'F')]));
         s.LinkHosts(["WEB01", "WEB02"], "farm");
         var d = Assert.Single(Farm());
-        Assert.Equal("Machine keys of Shop", d.Name);
+        Assert.Equal("The machineKey of Shop", d.Name);
         Assert.Equal(4, d.Values.Count);
         Assert.Contains("same new keys", d.Advice);
         using var viewer = new FindingsViewer(s);
@@ -176,7 +176,7 @@ public class MachineKeyTests
         s.Ingest(Host("WEB02", 1, [Site(Folder("own"), Folder("own")), Site(Folder("none"), null)], Keys(Folder("own"), 'A')));
         s.LinkHosts(["WEB01", "WEB02"]);
         var d = Assert.Single(Assert.Single(s.FarmViews()).Differences);
-        Assert.Equal("Machine keys of " + Folder("none"), d.Name);
+        Assert.Equal("The machineKey of " + Folder("none"), d.Name);
         Assert.All(d.Values, v => Assert.False(v.HasCredential));
         Assert.Contains("ASP.NET makes one", d.Advice);
     }
@@ -189,7 +189,7 @@ public class MachineKeyTests
         s.Ingest(Host("WEB01", 1, [Site(Folder("a"), Folder("a"), "One"), Site(@"E:\x\web.config", @"E:\x\web.config", "Moved")], [.. Keys(Folder("a"), 'A'), .. Keys(@"E:\x\web.config", 'B')]));
         s.Ingest(Host("WEB02", 1, [Site(Folder("a"), Folder("a"), "Uno"), Site(Folder("m"), Folder("m"), "Moved"), Site(Folder("z"), Folder("z"), "One")], [.. Keys(Folder("a"), 'A'), .. Keys(Folder("m"), 'C'), .. Keys(Folder("z"), 'D')]));
         s.LinkHosts(["WEB01", "WEB02"]);
-        Assert.Equal("Machine keys of Moved", Assert.Single(Assert.Single(s.FarmViews()).Differences).Name);
+        Assert.Equal("The machineKey of Moved", Assert.Single(Assert.Single(s.FarmViews()).Differences).Name);
     }
 
     // ---------------------------------------------------------------- linking, rotation and the plan

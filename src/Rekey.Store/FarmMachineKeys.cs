@@ -66,7 +66,7 @@ public sealed partial class CredentialStore
                 .OrderByDescending(v => v.Count()).ThenBy(v => v.Select(h => h.Site.Host).Min(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase).ToList();
             if (values.Count < 2) continue;
             var auto = hosts.Any(h => h.Validation!.CredentialId == 0 || h.Decryption!.CredentialId == 0);
-            found.Add(new(farm.Name, $"Machine keys of {NameOf(group[0])}", "configuration/system.web/machineKey",
+            found.Add(new(farm.Name, $"The machineKey of {NameOf(group[0])}", "configuration/system.web/machineKey",
                 [.. values.SelectMany((v, i) => v.SelectMany(h => new[] { Row(i, h.Site, h.Validation!, $"validationKey, {h.Site.Keys.Validation}"), Row(i, h.Site, h.Decryption!, $"decryptionKey, {h.Site.Keys.Decryption}") }))
                     .OrderBy(v => v.Host, StringComparer.OrdinalIgnoreCase)])
             {
