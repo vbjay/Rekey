@@ -183,7 +183,7 @@ services:
     tmpfs: [/tmp]                   # gatherers are compiled here (about 500 MB of memory while building)
 
   # The web viewer. All it has is its own viewer config; everything else it asks the API for.
-  # Its link changes on every start. Show it with: docker compose exec intake get-viewer
+  # Its link works once. For a new one: docker compose exec intake get-viewer
   web:
     image: ${CREDREM_IMAGE:-credrem/intake:latest}
     pull_policy: ${CREDREM_PULL_POLICY:-never}

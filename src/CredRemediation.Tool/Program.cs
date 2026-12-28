@@ -645,7 +645,8 @@ var getViewer = new Command("get-viewer", "In the intake container: show the web
 getViewer.SetAction(async (_, ct) =>
 {
     var rc = 0;
-    try { Console.WriteLine("Web viewer:\n  " + await ViewerLink.ReadAsync(ViewerLink.DefaultFile, TimeSpan.FromMinutes(GathererBuilder.InContainer ? 3 : 0.5), ct)); } // the first start with 'docker run' builds a gatherer first
+    try { Console.WriteLine("Web viewer:\n  " + await ViewerLink.ReadAsync(ViewerLink.DefaultFile, TimeSpan.FromMinutes(GathererBuilder.InContainer ? 3 : 0.5), ct)
+        + $"\n  This link works once, for a few minutes. For a new one, run this again:\n    {ViewerLink.Command}"); } // the first start with 'docker run' builds a gatherer first
     catch (InvalidOperationException ex) { Console.Error.WriteLine("error: " + ex.Message); rc = 1; }
     if (File.Exists("/config/intake.json") && ViewerLink.LogViewer(IntakeConfig.Load("/config/intake.json")) is { } logs) Console.WriteLine(logs);
     if (GathererBuilder.InContainer && !GathererBuilder.Alone) Console.WriteLine(ViewerLink.DesktopHelp);

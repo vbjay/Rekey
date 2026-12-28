@@ -210,16 +210,45 @@ public class WebViewerTests
         using var log = new Serilog.LoggerConfiguration().MinimumLevel.Warning().WriteTo.Sink(kept).CreateLogger();
         for (var run = 0; run < 2; run++)
         {
-            var token = WebUiHost.NewToken();
-            var (app, _) = await WebUiHost.StartAsync(() => viewer, IPAddress.Loopback, 1, null, token, CancellationToken.None, log: log, listener: h => h.UseTestServer());
+            var links = new OneTimeLinks();
+            var (app, _) = await WebUiHost.StartAsync(() => viewer, IPAddress.Loopback, 1, null, links, CancellationToken.None, log: log, listener: h => h.UseTestServer());
             await using var ___ = app;
             using var http = new HttpClient(new Cookies(app.GetTestServer().CreateHandler(), jar)) { BaseAddress = new Uri("http://127.0.0.1:1") };
-            Assert.Equal(HttpStatusCode.Redirect, (await http.GetAsync($"/?token={token}")).StatusCode);
+            Assert.Equal(HttpStatusCode.Redirect, (await http.GetAsync(links.New("/"))).StatusCode);
             Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/")).StatusCode);
             Assert.Contains(jar.GetAllCookies(), c => c.Name == "credrem_form_1");
             await app.StopAsync();
         }
         Assert.Empty(kept.Lines);
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
+    public async Task A_link_works_once_and_not_for_long_and_get_viewer_always_has_a_new_one()
+    {
+        var clock = new Clock();
+        var links = new OneTimeLinks(clock);
+        static string Id(string link) => link.Split("?link=")[1];
+        var (first, second) = (Id(links.New("http://x/")), Id(links.New("http://x/")));
+        Assert.True(links.Use(first));
+        Assert.False(links.Use(first));
+        clock.Now += OneTimeLinks.Valid;
+        Assert.False(links.Use(second));
+
+        using var dir = new TempDir();
+        using var stop = new CancellationTokenSource();
+        var keeping = links.KeepAsync(dir.File("link"), "http://x/", stop.Token);
+        var shown = await ViewerLink.ReadAsync(dir.File("link"), TimeSpan.FromSeconds(10));
+        Assert.True(links.Use(Id(shown)));
+        for (var i = 0; i < 100 && await ViewerLink.ReadAsync(dir.File("link"), TimeSpan.Zero) == shown; i++) await Task.Delay(50);
+        Assert.True(links.Use(Id(await ViewerLink.ReadAsync(dir.File("link"), TimeSpan.Zero))));
+        await stop.CancelAsync();
+        await keeping;
     }
 
     [Fact]
@@ -256,20 +285,22 @@ public class WebViewerTests
         using var _ = dir;
         using var __ = viewer;
         var port = inMemory ? 1 : TestSetup.FreePort();
-        var token = WebUiHost.NewToken();
+        var links = new OneTimeLinks();
         gatherers.File = dir.File("program");
         await File.WriteAllTextAsync(gatherers.File, "program");
-        var (app, url) = await WebUiHost.StartAsync(() => viewer, IPAddress.Loopback, port, null, token, CancellationToken.None,
+        var (app, url) = await WebUiHost.StartAsync(() => viewer, IPAddress.Loopback, port, null, links, CancellationToken.None,
             listener: inMemory ? h => h.UseTestServer() : null, relaunch: new Relaunch("cd C:\\x; & credrem.exe serve <b>"));
         try
         {
-            Assert.Equal($"http://127.0.0.1:{port}/?token={token}", url);
+            Assert.Equal($"http://127.0.0.1:{port}/", url);
+            var link = links.New(url);
+            Assert.DoesNotContain(links.Token, link);
             using HttpMessageHandler handler = inMemory ? new Cookies(app.GetTestServer().CreateHandler())
                 : new HttpClientHandler { AllowAutoRedirect = false, UseCookies = true, CookieContainer = new CookieContainer() };
             using var http = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
 
             Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/")).StatusCode);
-            Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/?token=wrong")).StatusCode);
+            foreach (var wrong in new[] { "link=wrong", "link=", $"link={links.Token}", $"token={links.Token}" }) Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/?" + wrong)).StatusCode);
             string[] files = ["app.css", "app.js", "dock.js", "favicon.svg", "lib/dockview-core.min.js", "_framework/blazor.web.js"];
             foreach (var f in files) Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/" + f)).StatusCode);
 
@@ -277,11 +308,16 @@ public class WebViewerTests
             Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync($"/details/{Guid.NewGuid()}")).StatusCode);
             foreach (var panel in new[] { "remediation", "project", "linking" }) Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync($"/{panel}/{Guid.NewGuid()}")).StatusCode);
 
-            var login = await http.GetAsync($"/?token={token}");
+            var login = await http.GetAsync(link);
             Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
             var cookie = Assert.Single(login.Headers.GetValues("Set-Cookie"), c => c.StartsWith("credrem_viewer=", StringComparison.Ordinal));
             Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("samesite=strict", cookie, StringComparison.OrdinalIgnoreCase);
+            Assert.False(links.Use(link.Split("link=")[1])); // it was good for one browser
+            Assert.Equal(HttpStatusCode.Redirect, (await http.GetAsync(link)).StatusCode); // and that one is in already
+            // Blazor's connection has an 'id' of its own, and must reach Blazor.
+            var negotiated = System.Text.Json.Nodes.JsonNode.Parse(await (await http.PostAsync("/_blazor/negotiate?negotiateVersion=1", null)).Content.ReadAsStringAsync())!;
+            Assert.NotEqual(HttpStatusCode.Redirect, (await http.PostAsync($"/_blazor?id={negotiated["connectionToken"]}&link=x", new StringContent(""))).StatusCode);
 
             var page = await http.GetAsync("/");
             Assert.Equal(HttpStatusCode.OK, page.StatusCode);

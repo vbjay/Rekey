@@ -71,8 +71,8 @@ public interface IFindings
     Task<AllowedHosts> AllowedHostsAsync();
     [Category("Findings"), Description("Adds computers to that list. Bundles from others are held. Returns how many held bundles are tried again because of it.")]
     Task<int> AddAllowedHostsAsync(IReadOnlyCollection<string> names);
-    [Category("Findings"), Description("Takes a computer off that list: its next bundle is held. Its findings stay.")]
-    Task RemoveAllowedHostAsync(string name);
+    [Category("Findings"), Description("Takes a computer off that list: its next bundle is held. Its findings stay. Returns whether it was on the list.")]
+    Task<bool> RemoveAllowedHostAsync(string name);
 
     [Category("Linking"), Description("The DNS suffixes tried on short names.")]
     Task<IReadOnlyList<string>> SuffixesAsync();

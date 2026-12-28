@@ -293,11 +293,11 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         return again;
     });
 
-    public Task RemoveAllowedHostAsync(string name) => Run(() =>
+    public Task<bool> RemoveAllowedHostAsync(string name) => Run(() =>
     {
-        store.RemoveAllowedHost(name);
+        var listed = store.RemoveAllowedHost(name);
         Audit()?.Information("allowed host {Host} removed by {Viewer}", name, who);
-        return true;
+        return listed;
     });
 
     public Task<IReadOnlyList<BundleView>> BundlesAsync(string machine) => Run<IReadOnlyList<BundleView>>(() =>

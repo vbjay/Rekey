@@ -89,16 +89,16 @@ internal static class IntakeServer
             try { await Task.Delay(Timeout.Infinite, ct); } catch (OperationCanceledException) { }
             return 0;
         }
-        var token = WebUiHost.NewToken();
+        var links = new OneTimeLinks();
         using var api = new ApiConnection(config);
-        await using var log = ViewerLog.Create("credrem-web", Parts.WebViewer, new KnownSecrets().Add(config.Token, token), api);
+        await using var log = ViewerLog.Create("credrem-web", Parts.WebViewer, new KnownSecrets().Add(config.Token, links.Token), api);
         using var spans = WebSpans.Listen(log);
-        var (app, url) = await WebUiHost.StartAsync(() => FindingsClient.Create(api), bind, port, null, token, ct, log, relaunch: Relaunch.Current(true));
+        var (app, address) = await WebUiHost.StartAsync(() => FindingsClient.Create(api), bind, port, null, links, ct, log, relaunch: Relaunch.Current(true));
         await using var _ = app;
-        url = Published(url, port);
-        Console.WriteLine(LinkText(url));
-        if (inContainer) ViewerLink.Save(ViewerLink.DefaultFile, url);
-        if (openBrowser && !inContainer) WebUiHost.TryOpenBrowser(url);
+        address = Published(address, port);
+        if (!inContainer) ShowLink(links.New(address), openBrowser);
+        else Console.WriteLine($"Findings viewer: {address}\n  {WebUiHost.NewLink}");
+        if (inContainer) await links.KeepAsync(ViewerLink.DefaultFile, address, ct);
         try { await Task.Delay(Timeout.Infinite, ct); } catch (OperationCanceledException) { }
         ViewerLink.Forget(ViewerLink.DefaultFile);
         await app.StopAsync(CancellationToken.None);
@@ -109,7 +109,13 @@ internal static class IntakeServer
     private static string Published(string url, int port) => GathererBuilder.InContainer && !GathererBuilder.Alone
         ? url.Replace($":{port}/", $":{Environment.GetEnvironmentVariable("CREDREM_GUI_PUBLISHED_PORT") ?? "<published port>"}/") : url;
 
-    private static string LinkText(string url) => $"Findings viewer (this link holds a one-time access token; it changes on every start):\n  {url}";
+    private static string LinkText(string url) => $"Findings viewer (this link works once, for 15 minutes):\n  {url}";
+
+    private static void ShowLink(string url, bool open)
+    {
+        Console.WriteLine(LinkText(url));
+        if (open) WebUiHost.TryOpenBrowser(url);
+    }
 
     /// <param name="withApi">False in Docker, where the API has its own container. There is no viewer without it.</param>
     /// <param name="openDesktop">Opens the desktop viewer and says so, for the 'gui desktop' command.</param>
@@ -173,20 +179,20 @@ internal static class IntakeServer
         {
             Name = Viewers.Web, ApiUrl = $"https://127.0.0.1:{cfg.ApiPortInUse}", Token = ownToken, CertificateSha256 = apiCertificate.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256).ToLowerInvariant(),
         });
-        var viewerToken = WebUiHost.NewToken();
-        secrets.Add(viewerToken);
-        string? viewerUrl = null;
+        var links = new OneTimeLinks();
+        secrets.Add(links.Token);
+        string? viewerAddress = null;
         var inContainer = GathererBuilder.InContainer;
         async Task<string> StartViewerAsync()
         {
-            if (viewerUrl is not null) return viewerUrl;
+            if (viewerAddress is not null) return viewerAddress;
             if (connection is null) throw new InvalidOperationException("the API is off here (--no-api)");
             CheckGuiPort(cfg);
             var bind = IPAddress.Parse(cfg.GuiBind);
             // Plain HTTP only on loopback (or in a container whose port is published to 127.0.0.1); HTTPS otherwise.
             var tlsForViewer = IPAddress.IsLoopback(bind) || inContainer ? null : cert;
-            (viewerApp, var url) = await WebUiHost.StartAsync(() => FindingsClient.Create(connection), bind, cfg.GuiPort, tlsForViewer, viewerToken, cts.Token, log, relaunch: Relaunch.Current(cfg.Gui == "web"));
-            return viewerUrl = Published(url, cfg.GuiPort);
+            (viewerApp, var address) = await WebUiHost.StartAsync(() => FindingsClient.Create(connection), bind, cfg.GuiPort, tlsForViewer, links, cts.Token, log, relaunch: Relaunch.Current(cfg.Gui == "web"));
+            return viewerAddress = Published(address, cfg.GuiPort);
         }
 
         WebApplication? helpApp = null;
@@ -201,17 +207,20 @@ internal static class IntakeServer
 
         if (webGui)
         {
-            var url = await StartViewerAsync();
-            Console.WriteLine(LinkText(url));
-            if (inContainer) ViewerLink.Save(ViewerLink.DefaultFile, url);
-            if (openBrowser && !inContainer) WebUiHost.TryOpenBrowser(url);
+            var address = await StartViewerAsync();
+            if (!inContainer) ShowLink(links.New(address), openBrowser);
+            else
+            {
+                Console.WriteLine($"Findings viewer: {address}\n  {WebUiHost.NewLink}");
+                _ = links.KeepAsync(ViewerLink.DefaultFile, address, cts.Token);
+            }
         }
         else if (inContainer && withApi) ViewerLink.Save(ViewerLink.DefaultFile, null);
         onDatabaseReady?.Invoke();
         if (!inContainer && !Console.IsInputRedirected)
         {
             Console.WriteLine("Type ? for commands, such as 'gui' to open the viewer.");
-            var commands = new ServeCommands(async () => { var url = await StartViewerAsync(); if (openBrowser) WebUiHost.TryOpenBrowser(url); return LinkText(url); },
+            var commands = new ServeCommands(async () => { var url = links.New(await StartViewerAsync()); if (openBrowser) WebUiHost.TryOpenBrowser(url); return LinkText(url); },
                 openDesktop ?? (() => "The desktop viewer can't be opened from here."), OpenApiHelpAsync);
             _ = commands.RunAsync(Console.In, Console.Out, cts.Token); // not awaited: it may be waiting for a line that never comes
         }

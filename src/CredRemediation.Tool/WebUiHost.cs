@@ -12,8 +12,8 @@ namespace CredRemediation.Tool;
 
 /// <summary>
 /// The Blazor findings viewer for 'credrem serve --gui web'. A separate web host from the intake: it listens on its own
-/// address (127.0.0.1 by default) and port, and every request needs the access token printed at start-up (first as
-/// ?token=..., then as an HttpOnly, SameSite=Strict cookie). Values from hosts are rendered as text by Razor, never as markup.
+/// address (127.0.0.1 by default) and port, and every request needs the access token of this start in an HttpOnly,
+/// SameSite=Strict cookie, which a browser gets for a link that works once (<see cref="OneTimeLinks"/>). Values from hosts are rendered as text by Razor, never as markup.
 /// </summary>
 internal static class WebUiHost
 {
@@ -21,8 +21,9 @@ internal static class WebUiHost
 
     public static string NewToken() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(24)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-    public static async Task<(WebApplication App, string Url)> StartAsync(Func<IFindings> newWindow, IPAddress bind, int port, X509Certificate2? httpsCertificate,
-        string token, CancellationToken ct, Serilog.ILogger? log = null, Action<IWebHostBuilder>? listener = null, Relaunch? relaunch = null)
+    /// <returns>The address, ending in a slash. <paramref name="links"/> makes links to it.</returns>
+    public static async Task<(WebApplication App, string Address)> StartAsync(Func<IFindings> newWindow, IPAddress bind, int port, X509Certificate2? httpsCertificate,
+        OneTimeLinks links, CancellationToken ct, Serilog.ILogger? log = null, Action<IWebHostBuilder>? listener = null, Relaunch? relaunch = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -71,24 +72,25 @@ internal static class WebUiHost
                 return;
             }
 
-            if (ctx.Request.Query.TryGetValue("token", out var presented))
+            if (ctx.Request.Path == "/" && ctx.Request.Query.TryGetValue("link", out var presented))
             {
-                if (!Same(presented.ToString(), token))
+                var known = ctx.Request.Cookies.TryGetValue(CookieName, out var has) && Same(has, links.Token);
+                if (!links.Use(presented.ToString()) && !known) // this browser may be in already, and opened its link again
                 {
                     audit?.Audit("Refuse").ForContext("Outcome", "Refused").Warning("web viewer refused a wrong or old link from {Remote}", ctx.Connection.RemoteIpAddress?.ToString());
                     await Deny(ctx);
                     return;
                 }
                 audit?.Audit("OpenViewer").Information("web viewer opened with its link from {Remote}", ctx.Connection.RemoteIpAddress?.ToString());
-                ctx.Response.Cookies.Append(CookieName, token, new CookieOptions
+                ctx.Response.Cookies.Append(CookieName, links.Token, new CookieOptions
                 {
                     HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = secure, Path = "/", IsEssential = true,
                 });
                 ctx.Response.Cookies.Delete(formCookie); // one from an earlier run can't be read with this run's keys
-                ctx.Response.Redirect("/"); // drop the token from the address bar and history
+                ctx.Response.Redirect("/"); // drops the id from the address bar and history
                 return;
             }
-            if (!ctx.Request.Cookies.TryGetValue(CookieName, out var cookie) || !Same(cookie, token)) { await Deny(ctx); return; }
+            if (!ctx.Request.Cookies.TryGetValue(CookieName, out var cookie) || !Same(cookie, links.Token)) { await Deny(ctx); return; }
             ctx.Response.Headers.CacheControl = "no-store";
             await next();
         });
@@ -107,7 +109,7 @@ internal static class WebUiHost
         await app.StartAsync(ct);
 
         var host = IPAddress.Any.Equals(bind) || IPAddress.IPv6Any.Equals(bind) || IPAddress.IsLoopback(bind) ? "127.0.0.1" : bind.ToString();
-        return (app, $"{(secure ? "https" : "http")}://{host}:{port}/?token={token}");
+        return (app, $"{(secure ? "https" : "http")}://{host}:{port}/");
     }
 
     private static async Task<IResult> Download(Func<Task<Stream>> file, string name)
@@ -120,11 +122,14 @@ internal static class WebUiHost
     private static bool Same(string a, string b) =>
         CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(a), Encoding.UTF8.GetBytes(b));
 
+    /// <summary>How to get another link.</summary>
+    internal static string NewLink => GathererBuilder.InContainer ? $"Get one with: {ViewerLink.Command}" : "Type 'gui' in the window of 'credrem serve' to open the viewer with one.";
+
     private static Task Deny(HttpContext ctx)
     {
         ctx.Response.StatusCode = 401;
         ctx.Response.ContentType = "text/plain; charset=utf-8";
-        return ctx.Response.WriteAsync("Open the viewer with the link that 'credrem serve' printed. The link changes every time the intake starts.");
+        return ctx.Response.WriteAsync("This needs a new link. A link works once, for 15 minutes, and not after the viewer was started again.\n\n" + NewLink);
     }
 
     public static void TryOpenBrowser(string url)

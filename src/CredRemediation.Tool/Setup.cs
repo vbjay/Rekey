@@ -347,7 +347,7 @@ internal static class Setup
         {
             if (ownPostgres && !InVolume) Console.WriteLine("  docker volume create credrem_pgdata     (once, if it isn't there; 'compose down -v' in this folder never deletes it)");
             Console.WriteLine("  docker compose up -d                    (starts the intake" + (ownPostgres ? " and PostgreSQL" : "") + ")");
-            Console.WriteLine("  docker compose exec intake get-viewer  (shows the web viewer's link; it changes on every start)");
+            Console.WriteLine("  docker compose exec intake get-viewer  (shows a link to the web viewer; each works once)");
         }
         else
         {
@@ -356,7 +356,7 @@ internal static class Setup
             if (GathererBuilder.Alone)
             {
                 Console.WriteLine($"  docker run -d --name credrem -p {o.Port}:{o.Port} -p 127.0.0.1:{o.ViewerPort}:{o.ViewerPort} -p 127.0.0.1:{o.ViewersPort}:{o.ViewersPort} -v <this volume>:/deploy <this image>");
-                Console.WriteLine("  docker exec credrem get-viewer          (shows the web viewer's link; it changes on every start)");
+                Console.WriteLine("  docker exec credrem get-viewer          (shows a link to the web viewer; each works once)");
             }
             else Console.WriteLine($"  credrem serve --config {d.IntakeConfig}          (runs while the window is open; prints how gatherers connect)");
         }

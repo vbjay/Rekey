@@ -10,6 +10,9 @@ internal static class ViewerLink
 {
     public static string DefaultFile => Environment.GetEnvironmentVariable("CREDREM_LINK_FILE") is { Length: > 0 } f ? f : Path.Combine(Path.GetTempPath(), "credrem-viewer-link");
 
+    /// <summary>Shows this again, with a new link.</summary>
+    public static string Command => GathererBuilder.Alone ? $"docker exec {Environment.MachineName} get-viewer" : "docker compose exec intake get-viewer";
+
     public const string DesktopHelp = """
         Desktop viewer in WSL (run it there, from the source folder):
           bash scripts/desktop-wsl.sh
@@ -38,7 +41,7 @@ internal static class ViewerLink
     /// <summary>Null when the web viewer is off.</summary>
     public static void Save(string file, string? url)
     {
-        Forget(file);
+        File.Delete(file + ".new");
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         using var w = new StreamWriter(file + ".new", options);

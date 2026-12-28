@@ -72,6 +72,7 @@ public class LogTests
                 try { using var c = new TcpClient(); await c.ConnectAsync(IPAddress.Loopback, port, cts.Token); up = true; }
                 catch (SocketException) { await Task.Delay(200, cts.Token); }
             }
+            Setup.AllowHosts(deploy.Dir, [bundle.Host.MachineName], []);
             Assert.Equal(401, (await BundleUploader.UploadAsync(config with { UploadToken = "crt_wrong-but-secret" }, [1], "t", null, 1)).StatusCode);
             Assert.Equal(202, (await BundleUploader.UploadAsync(config, BundleSerializer.Write(bundle, pub, config.UploadToken), "t", null, 1)).StatusCode);
             Assert.Equal(BundleState.Loaded, (await BundleUploader.WaitForResultAsync(config, bundle.BundleId, TimeSpan.FromSeconds(40))).State);

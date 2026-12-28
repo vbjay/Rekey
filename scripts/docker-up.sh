@@ -115,7 +115,7 @@ Commands:
 HELP
 }
 open_link() { # name, heading in get-viewer's answer
-  links="$(docker compose exec -T intake get-viewer < /dev/null)" || true # asked again: the web viewer's link changes when it restarts
+  links="$(docker compose exec -T intake get-viewer < /dev/null)" || true # asked again: each link to the web viewer works once
   links="${links//$'\r'/}"
   local url; url="$(address "$2")"
   if [ -z "$url" ]; then echo "The $1 is off."; return; fi

@@ -381,7 +381,7 @@ docker compose exec intake get-viewer     # links of the web viewer and Seq, and
 scripts/desktop-wsl.sh                    # desktop viewer in WSL or on a Linux desktop
 ```
 
-The web viewer's link holds an access token that changes on every start. Without it, every request is refused.
+The web viewer's link holds only a random id. It works once and for at most 15 minutes, and signs that browser in until the web viewer restarts. `get-viewer` always shows an unused link, and the command to get the next one.
 
 `desktop-wsl.sh` builds the desktop viewer, opens it and returns. It runs in a container that has only its viewer config, and nothing has to be installed. It needs WSLg for the window (`wsl --update`) and can read and save files
 in your home folder only. A gatherer it builds is in the volume: **Save it...** puts it in your home folder. Close it before `docker compose down`, which otherwise can't remove the network and volumes it uses.
@@ -617,7 +617,7 @@ Start with `docker compose ps -a` and `docker compose logs setup intake api web`
 | `was set up for port X, not Y` | `.env` has other settings than the deployment. Delete it and run `scripts/docker-up.sh`, which writes it again. For a folder, run compose in that folder. |
 | `is on a Windows drive` | Leave `CREDREM_DIR` out, or choose a folder inside WSL. File permissions don't protect the keys on `/mnt/c`. |
 | `port is already allocated` | Another program has it. Choose another port with `scripts/setup.sh`, see above. |
-| The viewer says 401 | The link is from an earlier start. Get the new one with `get-viewer`. |
+| The viewer says 401 | The link was used already, is older than 15 minutes, or the viewer was started again. Get a new one with `docker compose exec intake get-viewer`. |
 | `The web viewer has not started` | It is still starting or has stopped: `docker compose logs web`. |
 | `The API at ... isn't answering` in a viewer | It is still starting or has stopped: `docker compose logs api`. The viewer goes on by itself when it is back. |
 | `unknown or revoked` in a viewer | Its config is from another deployment, or its token was revoked. Copy `viewers/desktop.json` again. |
@@ -632,6 +632,7 @@ Start with `docker compose ps -a` and `docker compose logs setup intake api web`
 | Logs only on the console | `docker compose logs seq seq-key`. The intake works without Seq. |
 | `the certificate does not match` on a gatherer | It was built before the certificate changed (build it again), or antivirus on that computer opens HTTPS (exclude the intake there). |
 | `Also tried https://...` on a gatherer | It found no intake on either side: see [Intake and gatherer on different sides](#intake-and-gatherer-on-different-sides). |
+| `this computer isn't allowed yet` on a gatherer | Press **Add to allowed hosts** on its warning card, then run it again. Nothing was gathered. |
 | A bundle was uploaded but isn't in the viewer | It is held. The warnings panel and `inbox/failed/` say why; `accept` loads it. |
 | `the intake stopped twice while it was loading this bundle` | It probably needs more memory than `CREDREM_MEMORY` allows. If you know where it came from, raise that in `.env`, run `docker compose up -d`, and `accept` it. |
 | The desktop viewer doesn't open | `~/.local/share/credrem/desktop.log`. In WSL: `wsl --update`, then `wsl --shutdown`, which stops everything in WSL. |

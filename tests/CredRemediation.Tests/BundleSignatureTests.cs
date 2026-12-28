@@ -16,6 +16,7 @@ public class BundleSignatureTests(KeyPairFixture keys) : IClassFixture<KeyPairFi
         using var dir = new TempDir();
         using var db = new TestDb(StoreProvider.Sqlite);
         using var s = db.Open();
+        s.AddAllowedHosts(["A"]);
         var pub = keys.Public;
         var issued = new UploadToken { Name = "site-a", Sha256 = UploadToken.Hash("token-a") };
         var other = new UploadToken { Name = "site-b", Sha256 = UploadToken.Hash("token-b") };

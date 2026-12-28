@@ -12,7 +12,7 @@ internal static class BundleSender
     public static async Task<(GathererConfig Config, IReadOnlyList<Uri> AlsoTried)> FindAsync(GathererConfig config, Serilog.ILogger log, CancellationToken ct)
     {
         var (reached, alsoTried) = await IntakeFinder.FindAsync(config, log, ct);
-        Console.WriteLine($"Uploading to {reached.IntakeUrl} ...{(reached == config ? "" : $" (from here, that is {config.IntakeUrl})")}");
+        Console.WriteLine($"Intake:    {reached.IntakeUrl}{(reached == config ? "" : $" (from here, that is {config.IntakeUrl})")}");
         return (reached, [.. alsoTried]);
     }
 
