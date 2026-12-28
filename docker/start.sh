@@ -27,7 +27,7 @@ if [ "${1:-}" = setup ]; then
 fi
 if [ "${1:-}" = script ]; then # read to the end first, so nothing in it can take the rest as its input
   [ -e /config/intake.json ] || [ -e $d/config/deployment.json ] || die "there is no deployment here yet. Run setup first."
-  cat > /tmp/credrem-script.sh
+  tr -d '\r' > /tmp/credrem-script.sh # Windows may have changed the line ends on the way
   [ -s /tmp/credrem-script.sh ] || die "no script came in. Use:  docker compose run --rm -T intake script < known-good.sh"
   if [ -e $d/config/deployment.json ]; then cd $d; else cd /; fi
   exec sh /tmp/credrem-script.sh < /dev/null

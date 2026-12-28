@@ -179,6 +179,16 @@ internal sealed class GathererMaker(Deployment? deployment, IntakeConfig? runnin
             return new SetupGatherer(Path.GetFileNameWithoutExtension(f), host, url is null);
         })];
 
+    public SetupComputer? Computer
+    {
+        get
+        {
+            if (GathererBuilder.InContainer || deployment is null || running is null || SetupDefaults.Before(deployment) is not { Mode: "local" } info) return null;
+            var program = Environment.ProcessPath is { } p && Path.GetFileNameWithoutExtension(p) == "credrem" ? p : "credrem";
+            return new(OperatingSystem.IsWindows(), Path.GetFullPath(deployment.Dir), program, info.PublicHosts, running.Port, running.GuiPort, running.ApiPortInUse, running.SeqUrl, running.Provider == StoreProvider.Sqlite);
+        }
+    }
+
     public (string Url, string? Certificate) TimeServer => running switch
     {
         null => (SetupScript.Public, null),

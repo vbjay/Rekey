@@ -156,6 +156,8 @@ public interface IGatherers
     string? FileFor(string name, string? runtime);
     /// <summary>Those that have a config, for a setup script.</summary>
     IReadOnlyList<SetupGatherer> Existing => [];
+    /// <summary>Null for a deployment in Docker.</summary>
+    SetupComputer? Computer => null;
     /// <summary>"off", "public" or an address, and the certificate expected there.</summary>
     (string Url, string? Certificate) TimeServer => (SetupScript.Public, null);
 }

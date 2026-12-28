@@ -846,7 +846,7 @@ foldersList.SetAction(p => Setup.ShowFolders(p.GetValue(dirOpt)!));
 folders.Subcommands.Add(foldersAdd); folders.Subcommands.Add(foldersRemove); folders.Subcommands.Add(foldersList);
 root.Subcommands.Add(folders);
 
-var setupScript = new Command("setup-script", "Write a script that sets up a new, empty deployment like this one: project name, allowed hosts, folders, DNS names, time server and gatherers. No keys or findings.") { dirOpt };
+var setupScript = new Command("setup-script", "Write a script that sets up a new, empty deployment like this one: project name, allowed hosts, folders, DNS names, time server and gatherers. PowerShell for one on Windows, sh for one on Linux or in Docker. No keys or findings.") { dirOpt };
 var scriptOut = new Option<string?>("--out", "-o") { Description = "File to write. Default: the screen." };
 setupScript.Options.Add(scriptOut);
 setupScript.SetAction(p => Setup.WriteScript(p.GetValue(dirOpt)!, p.GetValue(scriptOut)));

@@ -574,9 +574,9 @@ internal static class Setup
     {
         var d = Existing(dir);
         using var store = OpenStore(d);
-        var text = SetupScript.Write(store.SetupChoices(new GathererMaker(d, IntakeConfig.Load(d.IntakeConfig), null)), DateTime.Now);
-        if (file is null) { Console.Write(text); return 0; }
-        File.WriteAllText(file, text);
+        var choices = store.SetupChoices(new GathererMaker(d, IntakeConfig.Load(d.IntakeConfig), null));
+        if (file is null) { Console.Write(SetupScript.Write(choices, DateTime.Now)); return 0; }
+        File.WriteAllBytes(file, SetupScript.Bytes(choices, DateTime.Now));
         Console.WriteLine($"Written: {Path.GetFullPath(file)}. How to use it is at its top.");
         return 0;
     }

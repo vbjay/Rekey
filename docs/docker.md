@@ -645,6 +645,7 @@ docker compose restart intake api
 docker compose cp intake:/gatherers ./new-gatherers           # to copy to your servers. They hold upload tokens
 ```
 
+* In PowerShell, `<` doesn't work: use `cmd /c "docker compose run --rm -T intake script < known-good.sh"`. It is a `.sh` on Windows too, because it runs inside the container. A deployment [without Docker](../README.md#projects-new-export-and-import) on Windows gets a PowerShell script.
 * The script is a list of `credrem` commands without keys, passwords, tokens or findings. It does name your hosts and folders.
 * **Setup makes new keys**, so gatherers from before stop working and earlier bundles can't be opened. To keep keys and findings, use a [backup](#backup-and-restore) instead.
 * The API gets a new certificate and token too, so a desktop viewer on Windows needs the new [`desktop.json`](#how-viewers-get-the-findings).

@@ -11,6 +11,7 @@ gatherers/
 **/.env
 **/desktop.json
 known-good*.sh
+known-good*.ps1
 new-gatherers/
 **/.env.*
 bundles/

@@ -18,7 +18,7 @@ public sealed partial class CredentialStore
         var (server, certificate) = gatherers?.TimeServer ?? (SetupScript.Public, null);
         return new(ProjectName, GathererFolders(), [.. HostsAllowed().Hosts.Select(h => h.Name)], ListDnsSuffixes(),
             [.. ListResolutions().Where(r => r.Source == "manual" && r.Address is not null).Select(r => new SetupAlias(r.Name, r.Address!.StartsWith("name:", StringComparison.Ordinal) ? r.Address[5..] : r.Address))],
-            gatherers?.Existing is { Count: > 0 } made ? made : [new("default")], server, certificate);
+            gatherers?.Existing is { Count: > 0 } made ? made : [new("default")], server, certificate, gatherers?.Computer);
     }
 
     /// <summary>Returns how many are new.</summary>

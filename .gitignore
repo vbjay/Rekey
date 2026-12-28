@@ -15,6 +15,7 @@ scan/
 .env
 desktop.json
 known-good*.sh
+known-good*.ps1
 new-gatherers/
 config/
 tls/

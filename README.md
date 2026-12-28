@@ -399,7 +399,15 @@ credrem project import --db data/findings.db Contoso-20260105-101500.credproj
 * **Meanwhile** nothing else can write: uploads wait until an export or import is done.
 * **In Docker** the files are in the `credrem_config` volume. Use **Download** in the viewers to get one out, and **From this computer** (web) or **Browse for a file** (desktop) to bring one in.
 
-**Setup script.** To start over with the same settings but new keys and no findings, make a script of them first: project name, allowed hosts, folders, DNS names, time server and gatherers. See [Back to a known good state](docs/docker.md#back-to-a-known-good-state).
+**Setup script.** To start over with the same settings but new keys and no findings, make a script of them first: project name, allowed hosts, folders, DNS names, time server and gatherers. Either viewer makes one (**Project** > **Setup script**), or `credrem setup-script --dir C:\credrem --out known-good.ps1`. Keep it outside the deployment's folder.
+
+The script runs where `credrem` runs, so a deployment on Windows gets a PowerShell script (`known-good.ps1`), and one on Linux or in Docker gets `known-good.sh`. For Docker, see [Back to a known good state](docs/docker.md#back-to-a-known-good-state). Without Docker, close `credrem serve`, delete the deployment's folder, and run it:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\known-good.ps1        # -Folder and -Program if they moved
+```
+
+It runs `credrem setup` with the same names and ports, puts the settings back, and builds each gatherer for Windows and Linux, which needs the .NET SDK and the source code. With PostgreSQL or SQL Server, run `credrem setup` with the connection file first, because the script holds no secrets.
 
 ## Analyzers
 

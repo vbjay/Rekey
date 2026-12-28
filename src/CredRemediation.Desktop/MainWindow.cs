@@ -851,14 +851,17 @@ public sealed class MainWindow : Window
             Muted("Gatherers to build, one name per line. Each is built for Windows and Linux."), _scriptGatherers,
             Wide(Btn("Save the setup script...", async () =>
             {
-                var text = ScriptText();
-                if (await SaveAsync("Save the setup script", SetupScript.FileName, () => Task.FromResult<Stream>(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text)))) is { } to) ProjectNotice($"Saved as {to}. How to run it is at its top.");
+                var choices = ScriptChoices();
+                var bytes = SetupScript.Bytes(choices, DateTime.Now);
+                if (await SaveAsync("Save the setup script", SetupScript.FileNameFor(choices), () => Task.FromResult<Stream>(new MemoryStream(bytes))) is { } to) ProjectNotice($"Saved as {to}. How to run it is at its top.");
             }, accent: true)), Muted("DNS suffixes, aliases and the time server are in the script as they are now.")]);
-        return Card("Setup script", Muted("Sets up an empty deployment like this one again, for example after docker compose down -v. It holds no keys or findings."), make, form);
+        return Card("Setup script", Muted("Sets up an empty deployment like this one again, for example after you delete it. It holds no keys or findings."), make, form);
     }
 
     /// <summary>The script with what is typed (also used by the headless render test).</summary>
-    public string ScriptText() => SetupScript.Write(_script!.With(_scriptProject.Text, _scriptFolders.Text, _scriptHosts.Text, _scriptGatherers.Text), DateTime.Now);
+    public string ScriptText() => SetupScript.Write(ScriptChoices(), DateTime.Now);
+
+    private SetupChoices ScriptChoices() => _script!.With(_scriptProject.Text, _scriptFolders.Text, _scriptHosts.Text, _scriptGatherers.Text);
 
     private bool CanReplace => !_hasData || _saveCurrent.IsChecked == true || CredentialStore.IsDiscard(_discardWord.Text);
 

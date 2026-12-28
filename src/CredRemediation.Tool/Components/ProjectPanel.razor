@@ -57,7 +57,7 @@
     </section>
     <section class="card">
         <h3>Setup script</h3>
-        <p class="muted">Sets up an empty deployment like this one again, for example after docker compose down -v. It holds no keys or findings.</p>
+        <p class="muted">Sets up an empty deployment like this one again, for example after you delete it. It holds no keys or findings.</p>
         @if (S.Script is not { } now) { <button @onclick="ScriptAsync" disabled="@S.Busy">Make a setup script</button> }
         else
         {
@@ -66,7 +66,7 @@
                 <label>Folders of your own, one per line <textarea @bind="S.ScriptFolders" rows="3"></textarea></label>
                 <label>Allowed hosts, one per line <textarea @bind="S.ScriptHosts" rows="3"></textarea></label>
                 <label>Gatherers to build, one name per line <textarea @bind="S.ScriptGatherers" rows="2"></textarea></label>
-                <button class="primary" @onclick="SaveScriptAsync" disabled="@S.Busy">Download @SetupScript.FileName</button>
+                <button class="primary" @onclick="SaveScriptAsync" disabled="@S.Busy">Download @SetupScript.FileNameFor(now)</button>
                 <button @onclick="() => S.Script = null">Close</button>
             </div>
             <p class="muted">Each gatherer is built for Windows and Linux. @(now.Suffixes.Count + now.Aliases.Count > 0 ? "DNS suffixes and aliases are in the script too. " : "")The time server stays as it is now. How to run the script is at its top.</p>
@@ -146,9 +146,10 @@
     /// <summary>Changes only the script, not this deployment.</summary>
     private Task SaveScriptAsync() => Busy(async () =>
     {
-        var text = SetupScript.Write(S.Script!.With(S.ScriptProject, S.ScriptFolders, S.ScriptHosts, S.ScriptGatherers), DateTime.Now);
-        using var stream = new DotNetStreamReference(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text)));
-        if (await JS.InvokeAsync<bool>("credrem.save", SetupScript.FileName, stream)) S.ProjectNotice = $"Saved {SetupScript.FileName}. How to run it is at its top.";
+        var choices = S.Script!.With(S.ScriptProject, S.ScriptFolders, S.ScriptHosts, S.ScriptGatherers);
+        var name = SetupScript.FileNameFor(choices);
+        using var stream = new DotNetStreamReference(new MemoryStream(SetupScript.Bytes(choices, DateTime.Now)));
+        if (await JS.InvokeAsync<bool>("credrem.save", name, stream)) S.ProjectNotice = $"Saved {name}. How to run it is at its top.";
     });
 
     private const long MaxProjectBytes = 4L << 30;
