@@ -337,15 +337,18 @@ public class DesktopViewerTests
         Assert.NotEmpty(saved);
         Assert.Contains(saved, f => File.ReadAllText(f).Contains(Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("new\"one;'1"))));
         // Collected: the boxes are empty again, and it stays when other rows are selected.
-        Assert.Contains("Collected for the scripts (2)", CardText());
+        Assert.NotEmpty(plan.HandItems);
+        var kept = enter.Count + plan.HandItems.Count; // what is left for a person goes along, so that the script lists it
+        Assert.Contains("(by hand, the script says where)", CardText());
+        Assert.Contains($"Collected for the scripts ({kept})", CardText());
         Assert.All(Boxes(), b => Assert.True(string.IsNullOrEmpty(b.Text)));
         Button CardButton(string text) => Card().GetVisualDescendants().OfType<Button>().First(b => b.IsEffectivelyVisible && b.Content as string == text);
         await PressIn(CardButton("Remove"));
-        Assert.Contains("Collected for the scripts (1)", CardText());
+        Assert.Contains($"Collected for the scripts ({kept - 1})", CardText());
         Boxes()[0].Text = Boxes()[1].Text = "entered-again";
         await Settle();
         await PressIn(CardButton("Add to collection"));
-        Assert.Contains("Collected for the scripts (2)", CardText());
+        Assert.Contains($"Collected for the scripts ({kept})", CardText());
         // Only the one shown, picked by hand: named, and what was typed for the others is gone.
         RadioButton Pick(string text) => Card().GetVisualDescendants().OfType<RadioButton>().Single(b => (b.Content as string)?.Contains(text) == true);
         Assert.Contains($"• #{three[0].Credential.Id} ", CardText());
@@ -363,7 +366,7 @@ public class DesktopViewerTests
         await Settle();
         Assert.All(Boxes(), b => Assert.True(string.IsNullOrEmpty(b.Text)));
         Assert.DoesNotContain("Back up first, then dry run", CardText());
-        Assert.Contains("Collected for the scripts (2)", CardText());
+        Assert.Contains($"Collected for the scripts ({kept})", CardText());
         await PressIn(Generate());
         Assert.Contains("Back up first, then dry run", CardText());
         await PressIn(CardButton("Clear collection"));

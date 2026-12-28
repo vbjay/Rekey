@@ -181,8 +181,177 @@ function Test-Old([string]$s, $edit) {
     return $known[$id] -ceq $edit.old
 }
 
+# ---- Files without a structure this script knows: the scan recorded the line and how long the secret is, and the hash tells which text on that line it is.
+$spellings = @(
+    @('', ''), @('xml', '&'), @('json', '\'), @('url', '%'), @("''", "''"), @('""', '""')
+)
+$urlPattern = '%[cCdD][0-9a-fA-F]%[0-9a-fA-F]{2}|%[eE][0-9a-fA-F](?:%[0-9a-fA-F]{2}){2}|%[fF][0-9a-fA-F](?:%[0-9a-fA-F]{2}){3}|%[0-9a-fA-F]{2}|[\s\S]'
+
+# The line as programs may read it, with where each character starts.
+function Read-Line([string]$line, [string]$how) {
+    if ($how -eq '' -or $how -eq 'xml' -or $how -eq 'json') { return Expand-Text $line $how }
+    $sb = New-Object Text.StringBuilder
+    $map = New-Object 'Collections.Generic.List[int]'
+    $pattern = if ($how -eq 'url') { $urlPattern } else { "$how|[\s\S]" }
+    foreach ($m in [regex]::Matches($line, $pattern)) {
+        $v = $m.Value
+        if ($v.Length -gt 1) { $v = if ($how -eq 'url') { [Uri]::UnescapeDataString($v) } else { $v.Substring(0, 1) } }
+        foreach ($c in $v.ToCharArray()) { [void]$sb.Append($c); $map.Add($m.Index) }
+    }
+    $map.Add($line.Length)
+    return @{ Text = $sb.ToString(); Map = $map }
+}
+
+# Every text of that length on the line which starts and ends where a value can. Inside is what comes before it in base64.
+function Find-Candidates([string]$line, [int]$length) {
+    $seen = @{}
+    foreach ($s in $spellings) {
+        if ($s[1] -and $line.IndexOf($s[1], [StringComparison]::Ordinal) -lt 0) { continue }
+        $r = Read-Line $line $s[0]
+        for ($i = 0; $i + $length -le $r.Text.Length; $i++) {
+            $a = $r.Map[$i]; $b = $r.Map[$i + $length]
+            if ($seen.ContainsKey("$a $b") -or ($i -and $a -eq $r.Map[$i - 1])) { continue }
+            $from = [Math]::Max(0, $a - 3)
+            if ($line.Substring($from, $a - $from) -notmatch '(?:^|[\s"''`=:,;@>(/|%\[{]|(?:^|\s)-[A-Za-z])$') { continue }
+            if ($b -lt $line.Length -and [string]$line[$b] -notmatch '[\s"''`<@;,)&|\]}\\]') { continue }
+            $seen["$a $b"] = $true
+            @{ Start = $a; End = $b; Plain = $r.Text.Substring($i, $length); How = $s[0]; Inside = ''; Tail = '' }
+        }
+    }
+    foreach ($m in [regex]::Matches($line, '(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/]{2,}={0,2}(?![A-Za-z0-9+/=_-])')) {
+        try { $text = (New-Object Text.UTF8Encoding($false, $true)).GetString([Convert]::FromBase64String($m.Value)) } catch { continue }
+        $tail = if ($text.EndsWith("`n")) { "`n" } else { '' }
+        $text = $text.Substring(0, $text.Length - $tail.Length)
+        foreach ($start in @(0, ($text.IndexOf(':') + 1) | Select-Object -Unique)) { # "login:password", as Docker and npm keep it
+            if ($text.Length - $start -eq $length) { @{ Start = $m.Index; End = $m.Index + $m.Length; Plain = $text.Substring($start); How = 'base64'; Inside = $text.Substring(0, $start); Tail = $tail } }
+        }
+    }
+}
+
+# The quote that this place on the line is inside of, or nothing.
+function Get-OpenQuote([string]$before, [string]$after, [string]$syntax) {
+    $q = ''
+    for ($i = 0; $i -lt $before.Length; $i++) {
+        $c = [string]$before[$i]
+        if ($c -eq '\' -and $syntax -ne 'powershell' -and $syntax -ne 'batch') { $i++ }
+        elseif ($q -and $c -eq $q) { $q = '' }
+        elseif (-not $q -and ($c -eq '"' -or $c -eq "'")) { $q = $c }
+    }
+    if ($q -and $after.Contains($q)) { return $q }
+    return ''
+}
+
+# The new value as this place needs it, or nothing when that isn't certain.
+function Get-Spelling([string]$new, [string]$before, [string]$after, $spot, [string]$syntax) {
+    if ($spot.How -eq 'base64') { return [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($spot.Inside + $new + $spot.Tail)) }
+    $q = Get-OpenQuote $before $after $syntax
+    if ($new -cmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$' -and ($syntax -ne 'yaml' -or $q -or ($new -match '[A-Za-z]' -and $new -notmatch '^(?:true|false|yes|no|on|off|null|y|n|[0-9.]+e[0-9]+|0x[0-9a-f]+)$'))) { return $new }
+    if ($before -match '[A-Za-z][A-Za-z0-9+.-]*://[^\s/@:"'']*:$' -and $after.StartsWith('@')) {
+        if ($syntax -eq 'batch' -or $syntax -eq 'ini') { return $null }
+        return [Uri]::EscapeDataString($new)
+    }
+    if (($before -match '[;"''][ \w]+=\s*$' -or $after -match '^\s*;\s*[ \w]+=') -and $new -match '[;"''=\\$`\s]') { return $null } # inside a connection string
+    switch ($syntax) {
+        'xml' { return Protect-Text $new 'xml' }
+        'json' { if ($q -eq '"') { return Protect-Text $new 'json' }; return $null }
+        'yaml' {
+            if ($q -eq '"') { return Protect-Text $new 'json' }
+            if ($q) { return $new.Replace("'", "''") }
+            if ($before -match '(?:^|\s)(?:-|[^\s#"''=]+:)\s+$' -and $after -match '^\s*(?:#|$)') { return '"' + (Protect-Text $new 'json') + '"' }
+            return $null
+        }
+        'shell' {
+            if ($q -eq '"') { return $new -replace '([\\"$`])', '\$1' }
+            if ($new.Contains("'")) { return $null }
+            if ($q) { return $new }
+            return "'$new'"
+        }
+        'env' {
+            if ($q) { if ($new -match $(if ($q -eq '"') { '["\\$`]' } else { "'" })) { return $null }; return $new }
+            if ($before.EndsWith('=') -and -not $new.Contains("'") -and $after -match '^\s*(?:#|$)') { return "'$new'" }
+            return $null
+        }
+        'sql' { if ($q -eq "'" -and -not $new.Contains('\')) { return $new.Replace("'", "''") }; return $null }
+        'php' { if (-not $q) { return $null }; return $new -replace $(if ($q -eq "'") { "([\\'])" } else { '([\\"$])' }), '\$1' }
+        'powershell' { if ($q -eq "'") { return $new.Replace("'", "''") }; if (-not $q -or $new -match '["`$]') { return $null }; return $new }
+        'ini' { if ($new -match '["''#;%\\$]') { return $null }; return $new }
+        'words' { if ($new -match '[\s:\\"#]') { return $null }; return $new }
+        'text' { if ($new -match '[\s"''\\]') { return $null }; return $new }
+    }
+    if (-not $q -or $new -match '["''\\$#`%&^!]') { return $null } # code and batch files
+    return $new
+}
+
+# Looks on the recorded line, or when that isn't the setting's any more, on the lines with the setting's name, nearest first.
+function Edit-Line([string]$text, $edit) {
+    $lines = $text.Split("`n")
+    $at = [int]$edit.line - 1
+    $more = if ($edit.syntax -eq 'xml' -or $edit.syntax -eq 'json') { 5 } else { 0 } # a tag or an object can go on for some lines
+    $first = @($at..($at + $more) | Where-Object { $_ -ge 0 -and $_ -lt $lines.Length })
+    $has = { param($n) $lines[$n].IndexOf([string]$edit.name, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
+    if ($edit.name -and -not @($first | Where-Object { & $has $_ }).Count) {
+        $named = @(for ($i = 0; $i -lt $lines.Length; $i++) { if (& $has $i) { $i } }) | Sort-Object { [Math]::Abs($_ - $at) } | Select-Object -First 20
+        $first += @($named | ForEach-Object { $_..($_ + $more) } | Where-Object { $_ -lt $lines.Length })
+    }
+    $done = $false; $tries = 120 # each takes about half a second, so that nobody can guess the secret from this script
+    foreach ($n in @($first | Select-Object -Unique)) {
+        $line = $lines[$n].TrimEnd("`r")
+        if (@(Find-Candidates $line $new.Length | Where-Object { $_.Plain -ceq $new }).Count) { $done = $true; continue }
+        $spot = $null
+        $named = [Math]::Max(0, $line.IndexOf([string]$edit.name, [StringComparison]::OrdinalIgnoreCase))
+        $found = @(Find-Candidates $line ([int]$edit.length) | Sort-Object { $_.Start -lt $named }, { [Math]::Abs($_.Start - $named) } | Select-Object -First $tries)
+        $tries -= $found.Count
+        foreach ($c in $found) { if (Test-Old $c.Plain $edit) { $spot = $c; break } }
+        if (-not $spot) { continue }
+        $before = $line.Substring(0, $spot.Start); $after = $line.Substring($spot.End)
+        $written = Get-Spelling $new $before $after $spot ([string]$edit.syntax)
+        if ($null -eq $written -or $written -eq '') { return @{ Text = $text; Result = 'quoting'; Diff = @(); Value = $null } }
+        # Only the name before it is shown: there can be other secrets on the line.
+        $shown = [regex]::Match($before, '[^\s"''=:]*["''\s=:]*$').Value
+        $rest = if ($after.Trim()) { ' ...' } else { '' }
+        $diff = @(@{ Line = $n + 1; Old = $shown + '<old secret>' + $rest; New = $shown + $(if ($written -ceq $new) { '<new secret>' } else { '<new secret, quoted or encoded for this file>' }) + $rest })
+        $lines[$n] = $before + $written + $lines[$n].Substring($spot.End)
+        return @{ Text = [string]::Join("`n", $lines); Result = 'change'; Diff = $diff; Value = $null }
+    }
+    return @{ Text = $text; Result = $(if ($done) { 'done' } else { 'other' }); Diff = @(); Value = $null }
+}
+
+$hand = New-Object Collections.ArrayList
+function Add-ByHand([string]$path, [int]$line, [string]$step) { [void]$hand.Add(@{ Path = $path; Line = $line; Step = $step }) }
+
+# What is left for a person, with commands to copy. Nothing is opened: this may be a server without a screen.
+function Show-ByHand {
+    if (-not $hand.Count) { return }
+    $editors = @()
+    $places = @{ code = @("$env:LOCALAPPDATA\Programs\Microsoft VS Code\bin\code.cmd", "$env:ProgramFiles\Microsoft VS Code\bin\code.cmd"); 'notepad++' = @("$env:ProgramFiles\Notepad++\notepad++.exe", "${env:ProgramFiles(x86)}\Notepad++\notepad++.exe") }
+    foreach ($e in @(@('code', "-g '{0}:{1}'"), @('notepad++', "-n{1} '{0}'"), @('subl', "'{0}:{1}'"), @('nano', "+{1} '{0}'"), @('vim', "+{1} '{0}'"), @('notepad', "'{0}'"))) {
+        $found = if (Get-Command $e[0] -CommandType Application -ErrorAction SilentlyContinue) { $e[0] }
+                 elseif ($places.ContainsKey($e[0])) { $places[$e[0]] | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1 | ForEach-Object { "& '$($_.Replace("'", "''"))'" } }
+        if ($found) { $editors += , @($found, $e[1]) }
+    }
+    $groups = @($hand | Group-Object { "$($_.Path)|$($_.Line)" })
+    Write-Host ''
+    Write-Host "BY HAND: $($groups.Count) place(s) that no script can change" -ForegroundColor Yellow
+    foreach ($g in $groups) {
+        $h = $g.Group[0]
+        Write-Host ''
+        Write-Host "$($h.Path)$(if ($h.Line) { ", line $($h.Line)" })"
+        foreach ($s in @($g.Group | ForEach-Object { $_.Step } | Select-Object -Unique)) { Write-Host "  $s" }
+        $real = ($h.Path -split '!/', 2)[0]
+        $cut = $real.LastIndexOfAny([char[]]'\/')
+        # PowerShell also takes curly quotes for quotes.
+        if ($cut -lt 0 -or $h.Path -match '[\x00-\x1f\u2018-\u201b]') { continue }
+        Write-Host "    cd -LiteralPath '$($real.Substring(0, $cut + 1).Replace("'", "''"))'"
+        if ($real -ne $h.Path) { continue }
+        $leaf = $real.Substring($cut + 1).Replace("'", "''")
+        if ($leaf.StartsWith('-')) { $leaf = '.\' + $leaf }
+        foreach ($e in @($editors | Select-Object -First 4)) { Write-Host "    $($e[0]) $($e[1] -f $leaf, [Math]::Max(1, $h.Line))" }
+    }
+}
+
 # Returns the file's text with the new value in place, and what it found there.
 function Edit-Text([string]$text, $edit) {
+    if ($edit.kind -eq 'line') { return Edit-Line $text $edit }
     $spans = @(switch ($edit.kind) { 'json' { Find-Json $text $edit.location } 'xml' { Find-Xml $text $edit.location } default { @{ Start = 0; Length = $text.Length } } })
     if (-not $spans.Count) { return @{ Text = $text; Result = 'missing'; Diff = @() } }
     $changed = 0; $done = 0; $diff = @(); $final = $null
@@ -230,6 +399,11 @@ function Edit-All([string]$text, $edits) {
             }
         }
         elseif ($r.Result -eq 'done') { Write-Host "  already new  $what" }
+        elseif ($r.Result -eq 'quoting') {
+            $script:problems++
+            Write-Host "  BY HAND  $what : this value has characters that would need quoting here, and how isn't certain. One of only letters, digits, '.' '-' and '_' always works" -ForegroundColor Yellow
+            Add-ByHand $edit.file $edit.line "Put the new value of $what there."
+        }
         elseif ($r.Result -eq 'missing') { $script:problems++; Write-Host "  NOT FOUND  $what : the setting isn't in this file any more" -ForegroundColor Yellow }
         else { $script:problems++; Write-Host "  LEFT ALONE  $what : it holds another value than the old secret" -ForegroundColor Yellow }
     }
@@ -245,10 +419,10 @@ function Invoke-Az([string[]]$arguments) {
 }
 
 function Read-Vault($edit) {
-    [IO.File]::Delete("$temp\old")
+    [IO.File]::Delete("$temp/old")
     $out = Invoke-Az @('keyvault', 'secret', 'download', '--vault-name', $edit.vault, '--name', $edit.location, '--file', 'old', '--encoding', 'utf-8', '--output', 'none')
     if ($azCode) { throw $out }
-    try { return [IO.File]::ReadAllText("$temp\old", (New-Object Text.UTF8Encoding($false, $true))) } finally { [IO.File]::Delete("$temp\old") }
+    try { return [IO.File]::ReadAllText("$temp/old", (New-Object Text.UTF8Encoding($false, $true))) } finally { [IO.File]::Delete("$temp/old") }
 }
 
 function Update-Vault($edits) {
@@ -264,11 +438,11 @@ function Update-Vault($edits) {
         $utf8 = New-Object Text.UTF8Encoding($false)
         $set = @('keyvault', 'secret', 'set', '--vault-name', $first.vault, '--name', $first.location, '--value', '@value', '--output', 'none')
         try {
-            [IO.File]::WriteAllText("$temp\value", $r.Text, $utf8)
-            if ($was.type) { [IO.File]::WriteAllText("$temp\type", $was.type, $utf8); $set += '--content-type', '@type' }
+            [IO.File]::WriteAllText("$temp/value", $r.Text, $utf8)
+            if ($was.type) { [IO.File]::WriteAllText("$temp/type", $was.type, $utf8); $set += '--content-type', '@type' }
             $tags = @(if ($was.tags) { $was.tags.PSObject.Properties })
             if ($tags.Count) { $set += '--tags' }
-            for ($i = 0; $i -lt $tags.Count; $i++) { [IO.File]::WriteAllText("$temp\tag$i", "$($tags[$i].Name)=$($tags[$i].Value)", $utf8); $set += "@tag$i" }
+            for ($i = 0; $i -lt $tags.Count; $i++) { [IO.File]::WriteAllText("$temp/tag$i", "$($tags[$i].Name)=$($tags[$i].Value)", $utf8); $set += "@tag$i" }
             $out = Invoke-Az $set
             if ($azCode) { throw $out }
         } finally { Get-ChildItem -LiteralPath $temp -File | Remove-Item -Force }
@@ -332,6 +506,7 @@ $values = @(for ($i = 0; $i -lt @($plan.items).Count; $i++) {
     $typed[0]
 })
 
+foreach ($m in @($plan.manual)) { Add-ByHand $m.file $m.line $m.step }
 $problems = 0; $changes = 0; $backup = $null; $count = 0
 $az = $null; $dotnet = $null; $temp = $null
 $vault = @($plan.edits | Where-Object { $_.kind -eq 'text' })
@@ -429,6 +604,7 @@ foreach ($group in @($plan.edits | Where-Object { $_.kind -ne 'text' } | Group-O
     }
     catch { $problems++; Write-Host "  FAILED: $($_.Exception.Message)" -ForegroundColor Red }
 }
+Show-ByHand
 Write-Host ''
 if ($Apply) {
     Write-Host "$changes value(s) changed, $problems problem(s)."

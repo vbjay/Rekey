@@ -19,7 +19,7 @@ public class RemediationTests
     public static TheoryData<bool> Kinds()
     {
         var d = new TheoryData<bool>();
-        if (OperatingSystem.IsWindows()) d.Add(false);
+        if (OperatingSystem.IsWindows() || ToolFinder.Find("pwsh") is not null) d.Add(false);
         if (Python is not null) d.Add(true);
         return d;
     }
@@ -146,7 +146,7 @@ public class RemediationTests
         }
         else
         {
-            psi = new("powershell.exe") { ArgumentList = { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass" } };
+            psi = new(OperatingSystem.IsWindows() ? "powershell.exe" : "pwsh") { ArgumentList = { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass" } };
             if (_utf8Console) psi.ArgumentList.Add("-Command");
             else psi.ArgumentList.Add("-File");
             psi.ArgumentList.Add(_utf8Console ? $"[Console]::InputEncoding = [Text.Encoding]::UTF8; & '{file}' {(apply ? "-Apply" : "")}; exit $LASTEXITCODE" : file);
@@ -163,6 +163,160 @@ public class RemediationTests
         return (p.ExitCode, o.Result + e.Result);
     }
 
+    // Every secret is old-something. A * says how a value with quotes and the like ends up there: written, or left to a person when quoting isn't certain.
+    private static readonly (string File, string Text)[] AnyFiles =
+    [
+        (".env", "DB_HOST=db1\nDB_USER=u\nDB_PASSWORD=old-Env-11\nAPI_PASSWORD='old-Env-12' # old\nREDIS_URL=redis://:old-Env-13@cache:6379/0\n"),
+        ("php.ini", "[mail]\nsmtp_password = \"old-Ini-21\"\n[db]\npassword = old-Ini-22\n"),
+        ("deploy.yaml", "app:\n  password: old-Yaml-31\n  other:\n    apiPassword: 'old-Yaml-32'\n    dbPassword: \"old-Yaml-33\"\nservices:\n  db:\n    environment:\n      - POSTGRES_PASSWORD=old-Yaml-34\n"),
+        ("secret.yaml", "apiVersion: v1\nkind: Secret\ndata:\n  password: b2xkLUs4cy0zNQ==\n"),
+        ("tomcat-users.xml", "<tomcat-users>\n  <user username=\"a\"\n        password=\"old-Xml-41\" />\n</tomcat-users>\n"),
+        ("other.xml", "<x>\n  <setting password=\"old-Xml-42&amp;b\" />\n</x>\n"),
+        ("other.json", "{\n  \"service\": { \"password\": \"old-Json-51\" }\n}\n"),
+        ("run.sh", "#!/bin/sh\nmysqldump --user=b --password=old-Sh-61 --host=db1 blog\ncurl --user 'up:old-Sh-62' https://files.example.test/\nPASSWORD=\"old-Sh-63\"\n"),
+        ("run.ps1", "$password = 'old-Ps-71'\r\nnet use Z: \\\\files1\\share old-Ps-72 /user:CORP\\svc\r\n"),
+        ("run.bat", "sqlcmd -S sql1 -U sa -P old-Bat-81\r\n"),
+        ("logins.sql", "CREATE LOGIN r WITH PASSWORD = 'old-Sql-91';\n"),
+        ("wp-config.php", "<?php\ndefine('DB_USER', 'w');\ndefine('DB_PASSWORD', 'old-Php-01');\ndefine('DB_HOST', 'h');\n"),
+        (".netrc", "machine git.example.test\n  login d\n  password old-Net-02\n"),
+        (".docker/config.json", "{ \"auths\": {\n  \"registry.example.test\": {\n    \"auth\": \"Y2k6b2xkLURvY2stMDM=\"\n  } } }\n"),
+        ("notes.txt", "admin password: old-Note-04\n"),
+    ];
+
+    private static readonly (string Name, string Old)[] InBase64 = [("secret.yaml", "old-K8s-35"), (".docker/config.json", "ci:old-Dock-03")];
+
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    public async Task Scripts_change_the_secret_in_any_text_file_and_nothing_else(bool shell)
+    {
+        using var dir = new TempDir();
+        var site = dir.File("site");
+        foreach (var (file, text) in AnyFiles)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(site, file))!);
+            File.WriteAllText(Path.Combine(site, file), text);
+        }
+        using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
+        store.WindowsScriptForTest = !shell;
+        var first = await Scan(site);
+        store.Ingest(first);
+        var all = store.ListCredentials().ToList();
+        var plan = store.PlanRemediation([.. all.Select(c => c.Id)], false);
+        Assert.Empty(plan.Manual);
+        Assert.Equal(AnyFiles.Sum(f => Regex.Count(f.Text, "old-")) + InBase64.Length, plan.Edits.Count + 0);
+
+        // Lines added since the scan: the setting is found by its name.
+        var env = Path.Combine(site, ".env");
+        File.WriteAllText(env, "# new\n# lines\n" + File.ReadAllText(env));
+
+        var n = 0;
+        var values = plan.Items.ToDictionary(i => i.Key, i => $"n3w-Val_{n++}.x");
+        var script = Assert.Single(store.MakeRemediation([.. plan.Items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, values[i.Key]))]));
+        var before = Directory.GetFiles(site, "*", SearchOption.AllDirectories).ToDictionary(f => f, File.ReadAllText);
+        var dry = Run(script, dir.File("run"), apply: false, shell);
+        Assert.True(dry.Code == 0, dry.Output);
+        Assert.DoesNotContain("old-", dry.Output.Replace(dir.Path, ""));
+        Assert.All(before, f => Assert.Equal(f.Value, File.ReadAllText(f.Key)));
+        var real = Run(script, dir.File("run"), apply: true, shell);
+        Assert.True(real.Code == 0, real.Output);
+
+        // Put the old ones back in the result, and it is the file as it was.
+        var after = await Scan(site);
+        foreach (var e in plan.Edits)
+        {
+            var old = first.Findings.Single(f => f.FilePath == e.File && f.Location == e.Location).Value!;
+            var found = after.Findings.SingleOrDefault(f => f.FilePath == e.File && f.Location == e.Location);
+            Assert.True(values[e.Item] == found?.Value, $"{e.File} {e.Location}: {found?.Value}\n{File.ReadAllText(e.File)}");
+            string B(string s) => Convert.ToBase64String(Encoding.UTF8.GetBytes(s));
+            var now = File.ReadAllText(e.File);
+            var back = now.Replace(B("ci:" + values[e.Item]), B("ci:" + old)).Replace(B(values[e.Item]), B(old)).Replace(values[e.Item], old);
+            Assert.NotEqual(now, back);
+            File.WriteAllText(e.File, back);
+        }
+        Assert.All(before, f => Assert.Equal(f.Value, File.ReadAllText(f.Key)));
+    }
+
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    public async Task A_value_that_needs_quoting_is_written_right_or_left_to_a_person(bool shell)
+    {
+        using var dir = new TempDir();
+        var site = dir.File("site");
+        string[] written = [];
+        foreach (var value in new[] { "it's", "a\"b", "x&y<z>", @"back\slash", "$HOME", "pass word", "%41+b@c:d/e#f?g", "a;b=c", "\u00fcn\u20ac", "12345", "true" })
+        {
+            foreach (var (file, text) in AnyFiles)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(site, file))!);
+                File.WriteAllText(Path.Combine(site, file), text);
+            }
+            using var store = CredentialStore.Open(dir.File($"{Guid.NewGuid():N}.db"), TestDb.Key);
+            store.WindowsScriptForTest = !shell;
+            store.Ingest(await Scan(site));
+            var plan = store.PlanRemediation([.. store.ListCredentials().Select(c => c.Id)], false);
+            var script = Assert.Single(store.MakeRemediation([.. plan.Items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, value))]));
+            var (code, output) = Run(script, dir.File("run"), apply: true, shell);
+            Assert.True(!output.Contains("PROBLEM"), output + string.Join("\n", plan.Edits.Select(e => $"{e.File} {e.Location} {e.At}")));
+            foreach (var e in plan.Edits)
+            {
+                var text = File.ReadAllText(e.File);
+                var line = text.Split('\n');
+                var where = $"{value} in {Path.GetFileName(e.File)}, {e.Location}:\n{text}\n{output}";
+                var says = output.Contains($"BY HAND  {e.Label} :", StringComparison.Ordinal);
+                var now = (await Scan(Path.GetDirectoryName(e.File)!)).Findings.Where(f => f.FilePath == e.File && f.Location == e.Location).Select(f => f.Value).SingleOrDefault();
+                if (now?.StartsWith("old-", StringComparison.Ordinal) == true) Assert.True(says, where);
+                else written = [.. written, Path.GetFileName(e.File)];
+            }
+            // Read with the programs' own readers, where there are any here.
+            if (OperatingSystem.IsWindows()) continue;
+            static string Sh(string command)
+            {
+                using var p = Process.Start(new ProcessStartInfo("sh") { ArgumentList = { "-c", command }, RedirectStandardOutput = true })!;
+                var o = p.StandardOutput.ReadToEnd();
+                p.WaitForExit();
+                return o;
+            }
+            var run = File.ReadAllLines(Path.Combine(site, "run.sh"));
+            var password = Sh(run[3] + "\nprintf %s \"$PASSWORD\"");
+            Assert.True(password == value || password == "old-Sh-63", $"{value}: {password}");
+            var argument = Sh("mysqldump() { printf %s \"$2\"; }\n" + run[1]);
+            Assert.True(argument == "--password=" + value || argument == "--password=old-Sh-61", $"{value}: {argument}");
+            Assert.Equal("", string.Join("", XDocument.Load(Path.Combine(site, "tomcat-users.xml")).Descendants("user").Select(x => (string)x.Attribute("password")!)).Replace(value, ""));
+            using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(site, "other.json")));
+            Assert.Equal(value, json.RootElement.GetProperty("service").GetProperty("password").GetString());
+        }
+        // XML, JSON and YAML can hold anything, so those are never left to a person.
+        Assert.Equal(11, written.Count(f => f == "tomcat-users.xml"));
+        Assert.Equal(11, written.Count(f => f == "other.json"));
+    }
+
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    public async Task What_no_script_can_change_is_listed_with_its_folder_and_an_editor(bool shell)
+    {
+        using var dir = new TempDir();
+        var site = Directory.CreateDirectory(dir.File("it's here")).FullName;
+        File.WriteAllText(Path.Combine(site, "id_rsa"), "-----BEGIN RSA " + "PRIVATE KEY-----\nabc\n-----END RSA " + "PRIVATE KEY-----\n");
+        using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
+        store.WindowsScriptForTest = !shell;
+        store.Ingest(await Scan(site));
+        var plan = store.PlanRemediation([.. store.ListCredentials().Select(c => c.Id)], false);
+        var script = Assert.Single(store.MakeRemediation([.. plan.Items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, null))]));
+        var bin = Directory.CreateDirectory(dir.File("bin")).FullName;
+        File.WriteAllText(Path.Combine(bin, "nano"), "");
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(Path.Combine(bin, "nano"), UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            _environment = new() { ["PATH"] = bin + ":" + Environment.GetEnvironmentVariable("PATH") };
+        }
+        var (code, output) = Run(script, dir.File("run"), apply: false, shell);
+        Assert.True(code == 0, output);
+        Assert.Contains("BY HAND: 1 place", output);
+        Assert.Contains("Make a new pair", output);
+        Assert.Contains(shell ? $"cd '{site.Replace("'", "'\\''")}'" : $"cd -LiteralPath '{site.Replace("'", "''")}", output);
+        if (!OperatingSystem.IsWindows()) Assert.Contains("nano +1 'id_rsa'", output);
+    }
+
     [Theory]
     [MemberData(nameof(Kinds))]
     public async Task Scripts_put_difficult_values_in_every_kind_of_place(bool shell)
@@ -174,7 +328,7 @@ public class RemediationTests
         File.WriteAllText(Path.Combine(site, "appsettings.Utf16.json"), """{ "Wide": { "Password": "old-Wide-1" } }""", Encoding.Unicode);
         File.WriteAllBytes(Path.Combine(site, "app.config"), Encoding.Latin1.GetBytes("""<?xml version="1.0" encoding="iso-8859-1"?><configuration><!-- é --><appSettings><add key="OldPassword" value="old-Latin-1"/></appSettings></configuration>"""));
         using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
-        store.ShellOnlyForTest = shell;
+        store.WindowsScriptForTest = !shell;
         store.Ingest(await Scan(site));
         var ids = store.ListCredentials().Select(c => c.Id).ToList();
         var plan = store.PlanRemediation(ids, false);
@@ -241,7 +395,7 @@ public class RemediationTests
         var file = Path.Combine(site, "appsettings.json");
         File.WriteAllText(file, """{ "A": { "Password": "old-value-1" }, "B": { "Password": "old-value-2" }, "C": { "Password": "old-value-3" } }""");
         using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
-        store.ShellOnlyForTest = shell;
+        store.WindowsScriptForTest = !shell;
         store.Ingest(await Scan(site));
         var values = store.ListCredentials().ToDictionary(c => c.Id, c => "new-value-" + c.Name[0]);
         var script = Assert.Single(store.MakeRemediation(values.Keys, false, values));
@@ -277,7 +431,8 @@ public class RemediationTests
         Assert.Equal(2, code);
         Assert.Contains("is for OTHER", output);
 
-        // The right name, but the scan was of another computer.
+        // The right name, but the scan was of another computer. The Windows script reads Windows' own id.
+        if (!shell && !OperatingSystem.IsWindows()) return;
         File.WriteAllText(file, """{ "C": { "Password": "old-value-3" } }""");
         void Remember(IReadOnlyCollection<string> id) => store.RememberMachine(Environment.MachineName, id, replace: true);
         RemediationScript Again() => Assert.Single(store.MakeRemediation(values.Keys, false, values), s => s.Host == Environment.MachineName);
@@ -361,7 +516,8 @@ public class RemediationTests
         Assert.Equal((1, 2), (plan.Edits.Count, plan.Manual.Count));
         Assert.Equal((CredentialStore.VaultHost, "v01", "x"), (plan.Edits[0].Host, plan.Edits[0].Vault, plan.Edits[0].Location));
         Assert.Contains(plan.Manual, m => m.Step.Contains("aspnet_regiis"));
-        Assert.Throws<InvalidOperationException>(() => s.MakeRemediation([new([Id("three-old")], "three", null)]));
+        var byHand = Assert.Single(s.MakeRemediation([new([Id("three-old")], "three", null)]));
+        Assert.Contains(Regex.Matches(byHand.Content, "[A-Za-z0-9+/=]{40,}"), m => Convert.TryFromBase64String(m.Value, new byte[m.Length], out _) && Encoding.UTF8.GetString(Convert.FromBase64String(m.Value)).Contains("record where in the file", StringComparison.Ordinal));
 
         foreach (var bad in new[] { "", "a\nb", " x", "one-old" })
             Assert.Throws<ArgumentException>(() => s.MakeRemediation([one], false, new Dictionary<long, string> { [one] = bad }));
@@ -431,7 +587,7 @@ public class RemediationTests
         State(new { @in = false, can = true, secrets = full });
 
         using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
-        store.ShellOnlyForTest = shell;
+        store.WindowsScriptForTest = !shell;
         Finding F(string vault, string name, string value) => new() { Analyzer = KeyVaultCollector.AnalyzerName, FilePath = $"https://{vault}.vault.azure.net/secrets/{name}", Location = name, Name = name, Kind = CredentialKind.Password, Value = value };
         foreach (var host in new[] { "A", "B" }) // read from two computers, still one place
             store.Ingest(new GatherBundle { GatheredAtUtc = DateTimeOffset.UtcNow, Host = new() { MachineName = host, OsDescription = "Windows" }, Findings = [F("vault-one", "Smtp--Password", "old-smtp-1"), F("vault-two", "ConnectionStrings--Main", "old;main2")] });
@@ -530,7 +686,7 @@ public class RemediationTests
         var file = Path.Combine(site, "appsettings.json");
         File.WriteAllText(file, """{ "A": { "Password": "old-value-1" }, "B": { "Password": "old-value-2" }, "C": { "Password": "old-value-3" } }""");
         using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
-        store.ShellOnlyForTest = shell;
+        store.WindowsScriptForTest = !shell;
         store.Ingest(await Scan(site));
         long Id(string old) => store.ListCredentials().Single(c => c.Holds(old)).Id;
         long a = Id("old-value-1"), b = Id("old-value-2"), c = Id("old-value-3");

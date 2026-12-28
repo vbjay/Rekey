@@ -20,16 +20,25 @@ public sealed record RemediationLeftOut(long CredentialId, string Label, string 
 /// <summary>A setting a script can change, in a file, or in a vault when <paramref name="Vault"/> is set. <paramref name="File"/> is only text when <paramref name="UserSecretsId"/> is set; the script finds the file itself.</summary>
 public sealed record RemediationEdit(string Host, bool Windows, string File, string Location, string? Component, string Kind, string? UserSecretsId, long CredentialId, long Item, string? Vault = null)
 {
+    /// <summary>For <paramref name="Kind"/> "line", any text file: the line the secret was on, what it is called there, how long it is, and how the file quotes things.</summary>
+    public RemediationLine? At { get; init; }
+
     /// <summary>The setting as people know it.</summary>
     public string Label => Location + (Component is null ? "" : $" ({Component})") + (Vault is not null && Location.Contains("--", StringComparison.Ordinal) ? $" ({Location.Replace("--", ":")} to .NET programs)" : "");
 }
 
-/// <summary>A place that a person has to change.</summary>
-public sealed record RemediationManual(string Host, long CredentialId, string Place, string Step);
+public sealed record RemediationLine(int Number, string Name, int Length, string Syntax);
+
+/// <summary>A place that a person has to change. The host's script lists it too, with commands to open the file.</summary>
+public sealed record RemediationManual(string Host, long CredentialId, string Place, string Step, string File = "", int Line = 0);
 
 public sealed record RemediationPlan(IReadOnlyList<RemediationItem> Items, IReadOnlyList<RemediationEdit> Edits, IReadOnlyList<RemediationManual> Manual, IReadOnlyList<RemediationLeftOut> LeftOut)
 {
     public static readonly RemediationPlan None = new([], [], [], []);
+
+    /// <summary>What no script can change, but a script can list on its host, with commands to open the files.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<RemediationItem> HandItems => [.. Items.Where(i => i.Places == 0 && Manual.Any(m => m.Host != CredentialStore.VaultHost && i.CredentialIds.Contains(m.CredentialId)))];
 
     /// <summary>Every host that gets a script, and how many settings it changes there.</summary>
     public IReadOnlyList<(string Host, int Places)> Hosts => Edits.GroupBy(e => (e.Host, e.Windows)).Select(g => (g.Key.Host, g.Count())).ToList();
@@ -38,6 +47,13 @@ public sealed record RemediationPlan(IReadOnlyList<RemediationItem> Items, IRead
 /// <summary>An item with the new value entered for it, ready for the scripts. Without a value, the script asks for it.</summary>
 public sealed record RemediationEntry(IReadOnlyList<long> CredentialIds, string Label, string? Value)
 {
+    /// <summary>No script can change it: the script says where it is.</summary>
+    public bool ByHand { get; init; }
+
+    /// <summary>What the viewers say about it in the collection.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string State => ByHand ? "(by hand, the script says where)" : Value is null ? "(asks when it runs)" : "(new value entered)";
+
     public override string ToString() => Label; // not the value
 }
 
@@ -147,9 +163,10 @@ public sealed partial class CredentialStore
                 var location = component is not null && f.Location.EndsWith("#" + component, StringComparison.Ordinal) ? f.Location[..^(component.Length + 1)] : f.Location;
                 var userSecrets = f.FilePath.StartsWith("dotnet user-secrets ", StringComparison.Ordinal) ? meta.GetValueOrDefault(FindingKeys.UserSecretsId) : null;
                 var vault = KeyVaultCollector.IsVaultPath(f.FilePath);
-                if (ByHand(c, f, userSecrets, meta.GetValueOrDefault(FindingKeys.Inside)) is { } step)
+                var line = int.TryParse(meta.GetValueOrDefault(FindingKeys.Line), out var n) ? n : 0;
+                if (ByHand(c, f, userSecrets, meta.GetValueOrDefault(FindingKeys.Inside), line) is { } step)
                 {
-                    manual.Add(new(vault ? VaultHost : f.Host, c.Id, $"{f.FilePath}  {f.Location}", step));
+                    manual.Add(new(vault ? VaultHost : f.Host, c.Id, $"{f.FilePath}  {f.Location}", step, f.FilePath, line));
                     continue;
                 }
                 var windows = userSecrets is null && !vault ? WindowsPath().IsMatch(f.FilePath) : hosts.First(h => h.MachineName == f.Host).Os?.Contains("Windows", StringComparison.OrdinalIgnoreCase) == true;
@@ -158,7 +175,9 @@ public sealed partial class CredentialStore
                     edits.Add(new(VaultHost, windows, f.FilePath, VaultPlace(f.FilePath)!.Value.Secret, component, "text", null, c.Id, itemOf[c.Id], VaultPlace(f.FilePath)!.Value.Vault));
                     continue;
                 }
-                edits.Add(new(f.Host, windows, f.FilePath, location, component, f.Analyzer == "web.config" ? "xml" : "json", userSecrets, c.Id, itemOf[c.Id]));
+                if (f.Analyzer is not ("web.config" or "appsettings.json"))
+                    edits.Add(new(f.Host, windows, f.FilePath, f.Location, null, "line", null, c.Id, itemOf[c.Id]) { At = new(line, NameOnLine(f), LengthOf(c), SyntaxOf(f)) });
+                else edits.Add(new(f.Host, windows, f.FilePath, location, component, f.Analyzer == "web.config" ? "xml" : "json", userSecrets, c.Id, itemOf[c.Id]));
             }
         // One script for all vaults, for the kind of computer that could read them.
         var vaultWindows = edits.Any(e => e.Vault is not null && e.Windows);
@@ -171,7 +190,7 @@ public sealed partial class CredentialStore
     }
 
     /// <summary>What a person has to do at a place no script can change; null when one can.</summary>
-    private static string? ByHand(CredentialRow c, FindingRow f, string? userSecrets, string? inside)
+    private static string? ByHand(CredentialRow c, FindingRow f, string? userSecrets, string? inside, int line)
     {
         if (f.Kind == nameof(CredentialKind.ProtectedConfigSection)) return "It is encrypted. Decrypt the section on the host (aspnet_regiis -pdf; appcmd or IIS Manager for IIS's own files), change the secret in it, and encrypt it again.";
         if (c.SecretHash is null) return "The old value couldn't be read, so a script couldn't tell whether the setting still holds it. Change it by hand.";
@@ -179,11 +198,44 @@ public sealed partial class CredentialStore
             return c.Kind == nameof(CredentialKind.PrivateKey) ? "It belongs to a certificate. Renew the certificate in the vault; its secret changes with it."
                 : VaultPlace(f.FilePath) is null ? "The vault or secret has a name that isn't valid in Azure. Change it by hand." : null;
         if (inside?.StartsWith("archive", StringComparison.Ordinal) == true) return "It is in an archive. Delete the archive if nobody needs it. Otherwise unpack it, change the secret, and pack it again. The new value alone doesn't help here: changing the login or key itself does.";
-        if (inside is not null) return $"It is inside another text ({inside}) in this setting. Decode that, change the secret in it, and put it back.";
-        if (f.Kind == nameof(CredentialKind.SqlLogin)) return "It is in a script or on a command line. Change the login's password on the database server (ALTER LOGIN or ALTER USER), and take the old one out of this file: use a variable that is filled in when it runs.";
-        if (f.Analyzer is not ("web.config" or "appsettings.json")) return $"There are no scripts for what '{f.Analyzer}' finds. Change it by hand.";
+        var structured = f.Analyzer is "web.config" or "appsettings.json";
+        if (inside is not null && (structured || inside != "base64")) return $"It is inside another text ({inside}) in this setting. Decode that, change the secret in it, and put it back.";
+        if (f.Kind == nameof(CredentialKind.PrivateKey)) return "It is a private key. Make a new pair, put the new public key where the old one is trusted, and then replace this file.";
+        if (!structured && (line == 0 || LengthOf(c) == 0)) return "The scan didn't record where in the file it is. Change it by hand.";
         if (PrivateNetworkPath(f.FilePath)) return "It is on another computer's share. Change it there.";
         return null;
+    }
+
+    private static int LengthOf(CredentialRow c) => LengthInMask().Match(c.Masked) is { Success: true } m ? int.Parse(m.Groups[1].ValueSpan, System.Globalization.CultureInfo.InvariantCulture) : 0;
+
+    [GeneratedRegex(@"\((\d{1,9}) chars\)$")]
+    private static partial Regex LengthInMask();
+
+    /// <summary>The word that finds the setting again when lines were added above it. Empty when the finding is named after something else, such as a command.</summary>
+    private static string NameOnLine(FindingRow f) => f.Name.Contains(' ') ? "" : f.Name;
+
+    /// <summary>How the file quotes a value. The scripts know what to do for each of these.</summary>
+    internal static string SyntaxOf(FindingRow f)
+    {
+        var file = f.FilePath[(f.FilePath.LastIndexOfAny(['/', '\\']) + 1)..].ToLowerInvariant();
+        return file.Contains(".env", StringComparison.Ordinal) ? "env" : Path.GetExtension(file) switch
+        {
+            ".yml" or ".yaml" => "yaml",
+            ".json" or ".jsonc" or ".dockercfg" => "json",
+            ".sh" or ".bash" or ".zsh" or ".ksh" or ".bashrc" or ".zshrc" or ".profile" or ".bash_profile" or ".bash_history" or ".zsh_history" => "shell",
+            ".ps1" or ".psm1" or ".psd1" => "powershell",
+            ".bat" or ".cmd" => "batch",
+            ".sql" or ".tsql" or ".psql" or ".pgsql" or ".mysql" or ".ddl" or ".pks" or ".pkb" or ".plsql" => "sql",
+            ".php" or ".phtml" => "php",
+            ".netrc" or ".pgpass" or ".htpasswd" or ".git-credentials" => "words",
+            _ when f.Analyzer is "xml" or "web.config" || Path.GetExtension(file) is ".xml" or ".config" => "xml",
+            _ when f.Analyzer == "yaml" => "yaml",
+            _ when f.Analyzer == "key-value" => "ini",
+            _ when f.Analyzer == "login-file" => "words",
+            _ when f.Analyzer is "script" or "web-code" => "code",
+            ".txt" or ".md" or ".log" or "" => "text",
+            _ => "code",
+        };
     }
 
     /// <summary>Where vault secrets are grouped: they are on no host.</summary>
@@ -201,7 +253,7 @@ public sealed partial class CredentialStore
     private static bool PrivateNetworkPath(string path) => path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal);
 
     /// <summary>Makes shell scripts for Windows paths too, so tests can run both kinds against the same files.</summary>
-    internal bool ShellOnlyForTest { get; set; }
+    internal bool? WindowsScriptForTest { get; set; }
 
     /// <summary>Throws, in words for the person entering it, when a new value can't be used.</summary>
     public void CheckRemediation(IReadOnlyList<RemediationEntry> entries) => Checked(entries);
@@ -215,10 +267,10 @@ public sealed partial class CredentialStore
             throw new ArgumentException($"{mixed.Label}: these don't hold the same old secret, so they can't share a new one. Enter a value for each.");
         var (plan, old) = Build(rows.Select(x => x.Rows).ToList());
         var values = rows.ToDictionary(x => x.Rows[0].Id, x => x.Entry.Value);
-        if (plan.Edits.Count == 0) throw new InvalidOperationException("There is no place here that a script can change.");
+        if (plan.Edits.Count + plan.Manual.Count == 0) throw new InvalidOperationException("There is no place here that a script can change.");
         foreach (var i in plan.Items)
         {
-            if (values[i.Key] is not { } value) continue;
+            if (i.Places == 0 || values[i.Key] is not { } value) continue;
             var same = new Dictionary<string, bool>(); // linked ones share a hash, and each check is slow
             bool Same(string? hash) => hash is not null && (same.TryGetValue(hash, out var s) ? s : same[hash] = SecretHash.Matches(hash, value));
             if (value.Length == 0) throw new ArgumentException($"Enter a new value for {i.Label}.");
@@ -239,34 +291,38 @@ public sealed partial class CredentialStore
         var hashes = items.SelectMany(i => i.CredentialIds).ToDictionary(id => id, id => old[id] is { } o ? SecretHash.Parse(o) : default);
         var included = items.Select(i => i.Key).ToHashSet();
         var scripts = new List<RemediationScript>();
-        foreach (var host in plan.Edits.Where(e => included.Contains(e.Item)).GroupBy(e => (e.Host, Windows: e.Windows && !ShellOnlyForTest)))
+        // Also for hosts where all is by hand: their script lists it. There is none for a vault then, since it has no files to open.
+        var groups = plan.Edits.Where(e => included.Contains(e.Item)).GroupBy(e => (e.Host, Windows: WindowsScriptForTest ?? e.Windows)).Select(g => (g.Key, Edits: g.ToList())).ToList();
+        groups.AddRange(plan.Manual.Where(m => m.Host != VaultHost && groups.All(g => g.Key.Host != m.Host)).GroupBy(m => (m.Host, Windows: WindowsScriptForTest ?? WindowsPath().IsMatch(m.File))).Select(g => (g.Key, Edits: new List<RemediationEdit>())));
+        foreach (var (hostKey, host) in groups)
         {
+            var left = plan.Manual.Where(m => m.Host == hostKey.Host).ToList();
             // Only what this host needs: its script must not carry another host's secrets.
             var here = items.Where(i => host.Any(e => e.Item == i.Key)).ToList();
             var at = here.Select((i, n) => (i.Key, n)).ToDictionary(x => x.Key, x => x.n);
             var json = JsonSerializer.Serialize(new
             {
-                host = host.Key.Host == VaultHost ? "" : host.Key.Host, machine = Remembered(host.Key.Host)?.Values.FirstOrDefault(v => v.StartsWith("os:", StringComparison.Ordinal))?[3..], items = here.Select(i => i.Label),
-                edits = host.Select(e => new { file = e.File, location = e.Location, label = e.Label, vault = e.Vault, component = e.Component, kind = e.Kind, userSecrets = e.UserSecretsId, item = at[e.Item], rounds = hashes[e.CredentialId].Rounds, salt = hashes[e.CredentialId].Salt, old = hashes[e.CredentialId].Hash }),
+                host = hostKey.Host == VaultHost ? "" : hostKey.Host, machine = Remembered(hostKey.Host)?.Values.FirstOrDefault(v => v.StartsWith("os:", StringComparison.Ordinal))?[3..], items = here.Select(i => i.Label), manual = left.Where(_ => hostKey.Host != VaultHost).Select(m => new { file = m.File, line = m.Line, step = m.Step }),
+                edits = host.Select(e => new { file = e.File, location = e.Location, label = e.Label, vault = e.Vault, component = e.Component, kind = e.Kind, line = e.At?.Number, name = e.At?.Name, length = e.At?.Length, syntax = e.At?.Syntax, userSecrets = e.UserSecretsId, item = at[e.Item], rounds = hashes[e.CredentialId].Rounds, salt = hashes[e.CredentialId].Salt, old = hashes[e.CredentialId].Hash }),
             });
-            var name = FileName(host.Key.Host, here, host.Key.Windows);
+            var name = FileName(hostKey.Host, here.Count > 0 ? here : plan.Items.Where(i => i.CredentialIds.Any(id => left.Any(m => m.CredentialId == id))).ToList(), hostKey.Windows);
             var secret = string.Join(',', here.Select(i => Convert.ToBase64String(Encoding.UTF8.GetBytes(values[i.Key] ?? ""))));
             var (holds, asks) = (here.Any(i => values[i.Key] is not null), here.Any(i => values[i.Key] is null));
             var summary = new List<string>
             {
-                $"Changes secrets {(host.Key.Host == VaultHost ? "in Azure Key Vault. Run it on any computer with the Azure CLI (az)" : "in config files on " + host.Key.Host)}. Made by rekey on {DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC.",
+                host.Count == 0 ? $"Says what to change by hand on {hostKey.Host}. Made by rekey on {DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC."
+                    : $"Changes secrets {(hostKey.Host == VaultHost ? "in Azure Key Vault. Run it on any computer with the Azure CLI (az)" : "in config files on " + hostKey.Host)}. Made by rekey on {DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC.",
                 (holds ? "IT HOLDS NEW SECRETS. Keep it private, and delete it after use." : "") + (holds && asks ? " " : "") + (asks ? "It asks for the new values it doesn't hold when it runs." : ""),
-                host.Key.Host == VaultHost ? "" : "It runs only on the computer it was made for: the name must match, and the system's own id when the scan recorded one.",
+                hostKey.Host == VaultHost ? "" : "It runs only on the computer it was made for: the name must match, and the system's own id when the scan recorded one.",
                 "It changes only where the secret is kept. Also change the secret where it is issued (the database login, mail account, key page...).", "",
             };
             summary.AddRange(here.Select(i => $"{i.Label}: {host.Count(e => e.Item == i.Key)} place(s)"));
-            var left = plan.Manual.Where(m => m.Host == host.Key.Host && here.Any(i => i.CredentialIds.Contains(m.CredentialId))).ToList();
             if (left.Count > 0) summary.Add("");
             summary.AddRange(left.Select(m => $"BY HAND: #{m.CredentialId} in {m.Place}: {m.Step}"));
-            var text = Template(host.Key.Windows ? "remediate.ps1" : "remediate.sh").Replace("\r\n", "\n")
+            var text = Template(hostKey.Windows ? "remediate.ps1" : "remediate.sh").Replace("\r\n", "\n")
                 .Replace("@@SUMMARY@@", string.Join('\n', summary.Select(Comment))).Replace("@@NAME@@", name)
                 .Replace("@@PLAN@@", Convert.ToBase64String(Encoding.UTF8.GetBytes(json))).Replace("@@SECRET@@", secret);
-            scripts.Add(new(host.Key.Host, name, host.Key.Windows ? text.Replace("\n", "\r\n") : text, host.Count()));
+            scripts.Add(new(hostKey.Host, name, hostKey.Windows ? text.Replace("\n", "\r\n") : text, host.Count));
         }
         return scripts;
     }

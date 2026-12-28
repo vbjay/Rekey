@@ -364,10 +364,13 @@ sudo sh ./remediate-lin01-5.sh --apply
   host for everything collected. Entering a credential again replaces its value. The collection is in memory only.
 * **The dry run** makes the changes to a copy in memory, checks that the new value reads back, shows what differs with the old and new
   secrets left out, and says when a file couldn't be written.
+* **Which files:** any text file the scan recorded a line for: `web.config` and other XML, `appsettings.json` and other JSON, YAML, `.env` and `.ini`
+  files, shell, PowerShell and batch scripts, SQL, PHP, `.netrc`, Docker's sign-ins and notes. When lines were added since the scan, it looks for the setting's name.
 * **Only the old secret is replaced,** and only in the setting where it was found. A setting that holds something else is left alone and
   reported. Comments, layout, encoding and permissions stay. The exit code is 1 when anything needs attention.
-* **Quoting** is done for you: type the secret as it is. The script holds it as base64 and writes it as the XML, JSON, connection string or
-  URL needs it.
+* **Quoting** is done for you: type the secret as it is. The script holds it as base64 and writes it as the XML, JSON, YAML, connection string,
+  URL, shell or SQL text needs it. Where the right quoting isn't certain, such as a quote in a batch file, the file is left alone and the script says so. A new secret
+  of letters, digits, `.`, `-` and `_` fits everywhere.
 * **Only on its own host:** the computer's name must match, and the operating system's id when the scan recorded one. `-AnyHost` /
   `--any-host` skips that, for example after a rename.
 * **User secrets** of the account running the script are set with `dotnet user-secrets set --id <id>`. That command writes the file again
@@ -375,7 +378,8 @@ sudo sh ./remediate-lin01-5.sh --apply
 * **Azure Key Vault** secrets get one script for all vaults, to run on any computer with `az`. It uses the session `az` has, or runs
   `az login` once, then `az keyvault secret set` for each. Vault names can't contain `:`, so `Smtp:Password` is `Smtp--Password` there.
   Content type and tags are kept; an expiry date is not, and the script says so. The old version stays in the vault until you disable it.
-* **By hand:** encrypted config sections, certificates in a vault, and secrets that couldn't be read are listed with what to do.
+* **By hand:** encrypted config sections, private keys, archives, certificates in a vault, and secrets that couldn't be read. The script lists those on its host with
+  what to do, a `cd` to the folder, and commands for the editors it finds there, such as `code`, Notepad++, `nano` or `vim`. It opens nothing itself.
 
 A script knows the old secret only by its hash. It holds the new secrets (base64 hides nothing), so keep it private and delete it afterwards, or tick *Keep the new values out of
 the scripts* and it asks when it runs. Its backup folder, beside the script, holds the old files with the old secrets. Scripts don't change the secret where
@@ -510,7 +514,7 @@ Without `--root`, the gatherer scans what this computer has:
 * On Linux, the current folder is scanned when no website or service is found.
 * For scripts and SQL files elsewhere, add [folders of your own](#a-gatherer-with-its-config-built-in): they are scanned besides everything above. Or name a folder with `--root` for one run, which replaces everything above.
 
-Remediation scripts change what `web.config` and `appsettings.json` find; the rest is listed with what to do by hand.
+[Remediation scripts](#remediation-scripts) change nearly all of these; private keys, archives and encrypted sections are listed with what to do by hand.
 
 ## Host metadata
 

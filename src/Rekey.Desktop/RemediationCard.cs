@@ -125,7 +125,7 @@ public sealed class RemediationCard : Decorator
         var items = _plan.Items.Where(i => i.Places > 0).ToList();
         _covers.Children.Clear();
         if (_ids.Count > 0) _covers.Children.Add(Text("To enter now:", bold: true));
-        _covers.Children.AddRange(_plan.Items.Select(i => Text($"• {i.Label}  " + (i.Places == 0 ? "(no script, see below)" : $"({i.Places} place(s))"))));
+        _covers.Children.AddRange(_plan.Items.Select(i => Text($"• {i.Label}  " + (i.Places == 0 ? "(by hand, see below)" : $"({i.Places} place(s))"))));
         _others.Children.Clear();
         if (_plan.LeftOut.Count + _included.Count > 0) _others.Children.Add(Text("⚠ " + RemediationAdvice.LeftOut, color: Bad));
         foreach (var o in _plan.LeftOut.Concat(_included).OrderBy(o => o.CredentialId))
@@ -162,7 +162,9 @@ public sealed class RemediationCard : Decorator
         }
         if (_plan.Manual.Count > 0) _places.Children.Add(Text("To change by hand", bold: true));
         foreach (var m in _plan.Manual) _places.Children.Add(Text($"• {m.Host}, #{m.CredentialId}: {m.Place}\n   {m.Step}"));
-        _ask.IsVisible = _add.IsVisible = items.Count > 0;
+        if (_plan.HandItems.Count > 0) _places.Children.Add(Text("The script for a host lists these too, with commands to go to the folder and open the file.", color: Look.Muted));
+        _ask.IsVisible = items.Count > 0;
+        _add.IsVisible = items.Count + _plan.HandItems.Count > 0;
         _inputs.IsVisible = _show.IsVisible = items.Count > 0 && _ask.IsChecked != true;
         DrawCollection();
     }
@@ -180,7 +182,7 @@ public sealed class RemediationCard : Decorator
         var entries = _collected.Entries;
         _collection.Children.Clear();
         _generate.Content = entries.Count > 0 ? "Generate scripts for the collection" : "Generate scripts";
-        _generate.IsVisible = entries.Count > 0 || _plan.Items.Any(i => i.Places > 0);
+        _generate.IsVisible = entries.Count > 0 || _plan.Edits.Count + _plan.HandItems.Count > 0;
         if (entries.Count == 0) return;
         _collection.Children.Add(Text($"Collected for the scripts ({entries.Count})", bold: true));
         foreach (var e in entries)
@@ -188,7 +190,7 @@ public sealed class RemediationCard : Decorator
             var remove = new Button { Content = "Remove", FontSize = 12, Padding = new Thickness(8, 3) };
             Avalonia.Automation.AutomationProperties.SetName(remove, $"Remove {e.Label}");
             remove.Click += async (_, _) => { _collected.Remove(e); await CollectionChangedAsync(); };
-            var row = new DockPanel { Children = { remove, Text($"  {e.Label}  " + (e.Value is null ? "(asks when it runs)" : "(new value entered)")) } };
+            var row = new DockPanel { Children = { remove, Text($"  {e.Label}  " + e.State) } };
             DockPanel.SetDock(remove, Avalonia.Controls.Dock.Left);
             _collection.Children.Add(row);
         }
@@ -215,8 +217,9 @@ public sealed class RemediationCard : Decorator
             if (items.FirstOrDefault(i => (_boxes[i.Key].New.Text ?? "") != (_boxes[i.Key].Again.Text ?? "")) is { } wrong) throw new ArgumentException($"The two values for {wrong.Label} are not the same.");
             items.RemoveAll(i => string.IsNullOrEmpty(_boxes[i.Key].New.Text));
         }
-        if (items.Count == 0) return false;
-        var entries = items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, ask ? null : _boxes[i.Key].New.Text)).ToList();
+        if (items.Count == 0 && (_plan.Edits.Count > 0 || _plan.HandItems.Count == 0)) return false;
+        var entries = items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, ask ? null : _boxes[i.Key].New.Text))
+            .Concat(_plan.HandItems.Select(i => new RemediationEntry(i.CredentialIds, i.Label, null) { ByHand = true })).ToList();
         await _viewer.CheckRemediationAsync(entries);
         foreach (var e in entries) _collected.Add(e);
         foreach (var (a, b) in _boxes.Values)

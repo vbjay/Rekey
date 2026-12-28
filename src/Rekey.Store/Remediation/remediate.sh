@@ -200,9 +200,172 @@ def is_old(s, edit):
     return known[key] == edit['old']
 
 
+# ---- Files without a structure this script knows: the scan recorded the line and how long the secret is, and the hash tells which text on that line it is.
+SPELLINGS = {
+    '': r'[\s\S]',
+    'xml': r'&[^;&\s]+;|[\s\S]',
+    'json': r'\\u[0-9a-fA-F]{4}|\\.|[\s\S]',
+    'url': r'%[cCdD][0-9a-fA-F]%[0-9a-fA-F]{2}|%[eE][0-9a-fA-F](?:%[0-9a-fA-F]{2}){2}|%[fF][0-9a-fA-F](?:%[0-9a-fA-F]{2}){3}|%[0-9a-fA-F]{2}|[\s\S]',
+    "''": r"''|[\s\S]",
+    '""': r'""|[\s\S]',
+}
+BEFORE, AFTER = re.compile(r'''(?:^|[\s"'`=:,;@>(/|%\[{]|(?:^|\s)-[A-Za-z])$'''), re.compile(r'''(?:$|[\s"'`<@;,)&|\]}\\])''')
+PLAIN = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*$')
+
+
+def readings(line):
+    """The line as programs may read it, one character for each 16 bits as the scan counted them, with where each starts."""
+    for how, pattern in SPELLINGS.items():
+        if how and ('&' if how == 'xml' else '\\' if how == 'json' else '%' if how == 'url' else how) not in line:
+            continue
+        text, where = [], []
+        for m in re.finditer(pattern, line):
+            v = m.group()
+            if len(v) > 1:
+                v = expand(v, how)[0] if how in ('xml', 'json') else unquote(v) if how == 'url' else v[0]
+            wide = v.encode('utf-16-le', 'surrogatepass')
+            for i in range(0, len(wide), 2):
+                text.append(chr(wide[i] + 256 * wide[i + 1]))
+                where.append(m.start())
+        where.append(len(line))
+        yield how, ''.join(text), where
+
+
+def wide_length(s):
+    return len(s.encode('utf-16-le', 'surrogatepass')) // 2
+
+
+def candidates(line, length):
+    """Every text of that length on the line which starts and ends where a value can: (start, end, text, spelling, what comes before it inside base64)."""
+    seen = set()
+    for how, text, where in readings(line):
+        for s in range(len(text) - length + 1):
+            a, b = where[s], where[s + length]
+            if (a, b) in seen or s and where[s] == where[s - 1] or not BEFORE.search(line[max(0, a - 3):a]) or not AFTER.match(line[b:b + 1]):
+                continue
+            seen.add((a, b))
+            yield a, b, pairs(text[s:s + length]), how, ''
+    for m in re.finditer(r'(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/]{2,}={0,2}(?![A-Za-z0-9+/=_-])', line):
+        try:
+            inside = base64.b64decode(m.group(), validate=True).decode('utf-8')
+        except ValueError:
+            continue
+        end = '\n' if inside.endswith('\n') else ''
+        inside = inside[:-1] if end else inside
+        for before in ('', inside[:inside.find(':') + 1]):  # "login:password", as Docker and npm keep it
+            if wide_length(inside[len(before):]) == length:
+                yield m.start(), m.end(), inside[len(before):], 'base64' + end, before
+
+
+def open_quote(before, after, syntax):
+    """The quote that this place on the line is inside of, or nothing."""
+    q = ''
+    i = 0
+    while i < len(before):
+        c = before[i]
+        if c == '\\' and syntax not in ('powershell', 'batch'):
+            i += 1
+        elif q and c == q:
+            q = ''
+        elif not q and c in '"\'':
+            q = c
+        i += 1
+    return q if q and q in after else ''
+
+
+def spell_here(new, line, start, end, how, inside, syntax):
+    """The new value as this place needs it, or None when that isn't certain."""
+    before, after = line[:start], line[end:]
+    if how.startswith('base64'):
+        return base64.b64encode((inside + new + how[6:]).encode('utf-8')).decode()
+    if PLAIN.match(new) and (syntax != 'yaml' or open_quote(before, after, syntax) or re.search('[A-Za-z]', new) and not re.match(r'(?i)(?:true|false|yes|no|on|off|null|y|n|[0-9.]+e[0-9]+|0x[0-9a-f]+)$', new)):
+        return new
+    if re.search(r'[A-Za-z][A-Za-z0-9+.-]*://[^\s/@:"\']*:$', before) and after.startswith('@'):
+        return None if syntax in ('batch', 'ini') else quote(new, safe='')
+    if re.search(r'''[;"'][ \w]+=\s*$''', before) or re.match(r'\s*;\s*[ \w]+=', after):  # inside a connection string
+        if re.search(r'''[;"'=\\$`\s]''', new):
+            return None
+    q = open_quote(before, after, syntax)
+    if syntax == 'xml':
+        return protect(new, 'xml')
+    if syntax == 'json':
+        return protect(new, 'json') if q == '"' else None
+    if syntax == 'yaml':
+        if q:
+            return protect(new, 'json') if q == '"' else new.replace("'", "''")
+        whole = re.search(r'(?:^|\s)(?:-|[^\s#"\'=]+:)\s+$', before) and re.match(r'\s*(?:#|$)', after)
+        return '"' + protect(new, 'json') + '"' if whole else None
+    if syntax == 'shell':
+        if q:
+            return re.sub(r'([\\"$`])', r'\\\1', new) if q == '"' else None if "'" in new else new
+        return None if "'" in new else "'" + new + "'"
+    if syntax == 'env':
+        if q:
+            return None if re.search(r'["\\$`]' if q == '"' else "'", new) else new
+        return "'" + new + "'" if before.endswith('=') and "'" not in new and re.match(r'\s*(?:#|$)', after) else None
+    if syntax == 'sql':
+        return new.replace("'", "''") if q == "'" and '\\' not in new else None
+    if syntax == 'php':
+        return re.sub(r"([\\'])" if q == "'" else r'([\\"$])', r'\\\1', new) if q else None
+    if syntax == 'powershell':
+        return new.replace("'", "''") if q == "'" else None if not q or re.search('["`$]', new) else new
+    if syntax == 'ini':
+        return None if re.search(r'''["'#;%\\$]''', new) else new
+    if syntax == 'words':
+        return None if re.search(r'[\s:\\"#]', new) else new
+    if syntax == 'text':
+        return None if re.search(r'''[\s"'\\]''', new) else new
+    return None if not q or re.search(r'''["'\\$#`%&^!]''', new) else new  # code and batch files
+
+
+def lines_for(text, edit):
+    """Where to look: the recorded line, or when it isn't the setting's any more, the lines with the setting's name, nearest first."""
+    lines = text.split('\n')
+    at, name = edit['line'] - 1, edit['name'].lower()
+    more = 5 if edit['syntax'] in ('xml', 'json') else 0  # a tag or an object can go on for some lines
+    first = [i for i in range(at, at + more + 1) if 0 <= i < len(lines)]
+    if name and not any(name in lines[i].lower() for i in first):
+        named = sorted((i for i, l in enumerate(lines) if name in l.lower()), key=lambda i: abs(i - at))[:20]
+        first += [j for i in named for j in range(i, min(i + more + 1, len(lines)))]
+    starts = [0]
+    for l in lines:
+        starts.append(starts[-1] + len(l) + 1)
+    seen = set()
+    for i in first:
+        if i not in seen:
+            seen.add(i)
+            yield i, starts[i], lines[i].rstrip('\r')
+
+
+def change_line(text, edit, new):
+    done, tries = False, 120  # each try takes about half a second, so that nobody can guess the secret from this script
+    for number, start, line in lines_for(text, edit):
+        if any(c[2] == new for c in candidates(line, wide_length(new))):
+            done = True
+            continue
+        named = max(line.lower().find(edit['name'].lower()), 0)
+        found = sorted(candidates(line, edit['length']), key=lambda c: (c[0] < named, abs(c[0] - named)))[:tries]
+        hit = next((c for c in found if is_old(c[2], edit)), None)
+        tries -= len(found)
+        if not hit:
+            continue
+        a, b, _, how, inside = hit
+        written = spell_here(new, line, a, b, how, inside, edit['syntax'])
+        if written is None:
+            return text, 'quoting', [], None
+        hidden = '<new secret>' if written == new else '<new secret, quoted or encoded for this file>'
+        # Only the name before it is shown: there can be other secrets on the line.
+        shown, rest = re.search(r'''[^\s"'=:]*["'\s=:]*$''', line[:a]).group(), ' ...' if line[b:].strip() else ''
+        diff = [(number + 1, shown + '<old secret>' + rest, shown + hidden + rest)]
+        return text[:start + a] + written + text[start + b:], 'change', diff, None
+    return text, 'done' if done else 'other', [], None
+
+
 def change(text, edit, new):
     """Returns the file's text with the new value in place, and what it found there."""
     kind = edit['kind']
+    if kind == 'line':
+        return change_line(text, edit, new)
     spans = [(0, len(text))] if kind == 'text' else list((find_json if kind == 'json' else find_xml)(text, edit['location']))
     if not spans:
         return text, 'missing', [], None
@@ -252,10 +415,51 @@ def change_all(text, edits):
                 show('    + ' + fresh)
         elif result == 'done':
             show('  already new  ' + what)
+        elif result == 'quoting':
+            problems += 1
+            show('  BY HAND  %s : this value has characters that would need quoting here, and how isn\'t certain. One of only letters, digits, "." "-" and "_" always works' % what)
+            by_hand(edit['file'], edit['line'], 'Put the new value of %s there.' % what)
         else:
             problems += 1
             show('  NOT FOUND  %s : the setting isn\'t in this file any more' % what if result == 'missing' else '  LEFT ALONE  %s : it holds another value than the old secret' % what)
     return text, saved, here
+
+
+hand = {}
+
+
+def by_hand(path, line, step):
+    hand.setdefault((path, line), []).append(step)
+
+
+def show_hand():
+    """What is left for a person, with commands to copy. Nothing is opened: this may be a server without a screen."""
+    if not hand:
+        return
+    editors = [(e, o) for e, o in (('code', '-g %s:%d'), ('codium', '-g %s:%d'), ('subl', '%s:%d'), ('kate', '%s -l %d'), ('gedit', '%s +%d'), ('nano', '+%d %s'), ('vim', '+%d %s'), ('vi', '+%d %s'), ('emacs', '+%d %s')) if shutil.which(e)]
+    # The desktop ones only where there is a desktop.
+    if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')) and os.environ.get('TERM_PROGRAM') != 'vscode':
+        editors = [e for e in editors if e[0] in ('nano', 'vim', 'vi', 'emacs')]
+    if any(e == 'vim' for e, _ in editors):
+        editors = [e for e in editors if e[0] != 'vi']
+    print()
+    print('BY HAND: %d place(s) that no script can change' % len(hand))
+    for (path, line), steps in hand.items():
+        print()
+        show('%s%s' % (path, ', line %d' % line if line else ''))
+        for s in dict.fromkeys(steps):
+            show('  ' + s)
+        if re.search('[\x00-\x1f\x7f]', path):
+            continue
+        real = path.split('!/')[0]
+        folder, leaf = os.path.split(real)
+        # A leading dash would be an option.
+        quoted = "'" + ('./' + leaf if leaf.startswith('-') else leaf).replace("'", "'\\''") + "'"
+        show("    cd '%s'" % folder.replace("'", "'\\''"))
+        if real != path:
+            continue
+        for e, options in editors[:4]:
+            show('    %s %s' % (e, options % ((line or 1, quoted) if options.startswith('+') else (quoted, line or 1))))
 
 
 def run(command, folder, text=None):
@@ -366,6 +570,8 @@ problems = changes = count = 0
 backup = None
 ENV = dict(os.environ, DOTNET_CLI_TELEMETRY_OPTOUT='1', DOTNET_NOLOGO='1')
 ENV.pop('APPDATA', None)  # dotnet would save user secrets there instead of in the home folder
+for m in plan['manual']:
+    by_hand(m['file'], m['line'], m['step'])
 files, vaults = {}, {}
 for edit in plan['edits']:
     (vaults if edit['kind'] == 'text' else files).setdefault(edit['file'], []).append(edit)
@@ -475,6 +681,7 @@ for path, edits in files.items():
     except (OSError, ValueError) as e:
         problems += 1
         show('  FAILED: %s' % e)
+show_hand()
 print()
 if apply:
     print('%d value(s) changed, %d problem(s).' % (changes, problems))
