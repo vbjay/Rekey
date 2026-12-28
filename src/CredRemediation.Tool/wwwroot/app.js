@@ -48,10 +48,10 @@
     };
 })();
 
-// A menu closes when something in it, or anything outside it, is clicked, and on Escape.
+// A menu closes when something in it (unless it is a form), or anything outside it, is clicked, and on Escape.
 (() => {
     const close = keep => document.querySelectorAll('details.menu[open]').forEach(m => { if (m !== keep) m.open = false; });
-    document.addEventListener('click', e => close(e.target.closest('summary')?.parentElement));
+    document.addEventListener('click', e => close(e.target.closest('summary')?.parentElement ?? e.target.closest('details.menu.form')));
     document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
 })();
 

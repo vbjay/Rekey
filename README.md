@@ -193,7 +193,7 @@ credrem gatherer-config --dir C:\credrem --name site-a
 credrem build-gatherer --dir C:\credrem --name site-a      # needs the .NET SDK and the source code; writes C:\credrem\gatherers\site-a\credgather.exe
 ```
 
-**Get gatherer** in the Project panel of either viewer does both steps for the setup it was started from: it uses the intake's present address, port, certificate and time server, and builds
+**Get gatherer ▾** at the top of either viewer does both steps for the setup it was started from: it uses the intake's present address, port, certificate and time server, and builds
 `gatherers/<name>/credgather.exe` (or `credgather` for Linux). An existing name keeps its token. The same from the command line: `credrem build-gatherer --current --dir C:\credrem --name site-a`.
 Enter a host name there (or `credrem build-gatherer --host intake.corp.example.com`) when the scanned computers reach the intake under another name than the present one, such as `localhost`. The name is kept for later gatherers; it must be on a private network, and the port stays the same.
 

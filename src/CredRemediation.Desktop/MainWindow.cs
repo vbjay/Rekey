@@ -158,7 +158,7 @@ public sealed class MainWindow : Window
     {
         await ShowTabAsync("Credentials");
         if (_space.PlaceOf(Details) != PanelPlace.Tab) _space.Show(Details);
-        _grid.SelectedItem = _rows.FirstOrDefault(r => r.Credential.Id == id);
+        await PickAsync(_grid, _rows.FirstOrDefault(r => r.Credential.Id == id));
         DetailsFollowViews();
         ShowHost(false);
         await ShowDetailAsync(id);
@@ -171,11 +171,23 @@ public sealed class MainWindow : Window
         await LoadCredentialsAsync();
     }
 
+    /// <summary>A grid whose tab has just come to the front ignores a selection until it is laid out.</summary>
+    private static async Task PickAsync(DataGrid grid, object? item)
+    {
+        grid.UpdateLayout();
+        grid.SelectedItem = item;
+        if (Equals(grid.SelectedItem, item)) return;
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        grid.SelectedItem = item;
+    }
+
     public async Task SelectHostAsync(string machine)
     {
         await ShowTabAsync("Hosts");
         if (_space.PlaceOf(Details) != PanelPlace.Tab) _space.Show(Details);
-        _hostsGrid.SelectedItem = (_hostsGrid.ItemsSource as IEnumerable<HostRow>)?.FirstOrDefault(h => h.MachineName == machine);
+        HostRow? Row() => (_hostsGrid.ItemsSource as IEnumerable<HostRow>)?.FirstOrDefault(h => h.MachineName == machine);
+        if (Row() is null) await RefreshAsync(); // it reported after the last refresh
+        await PickAsync(_hostsGrid, Row());
         DetailsFollowViews();
         ShowHost(true);
         await LoadBundlesAsync(machine);
@@ -244,7 +256,7 @@ public sealed class MainWindow : Window
             Background = Look.Bar, BorderBrush = Look.StrongLine, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(16, 11),
             Child = new TwoEnds(
                 new WrapPanel { ItemSpacing = 16, LineSpacing = 8, Children = { new TextBlock { Text = "Credential Remediation", FontSize = 19, FontWeight = FontWeight.SemiBold, Foreground = Look.Title, VerticalAlignment = VerticalAlignment.Center }, _summary } },
-                new WrapPanel { ItemSpacing = 10, LineSpacing = 8, Children = { LayoutMenu(), export, refresh, _auto, _refreshed } }),
+                new WrapPanel { ItemSpacing = 10, LineSpacing = 8, Children = { LayoutMenu(), GathererMenu(), export, refresh, _auto, _refreshed } }),
         };
     }
 
@@ -267,16 +279,18 @@ public sealed class MainWindow : Window
         return new Button { Content = "Layout ▾", Flyout = menu };
     }
 
-    /// <summary>Builds a credgather that sends to this deployment's intake.</summary>
-    private Control GathererCard()
+    /// <summary>Builds a credgather that sends to this deployment's intake. The panel stays open until something outside it is clicked.</summary>
+    private Button GathererMenu()
     {
         _buildGatherer = Wide(Btn("Build gatherer", BuildGathererAsync, accent: true));
         _openGatherer = Wide(Btn("Save it...", SaveGathererAsync, accent: true));
         _openGatherer.IsVisible = false;
         _showGatherer = Wide(Btn("Open its folder", async () => { if (_gathererFolder is { } f && await Folders.OpenAsync(this, f) is { } problem) _gathererResult.Text = problem; }));
         _showGatherer.IsVisible = false;
-        return Card("Get gatherer", _gathererName, _gathererHost, _gathererRuntime, _buildGatherer, _gathererResult, _openGatherer, _showGatherer,
-            new TextBlock { Text = "Builds a credgather that sends to this setup's intake. Enter a host name if the scanned computers reach it under another one than now; it is then kept. An existing name keeps its upload token; a new name gets its own. The file holds that token, so keep it private.", Foreground = Look.Muted, TextWrapping = TextWrapping.Wrap });
+        var form = new StackPanel { Spacing = 8, Width = 340, Margin = new Thickness(6) };
+        form.Children.AddRange([_gathererName, _gathererHost, _gathererRuntime, _buildGatherer, _gathererResult, _openGatherer, _showGatherer,
+            new TextBlock { Text = "Builds a credgather that sends to this setup's intake. Enter a host name if the scanned computers reach it under another one than now; it is then kept. An existing name keeps its upload token; a new name gets its own. The file holds that token, so keep it private.", Foreground = Look.Muted, TextWrapping = TextWrapping.Wrap }]);
+        return new Button { Content = "Get gatherer ▾", Flyout = new Flyout { Content = form, Placement = PlacementMode.BottomEdgeAlignedLeft } };
     }
 
     /// <summary>It was built where the API runs, which can be a container.</summary>
@@ -784,7 +798,6 @@ public sealed class MainWindow : Window
             {
                 _projectNotice,
                 Card("Name", _projectName, Wide(Btn("Save name", async () => { await _viewer.RenameProjectAsync(_projectName.Text); await RefreshAsync(); ProjectNotice("Project name saved."); }))),
-                GathererCard(),
                 Card("Switch project", [.. replace]),
                 Card("Export", _exportPassword, _exportRepeat, Wide(Btn("Export project", () => ExportProjectAsync(_exportPassword.Text, _exportRepeat.Text))), _saveExport, _showExport,
                         Muted("Saves the whole project, secrets included, as one encrypted file. Add a password if you'll open it on another computer or send it to someone. Without one, it can only be opened from this database."),

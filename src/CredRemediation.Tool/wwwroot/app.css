@@ -51,9 +51,10 @@ main { flex:1; display:flex; flex-direction:column; min-width:0; min-height:0; }
 .dock .credrem-dock.dockview-theme-light .dv-default-tab-action { display:none; } .dock .credrem-dock.dockview-theme-light .dv-default-tab { padding:0; } .dock .credrem-dock.dockview-theme-light .dv-groupview.dv-groupview-floating { background:var(--panel); }
 .dock-menu { display:flex; align-items:center; height:100%; padding-right:12px; } .dock-menu[hidden] { display:none; } .dock-menu > button { padding:2px 10px; }
 .dock-menu ul, .menu > div { position:fixed; z-index:10000; list-style:none; margin:0; padding:5px; background:#fff; border:1px solid var(--line); border-radius:10px; box-shadow:0 6px 24px rgba(38,103,160,.28); min-width:190px; }
-.dock-menu ul button, .menu > div button { display:block; width:100%; text-align:left; border:0; background:none; } .dock-menu ul button:hover, .menu > div button:hover { background:#dff0fd; }
-.menu hr { border:0; border-top:1px solid var(--line); margin:5px 0; } .menu > div button:disabled { background:none; }
+.dock-menu ul button, .menu:not(.form) > div button { display:block; width:100%; text-align:left; border:0; background:none; } .dock-menu ul button:hover, .menu:not(.form) > div button:hover { background:#dff0fd; }
+.menu hr { border:0; border-top:1px solid var(--line); margin:5px 0; } .menu:not(.form) > div button:disabled { background:none; }
 .menu { position:relative; } .menu > div { position:absolute; top:calc(100% + 4px); left:0; width:max-content; } .menu summary { list-style:none; font:inherit; padding:6px 10px; border:1px solid #b5d3ec; border-radius:8px; background:var(--soft); cursor:pointer; }
+.menu.form > div { width:min(340px, calc(100vw - 32px)); max-height:70vh; overflow:auto; padding:14px; }
 .filters, .toolbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:8px 12px; }
 .toolbar { padding:6px 0; }
 input, select, button, a.button { font:inherit; padding:6px 10px; border:1px solid #b5d3ec; border-radius:8px; background:#fff; color:var(--ink); }

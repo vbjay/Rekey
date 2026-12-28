@@ -628,7 +628,11 @@ public class DesktopViewerTests
         store.Ingest(new GatherBundle { GatheredAtUtc = DateTimeOffset.UtcNow, Host = new HostInfo { MachineName = "WEB03" }, Findings = [key with { Value = "fake-not-real-2" }] });
         await viewer.LinkHostsAsync(["WEB02", "WEB03"], null);
         // A refresh asks the viewer several things, so this waits for what it shows.
-        async Task Until(Func<bool> shown) { for (var n = 0; n < 50 && !shown(); n++) await Settle(); }
+        async Task Until(Func<bool> shown)
+        {
+            for (var n = 0; n < 50 && !shown(); n++) await Settle();
+            Assert.True(shown(), "Shown: " + string.Join(" | ", window.GetVisualDescendants().OfType<SelectableTextBlock>().Where(t => t.IsEffectivelyVisible).Select(t => t.Text)));
+        }
         bool HasText(string text) => window.GetVisualDescendants().OfType<SelectableTextBlock>().Any(t => t.IsEffectivelyVisible && t.Text?.StartsWith(text) == true);
         await window.SelectHostAsync("WEB02");
         await Settle();
@@ -663,16 +667,21 @@ public class DesktopViewerTests
         await window.ImportProjectAsync((await viewer.ProjectFilesAsync())[0].Name);
         Assert.Equal(20, (await viewer.CredentialsAsync()).Count);
         await Shot("desktop-project-imported.png");
-        // Get gatherer, in the Project panel: asks once while building, then shows where the file is.
-        Button Named(string text) => window.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == text);
+        // Get gatherer, dropped down from its button at the top: asks once while building, then shows where the file is.
+        var gathererMenu = On(window, "Get gatherer ▾");
+        gathererMenu.Flyout!.ShowAt(gathererMenu);
+        await Settle();
+        var gathererForm = Assert.IsAssignableFrom<Control>(Assert.IsType<Flyout>(gathererMenu.Flyout).Content);
+        Button Named(string text) => gathererForm.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == text);
         async Task Press(string text)
         {
             var b = Named(text);
             b.BringIntoView();
             await Settle();
-            var at = b.TranslatePoint(new Point(b.Bounds.Width / 2, b.Bounds.Height / 2), window)!.Value;
-            window.MouseDown(at, Avalonia.Input.MouseButton.Left);
-            window.MouseUp(at, Avalonia.Input.MouseButton.Left);
+            var top = TopLevel.GetTopLevel(b)!;
+            var at = b.TranslatePoint(new Point(b.Bounds.Width / 2, b.Bounds.Height / 2), top)!.Value;
+            top.MouseDown(at, Avalonia.Input.MouseButton.Left);
+            top.MouseUp(at, Avalonia.Input.MouseButton.Left);
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             await Task.Delay(50);
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
@@ -686,7 +695,7 @@ public class DesktopViewerTests
         await Task.Delay(100);
         await Shot("desktop-gatherer.png");
         Assert.True(Named("Save it...").IsEffectivelyVisible && Named("Build gatherer").IsEnabled);
-        Assert.Contains(window.GetVisualDescendants().OfType<SelectableTextBlock>(), t => t.Text?.Contains("intake.example.test:8443") == true && t.IsEffectivelyVisible);
+        Assert.Contains(gathererForm.GetVisualDescendants().OfType<SelectableTextBlock>(), t => t.Text?.Contains("intake.example.test:8443") == true && t.IsEffectivelyVisible);
 
         window.Close();
         viewer.Dispose();

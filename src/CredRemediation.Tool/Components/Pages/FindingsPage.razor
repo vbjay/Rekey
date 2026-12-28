@@ -31,6 +31,7 @@
                 <button disabled="@(_link.Away.Count == 0)" @onclick="@(() => ArrangeAsync("home"))">Close all popped-out tabs</button>
                 <button @onclick="@(() => ArrangeAsync("reset"))">Reset layout</button>
             </div></details>
+            <GathererMenu Link="_link" />
             <a class="button" href="report.md" download>Export Markdown report</a>
             <button @onclick="RefreshAsync">Refresh</button>
             <label><input type="checkbox" @bind="_auto" /> Auto refresh</label>
