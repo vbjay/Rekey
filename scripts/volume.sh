@@ -22,6 +22,11 @@ use_my_ids() {
   if [ -z "${REKEY_UID:-}" ] && [ -z "$(env_value REKEY_UID)" ]; then REKEY_UID="$(id -u)"; REKEY_GID="$(id -g)"; export REKEY_UID REKEY_GID; fi
 }
 
+# So 'docker compose down' also stops what 'docker compose run' started: an open desktop viewer or a demo would keep the volumes from being deleted.
+stop_all_with_down() {
+  if [ -z "$(env_value COMPOSE_REMOVE_ORPHANS)" ]; then echo "COMPOSE_REMOVE_ORPHANS=1" >> .env; fi
+}
+
 # Only for a deployment in a folder, whose keys outlive 'docker compose down -v': that deletes a volume Compose made, but not this one. Made only when it is missing.
 keep_database() {
   local on="${DB_REPLICAS:-$(env_value DB_REPLICAS)}"

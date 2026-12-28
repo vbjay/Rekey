@@ -95,7 +95,7 @@ docker exec rekey-demo-2 cat /srv/samples/intranet/web.config
 ```
 
 * Each server sees only its own folder. None of the demo's containers has a way out to the internet.
-* The servers, their files, the gatherer, its upload token and their places on the list of allowed hosts are gone when it ends. The findings and the web farm stay.
+* The servers, their image and files, the gatherer, its upload token and their places on the list of allowed hosts are gone when it ends. The findings and the web farm stay until `docker compose down -v`, which deletes all data of this deployment; the next demo then starts with an empty database.
 * It stops when the project already has findings of other computers, because made-up ones would get lost among them.
 * Before you scan your own computers, start an empty project: `docker compose exec intake rekey project new`, or the project panel in the viewers.
 
@@ -664,7 +664,7 @@ With `docker run`, stop the container and save its one volume the same way: `-v 
 
 ## Starting over
 
-`docker compose down -v` deletes the containers and all their volumes: keys, secrets, config, findings and logs ([encrypted ones](#encrypted-volumes) stay on their disk until you say so). The next `scripts/docker-up.sh` makes a new deployment, with the ports still in `.env`.
+`docker compose down -v` deletes the containers and all their volumes: keys, secrets, config, findings and logs, on [encrypted volumes](#encrypted-volumes) too. That includes a demo or a desktop viewer that is still open. The next `scripts/docker-up.sh` makes a new deployment, with the ports still in `.env`.
 
 ### Back to a known good state
 

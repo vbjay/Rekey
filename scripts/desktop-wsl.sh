@@ -16,7 +16,7 @@ fi
 [ -S "/tmp/.X11-unix/X$(sed 's/^[^:]*://;s/\..*//' <<< "${DISPLAY:-}")" ] || die "no display to open a window on. WSL needs WSLg: run 'wsl --update' in Windows, then 'wsl --shutdown' (that stops everything in WSL)."
 
 newest_dotnet
-docker compose --profile desktop build desktop
+docker build --target desktop -t rekey/desktop:latest .
 if [ -n "$folder" ]; then cd "$folder"; else use_my_ids; fi
 [ -n "$(docker compose ps -q --status running api)" ] || echo "NOTE: the API isn't running, so the viewer will wait for it. Start it with scripts/docker-up.sh." >&2
 
@@ -24,7 +24,7 @@ display=()
 if [ -f "${XAUTHORITY:-}" ]; then display=(-v "$XAUTHORITY:$XAUTHORITY:ro"); fi
 if command -v xhost >/dev/null; then xhost "+si:localuser:$(id -un)" >/dev/null 2>&1 || true; fi # a Linux desktop otherwise refuses a program with another computer name
 
-id="$(docker compose --profile desktop run -d --rm -e REKEY_OPENS_FOLDERS=1 ${display[@]+"${display[@]}"} desktop)"
+id="$(docker compose run -d --rm -e REKEY_OPENS_FOLDERS=1 ${display[@]+"${display[@]}"} desktop)"
 id="$(tail -n 1 <<< "$id")"
 # Its messages; the container and its own log go away when the window closes.
 logs="${XDG_DATA_HOME:-$HOME/.local/share}/rekey"

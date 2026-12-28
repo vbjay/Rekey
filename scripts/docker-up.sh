@@ -79,6 +79,7 @@ else
   prepare_unlock $prepare
   if [ -n "$prepare" ]; then keep_unlock; echo "The volumes are ready."; exit 0; fi
 fi
+if [ -n "$(docker ps -q --filter "name=^$project-demo-1$")" ]; then export DEMO_SERVERS=1; fi # a demo is running: 'up' would stop its servers
 started="$(date +%s)"
 # Compose looks for a newer Seq and PostgreSQL once a day. It stops when that fails, though nothing is lost without them.
 docker compose up -d ${args[@]+"${args[@]}"} || {
@@ -87,6 +88,7 @@ docker compose up -d ${args[@]+"${args[@]}"} || {
 }
 if [ -z "$folder" ] && ! grep -qs '^REKEY_UID=' .env; then save_env; fi
 keep_unlock
+stop_all_with_down
 if [ -n "$earlier" ]; then echo; echo "$earlier"; fi
 echo
 if $links_later; then exit 0; fi

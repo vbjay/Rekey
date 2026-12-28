@@ -20,11 +20,11 @@ bash scripts/docker-up.sh --no-links
 . scripts/volume.sh
 use_my_ids
 echo "Building the demo..."
-docker compose build -q demo
+docker build -q --target demo -t rekey/demo:latest . >/dev/null
 if [ -n "${REKEY_DIR:-}" ]; then cd "$REKEY_DIR"; fi
 
 if $desktop; then
-  if [ -n "$(docker compose --profile desktop ps -q --status running desktop)" ]; then echo "The desktop viewer is open already."
+  if [ -n "$(docker compose ps -q --status running desktop)" ]; then echo "The desktop viewer is open already."
   else
     echo "Building and opening the desktop viewer..."
     bash "$source/scripts/desktop-wsl.sh" < /dev/null || echo "The desktop viewer didn't open; the reason is above. The web viewer shows the same." >&2
@@ -34,6 +34,11 @@ echo
 docker compose exec -T intake get-viewer < /dev/null || true
 echo
 tty=(); [ -t 0 ] || tty=(-T)
-# Stopped containers would keep 'docker compose down -v' from deleting the volume.
-trap 'docker compose --profile demo rm -fsv demo-1 demo-2 demo-3 >/dev/null 2>&1 || true' EXIT
+# Nothing of the demo stays in Docker but its findings. The next one builds the image again from Docker's build cache.
+trap 'docker compose rm -fsv demo-1 demo-2 demo-3 >/dev/null 2>&1 || true; docker image rm rekey/demo:latest >/dev/null 2>&1 || true' EXIT
+export DEMO_SERVERS=1
 docker compose run --rm ${tty[@]+"${tty[@]}"} demo ${args[@]+"${args[@]}"}
+echo
+echo "The demo's servers and its image are deleted. Its findings stay in the viewers, and the next demo adds to them. To delete ALL data of this deployment (findings, keys and"
+echo "logs, with everything that still runs), so that the next start has an empty database:"
+if [ -n "${REKEY_DIR:-}" ]; then echo "  REKEY_DIR=$REKEY_DIR $source/scripts/docker-reset.sh"; else echo "  cd $source && docker compose down -v"; fi

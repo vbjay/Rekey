@@ -18,7 +18,7 @@ name: rekey
 # Each container gets only its own part of the volume: Seq and PostgreSQL see their own password and nothing else.
 
 x-demo-host: &demo-host
-  profiles: [demo]
+  scale: ${DEMO_SERVERS:-0}   # none, until scripts/demo.sh asks for them
   image: rekey/demo:latest
   pull_policy: never
   init: true
@@ -311,12 +311,11 @@ services:
 
   # Try it out:  scripts/demo.sh, which also removes the demo's servers when it is done.
   # On three made-up servers with made-up credentials: builds the Linux gatherer, scans, makes remediation scripts, runs them and scans again. 'up' never starts it.
+  # It has no Compose profile and no 'build': 'down -v' leaves alone what is in a profile, and 'up' would build the image.
   demo:
-    profiles: [demo]
-    image: rekey/demo:latest
+    scale: 0
+    image: rekey/demo:latest                  # holds the .NET 10 SDK, the gatherer's source, and python3 for the remediation scripts. The script builds and deletes it
     pull_policy: never
-    build: { context: ., target: demo }       # holds the .NET 10 SDK, the gatherer's source, and python3 for the remediation scripts
-    container_name: "${COMPOSE_PROJECT_NAME:-rekey}-demo"
     depends_on:
       setup: { condition: service_completed_successfully }
       db: { condition: service_healthy, required: false }
@@ -377,10 +376,9 @@ services:
 
   # The desktop viewer, in a window of this computer (WSL or a Linux desktop). scripts/desktop-wsl.sh opens it. It has only its viewer config, and asks the API.
   desktop:
-    profiles: [desktop]
-    image: rekey/desktop:latest
+    scale: 0                    # 'up' never starts it, and 'down' closes it
+    image: rekey/desktop:latest # the script builds it
     pull_policy: never
-    build: { context: ., target: desktop }
     command: ["--config", "/viewers/desktop.json"]
     environment:
       REKEY_API_URL: "https://api:8445"
