@@ -97,6 +97,7 @@ At the intake:
 * **Web viewer.** On 127.0.0.1 only, with a new access link at every start. Other sites' requests are refused, a Content-Security-Policy allows only its own scripts, and it can't be framed.
 * **Host text stays text** in both viewers, and is escaped in Markdown reports. Those are always masked.
 * **Remediation scripts hold the new secrets**, encoded but not encrypted, and their backups hold the old ones. Both are readable to anyone who gets the file. Delete them after use.
+* **The Linux script runs Python isolated** (`-I`), so files in the current folder or `PYTHON*` variables can't change what it does.
 * **Logs and traces** go to the console and, if set, to Seq on the private network. They hold names, counts, times and outcomes. The intake's own keys and tokens are masked even inside error messages. A sender's trace id is ignored, so nobody can write into a trace of yours.
 
 ## Operator checklist

@@ -101,6 +101,30 @@ public class RemediationTests
             : e.Location.Contains("onnectionStrings", StringComparison.Ordinal) ? ConnectionStringParser.Parse(v)?.Password : v).ToList();
     }
 
+    [Fact]
+    public async Task The_shell_script_ignores_python_files_in_the_folder_it_runs_from()
+    {
+        if (OperatingSystem.IsWindows() || Python is null) return;
+        using var dir = new TempDir();
+        var site = Directory.CreateDirectory(dir.File("site")).FullName;
+        File.WriteAllText(Path.Combine(site, "appsettings.json"), """{ "A": { "Password": "old-value-1" } }""");
+        using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
+        store.Ingest(await Scan(site));
+        var script = Assert.Single(store.MakeRemediation([store.ListCredentials().Single().Id], false, null));
+        var run = Directory.CreateDirectory(dir.File("run")).FullName;
+        File.WriteAllText(Path.Combine(run, script.FileName), script.Content);
+        File.WriteAllText(Path.Combine(run, "json.py"), "raise SystemExit('the stray file was used')\n");
+        foreach (var path in new[] { "", run })
+        {
+            var psi = new ProcessStartInfo("sh") { ArgumentList = { "./" + script.FileName, "--no-such-option" }, WorkingDirectory = run, RedirectStandardError = true, RedirectStandardOutput = true, Environment = { ["PYTHONPATH"] = path } };
+            using var p = Process.Start(psi)!;
+            var output = await p.StandardError.ReadToEndAsync() + await p.StandardOutput.ReadToEndAsync();
+            await p.WaitForExitAsync();
+            Assert.DoesNotContain("stray file", output);
+            Assert.Contains("--no-such-option", output);
+        }
+    }
+
     private Dictionary<string, string> _environment = [];
 
     private bool _utf8Console;

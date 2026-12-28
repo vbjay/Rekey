@@ -13,7 +13,8 @@
 # The names below are encoded, so that nothing found on a computer can run as part of this script. The dry run shows them.
 for py in python3 /usr/libexec/platform-python; do command -v "$py" >/dev/null 2>&1 && break; py=; done
 [ -n "$py" ] || { echo "This script needs python3. Nothing was changed." >&2; exit 2; }
-CREDREM_SCRIPT="$0" exec "$py" - "$@" <<'CREDREM_END'
+# -I: only the system's own modules. Without it a file named json.py in the current folder would run, as root.
+CREDREM_SCRIPT="$0" exec "$py" -I - "$@" <<'CREDREM_END'
 import base64, datetime, getpass, hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile
 from urllib.parse import quote, unquote
 
