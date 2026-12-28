@@ -92,10 +92,12 @@ function Find-Json([string]$text, [string]$location) {
     }
 }
 
+# Comments and the like match as a whole, so a tag in one is never taken for a real one.
+$TagPattern = '<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^>\[]*(?:\[[\s\S]*?\]\s*)?>|</[^>]*>|<(?<name>[^\s/>!?]+)(?<attributes>(?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|''[^'']*''))*)\s*(?<empty>/?)>'
+
 function Find-Xml([string]$text, [string]$location) {
     $stack = New-Object Collections.ArrayList
-    $tag = '<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^>\[]*(?:\[[\s\S]*?\]\s*)?>|</[^>]*>|<(?<name>[^\s/>!?]+)(?<attributes>(?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|''[^'']*''))*)\s*(?<empty>/?)>'
-    foreach ($m in [regex]::Matches($text, $tag)) {
+    foreach ($m in [regex]::Matches($text, $TagPattern)) {
         if ($m.Value.StartsWith('</')) { if ($stack.Count) { $stack.RemoveAt($stack.Count - 1) }; continue }
         if (-not $m.Groups['name'].Success) { continue }
         $name = $m.Groups['name'].Value.Split(':')[-1]
@@ -349,6 +351,30 @@ function Show-ByHand {
     }
 }
 
+# Gives the element that has a value at this place these attributes too.
+function Set-Attributes([string]$text, [int]$at, $wanted) {
+    $tag = [regex]::Matches($text, $TagPattern) | Where-Object { $_.Groups['name'].Success -and $_.Index -lt $at -and $_.Index + $_.Length -gt $at } | Select-Object -First 1
+    $have = New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+    $end = $at
+    foreach ($a in [regex]::Matches($tag.Groups['attributes'].Value, '([^\s=]+)\s*=\s*(?:"([^"]*)"|''([^'']*)'')')) {
+        $g = if ($a.Groups[2].Success) { $a.Groups[2] } else { $a.Groups[3] }
+        $start = $tag.Groups['attributes'].Index + $g.Index
+        $have[$a.Groups[1].Value] = @{ Start = $start; Length = $g.Length }
+        if ($start -eq $at) { $end = $start + $g.Length + 1 }
+    }
+    $edits = @(); $diff = @()
+    foreach ($p in $wanted.PSObject.Properties) {
+        $known = $have.ContainsKey($p.Name)
+        $spot = if ($known) { $have[$p.Name] } else { @{ Start = $end; Length = 0 } }
+        $now = (Expand-Text $text.Substring($spot.Start, $spot.Length) 'xml').Text
+        if ($known -and $now -ceq $p.Value) { continue }
+        $edits += @{ Start = $spot.Start; Length = $spot.Length; New = $(if ($known) { $p.Value } else { " $($p.Name)=`"$($p.Value)`"" }) }
+        $diff += @{ Line = $text.Substring(0, $spot.Start).Split("`n").Length; Old = $(if ($known) { "$($p.Name)=`"$now`"" } else { "(no $($p.Name))" }); New = "$($p.Name)=`"$($p.Value)`"" }
+    }
+    foreach ($e in @($edits | Sort-Object { -$_.Start })) { $text = $text.Substring(0, $e.Start) + $e.New + $text.Substring($e.Start + $e.Length) }
+    return @{ Text = $text; Diff = $diff }
+}
+
 # Returns the file's text with the new value in place, and what it found there.
 function Edit-Text([string]$text, $edit) {
     if ($edit.kind -eq 'line') { return Edit-Line $text $edit }
@@ -357,8 +383,9 @@ function Edit-Text([string]$text, $edit) {
     $changed = 0; $done = 0; $diff = @(); $final = $null
     foreach ($span in @($spans | Sort-Object { -$_.Start })) {
         $value = Expand-Text $text.Substring($span.Start, $span.Length) $edit.kind
+        $holds = $false
         foreach ($spot in @(Find-Secrets $value.Text $edit.component | Sort-Object { -$_.Start })) {
-            if ($spot.Plain -ceq $new) { $done++; continue }
+            if ($spot.Plain -ceq $new) { $done++; $holds = $true; continue }
             if (-not (Test-Old $spot.Plain $edit)) { continue }
             $from = $span.Start + $value.Map[$spot.Start]
             $to = $span.Start + $value.Map[$spot.Start + $spot.Length]
@@ -373,8 +400,13 @@ function Edit-Text([string]$text, $edit) {
             }
             $text = $text.Substring(0, $from) + $written + $text.Substring($to)
             if ($null -eq $final) { $final = $value.Text.Substring(0, $spot.Start) + (Format-Secret $new $spot) + $value.Text.Substring($spot.Start + $spot.Length) }
-            $changed++
+            $changed++; $holds = $true
             break
+        }
+        if ($holds -and $edit.set) {
+            $more = Set-Attributes $text $span.Start $edit.set
+            $text = $more.Text
+            if ($more.Diff.Count) { $diff += $more.Diff; $changed++ }
         }
     }
     return @{ Text = $text; Result = $(if ($changed) { 'change' } elseif ($done) { 'done' } else { 'other' }); Diff = $diff; Value = $final }

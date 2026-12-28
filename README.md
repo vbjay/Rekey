@@ -370,6 +370,9 @@ sudo sh ./remediate-lin01-5.sh --apply
   host for everything collected. Entering a credential again replaces its value. The collection is in memory only.
 * **The dry run** makes the changes to a copy in memory, checks that the new value reads back, shows what differs with the old and new
   secrets left out, and says when a file couldn't be written.
+* **Machine keys:** the two keys of a `machineKey` come together, with a *Machine key* box: pick the validation and decryption algorithm and the compatibility mode, or keep what each file has, and **Generate new keys**. There is one box, and one new pair, for each site or machine level, on all hosts of its web farm.
+  The scripts set the keys and those attributes in the same element, on every host that had the old ones. New keys sign everybody out, and all hosts of a farm need them at the same time. Passwords that a membership provider stored *encrypted* can't be read with a new `decryptionKey`: check that first.
+  Scripts replace keys; they don't add a `machineKey` where there is none.
 * **Which files:** any text file the scan recorded a line for: `web.config` and other XML, `appsettings.json` and other JSON, YAML, `.env` and `.ini`
   files, shell, PowerShell and batch scripts, SQL, PHP, `.netrc`, Docker's sign-ins and notes. When lines were added since the scan, it looks for the setting's name.
 * **Only the old secret is replaced,** and only in the setting where it was found. A setting that holds something else is left alone and

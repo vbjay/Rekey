@@ -36,7 +36,7 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         await Scan();
         var plan = store.PlanRemediation([.. store.ListCredentials().Select(c => c.Id)], false);
         var n = 0;
-        var script = Assert.Single(store.MakeRemediation([.. plan.Items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, i.Places == 0 ? null : $"new-value-{n++}"))]));
+        var script = Assert.Single(store.MakeRemediation([.. plan.Items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, i.Places == 0 ? null : i.MachineKey is { } key ? MachineKeyChoice.Recommended.NewKey(key) : $"new-value-{n++}") { MachineKey = MachineKeyChoice.Recommended })]));
         var file = await script.SaveAsync(Directory.CreateDirectory(dir.File("remediation")).FullName);
         using (var p = System.Diagnostics.Process.Start(Demo.Script(file, "--apply"))!)
         {

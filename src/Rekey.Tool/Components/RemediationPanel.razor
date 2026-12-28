@@ -36,16 +36,18 @@
             @if (_plan.Edits.Count > 0)
             {
                 <p><label><input type="checkbox" checked="@_ask" @onchange="e => { _ask = e.Value is true; Forget(); }" /> Keep the new values out of the scripts; they ask when they run</label></p>
+                @if (_ask) { foreach (var set in Changeable.Where(i => i.MachineKey is not null).GroupBy(SetOf)) { @MachineKeyBox(set.Key) } }
                 @if (!_ask)
                 {
                     <p class="muted">Enter the new value as it is, without quoting or escaping: the scripts do that for each file.@(_plan.Items.Count(i => i.Places > 0) > 1 ? " Leave one empty to skip it." : "")</p>
-                    @foreach (var i in _plan.Items.Where(i => i.Places > 0))
+                    @foreach (var i in Changeable)
                     {
+                        if (i.MachineKey is not null && InSet(SetOf(i)).First() == i) { @MachineKeyBox(SetOf(i)) }
                         <fieldset @key="i.Key">
                             <legend>@i.Label <span class="muted">(@i.Places place(s))</span></legend>
                             @if (i.Warning is not null) { <p class="danger-line">⚠ @i.Warning</p> }
-                            <input type="@(_show ? "text" : "password")" autocomplete="new-password" spellcheck="false" placeholder="New value" aria-label="@($"New value for #{i.Key}")" value="@_new.GetValueOrDefault(i.Key)" @oninput="e => Enter(_new, i.Key, e)" />
-                            <input type="@(_show ? "text" : "password")" autocomplete="new-password" spellcheck="false" placeholder="Again" aria-label="@($"New value for #{i.Key} again")" value="@_again.GetValueOrDefault(i.Key)" @oninput="e => Enter(_again, i.Key, e)" />
+                            <input type="@(_show ? "text" : "password")" autocomplete="new-password" spellcheck="false" placeholder="New value" aria-label="@($"New value for #{i.Key}")" value="@_new.GetValueOrDefault(i.Key)" @oninput="e => { Link.Typed.Generated.Remove(i.Key); Enter(_new, i.Key, e); }" />
+                            <input type="@(_show ? "text" : "password")" autocomplete="new-password" spellcheck="false" placeholder="Again" aria-label="@($"New value for #{i.Key} again")" value="@_again.GetValueOrDefault(i.Key)" @oninput="e => { Link.Typed.Generated.Remove(i.Key); Enter(_again, i.Key, e); }" />
                         </fieldset>
                     }
                     <p><label><input type="checkbox" @bind="_show" /> Show what I type</label></p>
@@ -141,7 +143,7 @@
         if (_generation != Viewer.Generation || !ids.ToHashSet().SetEquals(_ids))
         {
             // What was typed was for other credentials, unless this panel only moved here.
-            if (Link.Typed.Generation != Viewer.Generation || !ids.ToHashSet().SetEquals(Link.Typed.For)) { _new.Clear(); _again.Clear(); }
+            if (Link.Typed.Generation != Viewer.Generation || !ids.ToHashSet().SetEquals(Link.Typed.For)) Link.Typed.Clear();
             (Link.Typed.For, Link.Typed.Generation) = (ids, Viewer.Generation);
             _included.Clear();
             (_ids, _generation, _show, _loaded, _plan) = (ids, Viewer.Generation, false, false, RemediationPlan.None);
@@ -167,6 +169,47 @@
 
     private void Enter(Dictionary<long, string> into, long key, ChangeEventArgs e) { into[key] = e.Value as string ?? ""; Forget(); }
 
+    /// <summary>What a script can change. The keys of one machineKey come after each other.</summary>
+    private IEnumerable<RemediationItem> Changeable => _plan.Items.Where(i => i.Places > 0).OrderBy(i => i.MachineKey?.Set ?? i.Key);
+
+    /// <summary>The keys that get the same new value: those of one site, or of a computer, on all hosts of its web farm.</summary>
+    private long SetOf(RemediationItem i) => i.MachineKey!.Set;
+
+    private List<RemediationItem> InSet(long set) => [.. Changeable.Where(i => i.MachineKey is not null && SetOf(i) == set)];
+
+    private MachineKeyChoice ChoiceFor(long set) => Link.Typed.Algorithms.GetValueOrDefault(set, MachineKeyChoice.Recommended);
+
+    private void Choose(long set, MachineKeyChoice choice)
+    {
+        Link.Typed.Algorithms[set] = choice;
+        Forget();
+        Generate(set, i => Link.Typed.Generated.Contains(i.Key)); // what a person typed stays
+    }
+
+    private void Generate(long set, Func<RemediationItem, bool>? only = null)
+    {
+        Forget();
+        try
+        {
+            foreach (var (item, key) in ChoiceFor(set).NewKeys(InSet(set).Where(i => only?.Invoke(i) != false).ToList()))
+            {
+                _new[item] = _again[item] = key;
+                Link.Typed.Generated.Add(item);
+            }
+        }
+        catch (ArgumentException ex) { _error = ex.Message; }
+    }
+
+    private RenderFragment MachineKeyBox(long set) => @<fieldset class="machine-key" @key="@($"set{set}")">
+        <legend>@MachineKeyChoice.Title(InSet(set))</legend>
+        <p class="muted">@MachineKeyChoice.Advice</p>
+        <p class="muted">@MachineKeyChoice.NowText(InSet(set))</p>
+        <label>Validation <select value="@ChoiceFor(set).Validation" @onchange="@(e => Choose(set, ChoiceFor(set) with { Validation = e.Value as string ?? "" }))">@foreach (var (v, l) in MachineKeyChoice.Validations) { <option value="@v">@l</option> }</select></label>
+        <label>Decryption <select value="@ChoiceFor(set).Decryption" @onchange="@(e => Choose(set, ChoiceFor(set) with { Decryption = e.Value as string ?? "" }))">@foreach (var (v, l) in MachineKeyChoice.Decryptions) { <option value="@v">@l</option> }</select></label>
+        <label>Compatibility mode <select value="@ChoiceFor(set).Compatibility" @onchange="@(e => Choose(set, ChoiceFor(set) with { Compatibility = e.Value as string ?? "" }))">@foreach (var (v, l) in MachineKeyChoice.Compatibilities) { <option value="@v">@l</option> }</select></label>
+        @if (!_ask) { <button @onclick="() => Generate(set)">Generate new keys</button> }
+    </fieldset>;
+
     private void Forget() { _scripts = []; _error = _saved = _added = null; }
 
     private void Changed() { Forget(); Link.DataChanged(); }
@@ -181,12 +224,13 @@
             items.RemoveAll(i => _new.GetValueOrDefault(i.Key, "").Length == 0);
         }
         if (items.Count == 0 && (_plan.Edits.Count > 0 || _plan.HandItems.Count == 0)) return false;
-        var entries = items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, _ask ? null : _new[i.Key]))
+        var entries = items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, _ask ? null : _new[i.Key]) { MachineKey = i.MachineKey is not null ? ChoiceFor(SetOf(i)) : null })
             .Concat(_plan.HandItems.Select(i => new RemediationEntry(i.CredentialIds, i.Label, null) { ByHand = true })).ToList();
         await Viewer.CheckRemediationAsync(entries);
         foreach (var e in entries) Link.Collected.Add(e);
         _new.Clear();
         _again.Clear();
+        Link.Typed.Generated.Clear();
         return true;
     }
 

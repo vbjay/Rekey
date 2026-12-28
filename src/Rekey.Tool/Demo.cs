@@ -88,7 +88,7 @@ internal static class Demo
             var rows = store.ListCredentials(new() { Host = Host });
             before = rows.ToDictionary(c => c.Id, c => c.Status);
             var plan = store.PlanRemediation(before.Keys, wholeGroup: false);
-            script = store.MakeRemediation([.. plan.Items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, i.Places == 0 ? null : NewValue(rows.First(c => c.Id == i.Key).Kind)))]).Single(s => s.Host == Host);
+            script = store.MakeRemediation([.. plan.Items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, i.Places == 0 ? null : i.MachineKey is { } key ? MachineKeyChoice.Recommended.NewKey(key) : NewValue()) { MachineKey = MachineKeyChoice.Recommended })]).Single(s => s.Host == Host);
             Console.WriteLine($"\n4. A script for {script.Places} settings. {plan.Manual.Count} places are left for a person: no script can change a private key or an archive. It says what to do there.");
         }
         var scripts = Directory.CreateDirectory(Path.Combine(folder, "remediation")).FullName;
@@ -99,7 +99,7 @@ internal static class Demo
 
         Console.WriteLine("\n5. The change.\n");
         if (await RunAsync(Script(file, "--apply"), ct) is not 0 and var failed) throw new InvalidOperationException($"The script ended with exit code {failed}; what it says above is why.");
-        Console.WriteLine($"\nBy hand: {string.Join(", ", DemoFiles.ChangeByHand(samples, () => NewValue("")))}");
+        Console.WriteLine($"\nBy hand: {string.Join(", ", DemoFiles.ChangeByHand(samples, NewValue))}");
 
         Console.WriteLine("\n6. The gatherer scans again, and the intake compares.");
         if (await RunAsync(scan, ct) is not 0 and var code) throw new InvalidOperationException($"The gatherer stopped with exit code {code}; what it says above is why.");
@@ -114,7 +114,7 @@ internal static class Demo
     }
 
     /// <summary>Made up like the old ones, so it isn't shown because it never is, not because it matters.</summary>
-    private static string NewValue(string kind) => RandomNumberGenerator.GetHexString(kind == nameof(Core.Models.CredentialKind.MachineKeyValidationKey) ? 64 : kind == nameof(Core.Models.CredentialKind.MachineKeyDecryptionKey) ? 48 : 20);
+    private static string NewValue() => RandomNumberGenerator.GetHexString(20);
 
     /// <summary>Enter means yes. Without a terminal there is nobody to ask, so the demo ends there.</summary>
     private static async Task<bool> AskAsync(string question, bool yes, CancellationToken ct)

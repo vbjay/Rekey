@@ -12,7 +12,11 @@ namespace Rekey.Store;
 /// <summary>One new value to enter: a credential, or linked ones that hold the same old secret. Linked ones with another old secret are items of their own, so a new secret never goes to a host that didn't have the old one.</summary>
 /// <param name="Key">Names the item when passing its new value: its lowest credential id.</param>
 /// <param name="Warning">Set when it is linked with another item here: which hosts would get what is entered for it.</param>
-public sealed record RemediationItem(long Key, IReadOnlyList<long> CredentialIds, string Label, int Places, string? Warning = null);
+public sealed record RemediationItem(long Key, IReadOnlyList<long> CredentialIds, string Label, int Places, string? Warning = null)
+{
+    /// <summary>Set when it is a machine key, which can be generated.</summary>
+    public RemediationMachineKey? MachineKey { get; init; }
+}
 
 /// <summary>Linked with a chosen credential, but holding another secret, so left out until a person asks for it.</summary>
 public sealed record RemediationLeftOut(long CredentialId, string Label, string Hosts);
@@ -49,6 +53,9 @@ public sealed record RemediationEntry(IReadOnlyList<long> CredentialIds, string 
 {
     /// <summary>No script can change it: the script says where it is.</summary>
     public bool ByHand { get; init; }
+
+    /// <summary>The algorithms to set beside a machine key. Null leaves them as they are.</summary>
+    public MachineKeyChoice? MachineKey { get; init; }
 
     /// <summary>What the viewers say about it in the collection.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -136,8 +143,16 @@ public sealed partial class CredentialStore
             var secrets = picked.Where(c => c.GroupId is not null).Select(c => (c.GroupId, c.ValueFingerprint)).ToHashSet();
             var groups = secrets.Select(s => s.GroupId).ToHashSet();
             var linked = all.Where(c => c.GroupId is not null && groups.Contains(c.GroupId) && !ids.Contains(c.Id) && c.Status is not (CredentialStatus.FalsePositive or CredentialStatus.AcceptedRisk)).ToList();
-            picked.AddRange(linked.Where(c => secrets.Contains((c.GroupId, c.ValueFingerprint))));
             var found = ListCredentials().Select(c => c.Id).ToHashSet(); // the new value of a rotated one isn't another login
+            // The same key in another file brings the other key of that file's machineKey, and that one can be in more files again.
+            for (var before = 0; before != picked.Count;)
+            {
+                before = picked.Count;
+                var partners = MachineKeyPartners(picked);
+                picked.AddRange(linked.Where(c => secrets.Contains((c.GroupId, c.ValueFingerprint)) || partners.Contains(c.Id) && found.Contains(c.Id)));
+                linked.RemoveAll(picked.Contains);
+                secrets.UnionWith(picked.Where(c => c.GroupId is not null).Select(c => (c.GroupId, c.ValueFingerprint)));
+            }
             leftOut = linked.Where(c => !secrets.Contains((c.GroupId, c.ValueFingerprint)) && found.Contains(c.Id)).Select(c => new RemediationLeftOut(c.Id, $"#{c.Id} {c.DisplayName}", c.Hosts)).ToList();
         }
         var (plan, old) = Build(picked.GroupBy(c => c.GroupId is { } g ? $"g{g} {c.ValueFingerprint}" : "c" + c.Id).Select(g => g.OrderBy(c => c.Id).ToList()).OrderBy(g => g[0].Id).ToList());
@@ -154,6 +169,7 @@ public sealed partial class CredentialStore
             .Where(s => itemOf.ContainsKey(s.CredentialId)).Select(s => s.Id).ToHashSet();
         var hosts = ListHosts();
         List<RemediationEdit> edits = [];
+        Dictionary<RemediationEdit, string> algorithms = [];
         List<RemediationManual> manual = [];
         foreach (var c in picked)
             foreach (var f in FindingsFor(c.Id).Where(f => now.Contains(f.Id)))
@@ -178,6 +194,7 @@ public sealed partial class CredentialStore
                 if (f.Analyzer is not ("web.config" or "appsettings.json"))
                     edits.Add(new(f.Host, windows, f.FilePath, f.Location, null, "line", null, c.Id, itemOf[c.Id]) { At = new(line, NameOnLine(f), LengthOf(c), SyntaxOf(f)) });
                 else edits.Add(new(f.Host, windows, f.FilePath, location, component, f.Analyzer == "web.config" ? "xml" : "json", userSecrets, c.Id, itemOf[c.Id]));
+                if (MachineKeyKinds.Contains(f.Kind)) algorithms[edits[^1]] = meta.GetValueOrDefault(f.Kind == MachineKeyKinds[0] ? "validation" : "decryption") ?? "";
             }
         // One script for all vaults, for the kind of computer that could read them.
         var vaultWindows = edits.Any(e => e.Vault is not null && e.Windows);
@@ -185,7 +202,7 @@ public sealed partial class CredentialStore
         string? Warning(List<CredentialRow> g) => g[0].GroupId is { } id && items.Any(o => o != g && o[0].GroupId == id)
             ? $"Linked with another one here, but its old secret is different. What you enter for it goes to: {string.Join(", ", edits.Where(e => e.Item == g[0].Id).Select(e => e.Host).Distinct())}." : null;
         return (new RemediationPlan(
-            items.Select(g => new RemediationItem(g[0].Id, g.Select(c => c.Id).ToList(), string.Join(", ", g.Select(c => $"#{c.Id} {c.DisplayName}")), edits.Count(e => e.Item == g[0].Id), edits.Any(e => e.Item == g[0].Id) ? Warning(g) : null)).ToList(),
+            WithMachineKeys(items.Select(g => new RemediationItem(g[0].Id, g.Select(c => c.Id).ToList(), string.Join(", ", g.Select(c => $"#{c.Id} {c.DisplayName}")), edits.Count(e => e.Item == g[0].Id), edits.Any(e => e.Item == g[0].Id) ? Warning(g) : null)).ToList(), picked, edits, algorithms),
             edits, manual.Distinct().ToList(), []), picked.ToDictionary(c => c.Id, c => c.SecretHash));
     }
 
@@ -268,6 +285,7 @@ public sealed partial class CredentialStore
         var (plan, old) = Build(rows.Select(x => x.Rows).ToList());
         var values = rows.ToDictionary(x => x.Rows[0].Id, x => x.Entry.Value);
         if (plan.Edits.Count + plan.Manual.Count == 0) throw new InvalidOperationException("There is no place here that a script can change.");
+        foreach (var e in entries) e.MachineKey?.Check();
         foreach (var i in plan.Items)
         {
             if (i.Places == 0 || values[i.Key] is not { } value) continue;
@@ -276,8 +294,10 @@ public sealed partial class CredentialStore
             if (value.Length == 0) throw new ArgumentException($"Enter a new value for {i.Label}.");
             if (value.Any(char.IsControl)) throw new ArgumentException($"The new value for {i.Label} has a line break or another control character in it.");
             if (value != value.Trim()) throw new ArgumentException($"The new value for {i.Label} starts or ends with a space. Many programs drop that, so it isn't accepted.");
+            if (i.MachineKey is { } key) MachineKeyChoice.CheckKey(i.Label, key, value, entries.First(e => e.CredentialIds.Contains(i.Key)).MachineKey);
             if (i.Places > 0 && plan.Edits.Where(e => e.Item == i.Key).All(e => Same(old[e.CredentialId]))) throw new ArgumentException($"The new value for {i.Label} is the one it already has.");
         }
+        CheckSets(plan.Items.Where(i => i.Places > 0).Select(i => (i, values[i.Key])));
         return (plan, old, values);
     }
 
@@ -290,6 +310,7 @@ public sealed partial class CredentialStore
         // The scripts know the old secrets only by a slow, salted hash.
         var hashes = items.SelectMany(i => i.CredentialIds).ToDictionary(id => id, id => old[id] is { } o ? SecretHash.Parse(o) : default);
         var included = items.Select(i => i.Key).ToHashSet();
+        var attributes = items.Where(i => i.MachineKey is not null).ToDictionary(i => i.Key, i => entries.First(e => e.CredentialIds.Contains(i.Key)).MachineKey?.Attributes(i.MachineKey!.Validation));
         var scripts = new List<RemediationScript>();
         // Also for hosts where all is by hand: their script lists it. There is none for a vault then, since it has no files to open.
         var groups = plan.Edits.Where(e => included.Contains(e.Item)).GroupBy(e => (e.Host, Windows: WindowsScriptForTest ?? e.Windows)).Select(g => (g.Key, Edits: g.ToList())).ToList();
@@ -303,7 +324,7 @@ public sealed partial class CredentialStore
             var json = JsonSerializer.Serialize(new
             {
                 host = hostKey.Host == VaultHost ? "" : hostKey.Host, machine = Remembered(hostKey.Host)?.Values.FirstOrDefault(v => v.StartsWith("os:", StringComparison.Ordinal))?[3..], items = here.Select(i => i.Label), manual = left.Where(_ => hostKey.Host != VaultHost).Select(m => new { file = m.File, line = m.Line, step = m.Step }),
-                edits = host.Select(e => new { file = e.File, location = e.Location, label = e.Label, vault = e.Vault, component = e.Component, kind = e.Kind, line = e.At?.Number, name = e.At?.Name, length = e.At?.Length, syntax = e.At?.Syntax, userSecrets = e.UserSecretsId, item = at[e.Item], rounds = hashes[e.CredentialId].Rounds, salt = hashes[e.CredentialId].Salt, old = hashes[e.CredentialId].Hash }),
+                edits = host.Select(e => new { file = e.File, location = e.Location, label = e.Label, vault = e.Vault, component = e.Component, kind = e.Kind, line = e.At?.Number, name = e.At?.Name, length = e.At?.Length, syntax = e.At?.Syntax, set = attributes.GetValueOrDefault(e.Item) is { Count: > 0 } a && IsMachineKey(e.Location) ? a : null, userSecrets = e.UserSecretsId, item = at[e.Item], rounds = hashes[e.CredentialId].Rounds, salt = hashes[e.CredentialId].Salt, old = hashes[e.CredentialId].Hash }),
             });
             var name = FileName(hostKey.Host, here.Count > 0 ? here : plan.Items.Where(i => i.CredentialIds.Any(id => left.Any(m => m.CredentialId == id))).ToList(), hostKey.Windows);
             var secret = string.Join(',', here.Select(i => Convert.ToBase64String(Encoding.UTF8.GetBytes(values[i.Key] ?? ""))));
@@ -317,6 +338,7 @@ public sealed partial class CredentialStore
                 "It changes only where the secret is kept. Also change the secret where it is issued (the database login, mail account, key page...).", "",
             };
             summary.AddRange(here.Select(i => $"{i.Label}: {host.Count(e => e.Item == i.Key)} place(s)"));
+            if (here.Any(i => i.MachineKey is not null)) summary.AddRange(["", MachineKeyChoice.Advice]);
             if (left.Count > 0) summary.Add("");
             summary.AddRange(left.Select(m => $"BY HAND: #{m.CredentialId} in {m.Place}: {m.Step}"));
             var text = Template(hostKey.Windows ? "remediate.ps1" : "remediate.sh").Replace("\r\n", "\n")

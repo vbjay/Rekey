@@ -163,6 +163,50 @@ public class RemediationTests
         return (p.ExitCode, o.Result + e.Result);
     }
 
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    public async Task Scripts_set_the_algorithms_of_a_machine_key_with_its_new_keys(bool shell)
+    {
+        using var dir = new TempDir();
+        var site = Directory.CreateDirectory(dir.File("site")).FullName;
+        var file = Path.Combine(site, "web.config");
+        var (v, d) = (string.Concat(Enumerable.Repeat("A1", 64)), string.Concat(Enumerable.Repeat("B2", 24)));
+        // A template in a comment, with the same keys and an odd quote, stays as it is.
+        var template = $"<!-- a \" quote <system.web><machineKey validationKey=\"{v}\" decryptionKey=\"{d}\" validation=\"MD5\" /></system.web> -->";
+        var text = $"<configuration>\n  {template}\n  <system.web>\n    <machineKey decryptionKey='{d}'\n      validation=\"SHA1\" validationKey=\"{v}\" />\n    {template}\n  </system.web>\n</configuration>\n";
+        File.WriteAllText(file, text);
+        using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
+        store.WindowsScriptForTest = !shell;
+        store.Ingest(await Scan(site));
+        var plan = store.PlanRemediation([store.ListCredentials()[0].Id], true);
+        Assert.Equal(2, plan.Items.Count);
+        Assert.Contains(plan.Items, i => i.MachineKey!.Now.SequenceEqual(["SHA1"]));
+        var choice = new MachineKeyChoice("HMACSHA512", "AES-192", "Framework45");
+        var values = plan.Items.ToDictionary(i => i.MachineKey!.Validation, i => choice.NewKey(i.MachineKey!));
+        var script = Assert.Single(store.MakeRemediation([.. plan.Items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, values[i.MachineKey!.Validation]) { MachineKey = choice })]));
+
+        var dry = Run(script, dir.File("run"), apply: false, shell);
+        Assert.True(dry.Code == 0, dry.Output);
+        Assert.Contains("validation=\"SHA1\"", dry.Output);
+        Assert.Contains("validation=\"HMACSHA512\"", dry.Output);
+        Assert.DoesNotContain(v, dry.Output);
+        Assert.Equal(text, File.ReadAllText(file));
+
+        var real = Run(script, dir.File("run"), apply: true, shell);
+        Assert.True(real.Code == 0, real.Output);
+        var after = File.ReadAllText(file);
+        Assert.Equal(2, Regex.Count(after, Regex.Escape(template)));
+        var key = XDocument.Parse(after).Descendants("machineKey").Single();
+        Assert.Equal((values[true], values[false], "HMACSHA512", "AES", "Framework45"),
+            (key.Attribute("validationKey")!.Value, key.Attribute("decryptionKey")!.Value, key.Attribute("validation")!.Value, key.Attribute("decryption")!.Value, key.Attribute("compatibilityMode")!.Value));
+
+        Assert.Equal(0, Run(script, dir.File("run"), apply: true, shell).Code); // again: nothing left to do
+        Assert.Equal(after, File.ReadAllText(file));
+        File.WriteAllText(file, after.Replace("HMACSHA512", "SHA1")); // the keys are there already, the algorithm isn't
+        Assert.Equal(0, Run(script, dir.File("run"), apply: true, shell).Code);
+        Assert.Equal(after, File.ReadAllText(file));
+    }
+
     // Every secret is old-something. A * says how a value with quotes and the like ends up there: written, or left to a person when quoting isn't certain.
     private static readonly (string File, string Text)[] AnyFiles =
     [

@@ -18,7 +18,7 @@ public sealed class RemediationCard : Decorator
     private readonly TextBlock _about = new() { FontSize = 16, FontWeight = FontWeight.SemiBold, Foreground = Look.Title, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _error = new() { Foreground = Bad, TextWrapping = TextWrapping.Wrap, IsVisible = false };
     private readonly RadioButton _all = new() { GroupName = "remedy-scope", IsChecked = true }, _one = new() { GroupName = "remedy-scope" };
-    private readonly StackPanel _pick = new() { Spacing = 2, IsVisible = false }, _covers = new() { Spacing = 2 }, _others = new() { Spacing = 4 };
+    private readonly StackPanel _pick = new() { Spacing = 2, IsVisible = false }, _covers = new() { Spacing = 2 }, _others = new() { Spacing = 4 }, _machineKeys = new() { Spacing = 8 };
     private readonly List<RemediationLeftOut> _included = []; // with another secret, but asked for
     private readonly StackPanel _body = new() { Spacing = 8, Margin = new Thickness(14) }, _inputs = new() { Spacing = 8 }, _places = new() { Spacing = 4 }, _results = new() { Spacing = 6 };
     private readonly CheckBox _group = new() { Content = "Also the credentials linked with them", IsChecked = true }, _ask = new() { Content = "Keep the new values out of the scripts; they ask when they run" }, _show = new() { Content = "Show what I type" };
@@ -26,6 +26,8 @@ public sealed class RemediationCard : Decorator
     private readonly RemediationCollection _collected = new();
     private readonly StackPanel _collection = new() { Spacing = 4 };
     private readonly Dictionary<long, (TextBox New, TextBox Again)> _boxes = [];
+    private readonly Dictionary<long, MachineKeyChoice> _algorithms = []; // by set of machine keys
+    private readonly Dictionary<long, string> _generated = []; // not typed, so other algorithms can replace them
     private IReadOnlyCollection<long> _ids = [], _selected = [];
     private long? _open;
     private RemediationPlan _plan = RemediationPlan.None;
@@ -43,14 +45,14 @@ public sealed class RemediationCard : Decorator
         _add.Click += async (_, _) => await AddAsync();
         _generate.Click += async (_, _) => await GenerateAsync();
         _group.IsCheckedChanged += async (_, _) => { if (_group.IsChecked != true) _included.Clear(); Forget(); await LoadAsync(); };
-        _ask.IsCheckedChanged += (_, _) => { Forget(); _inputs.IsVisible = _show.IsVisible = _ask.IsChecked != true; };
+        _ask.IsCheckedChanged += (_, _) => { Forget(); Asked(); };
         _pick.Children.AddRange([Text("Remediate", bold: true), _all, _one]);
         _one.IsCheckedChanged += async (_, _) => await UseAsync();
         _show.IsCheckedChanged += (_, _) => { foreach (var (a, b) in _boxes.Values) a.PasswordChar = b.PasswordChar = Hidden; };
         _body.Children.AddRange([
             _about,
             new Border { Background = Brush.Parse("#fdecea"), BorderBrush = Bad, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 12), Child = steps },
-            _pick, _covers, _error, _group, _others, _ask, _inputs, _show, _places, _add, _collection, _generate, _results,
+            _pick, _covers, _error, _group, _others, _ask, _machineKeys, _inputs, _show, _places, _add, _collection, _generate, _results,
         ]);
         Child = _body;
         AttachedToVisualTree += async (_, _) => await LoadAsync();
@@ -103,6 +105,9 @@ public sealed class RemediationCard : Decorator
     private void Clear()
     {
         _boxes.Clear();
+        _algorithms.Clear();
+        _generated.Clear();
+        _machineKeys.Children.Clear();
         _included.Clear();
         _others.Children.Clear();
         _inputs.Children.Clear();
@@ -122,7 +127,7 @@ public sealed class RemediationCard : Decorator
     private void Draw()
     {
         Forget();
-        var items = _plan.Items.Where(i => i.Places > 0).ToList();
+        var items = _plan.Items.Where(i => i.Places > 0).OrderBy(i => i.MachineKey?.Set ?? i.Key).ToList(); // the keys of one machineKey after each other
         _covers.Children.Clear();
         if (_ids.Count > 0) _covers.Children.Add(Text("To enter now:", bold: true));
         _covers.Children.AddRange(_plan.Items.Select(i => Text($"• {i.Label}  " + (i.Places == 0 ? "(by hand, see below)" : $"({i.Places} place(s))"))));
@@ -148,6 +153,7 @@ public sealed class RemediationCard : Decorator
             Grid.SetColumn(box.Again, 2);
             _inputs.Children.Add(row);
         }
+        DrawMachineKeys();
         _places.Children.Clear();
         if (_plan.Edits.Count > 0) _places.Children.Add(Text("What the scripts change (back up the files first)", bold: true));
         else if (_ids.Count > 0) _places.Children.Add(Text("There is no place here that a script can change.", color: Look.Muted));
@@ -165,9 +171,81 @@ public sealed class RemediationCard : Decorator
         if (_plan.HandItems.Count > 0) _places.Children.Add(Text("The script for a host lists these too, with commands to go to the folder and open the file.", color: Look.Muted));
         _ask.IsVisible = items.Count > 0;
         _add.IsVisible = items.Count + _plan.HandItems.Count > 0;
-        _inputs.IsVisible = _show.IsVisible = items.Count > 0 && _ask.IsChecked != true;
+        Asked();
         DrawCollection();
     }
+
+    private void Asked()
+    {
+        _inputs.IsVisible = _show.IsVisible = _boxes.Count > 0 && _ask.IsChecked != true;
+        foreach (var b in _machineKeys.Children.OfType<Border>().Select(b => b.Child).OfType<StackPanel>().SelectMany(p => p.Children).OfType<Button>()) b.IsVisible = _ask.IsChecked != true; // there is nothing to fill in then
+    }
+
+    /// <summary>The keys that get the same new value: those of one site, or of a computer, on all hosts of its web farm.</summary>
+    private long SetOf(RemediationItem i) => i.MachineKey!.Set;
+
+    private List<RemediationItem> MachineKeys => [.. _plan.Items.Where(i => i.Places > 0 && i.MachineKey is not null).OrderBy(i => i.MachineKey!.Set)];
+
+    /// <summary>Those whose key wasn't typed.</summary>
+    private List<RemediationItem> Generated(IEnumerable<RemediationItem> keys) =>
+        [.. keys.Where(k => _boxes.TryGetValue(k.Key, out var b) && _generated.GetValueOrDefault(k.Key) is { } g && b.New.Text == g && b.Again.Text == g)];
+
+    private void DrawMachineKeys()
+    {
+        _machineKeys.Children.Clear();
+        _machineKeys.Children.AddRange(MachineKeys.GroupBy(SetOf).Select(g => MachineKeyBox(g.Key, [.. g])));
+        Asked();
+    }
+
+    private MachineKeyChoice ChoiceFor(long set) => _algorithms.GetValueOrDefault(set, MachineKeyChoice.Recommended);
+
+    /// <summary>The algorithms for the keys of one machineKey, and the button that makes new ones.</summary>
+    private Border MachineKeyBox(long set, List<RemediationItem> keys)
+    {
+        var make = new Button { Content = "Generate new keys" };
+        make.Click += async (_, _) => await GenerateKeysAsync(set, keys);
+        ComboBox Pick(string name, IReadOnlyList<(string Value, string Label)> from, string now, Func<string, MachineKeyChoice> with)
+        {
+            var box = new ComboBox { ItemsSource = from.Select(f => f.Label).ToList(), SelectedIndex = from.ToList().FindIndex(f => f.Value == now), HorizontalAlignment = HorizontalAlignment.Stretch };
+            Avalonia.Automation.AutomationProperties.SetName(box, $"{name} for the machine key");
+            box.SelectionChanged += async (_, _) =>
+            {
+                if (box.SelectedIndex < 0) return;
+                _algorithms[set] = with(from[box.SelectedIndex].Value);
+                Forget();
+                // What a person typed stays.
+                await GenerateKeysAsync(set, Generated(keys));
+            };
+            return box;
+        }
+        var choice = ChoiceFor(set);
+        return new()
+        {
+            Background = Brush.Parse("#eaf4fd"), CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 10),
+            Child = new StackPanel
+            {
+                Spacing = 6,
+                Children =
+                {
+                    Text(MachineKeyChoice.Title(keys), bold: true), Text(MachineKeyChoice.Advice, 12, color: Look.Muted), Text(MachineKeyChoice.NowText(keys), 12, color: Look.Muted),
+                    Text("Validation"), Pick("Validation", MachineKeyChoice.Validations, choice.Validation, v => ChoiceFor(set) with { Validation = v }),
+                    Text("Decryption"), Pick("Decryption", MachineKeyChoice.Decryptions, choice.Decryption, v => ChoiceFor(set) with { Decryption = v }),
+                    Text("Compatibility mode"), Pick("Compatibility mode", MachineKeyChoice.Compatibilities, choice.Compatibility, v => ChoiceFor(set) with { Compatibility = v }),
+                    make,
+                },
+            },
+        };
+    }
+
+    private Task GenerateKeysAsync(long set, List<RemediationItem> keys) => Try(() =>
+    {
+        foreach (var (item, key) in ChoiceFor(set).NewKeys(keys))
+        {
+            var (a, b) = _boxes[item];
+            a.Text = b.Text = _generated[item] = key;
+        }
+        return Task.CompletedTask;
+    });
 
     private TextBox Box(string hint, long key)
     {
@@ -218,10 +296,11 @@ public sealed class RemediationCard : Decorator
             items.RemoveAll(i => string.IsNullOrEmpty(_boxes[i.Key].New.Text));
         }
         if (items.Count == 0 && (_plan.Edits.Count > 0 || _plan.HandItems.Count == 0)) return false;
-        var entries = items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, ask ? null : _boxes[i.Key].New.Text))
+        var entries = items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, ask ? null : _boxes[i.Key].New.Text) { MachineKey = i.MachineKey is not null ? ChoiceFor(SetOf(i)) : null })
             .Concat(_plan.HandItems.Select(i => new RemediationEntry(i.CredentialIds, i.Label, null) { ByHand = true })).ToList();
         await _viewer.CheckRemediationAsync(entries);
         foreach (var e in entries) _collected.Add(e);
+        _generated.Clear();
         foreach (var (a, b) in _boxes.Values)
         {
             // Without the change event, which comes later and would clear the scripts made now.

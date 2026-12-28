@@ -361,6 +361,29 @@ def change_line(text, edit, new):
     return text, 'done' if done else 'other', [], None
 
 
+def set_attributes(text, at, wanted):
+    """Gives the element that has a value at this place these attributes too. Returns the text and what differs."""
+    tag = next(m for m in TAG.finditer(text) if m.start() < at < m.end())
+    have, end = {}, at
+    for a in re.finditer(r'''([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')''', tag.group('attributes')):
+        g = 2 if a.group(2) is not None else 3
+        start, stop_at = tag.start('attributes') + a.start(g), tag.start('attributes') + a.end(g)
+        have[a.group(1)] = start, stop_at
+        if start == at:
+            end = stop_at + 1
+    edits, diff = [], []
+    for name, value in wanted.items():
+        s, e = have.get(name, (end, end))
+        now = expand(text[s:e], 'xml')[0]
+        if name in have and now == value:
+            continue
+        edits.append((s, e, value if name in have else ' %s="%s"' % (name, value)))
+        diff.append((text.count('\n', 0, s) + 1, '%s="%s"' % (name, now) if name in have else '(no %s)' % name, '%s="%s"' % (name, value)))
+    for s, e, new in sorted(edits, reverse=True):
+        text = text[:s] + new + text[e:]
+    return text, diff
+
+
 def change(text, edit, new):
     """Returns the file's text with the new value in place, and what it found there."""
     kind = edit['kind']
@@ -373,9 +396,11 @@ def change(text, edit, new):
     diff, final = [], None
     for start, end in sorted(spans, reverse=True):
         value, where = expand(text[start:end], kind)
+        holds = False
         for s, e, plain, how, outer in sorted(find_secrets(value, edit.get('component')), reverse=True):
             if pairs(plain) == new:
                 done += 1
+                holds = True
             elif is_old(pairs(plain), edit):
                 a, b = start + where[s], start + where[e]
                 written = protect(spell(new, how, outer), kind)
@@ -386,7 +411,12 @@ def change(text, edit, new):
                 text = text[:a] + written + text[b:]
                 final = value[:s] + spell(new, how, outer) + value[e:]
                 changed += 1
+                holds = True
                 break
+        if holds and edit.get('set'):
+            text, more = set_attributes(text, start, edit['set'])
+            diff += more
+            changed += 1 if more else 0
     return text, 'change' if changed else 'done' if done else 'other', sorted(diff), final
 
 

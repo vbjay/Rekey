@@ -151,6 +151,12 @@ internal sealed class TypedSecrets
     public int Generation { get; set; }
     public Dictionary<long, string> New { get; } = [];
     public Dictionary<long, string> Again { get; } = [];
+    /// <summary>The algorithms picked for a set of machine keys.</summary>
+    public Dictionary<long, MachineKeyChoice> Algorithms { get; } = [];
+    /// <summary>Values that weren't typed but generated, so other algorithms can replace them.</summary>
+    public HashSet<long> Generated { get; } = [];
+
+    public void Clear() { New.Clear(); Again.Clear(); Algorithms.Clear(); Generated.Clear(); }
 }
 
 /// <summary>Finds the link of a list by the id its browser tab keeps. One is forgotten when its last tab closes.</summary>

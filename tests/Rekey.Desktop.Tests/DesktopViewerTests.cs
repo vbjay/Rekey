@@ -93,6 +93,37 @@ public class DesktopViewerTests
 
     /// <summary>Renders each tab headlessly. Set REKEY_SCREENSHOTS to a folder to keep the PNGs.</summary>
     [AvaloniaFact]
+    public async Task Machine_keys_are_generated_for_the_chosen_algorithm()
+    {
+        var file = Path.Combine(Path.GetTempPath(), "rekey-machine-key-" + Guid.NewGuid().ToString("N") + ".db");
+        using var store = CredentialStore.Open(file, "test-db-key-not-real");
+        Finding Key(string name, CredentialKind kind, int length) => new() { Analyzer = "web.config", FilePath = @"C:\inetpub\shop\web.config", Location = "configuration/system.web/machineKey/@" + name, Name = name, Kind = kind, Value = new string('A', length) };
+        store.Ingest(new GatherBundle { Host = new HostInfo { MachineName = "WEB01" }, Findings = [Key("validationKey", CredentialKind.MachineKeyValidationKey, 128), Key("decryptionKey", CredentialKind.MachineKeyDecryptionKey, 64)] });
+        using var viewer = new FindingsViewer(store);
+        var card = new RemediationCard(viewer);
+        var window = new Window { Content = new ScrollViewer { Content = card }, Width = 700, Height = 1300 };
+        window.Show();
+        async Task Settle() { for (var i = 0; i < 4; i++) { Avalonia.Threading.Dispatcher.UIThread.RunJobs(); await Task.Delay(50); } }
+        await card.ForAsync([], store.ListCredentials()[0].Id);
+        await Settle();
+        string[] Boxes() => [.. card.GetVisualDescendants().OfType<TextBox>().Where(b => b.IsEffectivelyVisible).Select(b => b.Text ?? "")];
+        Assert.Equal(4, Boxes().Length); // both keys, although only one was picked
+        var make = card.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Generate new keys");
+        make.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await Settle();
+        var first = Boxes();
+        Assert.Equal([64, 64, 128, 128], first.Select(b => b.Length).Order());
+        card.GetVisualDescendants().OfType<ComboBox>().Single(c => Avalonia.Automation.AutomationProperties.GetName(c)!.StartsWith("Decryption", StringComparison.Ordinal)).SelectedIndex = 2;
+        await Settle();
+        Assert.Equal([32, 32, 128, 128], Boxes().Select(b => b.Length).Order());
+        if (Environment.GetEnvironmentVariable("REKEY_SCREENSHOTS") is { Length: > 0 } outDir) { using var fs = File.Create(Path.Combine(outDir, "desktop-machine-key.png")); window.CaptureRenderedFrame()!.Save(fs, PngBitmapEncoderOptions.Default); }
+        card.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Generate scripts").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await Settle();
+        Assert.Contains(card.GetVisualDescendants().OfType<TextBlock>(), t => t.Text?.StartsWith("remediate-WEB01", StringComparison.Ordinal) == true);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public async Task Renders_every_tab_with_findings()
     {
         var dir = Path.Combine(Path.GetTempPath(), "rekey-desktop-" + Guid.NewGuid().ToString("N"));
