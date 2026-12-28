@@ -827,9 +827,38 @@ public sealed class MainWindow : Window
                 Card("Export", _exportPassword, _exportRepeat, Wide(Btn("Export project", () => ExportProjectAsync(_exportPassword.Text, _exportRepeat.Text))), _saveExport, _showExport,
                         Muted("Saves the whole project, secrets included, as one encrypted file. Add a password if you'll open it on another computer or send it to someone. Without one, it can only be opened from this database."),
                         new SelectableTextBlock { Text = _viewer.ProjectsFolder, FontSize = 11, Foreground = Look.Muted, TextWrapping = TextWrapping.Wrap }),
+                ScriptCard(),
             },
         };
     }
+
+    private readonly TextBox _scriptProject = new() { MaxLength = 80 }, _scriptFolders = Lines(), _scriptHosts = Lines(), _scriptGatherers = Lines();
+    private SetupChoices? _script;
+
+    private static TextBox Lines() => new() { AcceptsReturn = true, MinHeight = 52, MaxHeight = 120 };
+
+    /// <summary>What is typed here changes only the script, not this deployment.</summary>
+    private Control ScriptCard()
+    {
+        var form = new StackPanel { Spacing = 8, IsVisible = false };
+        var make = Wide(Btn("Make a setup script", async () =>
+        {
+            _script = await _viewer.SetupChoicesAsync();
+            (_scriptProject.Text, _scriptFolders.Text, _scriptHosts.Text, _scriptGatherers.Text) = (_script.Project, string.Join('\n', _script.Folders), string.Join('\n', _script.AllowedHosts), string.Join('\n', _script.Gatherers.Select(g => g.Name)));
+            form.IsVisible = true;
+        }));
+        form.Children.AddRange([Muted("Project name"), _scriptProject, Muted("Folders of your own, one per line"), _scriptFolders, Muted("Allowed hosts, one per line"), _scriptHosts,
+            Muted("Gatherers to build, one name per line. Each is built for Windows and Linux."), _scriptGatherers,
+            Wide(Btn("Save the setup script...", async () =>
+            {
+                var text = ScriptText();
+                if (await SaveAsync("Save the setup script", SetupScript.FileName, () => Task.FromResult<Stream>(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text)))) is { } to) ProjectNotice($"Saved as {to}. How to run it is at its top.");
+            }, accent: true)), Muted("DNS suffixes, aliases and the time server are in the script as they are now.")]);
+        return Card("Setup script", Muted("Sets up an empty deployment like this one again, for example after docker compose down -v. It holds no keys or findings."), make, form);
+    }
+
+    /// <summary>The script with what is typed (also used by the headless render test).</summary>
+    public string ScriptText() => SetupScript.Write(_script!.With(_scriptProject.Text, _scriptFolders.Text, _scriptHosts.Text, _scriptGatherers.Text), DateTime.Now);
 
     private bool CanReplace => !_hasData || _saveCurrent.IsChecked == true || CredentialStore.IsDiscard(_discardWord.Text);
 

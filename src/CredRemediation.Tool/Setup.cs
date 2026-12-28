@@ -569,6 +569,18 @@ internal static class Setup
         return ListFolders(store);
     }
 
+    /// <summary>'credrem setup-script'.</summary>
+    public static int WriteScript(string dir, string? file)
+    {
+        var d = Existing(dir);
+        using var store = OpenStore(d);
+        var text = SetupScript.Write(store.SetupChoices(new GathererMaker(d, IntakeConfig.Load(d.IntakeConfig), null)), DateTime.Now);
+        if (file is null) { Console.Write(text); return 0; }
+        File.WriteAllText(file, text);
+        Console.WriteLine($"Written: {Path.GetFullPath(file)}. How to use it is at its top.");
+        return 0;
+    }
+
     /// <summary>'credrem folders remove'.</summary>
     public static int RemoveFolders(string dir, IReadOnlyCollection<string> folders)
     {

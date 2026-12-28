@@ -11,6 +11,16 @@ public sealed partial class CredentialStore
     /// <summary>As POSIX paths.</summary>
     public IReadOnlyList<string> GathererFolders() => Meta(FoldersKey) is { } json ? JsonSerializer.Deserialize<List<string>>(json) ?? [] : [];
 
+    /// <summary>What a setup script would put back.</summary>
+    /// <param name="gatherers">Null when there is no deployment beside the database: the script then builds the default one.</param>
+    public SetupChoices SetupChoices(IGatherers? gatherers)
+    {
+        var (server, certificate) = gatherers?.TimeServer ?? (SetupScript.Public, null);
+        return new(ProjectName, GathererFolders(), [.. HostsAllowed().Hosts.Select(h => h.Name)], ListDnsSuffixes(),
+            [.. ListResolutions().Where(r => r.Source == "manual" && r.Address is not null).Select(r => new SetupAlias(r.Name, r.Address!.StartsWith("name:", StringComparison.Ordinal) ? r.Address[5..] : r.Address))],
+            gatherers?.Existing is { Count: > 0 } made ? made : [new("default")], server, certificate);
+    }
+
     /// <summary>Returns how many are new.</summary>
     public int AddGathererFolders(IEnumerable<string> folders)
     {

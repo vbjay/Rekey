@@ -399,6 +399,8 @@ credrem project import --db data/findings.db Contoso-20260105-101500.credproj
 * **Meanwhile** nothing else can write: uploads wait until an export or import is done.
 * **In Docker** the files are in the `credrem_config` volume. Use **Download** in the viewers to get one out, and **From this computer** (web) or **Browse for a file** (desktop) to bring one in.
 
+**Setup script.** To start over with the same settings but new keys and no findings, make a script of them first: project name, allowed hosts, folders, DNS names, time server and gatherers. See [Back to a known good state](docs/docker.md#back-to-a-known-good-state).
+
 ## Analyzers
 
 Each analyzer finds credentials in one kind of file and knows only `CredRemediation.Core`, not the other analyzers or the rest of the gatherer. The ones it

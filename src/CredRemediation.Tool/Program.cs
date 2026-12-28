@@ -19,14 +19,20 @@ var providerOpt = new Option<StoreProvider>("--provider", "-p")
 };
 var dbKeyFileOpt = new Option<string?>("--db-key-file") { Description = $"File holding the database key. Otherwise ${Secrets.DbKeyEnv}, otherwise you are prompted.", Recursive = true };
 
-string DbTarget(ParseResult p) => DatabaseTarget.Read(p.GetValue(dbOpt) ?? throw new InvalidOperationException("--db is required for this command."));
+// Without --db: the deployment in the current folder, as in Docker.
+string? Here(ParseResult p) => p.GetValue(dbOpt) is null && File.Exists(Path.Combine("config", "intake.json")) ? Path.Combine("config", "intake.json") : null;
 
-bool IsNewSqlite(ParseResult p) => p.GetValue(providerOpt) == StoreProvider.Sqlite && !File.Exists(DbTarget(p));
+string DbTarget(ParseResult p) => p.GetValue(dbOpt) is { } db ? DatabaseTarget.Read(db)
+    : Here(p) is { } config ? IntakeConfigHost.Resolve(config).Target : throw new InvalidOperationException("--db is required for this command, or run it in a deployment's folder.");
+
+StoreProvider Provider(ParseResult p) => Here(p) is { } config ? IntakeConfig.Load(config).Provider : p.GetValue(providerOpt);
+
+bool IsNewSqlite(ParseResult p) => Provider(p) == StoreProvider.Sqlite && !File.Exists(DbTarget(p));
 
 CredentialStore OpenStore(ParseResult p, bool create = false)
 {
-    var key = Secrets.Get("Database key", Secrets.DbKeyEnv, p.GetValue(dbKeyFileOpt), confirm: create && IsNewSqlite(p));
-    var store = CredentialStore.Open(p.GetValue(providerOpt), DbTarget(p), key, createIfMissing: create);
+    var key = Here(p) is { } config ? IntakeConfigHost.Resolve(config).Key : Secrets.Get("Database key", Secrets.DbKeyEnv, p.GetValue(dbKeyFileOpt), confirm: create && IsNewSqlite(p));
+    var store = CredentialStore.Open(Provider(p), DbTarget(p), key, createIfMissing: create);
     if (GathererBuilder.InContainer && Directory.Exists("/data")) store.ProjectsFolder = "/data/projects"; // where the viewers look; the current folder is read-only there
     return store;
 }
@@ -84,10 +90,13 @@ string RequireDb(ParseResult p) => DbTarget(p);
 
 // ------------------------------------------------------------------ init / rekey
 var init = DbCommand("init", "Create a new database, or the schema in an empty server database (you choose its key).");
+var initIfMissing = new Option<bool>("--if-missing") { Description = "Do nothing (exit 0) when it exists already." };
+init.Options.Add(initIfMissing);
 init.SetAction(p =>
 {
     var path = RequireDb(p);
-    if (p.GetValue(providerOpt) == StoreProvider.Sqlite && File.Exists(path)) { Console.Error.WriteLine($"{path} already exists."); return 1; }
+    if (Provider(p) == StoreProvider.Sqlite && File.Exists(path) && p.GetValue(initIfMissing)) return 0;
+    if (Provider(p) == StoreProvider.Sqlite && File.Exists(path)) { Console.Error.WriteLine($"{path} already exists."); return 1; }
     using var s = OpenStore(p, create: true);
     Console.WriteLine($"Ready: {s.DatabasePath} ({(s.Provider == StoreProvider.Sqlite ? "SQLCipher-encrypted file" : s.Provider + "; secret values encrypted by credrem")})");
     return 0;
@@ -98,7 +107,7 @@ var newKeyFile = new Option<string?>("--new-key-file") { Description = "File hol
 rekey.Options.Add(newKeyFile);
 rekey.SetAction(p =>
 {
-    RequireDb(p);
+    if (p.GetValue(dbOpt) is null) throw new InvalidOperationException("--db is required for this command."); // a deployment keeps its key in a file, which would then be the old one
     var current = Secrets.Get("Current database key", Secrets.DbKeyEnv, p.GetValue(dbKeyFileOpt));
     using var s = CredentialStore.Open(p.GetValue(providerOpt), DbTarget(p), current, createIfMissing: false);
     s.Rekey(current, Secrets.Get("New database key", "CREDREM_NEW_DB_KEY", p.GetValue(newKeyFile), confirm: true));
@@ -836,6 +845,12 @@ var foldersList = new Command("list", "Show the list.") { dirOpt };
 foldersList.SetAction(p => Setup.ShowFolders(p.GetValue(dirOpt)!));
 folders.Subcommands.Add(foldersAdd); folders.Subcommands.Add(foldersRemove); folders.Subcommands.Add(foldersList);
 root.Subcommands.Add(folders);
+
+var setupScript = new Command("setup-script", "Write a script that sets up a new, empty deployment like this one: project name, allowed hosts, folders, DNS names, time server and gatherers. No keys or findings.") { dirOpt };
+var scriptOut = new Option<string?>("--out", "-o") { Description = "File to write. Default: the screen." };
+setupScript.Options.Add(scriptOut);
+setupScript.SetAction(p => Setup.WriteScript(p.GetValue(dirOpt)!, p.GetValue(scriptOut)));
+root.Subcommands.Add(setupScript);
 
 var timestamp = new Command("timestamp", "Show or set the time server (RFC 3161) that confirms the date of bundles carried by hand. Yours must be on a private network; --public uses free ones on the internet.") { dirOpt };
 var tsUrl = new Option<string?>("--url") { Description = "Address of the time server, e.g. http://time.corp.example.com/tsa. Asks it for a timestamp and trusts the certificate it signs with." };

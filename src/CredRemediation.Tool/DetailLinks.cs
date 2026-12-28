@@ -108,6 +108,12 @@ internal sealed class ProjectInput
     public string ImportPassword { get; set; } = "";
     public string ExportPassword { get; set; } = "";
     public string ExportRepeat { get; set; } = "";
+    /// <summary>What a setup script would put back; null until it is asked for.</summary>
+    public SetupChoices? Script { get; set; }
+    public string ScriptProject { get; set; } = "";
+    public string ScriptFolders { get; set; } = "";
+    public string ScriptHosts { get; set; } = "";
+    public string ScriptGatherers { get; set; } = "";
     public string GathererName { get; set; } = SetupDefaults.GathererName;
     public string GathererRuntime { get; set; } = GathererBuilder.DefaultRuntime;
     public string GathererHost { get; set; } = "";

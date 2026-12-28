@@ -93,6 +93,8 @@ internal sealed class FakeGatherers : IGatherers
     public IReadOnlyList<string> Folders { get; private set; } = [];
     public GathererMade Make(string name, string? runtime, string? host, IReadOnlyList<string> folders) { Folders = folders; return new("credgather.exe", $"Built {name} for {runtime} at {host}.", "/gatherers/x"); }
     public string? File { get; set; }
+    public IReadOnlyList<SetupGatherer> Existing { get; set; } = [];
+    public (string Url, string? Certificate) TimeServer { get; set; } = (SetupScript.Public, null);
     public string? FileFor(string name, string? runtime) => name == "x" ? File : null;
 }
 
@@ -158,6 +160,7 @@ public class ApiTests
         await Same(v => v.PlanRemediationAsync([linked], true));
         await Same(v => v.ProjectHasDataAsync());
         await Same(v => v.GathererAsync());
+        await Same(v => v.SetupChoicesAsync());
         await Same(v => v.MakeGathererAsync("x", "win-x64", "h"));
 
         var (w1, w2) = (await here.WarningsAsync(), await there.WarningsAsync());

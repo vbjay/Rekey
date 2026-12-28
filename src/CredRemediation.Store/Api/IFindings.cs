@@ -122,6 +122,9 @@ public interface IFindings
     [Category("Projects"), Description("Downloads an exported project.")]
     Task<Stream> OpenProjectFileAsync(string name);
 
+    [Category("Projects"), Description("What a setup script would put back in a new deployment: project name, folders, allowed hosts, DNS names, time server and gatherers. No keys or findings.")]
+    Task<SetupChoices> SetupChoicesAsync();
+
     [Category("Gatherers"), Description("Where a new gatherer would send to, or why none can be built.")]
     Task<GathererInfo> GathererAsync();
     [Category("Gatherers"), Description("The folders every new gatherer scans besides the usual places, as POSIX paths.")]
@@ -151,4 +154,8 @@ public interface IGatherers
     /// <param name="folders">Folders of your own it scans too.</param>
     GathererMade Make(string name, string? runtime, string? host, IReadOnlyList<string> folders);
     string? FileFor(string name, string? runtime);
+    /// <summary>Those that have a config, for a setup script.</summary>
+    IReadOnlyList<SetupGatherer> Existing => [];
+    /// <summary>"off", "public" or an address, and the certificate expected there.</summary>
+    (string Url, string? Certificate) TimeServer => (SetupScript.Public, null);
 }

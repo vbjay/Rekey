@@ -53,7 +53,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
 
     /// <summary>Asked again on every refresh.</summary>
     private static readonly HashSet<string> Reads = [nameof(SummaryAsync), nameof(CredentialsAsync), nameof(DetailAsync), nameof(GroupsAsync), nameof(GroupNamesAsync), nameof(HostsAsync), nameof(FarmsAsync), nameof(AllowedHostsAsync), nameof(GathererFoldersAsync),
-        nameof(BundlesAsync), nameof(SuffixesAsync), nameof(ResolutionsAsync), nameof(ProjectHasDataAsync), nameof(ProjectFilesAsync), nameof(WarningsAsync), nameof(HostWarningsAsync), nameof(QueueAsync), nameof(WatchQueueAsync)];
+        nameof(BundlesAsync), nameof(SuffixesAsync), nameof(ResolutionsAsync), nameof(ProjectHasDataAsync), nameof(ProjectFilesAsync), nameof(WarningsAsync), nameof(HostWarningsAsync), nameof(SetupChoicesAsync), nameof(QueueAsync), nameof(WatchQueueAsync)];
 
     /// <param name="call">As in the API: without Async.</param>
     public static bool IsRead(string call) => Reads.Contains(call + "Async");
@@ -495,6 +495,8 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     private static readonly SemaphoreSlim Building = new(1, 1);
 
     public Task<GathererInfo> GathererAsync() => Task.FromResult(gatherers?.Info ?? new GathererInfo("The API wasn't started from a credrem setup folder.", ""));
+
+    public Task<SetupChoices> SetupChoicesAsync() => Run(() => store.SetupChoices(gatherers));
 
     public Task<IReadOnlyList<string>> GathererFoldersAsync() => Run(store.GathererFolders);
 

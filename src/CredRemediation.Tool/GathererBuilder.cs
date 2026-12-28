@@ -1,4 +1,5 @@
 using CredRemediation.Core;
+using CredRemediation.Core.Bundles;
 using CredRemediation.Core.Logging;
 using System.Text.Json;
 using System.Runtime.InteropServices;
@@ -164,11 +165,27 @@ internal sealed class GathererMaker(Deployment? deployment, IntakeConfig? runnin
     public string Address => deployment is null || running is null ? "" : SetupDefaults.AddressOf(SetupDefaults.Before(deployment)!, running);
 
     /// <summary>Names become file and folder names.</summary>
-    internal static bool IsName(string name) => name.Length is > 0 and <= 40 && char.IsAsciiLetterOrDigit(name[0]) && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+    internal static bool IsName(string name) => SetupScript.IsGathererName(name);
 
     /// <summary>An address chosen for a config stays while it is one of this intake's names on its present port.</summary>
     private bool ReachesThisIntake(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) && !u.IsLoopback && u.Port == new Uri(Address).Port
         && SetupDefaults.Before(deployment!)!.PublicHosts.Contains(u.Host, StringComparer.OrdinalIgnoreCase);
+
+    public IReadOnlyList<SetupGatherer> Existing => deployment is null || !Directory.Exists(deployment.Gatherers) ? [] :
+        [.. Directory.GetFiles(deployment.Gatherers, "*.json").Where(f => IsName(Path.GetFileNameWithoutExtension(f))).Order(StringComparer.OrdinalIgnoreCase).Select(f =>
+        {
+            var url = GathererConfig.Load(f).IntakeUrl;
+            var host = url is not null && ReachesThisIntake(url) ? new Uri(url).Host : null;
+            return new SetupGatherer(Path.GetFileNameWithoutExtension(f), host, url is null);
+        })];
+
+    public (string Url, string? Certificate) TimeServer => running switch
+    {
+        null => (SetupScript.Public, null),
+        { TimestampUrl: null } => (SetupScript.Off, null),
+        { TimestampUrl: PublicTimeServers.Setting } => (SetupScript.Public, null),
+        var c => (c.TimestampUrl, c.TimestampCertificates.LastOrDefault(x => x != PublicTimeServers.Setting)),
+    };
 
     public string? FileFor(string name, string? runtime) =>
         deployment is not null && IsName(name) ? GathererBuilder.ProgramIn(Path.Combine(deployment.Gatherers, name), runtime ?? GathererBuilder.DefaultRuntime) : null;

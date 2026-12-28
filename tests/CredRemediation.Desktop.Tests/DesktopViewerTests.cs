@@ -670,6 +670,14 @@ public class DesktopViewerTests
         await window.ImportProjectAsync((await viewer.ProjectFilesAsync())[0].Name);
         Assert.Equal(20, (await viewer.CredentialsAsync()).Count);
         await Shot("desktop-project-imported.png");
+        await PressIn(On(window, "Make a setup script"));
+        await Settle();
+        await Until(() => On(window, "Save the setup script...").IsEffectivelyVisible);
+        On(window, "Save the setup script...").BringIntoView();
+        await Settle();
+        await Shot("desktop-setup-script.png");
+        Assert.Contains("credrem project rename 'Contoso'\n", window.ScriptText());
+        Assert.Contains("credrem build-gatherer --name default --runtime linux-x64 --current\n", window.ScriptText());
         // Get gatherer, dropped down from its button at the top: asks once while building, then shows where the file is.
         var gathererMenu = On(window, "Get gatherer ▾");
         gathererMenu.Flyout!.ShowAt(gathererMenu);

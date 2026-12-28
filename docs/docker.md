@@ -625,6 +625,33 @@ With `docker run`, stop the container and save its one volume the same way: `-v 
 
 `docker compose down -v` deletes the containers and all their volumes: keys, secrets, config, findings and logs ([encrypted ones](#encrypted-volumes) stay on their disk until you say so). The next `scripts/docker-up.sh` makes a new deployment, with the ports still in `.env`.
 
+### Back to a known good state
+
+A setup script puts the settings of a deployment back into a new, empty one: project name, allowed hosts, [folders of your own](../README.md#a-gatherer-with-its-config-built-in), DNS suffixes and aliases, and the time server. At the end it builds the gatherers, each for Windows and for Linux.
+
+Make it while the deployment is as you want it: **Project** > **Setup script** in either viewer, where you can change what goes in, or:
+
+```sh
+docker compose exec -T intake credrem setup-script > known-good.sh
+```
+
+Then, as often as you like:
+
+```sh
+docker compose down -v                                        # DELETES keys, findings and logs
+scripts/docker-up.sh                                          # new keys, on encrypted volumes
+docker compose run --rm -T intake script < known-good.sh
+docker compose restart intake api
+docker compose cp intake:/gatherers ./new-gatherers           # to copy to your servers. They hold upload tokens
+```
+
+* The script is a list of `credrem` commands without keys, passwords, tokens or findings. It does name your hosts and folders.
+* **Setup makes new keys**, so gatherers from before stop working and earlier bundles can't be opened. To keep keys and findings, use a [backup](#backup-and-restore) instead.
+* The API gets a new certificate and token too, so a desktop viewer on Windows needs the new [`desktop.json`](#how-viewers-get-the-findings).
+* `docker compose run` also works without `docker-up.sh` before it, and sets up what is missing. The new volumes are then **not encrypted**. Start the rest with `docker compose up -d`.
+* Web farms aren't in it, because they need hosts that have reported. Neither are your own analyzer packs, viewer configs or tokens.
+* It only adds. On a deployment that isn't empty, hosts and folders that aren't in the script stay.
+
 To delete the images, the settings in `.env` and leftovers too, as if it had never run:
 
 ```sh
