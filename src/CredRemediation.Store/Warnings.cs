@@ -20,6 +20,10 @@ public abstract record ViewerWarning(string Key, DateTime AtUtc)
     /// <summary>What closing it destroys, as a question to ask first; null when closing only hides it.</summary>
     public virtual string? AskBeforeClosing => null;
 
+    /// <summary>True when it is about this host.</summary>
+    public abstract bool IsAbout(string host);
+    protected static bool Same(string? a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Urgent ones come first, whatever their age.</summary>
     public virtual bool Urgent => false;
 }
@@ -28,6 +32,7 @@ public abstract record ViewerWarning(string Key, DateTime AtUtc)
 public sealed record HeldUploadWarning(HeldUpload Upload) : ViewerWarning("held:" + Upload.File, Upload.ArrivedUtc)
 {
     public override (string, string) Label => ("upload not loaded", "uploads not loaded");
+    public override bool IsAbout(string host) => Same(Upload.Host, host);
     public override bool CanClose => HeldUploads.IsBundle(Upload.File);
     public override string AskBeforeClosing => Upload.CheckIn ? "Turn this computer away? A credgather that is still waiting there stops, and nothing is gathered."
         : "Delete this bundle? It can't be undone. To get its findings after all, gather again on that computer.";
@@ -38,12 +43,14 @@ public sealed record StillInUseWarning(long CredentialId, string Name, string Wh
 {
     public override bool Urgent => true;
     public override (string, string) Label => ("rotated secret still in use", "rotated secrets still in use");
+    public override bool IsAbout(string host) => Where.StartsWith($"{CredentialStore.StillPresent}{host} in ", StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>The latest scan of a host couldn't read everything. Gone after a scan without errors.</summary>
 public sealed record ScanErrorsWarning(string Host, int Count, IReadOnlyList<string> First, DateTime AtUtc) : ViewerWarning("scan:" + Host, AtUtc)
 {
     public override (string, string) Label => ("scan with errors", "scans with errors");
+    public override bool IsAbout(string host) => Same(Host, host);
 
     // A list compares by reference, which would make every refresh look like a change.
     public bool Equals(ScanErrorsWarning? o) => o is not null && (Key, AtUtc, Count) == (o.Key, o.AtUtc, o.Count) && First.SequenceEqual(o.First);
@@ -54,6 +61,7 @@ public sealed record ScanErrorsWarning(string Host, int Count, IReadOnlyList<str
 public sealed record LimitedScanWarning(string Host, DateTime AtUtc) : ViewerWarning("rights:" + Host, AtUtc)
 {
     public override (string, string) Label => ("scan without admin rights", "scans without admin rights");
+    public override bool IsAbout(string host) => Same(Host, host);
     public string Text => "Its latest scan did not run as administrator or root, so secrets may be missing: files of other accounts and websites found by their port can be out of reach. Run the gatherer there again with those rights.";
 }
 
@@ -64,6 +72,7 @@ public sealed record AddressWarning(string Host, string Problem, DateTime AtUtc)
     public const string Section = "arrival", Field = "problem";
     public const string Advice = "The bundle was loaded. Address translation, a VPN or an old DNS entry can explain this. If none does, find out who sent it.";
     public override (string, string) Label => ("address that doesn't fit", "addresses that don't fit");
+    public override bool IsAbout(string host) => Same(Host, host);
 }
 
 /// <param name="Newest">Urgent ones first, then newest first, at most <see cref="Most"/>.</param>
@@ -87,7 +96,7 @@ public sealed record WarningList(int Total, string Heading, IReadOnlyList<Viewer
 
 public sealed partial class CredentialStore
 {
-    private const string StillPresent = "Still present on ";
+    internal const string StillPresent = "Still present on ";
 
     private const string ClosedWarnings = "closed_warnings";
 
@@ -106,13 +115,14 @@ public sealed partial class CredentialStore
         scope.Commit();
     }
 
-    internal IReadOnlyList<ViewerWarning> Warnings()
+    /// <param name="mostErrors">How many errors of a scan to list.</param>
+    internal IReadOnlyList<ViewerWarning> Warnings(int mostErrors = 5)
     {
         var closed = Closed();
-        return AllWarnings().Where(w => !closed.TryGetValue(w.Key, out var at) || at != w.AtUtc).ToList();
+        return AllWarnings(mostErrors).Where(w => !closed.TryGetValue(w.Key, out var at) || at != w.AtUtc).ToList();
     }
 
-    private List<ViewerWarning> AllWarnings()
+    private List<ViewerWarning> AllWarnings(int mostErrors = 5)
     {
         static DateTime Time(string iso) => DateTime.Parse(iso, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal);
         var found = new List<ViewerWarning>();
@@ -127,7 +137,7 @@ public sealed partial class CredentialStore
             WHERE b.error_count > 0 AND NOT EXISTS (SELECT 1 FROM bundles n WHERE n.host_id = b.host_id AND n.gathered_at > b.gathered_at)
             """).ToList())
             found.Add(new ScanErrorsWarning(b.Host, (int)b.Errors, Query<(string? Path, string? Message)>("SELECT path, message FROM gather_errors WHERE bundle_id = @id ORDER BY id", new { id = b.Id })
-                .Take(5).Select(e => $"{e.Path}: {e.Message}").ToList(), Time(b.GatheredAt)));
+                .Take(mostErrors).Select(e => $"{e.Path}: {e.Message}").ToList(), Time(b.GatheredAt)));
         // Only a bundle that says so: older gatherers and Key Vault runs don't need these rights or don't tell.
         foreach (var b in Query<(string Host, string GatheredAt, string? Roots, string? Metadata)>("""
             SELECT h.machine_name, b.gathered_at, b.roots, b.metadata FROM bundles b JOIN hosts h ON h.id = b.host_id

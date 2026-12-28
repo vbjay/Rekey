@@ -62,25 +62,8 @@
         <details class="warnings">
             <summary>@(_warnings.Total == 1 ? "1 warning" : $"{_warnings.Total} warnings"): @_warnings.Heading</summary>
             <CascadingValue Value="_warningLinks" IsFixed="true">
-                <ul class="warning-cards" tabindex="0" aria-label="Warnings">
-                    @foreach (var w in _warnings.Newest)
-                    {
-                        <li @key="w.Key">
-                            @if (w.CanClose) { <button class="warning-close" title="@(w.AskBeforeClosing is null ? "Close" : "Close and delete the bundle")" aria-label="Close this warning" @onclick="() => CloseWarningAsync(w, sure: false)">&times;</button> }
-                            <DynamicComponent Type="WarningCards.ByWarning[w.GetType()]" Parameters="@(new Dictionary<string, object> { ["Warning"] = w })" />
-                            @if (_closing == w.Key)
-                            {
-                                <div class="warning-ask" role="alertdialog">
-                                    <p>@w.AskBeforeClosing</p>
-                                    <button class="danger" @onclick="() => CloseWarningAsync(w, sure: true)">Delete bundle</button>
-                                    <button @onclick="() => _closing = null">Keep it</button>
-                                </div>
-                            }
-                        </li>
-                    }
-                </ul>
+                <WarningCardList List="_warnings" OnClose="CloseWarningAsync" />
             </CascadingValue>
-            @if (_warnings.Total > _warnings.Newest.Count) { <p class="muted">Only the newest @_warnings.Newest.Count are shown.</p> }
         </details>
     }
 
@@ -368,14 +351,11 @@
 
     private WarningList _warnings = WarningList.None;
     private WarningLinks? _warningLinks;
-    private string? _closing; // the warning whose card is asking whether to delete
 
-    private Task CloseWarningAsync(ViewerWarning w, bool sure) => Guard(async () =>
+    private Task CloseWarningAsync(ViewerWarning w) => Guard(async () =>
     {
-        if (w.AskBeforeClosing is not null && !sure) { _closing = w.Key; return; }
-        _closing = null;
         try { await Viewer.CloseWarningAsync(w); }
-        finally { _warnings = await Viewer.WarningsAsync(); }
+        finally { _warnings = await Viewer.WarningsAsync(); _link.DataChanged(); }
     });
 
     protected override void OnInitialized()

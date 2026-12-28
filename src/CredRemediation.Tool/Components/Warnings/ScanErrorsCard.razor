@@ -3,4 +3,4 @@
 <p>Its latest scan had @(Item.Count == 1 ? "1 error" : $"{Item.Count} errors"), so secrets may be missing:</p>
 <ul>@foreach (var e in Item.First) { <li>@e</li> }</ul>
 @if (Item.Count > Item.First.Count) { <p>...and @(Item.Count - Item.First.Count) more.</p> }
-<button class="link" @onclick="() => Links!.OpenHost.InvokeAsync(Item.Host)">Open host</button>
+@if (Links!.OpenHost.HasDelegate) { <button class="link" @onclick="() => Links!.OpenHost.InvokeAsync(Item.Host)">Open host</button> }

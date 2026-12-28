@@ -493,7 +493,7 @@ public sealed class MainWindow : Window
         _collapseAll = Btn("Collapse all", () => { _closedSections.UnionWith(JsonDisplay.Sections(PickedMetadata)); ShowMetadata(); return Task.CompletedTask; });
         _metadataAsText.IsCheckedChanged += (_, _) => ShowMetadata();
         _metadataScroll.Content = _metadata;
-        _hostDetail.Children.AddRange([_hostTitle, _hostFacts, _farmPart, _bundlePick, _portsPart, _metadataPart]);
+        _hostDetail.Children.AddRange([_hostTitle, _hostFacts, _hostWarnings, _farmPart, _bundlePick, _portsPart, _metadataPart]);
         foreach (var part in new[] { _portsPart, _metadataPart }) part.Resources["ExpanderContentBackground"] = Brushes.White;
         _portsPart.Content = _ports;
         _metadataPart.Content = new StackPanel { Spacing = 8, Children = { Row(_expandAll, _collapseAll, _metadataAsText), _metadataTree, _metadataScroll } };
@@ -959,17 +959,41 @@ public sealed class MainWindow : Window
         _warningsShown = list;
         _warnings.IsVisible = list.Total > 0;
         _warnings.Header = new TextBlock { Text = $"{(list.Total == 1 ? "1 warning" : $"{list.Total} warnings")}: {list.Heading}", FontWeight = FontWeight.SemiBold, Foreground = Look.Status(CredentialStatus.NeedsRotation).Text };
-        var make = new WarningCards(SelectCredentialAsync, async machine => { await ShowTabAsync("Hosts"); await SelectHostAsync(machine); },
-            w => Guard(async () =>
-            {
-                try { await _viewer.CloseWarningAsync(w); }
-                finally { ShowWarnings(await _viewer.WarningsAsync()); }
-            }), host => Guard(async () => { await _viewer.AddAllowedHostsAsync([host]); await RefreshAsync(); }));
+        var make = Cards(async machine => { await ShowTabAsync("Hosts"); await SelectHostAsync(machine); });
         var cards = new WrapPanel();
-        cards.Children.AddRange(list.Newest.Select(make.Card));
+        cards.Children.AddRange(list.Newest.Select(w => make.Card(w)));
         var rows = new StackPanel { Children = { cards } };
         if (list.Total > list.Newest.Count) rows.Children.Add(new TextBlock { Text = $"Only the newest {list.Newest.Count} are shown.", Foreground = Look.Muted });
         _warnings.Content = new ScrollViewer { MaxHeight = WarningsHeight, Content = rows, AllowAutoHide = false };
+    }
+
+    private WarningCards Cards(Func<string, Task>? openHost) => new(SelectCredentialAsync, openHost,
+        w => Guard(async () =>
+        {
+            try { await _viewer.CloseWarningAsync(w); }
+            finally
+            {
+                ShowWarnings(await _viewer.WarningsAsync());
+                await LoadHostWarningsAsync();
+            }
+        }), host => Guard(async () => { await _viewer.AddAllowedHostsAsync([host]); await RefreshAsync(); }));
+
+    /// <summary>The selected host's own warnings, on its details.</summary>
+    private readonly Expander _hostWarnings = new() { IsVisible = false, IsExpanded = true, HorizontalAlignment = HorizontalAlignment.Stretch };
+    private (string? Host, WarningList List) _hostWarningsShown = (null, WarningList.None);
+
+    private async Task LoadHostWarningsAsync()
+    {
+        if (_hostShown is not { } machine) return;
+        var list = await _viewer.HostWarningsAsync(machine);
+        if (_hostShown != machine || _hostWarningsShown.Host == machine && _hostWarningsShown.List.Same(list)) return;
+        _hostWarningsShown = (machine, list);
+        _hostWarnings.IsVisible = list.Total > 0;
+        _hostWarnings.Header = new TextBlock { Text = $"⚠ {(list.Total == 1 ? "1 warning" : $"{list.Total} warnings")}: {list.Heading}", TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.SemiBold, Foreground = Look.Status(CredentialStatus.NeedsRotation).Text };
+        var make = Cards(null);
+        var cards = new StackPanel();
+        cards.Children.AddRange(list.Newest.Select(w => make.Card(w, fill: true)));
+        _hostWarnings.Content = cards;
     }
 
     private async Task LoadTabAsync()
@@ -1324,6 +1348,7 @@ public sealed class MainWindow : Window
     {
         _hostShown = machine;
         ShowHostFarm();
+        await LoadHostWarningsAsync();
         var bundles = await _viewer.BundlesAsync(machine);
         if (_hostShown != machine) return; // another host was picked meanwhile
         if (_hostsGrid.SelectedItem is HostRow h && h.MachineName == machine)

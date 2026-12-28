@@ -23,6 +23,7 @@ The aim is to make stolen credentials worthless. It isn't to collect credentials
 
 - Reads configuration files, scripts and similar files, and picks out passwords, keys and connection strings.
 - Turns each secret it finds into a hash right away. The secret itself is never written down or sent, only the hash, its length and where it was.
+- Lists the files and folders it wasn't allowed to read, so nobody takes "nothing found" for "nothing there".
 - Records facts about the computer that help the cleanup, such as its name, its open ports, and who ran this program.
 - Looks up the server names it found in DNS, unless told not to (--no-dns).
 - Reads Azure Key Vaults only when asked to, with the login of the person running it.

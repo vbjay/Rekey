@@ -447,6 +447,8 @@ public class DesktopViewerTests
         await Shot("desktop-groups.png");
         await window.SelectHostAsync("WEB01");
         await Settle();
+        Assert.Contains(window.GetVisualDescendants().OfType<Expander>(), e => e.IsEffectivelyVisible && (e.Header as TextBlock)?.Text?.StartsWith("⚠ ") == true && !e.GetVisualDescendants().OfType<Button>().Any(b => b.Content as string == "Open host"));
+        await Shot("desktop-host-warnings.png");
         // The host is on the Details panel, and so is a credential again once one is picked.
         Control InDetails(string text) => window.GetVisualDescendants().OfType<SelectableTextBlock>().First(t => t.IsEffectivelyVisible && t.Text?.StartsWith(text) == true && !t.GetVisualAncestors().OfType<DataGrid>().Any());
         Assert.NotEmpty(InDetails("WEB01").GetVisualAncestors().OfType<Dock.Avalonia.Controls.ToolControl>());

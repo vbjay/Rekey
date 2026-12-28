@@ -6,7 +6,7 @@ using CredRemediation.Store;
 namespace CredRemediation.Desktop;
 
 /// <summary>Draws the warnings. Every kind has its own card; all share the frame.</summary>
-public sealed class WarningCards(Func<long, Task> openCredential, Func<string, Task> openHost, Func<ViewerWarning, Task> close, Func<string, Task> allowHost)
+public sealed class WarningCards(Func<long, Task> openCredential, Func<string, Task>? openHost, Func<ViewerWarning, Task> close, Func<string, Task> allowHost)
 {
     private static readonly IBrush Amber = Look.Status(CredentialStatus.NeedsRotation).Text, Red = Brush.Parse("#b3261e");
 
@@ -22,7 +22,8 @@ public sealed class WarningCards(Func<long, Task> openCredential, Func<string, T
 
     public static IReadOnlyCollection<Type> Supported => Kinds.Keys;
 
-    public Control Card(ViewerWarning w)
+    /// <param name="fill">As wide as the panel it is in, instead of all the same width.</param>
+    public Control Card(ViewerWarning w, bool fill = false)
     {
         var (edge, body) = Kinds[w.GetType()];
         var stack = new StackPanel { Spacing = 6 };
@@ -35,7 +36,7 @@ public sealed class WarningCards(Func<long, Task> openCredential, Func<string, T
         }
         return new Border
         {
-            Width = 440, Margin = new Thickness(0, 0, 10, 10), Padding = new Thickness(14, 10), Background = Brushes.White, Child = inside,
+            Width = fill ? double.NaN : 440, Margin = new Thickness(0, 0, 10, 10), Padding = new Thickness(14, 10), Background = Brushes.White, Child = inside,
             BorderBrush = edge, BorderThickness = new Thickness(4, 1, 1, 1), CornerRadius = new CornerRadius(10),
         };
     }
@@ -96,12 +97,15 @@ public sealed class WarningCards(Func<long, Task> openCredential, Func<string, T
         Top(w.Host, "Scan errors", w.AtUtc, Amber),
         Text($"Its latest scan had {(w.Count == 1 ? "1 error" : $"{w.Count} errors")}, so secrets may be missing:"),
         Text(string.Join("\n", w.First.Select(e => "• " + e)) + (w.Count > w.First.Count ? $"\n...and {w.Count - w.First.Count} more." : ""), size: 12),
-        Open("Open host", () => openHost(w.Host)),
+        .. OpenHost(w.Host),
     ];
 
-    private Control[] Address(AddressWarning w) => [Top(w.Host, "Address doesn't fit", w.AtUtc, Amber), Text(w.Problem), Text(AddressWarning.Advice), Open("Open host", () => openHost(w.Host))];
+    private Control[] Address(AddressWarning w) => [Top(w.Host, "Address doesn't fit", w.AtUtc, Amber), Text(w.Problem), Text(AddressWarning.Advice), .. OpenHost(w.Host)];
 
-    private Control[] LimitedScan(LimitedScanWarning w) => [Top(w.Host, "Limited rights", w.AtUtc, Amber), Text(w.Text), Open("Open host", () => openHost(w.Host))];
+    private Control[] LimitedScan(LimitedScanWarning w) => [Top(w.Host, "Limited rights", w.AtUtc, Amber), Text(w.Text), .. OpenHost(w.Host)];
+
+    // Not on the host's own details.
+    private Control[] OpenHost(string host) => openHost is null ? [] : [Open("Open host", () => openHost(host))];
 
     private static Control Top(string title, string tag, DateTime atUtc, IBrush color)
     {

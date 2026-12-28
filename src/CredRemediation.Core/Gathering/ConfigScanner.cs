@@ -15,6 +15,8 @@ public enum UserSecretsCliMode { Auto, On, Off }
 public sealed class ScanOptions
 {
     public List<string> Roots { get; init; } = [];
+    /// <summary>What couldn't be read while looking for the roots. Goes into the bundle too, so people see what may be missing.</summary>
+    public IReadOnlyCollection<GatherError> EarlierErrors { get; init; } = [];
     /// <summary>Larger files are skipped, and listed as such. Below it, a file over <see cref="LargeFileReader.WholeFileBytes"/> is read in pieces.</summary>
     public long MaxFileBytes { get; init; } = 2L * 1024 * 1024 * 1024;
     public HashSet<string> ExcludedDirectoryNames { get; init; } = new(StringComparer.OrdinalIgnoreCase)
@@ -97,7 +99,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
             }
             if (!Directory.Exists(root))
             {
-                errors.Add(new GatherError(root, "Root does not exist."));
+                errors.Add(new GatherError(root, "Root does not exist, or this account can't see it."));
                 continue;
             }
             options.Log?.Information("Scanning {Root}", root);
@@ -114,6 +116,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
             foreach (var file in later) await ScanFileAsync(file, options, host, files, findings, errors, seenFiles, ct);
             span.With("FilesSeen", seen - seenBefore).With("FilesAnalyzed", files.Count - filesBefore).With("Findings", findings.Count - findingsBefore);
         }
+        errors.AddRange(options.EarlierErrors.Where(e => errors.All(x => !SamePath.Equals(x.Path, e.Path))).ToList());
         Took("readFilesMs");
         timings["filesSeen"] = seen;
 
@@ -334,7 +337,11 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
                     // Don't follow junctions/symlinks: avoids loops and scanning the same tree twice.
                     if (new DirectoryInfo(d).LinkTarget is not null) continue;
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    errors.Add(new GatherError(d, ex.Message));
+                    continue;
+                }
                 pending.Push(d);
             }
         }

@@ -1,3 +1,4 @@
+using CredRemediation.Core.Models;
 using CredRemediation.Core.Metadata;
 using System.Xml;
 using System.Xml.Linq;
@@ -47,6 +48,15 @@ internal static class DefaultRoots
     }
 
     /// <summary>Physical paths of every virtual directory in applicationHost.config (sites often live outside inetpub).</summary>
+    /// <summary>What couldn't be read while looking for sites. The gatherer scans once, so one list is enough.</summary>
+    internal static System.Collections.Concurrent.ConcurrentQueue<GatherError> Problems { get; } = new();
+
+    internal static void CouldNotRead(Serilog.ILogger log, string what, Exception ex)
+    {
+        log.Warning("Could not read {Path} while looking for websites: {Error}", what, ex.Message);
+        Problems.Enqueue(new(what, "Not read while looking for websites, so sites may be missing: " + ex.Message));
+    }
+
     internal static IEnumerable<string> IisSitePaths(string applicationHostConfig, Serilog.ILogger log)
     {
         if (!File.Exists(applicationHostConfig)) return [];
@@ -63,7 +73,7 @@ internal static class DefaultRoots
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or XmlException)
         {
-            log.Warning("Could not read IIS site list from {File}: {Error}", applicationHostConfig, ex.Message);
+            CouldNotRead(log, applicationHostConfig, ex);
             return [];
         }
     }

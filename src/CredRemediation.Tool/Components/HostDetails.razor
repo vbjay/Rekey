@@ -12,6 +12,13 @@ else
         @if (_farm is not null) { <dt>Web farm</dt><dd>@_farm.Name: @string.Join(", ", _farm.Hosts)</dd> }
         <dt>Last gathered</dt><dd>@_host.LastSeen</dd>
     </dl>
+    @if (_warnings.Total > 0)
+    {
+        <details class="warnings host-warnings" open>
+            <summary>@(_warnings.Total == 1 ? "1 warning" : $"{_warnings.Total} warnings"): @_warnings.Heading</summary>
+            <CascadingValue Value="_links"><WarningCardList List="_warnings" OnClose="CloseWarningAsync" /></CascadingValue>
+        </details>
+    }
     <Differences Items="@(_farm?.Differences.Where(d => d.Values.Any(v => v.Host == _host.MachineName)) ?? [])" Open="@(id => Link.Select(id))" />
     @if (_bundles.Count > 0)
     {
@@ -59,6 +66,8 @@ else
 
     private ListLink? _joined;
     private HostRow? _host;
+    private WarningList _warnings = WarningList.None;
+    private WarningLinks? _links;
     private FarmView? _farm;
     private IReadOnlyList<BundleView> _bundles = [];
     private string? _bundleId, _error;
@@ -68,6 +77,17 @@ else
     private System.Text.Json.Nodes.JsonNode? _rest;
     private void Split() => (_ports, _rest) = (HostPorts.From(Metadata), HostPorts.Rest(Metadata));
     private System.Text.Json.Nodes.JsonNode? Metadata => (_bundles.FirstOrDefault(x => x.BundleId == _bundleId) ?? _bundles.FirstOrDefault())?.Metadata;
+
+    // No link to the host: it is the one shown here.
+    protected override void OnInitialized() => _links = new(EventCallback.Factory.Create<long>(this, id => Link.Select(id)), default,
+        EventCallback.Factory.Create<string>(this, async host => { await Viewer.AddAllowedHostsAsync([host]); await Link.EditedAsync($"{host} is allowed now."); }));
+
+    private async Task CloseWarningAsync(ViewerWarning w)
+    {
+        try { await Viewer.CloseWarningAsync(w); }
+        catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or System.Data.Common.DbException) { _error = ex.Message; return; }
+        await Link.EditedAsync(null);
+    }
 
     protected override async Task OnParametersSetAsync()
     {
@@ -88,8 +108,9 @@ else
             var host = name is null ? null : (await Viewer.HostsAsync()).FirstOrDefault(h => h.MachineName == name);
             IReadOnlyList<BundleView> bundles = host is null ? [] : await Viewer.BundlesAsync(host.MachineName);
             var farm = host?.Farm is null ? null : (await Viewer.FarmsAsync()).FirstOrDefault(f => f.Name == host.Farm);
+            var warnings = host is null ? WarningList.None : await Viewer.HostWarningsAsync(host.MachineName);
             if (Link.Host != name) return; // another one was picked meanwhile
-            (_host, _farm, _bundles, _error) = (host, farm, bundles, null);
+            (_host, _farm, _bundles, _warnings, _error) = (host, farm, bundles, warnings, null);
             if (!_bundles.Any(b => b.BundleId == _bundleId)) _bundleId = _bundles.FirstOrDefault()?.BundleId;
             Split();
         }

@@ -1,0 +1,33 @@
+@* The cards for a list of warnings, with a button to close each. Needs a cascading WarningLinks. *@
+<ul class="warning-cards" tabindex="0" aria-label="Warnings">
+    @foreach (var w in List.Newest)
+    {
+        <li @key="w.Key">
+            @if (w.CanClose) { <button class="warning-close" title="@(w.AskBeforeClosing is null ? "Close" : "Close and delete the bundle")" aria-label="Close this warning" @onclick="() => CloseAsync(w, sure: false)">&times;</button> }
+            <DynamicComponent Type="WarningCards.ByWarning[w.GetType()]" Parameters="@(new Dictionary<string, object> { ["Warning"] = w })" />
+            @if (_closing == w.Key)
+            {
+                <div class="warning-ask" role="alertdialog">
+                    <p>@w.AskBeforeClosing</p>
+                    <button class="danger" @onclick="() => CloseAsync(w, sure: true)">Delete bundle</button>
+                    <button @onclick="() => _closing = null">Keep it</button>
+                </div>
+            }
+        </li>
+    }
+</ul>
+@if (List.Total > List.Newest.Count) { <p class="muted">Only the newest @List.Newest.Count are shown.</p> }
+
+@code {
+    [Parameter, EditorRequired] public required WarningList List { get; set; }
+    [Parameter, EditorRequired] public required EventCallback<ViewerWarning> OnClose { get; set; }
+
+    private string? _closing; // the warning whose card is asking whether to delete
+
+    private Task CloseAsync(ViewerWarning w, bool sure)
+    {
+        if (w.AskBeforeClosing is not null && !sure) { _closing = w.Key; return Task.CompletedTask; }
+        _closing = null;
+        return OnClose.InvokeAsync(w);
+    }
+}

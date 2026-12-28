@@ -179,6 +179,7 @@ cmd.SetAction(async (parse, ct) =>
 
     var options = new ScanOptions
     {
+        EarlierErrors = DefaultRoots.Problems,
         Roots = roots,
         MaxFileBytes = parse.GetValue(maxMbOpt) * 1024L * 1024L,
         FollowLinkedFiles = !parse.GetValue(noLinksOpt),

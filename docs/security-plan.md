@@ -84,6 +84,7 @@ The gatherer hashes each secret in memory. Only the hash, the length, and where 
 * **Hostile files.** XML is read without DTDs, YAML aliases aren't expanded, nesting and layers of encoding have limits, every search pattern has a time limit, and large files are read in pieces.
 * **Trusted programs.** `dotnet` and `az` run by full path from a system folder, never from the current folder or from beside the gatherer. `dotnet user-secrets` is used by id only, so no project code runs.
 * **Chosen analyzers only.** Analyzer packs are fixed when the gatherer is built. A DLL put beside it is not loaded. An added pack's code sees every file it reads: add only what you trust.
+* **Says what it couldn't read.** Files, folders and web server configs that this account may not read are listed in the bundle with the reason, and the viewers show them as a warning for that host. So "nothing found" isn't mistaken for "nothing there".
 * **Nothing secret in metadata.** Names, OS, network settings, arguments, times. No environment variables. Fingerprint parts are sent as hashes, inside the encrypted bundle.
 * **Its log stays there.** The gatherer never learns where the logs are kept. `--verbose` shows steps and times, not values.
 

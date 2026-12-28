@@ -78,7 +78,7 @@ internal static partial class WebSites
                 if (service?.GetValue("ImagePath") is string image && HomeOf(image) is { } home) homes.Add(home);
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or global::System.Security.SecurityException) { log.Warning("Could not read the list of services: {Error}", ex.Message); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or global::System.Security.SecurityException) { DefaultRoots.CouldNotRead(log, "Windows services", ex); }
         var running = Listeners.OnWebPorts();
         homes.AddRange(running.Select(p => HomeOf(p.File ?? "")).OfType<string>());
         return Existing([.. InHomes(homes, log), .. running.Select(p => AppOf(p.File)).OfType<string>()]);
@@ -129,7 +129,7 @@ internal static partial class WebSites
     private static string Read(string file, Serilog.ILogger log)
     {
         try { return new FileInfo(file).Length is 0 or > 4 * 1024 * 1024 ? "" : File.ReadAllText(file); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Warning("Could not read {File} for its sites: {Error}", file, ex.Message); return ""; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { DefaultRoots.CouldNotRead(log, file, ex); return ""; }
     }
 
     private static string Whole(string path)
@@ -156,7 +156,7 @@ internal static partial class WebSites
             return Directory.EnumerateFiles(place, "*", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 4, IgnoreInaccessible = true, AttributesToSkip = 0 })
                 .Where(f => Path.GetExtension(f).ToLowerInvariant() is ".conf" or ".service" or ".vhost" or ".ini" or ".caddy" || Path.GetFileName(f) == "Caddyfile" || Path.GetFileName(Path.GetDirectoryName(f))!.StartsWith("sites-", StringComparison.Ordinal)).ToList();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Warning("Could not read {Folder}: {Error}", place, ex.Message); return []; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { DefaultRoots.CouldNotRead(log, place, ex); return []; }
     }
 
     private static bool Exists(string path) => Directory.Exists(path) || File.Exists(path);

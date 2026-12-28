@@ -157,6 +157,33 @@ public class HeldUploadTests
         Assert.Equal(0, (await viewer.WarningsAsync()).Total);
     }
 
+    [Fact]
+    public async Task A_host_shows_its_own_warnings_with_more_errors()
+    {
+        using var db = new TestDb(StoreProvider.Sqlite);
+        using var s = db.Open();
+        using var viewer = new FindingsViewer(s);
+        CredRemediation.Core.Models.GatherBundle Scan(string host, int day, int errors) => new()
+        {
+            GatheredAtUtc = DateTimeOffset.UtcNow.AddDays(day), Host = new() { MachineName = host },
+            Errors = [.. Enumerable.Range(1, errors).Select(i => new CredRemediation.Core.Models.GatherError($"/{host}/{i}", "Access denied"))],
+            Findings = [new() { Analyzer = "t", FilePath = "a.json", Location = "K", Name = "K", Kind = CredRemediation.Core.Models.CredentialKind.ApiKey, Value = "fake-" + host }],
+        };
+        s.Ingest(Scan("WEB1", -2, 0));
+        s.SetStatus([s.ListCredentials().Single().Id], CredentialStatus.Rotated, null);
+        s.Ingest(Scan("WEB1", 1, 8));
+        s.Ingest(Scan("WEB10", 1, 1));
+        Assert.Equal(3, (await viewer.WarningsAsync()).Total);
+
+        var one = await viewer.HostWarningsAsync("web1");
+        Assert.Equal("1 rotated secret still in use · 1 scan with errors", one.Heading);
+        Assert.Equal(8, one.Newest.OfType<ScanErrorsWarning>().Single().First.Count);
+        Assert.Equal("/WEB10/1: Access denied", Assert.IsType<ScanErrorsWarning>(Assert.Single((await viewer.HostWarningsAsync("WEB10")).Newest)).First.Single());
+        Assert.Equal(0, (await viewer.HostWarningsAsync("other")).Total);
+        await viewer.CloseWarningAsync(one.Newest.OfType<ScanErrorsWarning>().Single());
+        Assert.Equal("1 rotated secret still in use", (await viewer.HostWarningsAsync("WEB1")).Heading);
+    }
+
     [Theory]
     [MemberData(nameof(TestDb.Providers), MemberType = typeof(TestDb))]
     public async Task A_scan_without_admin_rights_is_a_warning_until_one_has_them(StoreProvider provider)

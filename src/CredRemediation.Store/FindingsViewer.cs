@@ -53,7 +53,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
 
     /// <summary>Asked again on every refresh.</summary>
     private static readonly HashSet<string> Reads = [nameof(SummaryAsync), nameof(CredentialsAsync), nameof(DetailAsync), nameof(GroupsAsync), nameof(GroupNamesAsync), nameof(HostsAsync), nameof(FarmsAsync), nameof(AllowedHostsAsync),
-        nameof(BundlesAsync), nameof(SuffixesAsync), nameof(ResolutionsAsync), nameof(ProjectHasDataAsync), nameof(ProjectFilesAsync), nameof(WarningsAsync), nameof(QueueAsync), nameof(WatchQueueAsync)];
+        nameof(BundlesAsync), nameof(SuffixesAsync), nameof(ResolutionsAsync), nameof(ProjectHasDataAsync), nameof(ProjectFilesAsync), nameof(WarningsAsync), nameof(HostWarningsAsync), nameof(QueueAsync), nameof(WatchQueueAsync)];
 
     /// <param name="call">As in the API: without Async.</param>
     public static bool IsRead(string call) => Reads.Contains(call + "Async");
@@ -93,6 +93,14 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         var (total, held) = inbox is null ? (0, []) : await Task.Run(() => HeldUploads.Read(inbox));
         var stored = await Run(() => store.Warnings());
         return WarningList.From([.. held.Select(h => new HeldUploadWarning(h)), .. stored], total - held.Count);
+    }
+
+    /// <summary>The same for one host, with more of what a scan couldn't read.</summary>
+    public async Task<WarningList> HostWarningsAsync(string machine)
+    {
+        var held = inbox is null ? [] : (await Task.Run(() => HeldUploads.Read(inbox))).Item2;
+        var stored = await Run(() => store.Warnings(mostErrors: 200));
+        return WarningList.From([.. held.Select(h => new HeldUploadWarning(h)).Concat(stored).Where(w => w.IsAbout(machine))]);
     }
 
     /// <summary>Only reads the inbox, so it doesn't wait for the database.</summary>

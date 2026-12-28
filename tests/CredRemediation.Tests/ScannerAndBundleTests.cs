@@ -62,8 +62,9 @@ public class ScannerTests
         using var dir = new TempDir();
         File.WriteAllText(dir.File("web.config"), "<not xml");
         var bundle = await new ConfigScanner(TestHelpers.Analyzers())
-            .ScanAsync(new ScanOptions { Roots = [dir.Path, dir.File("missing")], ResolveDns = false });
-        Assert.Equal(2, bundle.Errors.Count);
+            .ScanAsync(new ScanOptions { Roots = [dir.Path, dir.File("missing")], ResolveDns = false, EarlierErrors = [new("/etc/nginx", "denied"), new(dir.File("missing"), "reported already")] });
+        Assert.Equal(3, bundle.Errors.Count);
+        Assert.Contains(new GatherError("/etc/nginx", "denied"), bundle.Errors); // from the search for websites
     }
 
     [Fact]
