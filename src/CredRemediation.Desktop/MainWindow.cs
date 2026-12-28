@@ -1106,7 +1106,7 @@ public sealed class MainWindow : Window
         var facts = new Grid { ColumnDefinitions = new ColumnDefinitions("110,*"), RowSpacing = 4 };
         var secretRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         secretRow.Children.Add(new TextBlock { Text = c.Masked, FontFamily = _metadata.FontFamily, VerticalAlignment = VerticalAlignment.Center });
-        if (!_current.HasStoredValue) secretRow.Children.Add(Muted("(no value stored)"));
+        if (!_current.Readable) secretRow.Children.Add(Muted("(it could not be read)"));
         AddFact(facts, "Kind", new TextBlock { Text = $"{c.Kind} ({c.Confidence} confidence)" });
         AddFact(facts, "Status", new TextBlock { Text = $"{c.Status}  {c.StatusNote}{(c.RotatedAt is null ? "" : $" (rotated {c.RotatedAt})")}" });
         AddFact(facts, "Endpoint", new SelectableTextBlock { Text = c.Endpoint.Length == 0 ? "(none)" : c.Endpoint, TextWrapping = TextWrapping.Wrap });

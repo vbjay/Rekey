@@ -28,15 +28,16 @@ A program that collects credentials is dangerous in the wrong hands. These choic
 
 | It does this | Because |
 | --- | --- |
-| Encrypts everything it finds, always, for one key that isn't on the scanned computer | Whoever is still on that computer, or runs the gatherer without the key, gets nothing readable |
+| Never takes a secret along, only a slow, salted hash of it and its length | The hash is enough to see whether a secret was changed and where else it is used. It doesn't log anyone in |
+| Encrypts what it reports, always, for one key that isn't on the scanned computer | Whoever is still on that computer, or runs the gatherer without the key, gets nothing readable |
 | Sends only to private networks. There is no option to change that | Findings must not leave your network. The only internet contact is with public time servers, which get hashes; you can turn it off |
 | Never tries a password or key it finds | Finding out what an account can reach is what an attacker does. To replace it, you don't need to know |
 | Loads results only from computers a person allowed | Nobody can quietly add computers, or report in another one's name |
 | Has its config signed and built in | A gatherer that was made for you can't be pointed at someone else |
 | Runs once, visibly, and only reads. It installs nothing, doesn't spread and doesn't stay | It is a check, not an implant |
-| Never shows a secret it found, only a masked preview. There is no option to change that | Replacing a secret doesn't take knowing the old one |
+| Can't show a secret it found: it doesn't have it | Replacing a secret doesn't take knowing the old one |
 | Makes remediation scripts that change nothing until told to | The point is to replace secrets, without breaking what uses them |
-| Encrypts its own database, and with Docker its volumes | One place with all those secrets is itself a target |
+| Encrypts its own database, and with Docker its volumes | A list of which credentials are where is itself a target, and a weak password could be guessed from its hash |
 
 **What this can't do:** the source is open to whoever has it, so someone determined can build a version without these limits. They protect against misuse of the program as it is, against mistakes, and against theft of what it collected. They are no substitute for deciding who may run it.
 The [security plan](docs/security-plan.md) has the details and the known limits.
@@ -65,8 +66,8 @@ credrem ingest --db findings.db --private-key keys/credrem.key.pem bundles/   # 
 credrem list   --db findings.db --status needs_rotation
 credrem show   --db findings.db 12
 credrem mark   --db findings.db 12 --status rotated --note "CHG-1234"         # linked group moves together
-credrem export --db findings.db --out rotation.csv                            # secrets are masked
-credrem export --db findings.db --format markdown --out report.md             # full Markdown report, always masked
+credrem export --db findings.db --out rotation.csv                            # CSV; holds no secrets
+credrem export --db findings.db --format markdown --out report.md             # full Markdown report; holds no secrets
 credrem host-info --db findings.db WEB01                                      # OS, network, gatherer arguments
 ```
 
@@ -301,7 +302,7 @@ credgather --config gatherer.json --all-key-vaults --azure-subscription "Product
 
 * With `--key-vault` or `--all-key-vaults` and no `--root`, only the vaults are read. Add `--root` to scan files in the same run.
 * The account needs permission to list and get secrets. The current version of each enabled secret is read; disabled secrets and older versions are not. Each read shows up in the vault's own logs.
-* Values go only into the encrypted bundle. A key found in a config file and in a vault is treated as one only when the setting name, login or server matches too.
+* Only hashes of the values go into the bundle. A key found in a config file and in a vault is treated as one only when the setting name, login or server matches too.
 * Exit code 5: `az` is not installed. 6: the bundle was written, but some vault or secret could not be read (the reasons are printed and stored).
 
 ## Detecting rotated secrets
@@ -315,7 +316,7 @@ Run the gatherer again and ingest the new bundle. Each place (file and setting, 
 | New value, but a linked credential, or the same setting on another host of the [web farm](#web-farms-hosts-that-should-have-the-same-settings), has not changed to it yet | `in_progress`, naming the hosts. `rotated` once new bundles show that all of them have |
 | A value already marked `rotated` is found again | `needs_rotation` |
 
-* The new value gets no entry in the list and isn't counted. It is stored, encrypted, so that the next change is noticed; the credential's **Value changes** lead to it, and the status filter `current` lists such values.
+* The new value gets no entry in the list and isn't counted. Its hash is stored, so that the next change is noticed; the credential's **Value changes** lead to it, and the status filter `current` lists such values.
 * A new value that was already known as another finding keeps that entry, and still needs rotation.
 * The comparison happens at ingest. Gatherers leave no secrets or hashes behind on the target.
 * A Key Vault secret whose new value was read by a different machine than the old one becomes `in_progress` until you confirm it.
@@ -356,10 +357,10 @@ sudo sh ./remediate-lin01-5.sh --apply
 * **Azure Key Vault** secrets get one script for all vaults, to run on any computer with `az`. It uses the session `az` has, or runs
   `az login` once, then `az keyvault secret set` for each. Vault names can't contain `:`, so `Smtp:Password` is `Smtp--Password` there.
   Content type and tags are kept; an expiry date is not, and the script says so. The old version stays in the vault until you disable it.
-* **By hand:** encrypted config sections, certificates in a vault, and secrets whose value isn't stored are listed with what to do.
+* **By hand:** encrypted config sections, certificates in a vault, and secrets that couldn't be read are listed with what to do.
 
-A script holds the new secrets (base64 hides nothing), so keep it private and delete it afterwards, or tick *Keep the new values out of
-the scripts* and it asks when it runs. Its backup folder, beside the script, holds the old secrets. Scripts don't change the secret where
+A script knows the old secret only by its hash. It holds the new secrets (base64 hides nothing), so keep it private and delete it afterwards, or tick *Keep the new values out of
+the scripts* and it asks when it runs. Its backup folder, beside the script, holds the old files with the old secrets. Scripts don't change the secret where
 it is issued, and don't mark anything rotated: the next scan does that.
 
 ## Projects: new, export and import
@@ -381,6 +382,7 @@ credrem project import --db data/findings.db Contoso-20260105-101500.credproj
 * **Not part of a project:** the database key, key pair, tokens, `config/` and bundle files (`bundles/`, `inbox/processed/`). Delete old bundle files yourself.
 * **Intake:** uploads go into whichever project is open. A bundle already in `inbox/processed/` is refused as a duplicate even in a new project; move it back to `inbox/` to load it again.
 * A new project keeps your DNS suffixes and aliases unless you untick it (`--clear-dns`). An imported one brings its own.
+* **Hashes fit one key pair.** After setting up again with new keys, or after importing a project from a deployment with other keys, bundles for the current keys are refused: start a new project for them.
 * **Meanwhile** nothing else can write: uploads wait until an export or import is done.
 * **In Docker** the files are in the `credrem_config` volume. Use **Download** in the viewers to get one out, and **From this computer** (web) or **Browse for a file** (desktop) to bring one in.
 
@@ -539,13 +541,13 @@ With several rows selected (desktop) or checked (web), Details shows one credent
 * **Show Markdown** on the details panel (both viewers) shows the credential as a formatted report; switch to **Markdown text** to see or select the source. It stays on as you pick other credentials.
 * **Copy as Markdown** copies one credential.
 * **Export Markdown report** (both viewers, or `credrem export --format markdown -o report.md`) writes every credential: summary, counts by status, a table of all credentials, linked groups, hosts, web farms, then each credential's details, where it was found and history.
-* Secret values are always masked, and host-supplied text is escaped so it can't add links, images or HTML. A report is safe to attach to a ticket.
+* No secret is in a report, and host-supplied text is escaped so it can't add links, images or HTML. A report is safe to attach to a ticket.
 
 ## Security
 
 * Private networks only, with no option to turn it off. (Only hashes go out, to public time servers; `credrem setup --no-timestamp` stops that too.) For a remote site, use a VPN or carry the encrypted bundle by hand.
 * Bundles are always encrypted to the analyst's public key; the gatherer can't open its own output.
-* Secrets are encrypted in the database, masked on screen and never logged.
+* Secrets never leave the computer they are on. Bundles and the database hold a [slow, salted hash](docs/security-plan.md#hashes-instead-of-secrets) and the length; the database encrypts the hash too. Neither is shown or logged.
 * Keep a firewall in front of the intake, and never publish its port.
 
 The [security plan](docs/security-plan.md) has the threat model, every protection, an operator checklist and the known limits.

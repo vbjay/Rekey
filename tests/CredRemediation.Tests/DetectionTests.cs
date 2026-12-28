@@ -76,9 +76,9 @@ public class DetectionTests
     [Fact]
     public void Mask_never_shows_whole_value()
     {
-        Assert.DoesNotContain("SuperSecretValue", SecretHeuristics.Mask("SuperSecretValue"));
-        Assert.StartsWith("Supe", SecretHeuristics.Mask("SuperSecretValue"));
-        Assert.DoesNotContain("abc", SecretHeuristics.Mask("abc"));
+        Assert.Equal("******** (16 chars)", SecretHeuristics.Mask(16));
+        Assert.Equal("******** (3 chars)", SecretHeuristics.Mask(3));
+        Assert.Equal("", SecretHeuristics.Mask(null));
     }
 
     [Fact]

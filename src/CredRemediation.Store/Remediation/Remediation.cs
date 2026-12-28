@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using CredRemediation.Core.Analyzers;
+using CredRemediation.Core.Detection;
 using CredRemediation.Core.Gathering;
 using CredRemediation.Core.Models;
 
@@ -166,14 +167,14 @@ public sealed partial class CredentialStore
             ? $"Linked with another one here, but its old secret is different. What you enter for it goes to: {string.Join(", ", edits.Where(e => e.Item == g[0].Id).Select(e => e.Host).Distinct())}." : null;
         return (new RemediationPlan(
             items.Select(g => new RemediationItem(g[0].Id, g.Select(c => c.Id).ToList(), string.Join(", ", g.Select(c => $"#{c.Id} {c.DisplayName}")), edits.Count(e => e.Item == g[0].Id), edits.Any(e => e.Item == g[0].Id) ? Warning(g) : null)).ToList(),
-            edits, manual.Distinct().ToList(), []), picked.ToDictionary(c => c.Id, c => c.SecretValue));
+            edits, manual.Distinct().ToList(), []), picked.ToDictionary(c => c.Id, c => c.SecretHash));
     }
 
     /// <summary>What a person has to do at a place no script can change; null when one can.</summary>
     private static string? ByHand(CredentialRow c, FindingRow f, string? userSecrets, string? inside)
     {
         if (f.Kind == nameof(CredentialKind.ProtectedConfigSection)) return "It is encrypted. Decrypt the section on the host (aspnet_regiis -pdf; appcmd or IIS Manager for IIS's own files), change the secret in it, and encrypt it again.";
-        if (c.SecretValue is null) return "The old value isn't stored, so a script couldn't tell whether the setting still holds it. Change it by hand.";
+        if (c.SecretHash is null) return "The old value couldn't be read, so a script couldn't tell whether the setting still holds it. Change it by hand.";
         if (KeyVaultCollector.IsVaultPath(f.FilePath))
             return c.Kind == nameof(CredentialKind.PrivateKey) ? "It belongs to a certificate. Renew the certificate in the vault; its secret changes with it."
                 : VaultPlace(f.FilePath) is null ? "The vault or secret has a name that isn't valid in Azure. Change it by hand." : null;
@@ -201,9 +202,6 @@ public sealed partial class CredentialStore
     /// <summary>Makes shell scripts for Windows paths too, so tests can run both kinds against the same files.</summary>
     internal bool ShellOnlyForTest { get; set; }
 
-    /// <summary>How slow the hash of an old secret is. Lower only in tests, which run many scripts.</summary>
-    internal int RemediationRounds { get; set; } = 100_000;
-
     /// <summary>Throws, in words for the person entering it, when a new value can't be used.</summary>
     public void CheckRemediation(IReadOnlyList<RemediationEntry> entries) => Checked(entries);
 
@@ -220,10 +218,12 @@ public sealed partial class CredentialStore
         foreach (var i in plan.Items)
         {
             if (values[i.Key] is not { } value) continue;
+            var same = new Dictionary<string, bool>(); // linked ones share a hash, and each check is slow
+            bool Same(string? hash) => hash is not null && (same.TryGetValue(hash, out var s) ? s : same[hash] = SecretHash.Matches(hash, value));
             if (value.Length == 0) throw new ArgumentException($"Enter a new value for {i.Label}.");
             if (value.Any(char.IsControl)) throw new ArgumentException($"The new value for {i.Label} has a line break or another control character in it.");
             if (value != value.Trim()) throw new ArgumentException($"The new value for {i.Label} starts or ends with a space. Many programs drop that, so it isn't accepted.");
-            if (i.Places > 0 && plan.Edits.Where(e => e.Item == i.Key).All(e => old[e.CredentialId] == value)) throw new ArgumentException($"The new value for {i.Label} is the one it already has.");
+            if (i.Places > 0 && plan.Edits.Where(e => e.Item == i.Key).All(e => Same(old[e.CredentialId]))) throw new ArgumentException($"The new value for {i.Label} is the one it already has.");
         }
         return (plan, old, values);
     }
@@ -235,11 +235,7 @@ public sealed partial class CredentialStore
         var items = plan.Items.Where(i => i.Places > 0).ToList();
 
         // The scripts know the old secrets only by a slow, salted hash.
-        var hashes = items.SelectMany(i => i.CredentialIds).ToDictionary(id => id, id =>
-        {
-            var salt = RandomNumberGenerator.GetBytes(16);
-            return (Salt: Convert.ToBase64String(salt), Hash: old[id] is { } o ? Convert.ToBase64String(Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(o), salt, RemediationRounds, HashAlgorithmName.SHA1, 20)) : "");
-        });
+        var hashes = items.SelectMany(i => i.CredentialIds).ToDictionary(id => id, id => old[id] is { } o ? SecretHash.Parse(o) : default);
         var included = items.Select(i => i.Key).ToHashSet();
         var scripts = new List<RemediationScript>();
         foreach (var host in plan.Edits.Where(e => included.Contains(e.Item)).GroupBy(e => (e.Host, Windows: e.Windows && !ShellOnlyForTest)))
@@ -249,8 +245,8 @@ public sealed partial class CredentialStore
             var at = here.Select((i, n) => (i.Key, n)).ToDictionary(x => x.Key, x => x.n);
             var json = JsonSerializer.Serialize(new
             {
-                host = host.Key.Host == VaultHost ? "" : host.Key.Host, machine = Remembered(host.Key.Host)?.Values.FirstOrDefault(v => v.StartsWith("os:", StringComparison.Ordinal))?[3..], rounds = RemediationRounds, items = here.Select(i => i.Label),
-                edits = host.Select(e => new { file = e.File, location = e.Location, label = e.Label, vault = e.Vault, component = e.Component, kind = e.Kind, userSecrets = e.UserSecretsId, item = at[e.Item], salt = hashes[e.CredentialId].Salt, old = hashes[e.CredentialId].Hash }),
+                host = host.Key.Host == VaultHost ? "" : host.Key.Host, machine = Remembered(host.Key.Host)?.Values.FirstOrDefault(v => v.StartsWith("os:", StringComparison.Ordinal))?[3..], items = here.Select(i => i.Label),
+                edits = host.Select(e => new { file = e.File, location = e.Location, label = e.Label, vault = e.Vault, component = e.Component, kind = e.Kind, userSecrets = e.UserSecretsId, item = at[e.Item], rounds = hashes[e.CredentialId].Rounds, salt = hashes[e.CredentialId].Salt, old = hashes[e.CredentialId].Hash }),
             });
             var name = FileName(host.Key.Host, here, host.Key.Windows);
             var secret = string.Join(',', here.Select(i => Convert.ToBase64String(Encoding.UTF8.GetBytes(values[i.Key] ?? ""))));

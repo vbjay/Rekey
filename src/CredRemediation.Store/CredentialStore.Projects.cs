@@ -98,7 +98,7 @@ public sealed partial class CredentialStore
                     CopyProject(this, copy);
                     // The values stay encrypted with the project's own data key, which is locked with the database key.
                     SaveWrapped(copy._conn, copy._tx!, LoadWrapped(_conn, _tx), insert: false);
-                    foreach (var name in new[] { "project_name", "project_id", "created_at", FarmsKey })
+                    foreach (var name in new[] { "project_name", "project_id", "created_at", FarmsKey, SaltKey })
                         if (Meta(name) is { } value) copy.SetMeta(name, value);
                     scope.Commit();
                 }
@@ -161,6 +161,7 @@ public sealed partial class CredentialStore
                 SaveWrapped(_conn, _tx!, wrapped, insert: false);
                 SetMeta("project_name", name);
                 if (source.Meta(FarmsKey) is { } farms) SetMeta(FarmsKey, farms);
+                if (source.Meta(SaltKey) is { } salt) SetMeta(SaltKey, salt);
                 SetMeta("project_id", Guid.NewGuid().ToString("N"));
                 if (!Counts().SequenceEqual(source.Counts())) throw new InvalidOperationException("The import did not copy everything, so nothing was changed.");
                 scope.Commit();
@@ -176,15 +177,13 @@ public sealed partial class CredentialStore
         finally { DeleteFiles(temp); }
     }
 
-    /// <summary>Opens a copy of an exported project and reads every value in it, so a damaged file is refused before anything is replaced.</summary>
+    /// <summary>Opens a copy of an exported project and reads every credential in it, so a damaged file is refused before anything is replaced.</summary>
     private static CredentialStore OpenExported(string temp, string file, string key, bool hasPassword)
     {
         CredentialStore? source = null;
         try
         {
             source = Open(temp, key, createIfMissing: false);
-            if (source.Meta("schema_version") is var v && v != Schema.Version.ToString())
-                throw new InvalidOperationException($"{Path.GetFileName(file)} was made by a different version of credrem (format {v}, this one uses {Schema.Version}).");
             source.ListCredentials(new() { Replacements = true });
             return source;
         }
@@ -246,7 +245,7 @@ public sealed partial class CredentialStore
 
     private void Clear(bool keepDnsSettings)
     {
-        Exec("DELETE FROM meta WHERE name = @name", new { name = FarmsKey });
+        foreach (var name in new[] { FarmsKey, SaltKey }) Exec("DELETE FROM meta WHERE name = @name", new { name });
         foreach (var t in ProjectTables.Reverse())
         {
             if (keepDnsSettings && t == "dns_suffixes") continue;

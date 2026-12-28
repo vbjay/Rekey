@@ -20,5 +20,6 @@
     <ProjectReference Include="..\..\src\CredRemediation.Store\CredRemediation.Store.csproj" />
     <ProjectReference Include="..\..\src\CredRemediation.Desktop\CredRemediation.Desktop.csproj" />
     <Compile Include="..\CredRemediation.Tests\TestFiles.cs" Link="TestFiles.cs" />
+    <Compile Include="..\CredRemediation.Tests\TestHashes.cs" Link="TestHashes.cs" />
   </ItemGroup>
 </Project>

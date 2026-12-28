@@ -45,10 +45,9 @@ public class FindingsViewerTests
         Assert.NotEmpty(detail.Members);
 
         Assert.All(detail.Findings, f => Assert.NotNull(f.FileChanged));
-        var secret = store.GetCredential(linked.Id).SecretValue;
-        Assert.False(string.IsNullOrEmpty(secret));
+        var secrets = store.SecretsFor().Where(v => v.Length >= 6).ToList();
         Assert.Contains(audit.Lines, a => a.Contains($"#{linked.Id}", StringComparison.Ordinal) || a.Contains(linked.Id.ToString(), StringComparison.Ordinal));
-        Assert.DoesNotContain(audit.Lines, a => a.Contains(secret!, StringComparison.Ordinal)); // the audit line never holds the value
+        Assert.DoesNotContain(audit.Lines, a => secrets.Any(v => a.Contains(v, StringComparison.Ordinal))); // the audit line never holds the value
 
         var changed = await viewer.SetStatusAsync([linked.Id], CredentialStatus.Rotated, "ticket 1", wholeGroup: true);
         Assert.True(changed.Count >= 2);
@@ -381,18 +380,14 @@ public class MarkdownReportTests
         var (dir, viewer) = await ViewerFixture.CreateAsync();
         using var _ = dir;
         using var __ = viewer;
-        using var store = CredentialStore.Open(dir.File("viewer.db"), TestDb.Key);
         var all = await viewer.CredentialsAsync();
         var md = await MarkdownReport.FullAsync(viewer);
         Assert.StartsWith("# Credential remediation report", md);
         Assert.Contains("## Summary", md);
         Assert.Contains("## Linked groups", md);
-        foreach (var c in all)
-        {
-            Assert.Contains($"### #{c.Id} ", md);
-            var secret = store.GetCredential(c.Id).SecretValue;
-            if (secret is { Length: >= 6 }) Assert.DoesNotContain(secret, md);
-        }
+        foreach (var c in all) Assert.Contains($"### #{c.Id} ", md);
+        var scan = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false });
+        Assert.All(scan.Findings.Select(f => f.Value).OfType<string>().Where(v => v.Length >= 6), v => Assert.DoesNotContain(v, md));
 
         var one = MarkdownReport.Credential(await viewer.DetailAsync(all[0].Id));
         Assert.StartsWith($"## #{all[0].Id} ", one);

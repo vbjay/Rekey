@@ -176,7 +176,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
             await ScanLargeFileAsync(path, analyzers, options, host, files, findings, errors, span.With("Bytes", size), ct);
             return;
         }
-        var content = ReadText(path, options, errors, out var info, out var hash);
+        var content = ReadText(path, options, errors, out var info);
         if (content is null) span.Fail("not readable");
         span.With("Bytes", info is { Exists: true } ? info.Length : null).With("Analyzers", string.Join(", ", analyzers.Select(a => a.Name)));
         if (content is null) return;
@@ -193,9 +193,9 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
                 ReadLinkedFile = options.FollowLinkedFiles
                     ? linked =>
                     {
-                        var text = ReadText(linked, options, errors, out var li, out var lh);
+                        var text = ReadText(linked, options, errors, out var li);
                         if (text is not null && seenFiles.Add(linked) && li is not null)
-                            files.Add(new ScannedFile { Path = linked, Analyzer = analyzer.Name + " (linked)", Size = li.Length, LastWriteUtc = li.LastWriteTimeUtc, Sha256 = lh });
+                            files.Add(new ScannedFile { Path = linked, Analyzer = analyzer.Name + " (linked)", Size = li.Length, LastWriteUtc = li.LastWriteTimeUtc });
                         return text;
                     }
                     : null,
@@ -209,7 +209,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
                 findings.AddRange(found);
                 if (found.Count > 0 || !analyzer.IsFallback) files.Add(new ScannedFile
                 {
-                    Path = path, Analyzer = analyzer.Name, Size = info!.Length, LastWriteUtc = info.LastWriteTimeUtc, Sha256 = hash,
+                    Path = path, Analyzer = analyzer.Name, Size = info!.Length, LastWriteUtc = info.LastWriteTimeUtc,
                     FindingCount = found.Count(f => SamePath.Equals(f.FilePath, path)),
                 });
                 if (found.Count == 0) options.Log?.Debug("{Analyzer}: nothing in {Path}", analyzer.Name, path);
@@ -249,7 +249,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
             var info = new FileInfo(path);
             options.Log?.Information("  reading {Path} in pieces ({Megabytes} MB)", path, info.Length / (1024 * 1024));
             await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            var (results, hash) = await LargeFileReader.ReadAsync(file, analyzers, new FileAnalysisContext { FilePath = path, Content = "", MachineName = host.MachineName }, ct);
+            var results = await LargeFileReader.ReadAsync(file, analyzers, new FileAnalysisContext { FilePath = path, Content = "", MachineName = host.MachineName }, ct);
             foreach (var (analyzer, found, binary, error) in results)
             {
                 if (binary) continue;
@@ -261,7 +261,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
                 }
                 foreach (var f in found) options.Log?.Debug("{Analyzer}: found {Name} at {Location} in {Path}", analyzer.Name, f.Name, f.Location, f.FilePath);
                 findings.AddRange(found);
-                if (found.Count > 0 || !analyzer.IsFallback) files.Add(new ScannedFile { Path = path, Analyzer = analyzer.Name, Size = info.Length, LastWriteUtc = info.LastWriteTimeUtc, Sha256 = hash.Length > 0 ? hash : null, FindingCount = found.Count });
+                if (found.Count > 0 || !analyzer.IsFallback) files.Add(new ScannedFile { Path = path, Analyzer = analyzer.Name, Size = info.Length, LastWriteUtc = info.LastWriteTimeUtc, FindingCount = found.Count });
                 if (!analyzer.ReadsPieces) errors.Add(new GatherError(path, $"{analyzer.Name}: too large to read as a whole, so it was only searched for what can be recognized in any text. Check its other settings by hand.") { Analyzer = analyzer.Name });
                 if (found.Count > 0) options.Log?.Information("  {Findings,3} finding(s)  {Path}", found.Count, path);
             }
@@ -273,10 +273,9 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
         }
     }
 
-    private static string? ReadText(string path, ScanOptions options, List<GatherError> errors, out FileInfo? info, out string? sha256)
+    private static string? ReadText(string path, ScanOptions options, List<GatherError> errors, out FileInfo? info)
     {
         info = null;
-        sha256 = null;
         try
         {
             info = new FileInfo(path);
@@ -292,14 +291,10 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
                 return null;
             }
             if (info.Length == 0) // nothing to find, and on Linux it can be a pipe: opening one waits forever
-            {
-                sha256 = Sha256Hex.Of([]);
                 return "";
-            }
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             var bytes = new byte[fs.Length];
             fs.ReadExactly(bytes);
-            sha256 = Sha256Hex.Of(bytes);
             using var reader = TextEncoding.Open(new MemoryStream(bytes));
             return reader.ReadToEnd();
         }

@@ -119,8 +119,13 @@ public sealed record Finding
     /// <summary>The setting's own name (connection string name, appSettings key, JSON property).</summary>
     public required string Name { get; init; }
     public required CredentialKind Kind { get; init; }
-    /// <summary>The secret itself. Null for findings with no recoverable value (for example an encrypted config section).</summary>
+    /// <summary>The secret itself, only in the gatherer's memory: it is never written anywhere. Null for findings with no recoverable value (for example an encrypted config section).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
     public string? Value { get; init; }
+    /// <summary>What a bundle holds in its place (see <see cref="Detection.SecretHash"/>).</summary>
+    public string? Hash { get; init; }
+    /// <summary>How many characters the secret has. Null without a hash.</summary>
+    public int? Length { get; init; }
     /// <summary>
     /// Identity scope that makes two equal values different credentials (for example the same password used for two different SQL logins).
     /// Empty when the value alone identifies the credential (API keys, machine keys).
@@ -159,7 +164,6 @@ public sealed record ScannedFile
     public required string Analyzer { get; init; }
     public long Size { get; init; }
     public DateTimeOffset LastWriteUtc { get; init; }
-    public string? Sha256 { get; init; }
     public int FindingCount { get; init; }
 }
 

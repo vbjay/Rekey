@@ -219,7 +219,7 @@ public class ApiTests
         await using var api = await TestApi.StartAsync();
         var viewer = api.Viewer(api.Config("laptop"));
         var all = await viewer.CredentialsAsync();
-        var secrets = api.Store.ListCredentials().Select(c => c.SecretValue).OfType<string>().Where(s => s.Length >= 8).ToList();
+        var secrets = api.Store.SecretsFor().Where(s => s.Length >= 8).ToList();
         Assert.NotEmpty(secrets);
         var lists = Text(all) + Text(await viewer.GroupsAsync()) + Text(await viewer.DetailAsync(all[0].Id)) + Text(await viewer.WarningsAsync());
         Assert.All(secrets, s => Assert.DoesNotContain(s, lists));

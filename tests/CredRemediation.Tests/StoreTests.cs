@@ -56,17 +56,21 @@ public class StoreTests
         Assert.Equal(0, r2.NewCredentials);
         var stripe = s.ListCredentials(new CredentialFilter { Search = "StripeKey" }).Single();
         Assert.Equal(2, stripe.HostCount);
-        Assert.Equal("sk_test_FAKEFAKEFAKEFAKE1234", stripe.SecretValue);
+        Assert.True(stripe.Holds("sk_test_FAKEFAKEFAKEFAKE1234"));
     }
 
     [Theory]
     [MemberData(nameof(TestDb.Providers), MemberType = typeof(TestDb))]
-    public async Task No_store_values_keeps_only_masked(StoreProvider provider)
+    public async Task The_database_holds_no_secret(StoreProvider provider)
     {
         using var db = new TestDb(provider);
         using var s = db.Open();
-        s.Ingest(await ScanSamples(), storeSecretValues: false);
-        Assert.All(s.ListCredentials(), c => Assert.Null(c.SecretValue));
+        s.Ingest(await ScanSamples());
+        var secrets = s.SecretsFor().Where(v => v.Length >= 6).ToList();
+        Assert.True(secrets.Count > 5);
+        var rows = System.Text.Json.JsonSerializer.Serialize(s.ListCredentials()) + System.Text.Json.JsonSerializer.Serialize(s.ListCredentials().SelectMany(c => s.FindingsFor(c.Id)));
+        Assert.All(secrets, v => Assert.DoesNotContain(v, rows));
+        Assert.Contains(s.ListCredentials(), c => c.Holds(secrets[0]));
     }
 
     [Theory]
@@ -321,7 +325,7 @@ public class ServerProviderTests
         // Read the raw column with plain ADO.NET: values must be ciphertext, never the secret.
         using var conn = Dialect.For(provider).Open(db.Target, TestDb.Key, false);
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT secret_value FROM credentials WHERE secret_value IS NOT NULL";
+        cmd.CommandText = "SELECT secret_hash FROM credentials WHERE secret_hash IS NOT NULL";
         using var r = cmd.ExecuteReader();
         var count = 0;
         while (r.Read())

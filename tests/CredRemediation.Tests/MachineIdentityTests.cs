@@ -143,7 +143,7 @@ public class MachineIdentityTests(KeyPairFixture keys) : IClassFixture<KeyPairFi
         foreach (var forged in new[] { web, null, [] })
             Assert.StartsWith("NOT LOADED", Assert.Throws<InvalidDataException>(() => intake.IngestFile(Bundle(2, "forged", forged, "sql01"))).Message);
         Assert.Contains("future", Assert.Throws<InvalidDataException>(() => intake.IngestFile(Bundle(600000, "forged", sql))).Message);
-        Assert.Equal(CredentialStatus.NeedsRotation, s.ListCredentials().Single(c => c.SecretValue == "real").Status);
+        Assert.Equal(CredentialStatus.NeedsRotation, s.ListCredentials().Single(c => c.Holds("real")).Status);
 
         // A new project still knows the computers. The real one still works, and new hardware works once accepted.
         s.NewProject("next", new ProjectOptions { SaveCurrent = false });

@@ -36,7 +36,7 @@ public sealed record CredentialRow
     public required string Name { get; init; }
     public required string DisplayName { get; init; }
     public required string Masked { get; init; }
-    public string? SecretValue { get; init; }
+    public string? SecretHash { get; init; }
     public string? Service { get; init; }
     public string? EndpointHost { get; init; }
     public int? EndpointPort { get; init; }

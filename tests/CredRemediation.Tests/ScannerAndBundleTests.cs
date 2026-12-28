@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using CredRemediation.Core.Analyzers;
 using CredRemediation.Core.Bundles;
+using CredRemediation.Core.Detection;
 using CredRemediation.Core.Gathering;
 using CredRemediation.Core.Models;
 
@@ -51,7 +52,6 @@ public class ScannerTests
         Assert.Contains(bundle.Files, f => f.Path.EndsWith("connectionStrings.config") && f.Analyzer.Contains("linked"));
         Assert.Contains(bundle.Findings, f => f.Name == "PartnerApiKey");
         Assert.Contains(bundle.Findings, f => f.FilePath.EndsWith("appsettings.Production.json"));
-        Assert.All(bundle.Files.Where(f => !f.Analyzer.Contains("linked")), f => Assert.NotNull(f.Sha256));
         Assert.Empty(bundle.Errors);
         Assert.Equal(WslName.MachineName, bundle.Host.MachineName);
     }
@@ -109,8 +109,28 @@ public class BundleTests
 
         using var priv = BundleKeys.LoadPrivate(keys.PrivateKeyPem, "pw");
         var back = BundleSerializer.Read(bytes, priv);
-        Assert.Equal("FakeSecret1", back.Findings.Single().Value);
+        var f = back.Findings.Single();
+        Assert.Equal((null, 11), (f.Value, f.Length));
+        Assert.Equal(SecretHash.For(pub).Of("FakeSecret1"), f.Hash);
+        Assert.True(SecretHash.Matches(f.Hash!, "FakeSecret1"));
+        Assert.False(SecretHash.Matches(f.Hash!, "FakeSecret2"));
+        Assert.DoesNotContain("FakeSecret1", System.Text.Json.JsonSerializer.Serialize(Sample(), BundleSerializer.JsonOptions)); // however it is written
         Assert.Equal("WEB01", back.Host.MachineName);
+    }
+
+    [Fact]
+    public void Hashes_are_slow_differ_between_deployments_and_must_be_made_for_the_intakes_key()
+    {
+        using var a = RSA.Create(3072);
+        using var b = RSA.Create(3072);
+        Assert.NotEqual(SecretHash.For(a).Of("same"), SecretHash.For(b).Of("same"));
+        Assert.Equal(SecretHash.For(a).Of("same"), SecretHash.For(a).Of("same"));
+        using var file = new MemoryStream();
+        foreach (var bad in new[] { SecretHash.For(b).Of("x"), "x", "pbkdf2-sha1:1:AAAAAAAAAAAAAAAAAAAAAA==:AAAAAAAAAAAAAAAAAAAAAAAAAAA=", SecretHash.For(a).Of("x") + "!" })
+        {
+            var bundle = Sample() with { Findings = [Sample().Findings[0] with { Value = null, Hash = bad, Length = 1 }] };
+            Assert.Contains("wasn't made for this intake's key|malformed".Split('|'), m => Assert.Throws<InvalidDataException>(() => BundleSerializer.Read(BundleSerializer.Write(bundle, a), a)).Message.Contains(m, StringComparison.Ordinal));
+        }
     }
 
     [Fact]

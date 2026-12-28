@@ -276,7 +276,8 @@ public class IntakeEndToEndTests
 
         // Another computer was known by this name first, so this one isn't let in.
         var other = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [dir.File("appsettings.json")], ResolveDns = false });
-        other = other with { Host = other.Host with { MachineName = "WEB02", Identity = [MachineIdentity.Item("os", "other")] } };
+        // Without findings: hashes made here have fewer rounds than those of the real gatherer.
+        other = other with { Findings = [], Host = other.Host with { MachineName = "WEB02", Identity = [MachineIdentity.Item("os", "other")] } };
         using var pub = BundleKeys.LoadPublic(config.PublicKeyPem);
         Assert.True((await BundleUploader.UploadAsync(config, BundleSerializer.Write(other, pub, config.UploadToken), "t", null, 1)).Ok);
         Assert.Equal(BundleState.Loaded, (await BundleUploader.WaitForResultAsync(config, other.BundleId, TimeSpan.FromSeconds(30))).State);

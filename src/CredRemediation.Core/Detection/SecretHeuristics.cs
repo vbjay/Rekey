@@ -108,13 +108,8 @@ public static partial class SecretHeuristics
                || v[0] == '{' && v[^1] == '}' || v.Contains("$(", StringComparison.Ordinal) || v.Contains("${", StringComparison.Ordinal) || IsPlaceholder(v);
     }
 
-    /// <summary>Masks a secret for display: keeps a short prefix and the length, never the whole value.</summary>
-    public static string Mask(string? value)
-    {
-        if (string.IsNullOrEmpty(value)) return "";
-        var keep = value.Length switch { <= 6 => 0, <= 12 => 2, _ => 4 };
-        return value[..keep] + new string('*', Math.Min(8, value.Length - keep)) + $" ({value.Length} chars)";
-    }
+    /// <summary>What is shown for a secret: how long it is, and nothing of it. Its first characters would help to guess the rest.</summary>
+    public static string Mask(int? length) => length is not > 0 ? "" : $"******** ({length} chars)";
 
     [GeneratedRegex(@"^(\$\{[^}]+\}|\$\{\{[^}]+\}\}|@Microsoft\.KeyVault\(.*\)|op://.+|\$\([^)]+\)|#\{[^}]+\}#?|__[A-Za-z0-9_]+__|%[A-Za-z0-9_]+%|\{\{[^}]+\}\}|<[^>]+>|\[[A-Za-z_ ]+\])$")]
     private static partial Regex PlaceholderRegex();

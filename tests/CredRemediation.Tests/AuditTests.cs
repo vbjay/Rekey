@@ -22,7 +22,7 @@ public class AuditTests
         var viewer = api.Viewer(api.Config("alex"));
         var all = await viewer.CredentialsAsync();
         var (a, b) = (all[0].Id, all[1].Id);
-        var before = api.Store.ListCredentials().Select(c => c.SecretValue).OfType<string>().Where(v => v.Length >= 6).ToList();
+        var before = api.Store.SecretsFor().Where(v => v.Length >= 6).ToList();
         await viewer.DetailAsync(a);
         await viewer.DetailAsync(a);
         await viewer.SetStatusAsync([a], "rotated", "typed-note-with-a-password", false);

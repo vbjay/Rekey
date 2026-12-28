@@ -22,6 +22,7 @@ The aim is to make stolen credentials worthless. It isn't to collect credentials
 ## What this program does
 
 - Reads configuration files, scripts and similar files, and picks out passwords, keys and connection strings.
+- Turns each secret it finds into a hash right away. The secret itself is never written down or sent, only the hash, its length and where it was.
 - Records facts about the computer that help the cleanup, such as its name, its open ports, and who ran this program.
 - Looks up the server names it found in DNS, unless told not to (--no-dns).
 - Reads Azure Key Vaults only when asked to, with the login of the person running it.
@@ -47,11 +48,13 @@ Everything found is encrypted before it is written to disk, so this computer nev
    If the intake can't be reached, it goes on, and the bundle stays here.
 3. Timestamp: if a time server is used, it confirms when the scan started.
 4. Scan: it reads the configuration files, looks up server names, and records facts about the computer, including a fingerprint of its hardware.
-5. Encrypt: the results are compressed and encrypted with a new random key (AES-256). That key is encrypted with the public key
+5. Hash: every secret is replaced by a slow, salted hash (PBKDF2). It can show that a secret was changed or is used elsewhere, but it can't be used to
+   log in. The salt differs per deployment, so lists of hashes made in advance (rainbow tables) don't help anyone.
+6. Encrypt: the results are compressed and encrypted with a new random key (AES-256). That key is encrypted with the public key
    (RSA) that was made by whoever is handling the break-in. Only the matching private key opens the bundle, and the gatherer never has it.
-6. Sign: the upload token in the config signs the bundle, which shows which config it came from.
-7. Timestamp: if a time server is used, it confirms when the bundle was finished.
-8. Save: the bundle goes into the "bundles" folder under the current folder, or where --out says, with its SHA-256 in a file beside it.
+7. Sign: the upload token in the config signs the bundle, which shows which config it came from.
+8. Timestamp: if a time server is used, it confirms when the bundle was finished.
+9. Save: the bundle goes into the "bundles" folder under the current folder, or where --out says, with its SHA-256 in a file beside it.
 
 The computer's name, the time, and the ids of the bundle, key and token stay readable in the file. Everything found is encrypted.
 
@@ -74,8 +77,9 @@ holds the private key, and it gets its checks when it is loaded there.
 
 ## Using it responsibly
 
-Run it only on computers you are responsible for, or with permission from whoever is. A bundle holds real credentials: keep it as safe as the
-private key that opens it, and delete it when the work is done.
+Run it only on computers you are responsible for, or with permission from whoever is. A bundle holds no passwords, but it says
+which ones are where, and a weak password can be guessed from its hash. Keep it as safe as the private key that opens it, and delete it when the
+work is done.
 
 If you didn't expect to find this program here, don't run it. Tell whoever is responsible for security where you work, and show them the
 file and where it was. A program can be renamed or altered, so this text alone doesn't prove that a copy is genuine.

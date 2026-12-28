@@ -88,7 +88,7 @@ public class BundleTimestampTests
         s.AddAllowedHosts(["A"]);
         var pair = BundleKeys.Generate(null);
         using var pub = BundleKeys.LoadPublic(pair.PublicKeyPem);
-        Intake New(params string[] trusted) => new(s, () => BundleKeys.LoadPrivate(pair.PrivateKeyPem, null), true, () => [new UploadToken { Name = "a", Sha256 = UploadToken.Hash("t") }], trusted);
+        Intake New(params string[] trusted) => new(s, () => BundleKeys.LoadPrivate(pair.PrivateKeyPem, null), () => [new UploadToken { Name = "a", Sha256 = UploadToken.Hash("t") }], trusted);
         var intake = New(clock.CertificateSha256);
         async Task<GatherBundle> Started(TimeServer server) { var id = Guid.NewGuid(); return New2(id, (await BundleTimestamp.StartAsync(id, server.Url)).Timestamp); }
         GatherBundle New2(Guid id, string? start) => new() { BundleId = id, StartTimestamp = start, StartedAtUtc = DateTimeOffset.UtcNow, Host = new HostInfo { MachineName = "A", Identity = MachineIdentity.Collect() } };

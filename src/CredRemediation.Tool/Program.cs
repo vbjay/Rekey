@@ -212,7 +212,6 @@ var ingest = DbCommand("ingest", "Load one or more .credbundle files from credga
 var bundlesArg = new Argument<string[]>("bundles") { Description = "Bundle files or folders containing *.credbundle.", Arity = ArgumentArity.OneOrMore };
 var privKeyOpt = new Option<string?>("--private-key", "-k") { Description = "Private key PEM from 'credrem keygen' (needed for encrypted bundles)." };
 var privKeyPwFile = new Option<string?>("--private-key-password-file") { Description = $"File with the private key password. Otherwise ${Secrets.PrivateKeyPasswordEnv}, otherwise you are prompted." };
-var noValuesOpt = new Option<bool>("--no-store-values") { Description = "Store only fingerprints and masked previews, not the secret values." };
 var autoLinkOpt = new Option<bool>("--auto-link") { Description = "Link matches by DNS and by same secret after ingest without asking. By default they are only counted, for you to approve in a viewer." };
 var noAutoLinkOpt = new Option<bool>("--no-auto-link") { Description = "Now the default; still accepted so older scripts keep working.", Hidden = true };
 var expectHashOpt = new Option<string?>("--sha256") { Description = "Expected SHA-256 printed by credgather (single bundle only). Ingest stops if the file differs." };
@@ -222,7 +221,7 @@ Func<IReadOnlyList<UploadToken>>? TokensFrom(ParseResult p) => p.GetValue(tokens
     : File.Exists(f) ? () => UploadToken.Load(f) : throw new FileNotFoundException($"No upload tokens file at {f}.", f);
 ingest.Arguments.Add(bundlesArg);
 ingest.Options.Add(acceptOpt); ingest.Options.Add(tokensOpt);
-ingest.Options.Add(privKeyOpt); ingest.Options.Add(privKeyPwFile); ingest.Options.Add(noValuesOpt); ingest.Options.Add(autoLinkOpt); ingest.Options.Add(noAutoLinkOpt); ingest.Options.Add(expectHashOpt);
+ingest.Options.Add(privKeyOpt); ingest.Options.Add(privKeyPwFile); ingest.Options.Add(autoLinkOpt); ingest.Options.Add(noAutoLinkOpt); ingest.Options.Add(expectHashOpt);
 Func<RSA> PrivateKeyLoader(ParseResult p) => () =>
 {
     var keyPath = p.GetValue(privKeyOpt) ?? throw new InvalidOperationException("Bundles are encrypted; give --private-key.");
@@ -240,7 +239,7 @@ ingest.SetAction(async (p, ct) =>
     var expected = p.GetValue(expectHashOpt);
     if (expected is not null && files.Count != 1) throw new ArgumentException("--sha256 checks a single bundle; give one file.");
     using var s = OpenStore(p, create: true);
-    var intake = new Intake(s, PrivateKeyLoader(p), !p.GetValue(noValuesOpt), TokensFrom(p), lookup: Arrival.LookUp);
+    var intake = new Intake(s, PrivateKeyLoader(p), TokensFrom(p), lookup: Arrival.LookUp);
     try
     {
         foreach (var file in files) Console.WriteLine(intake.IngestFile(file, expected, p.GetValue(acceptOpt)));
@@ -260,12 +259,12 @@ var watch = DbCommand("watch", "Keep running: load every bundle dropped in an in
 var inboxOpt = new Option<string>("--inbox", "-i") { Description = "Folder to watch.", Required = true };
 var intervalOpt = new Option<int>("--interval") { Description = "Seconds between checks.", DefaultValueFactory = _ => 10 };
 var onceOpt = new Option<bool>("--once") { Description = "Process what is there now, then exit." };
-foreach (var o in new Option[] { inboxOpt, intervalOpt, onceOpt, tokensOpt, privKeyOpt, privKeyPwFile, noValuesOpt, autoLinkOpt, noAutoLinkOpt }) watch.Options.Add(o);
+foreach (var o in new Option[] { inboxOpt, intervalOpt, onceOpt, tokensOpt, privKeyOpt, privKeyPwFile, autoLinkOpt, noAutoLinkOpt }) watch.Options.Add(o);
 watch.SetAction(async (p, ct) =>
 {
     RequireDb(p);
     using var s = OpenStore(p, create: true);
-    var intake = new Intake(s, PrivateKeyLoader(p), !p.GetValue(noValuesOpt), TokensFrom(p), lookup: Arrival.LookUp);
+    var intake = new Intake(s, PrivateKeyLoader(p), TokensFrom(p), lookup: Arrival.LookUp);
     await using var log = SeqLogs.Create("credrem", new CredRemediation.Core.Logging.KnownSecrets(), null, () => null);
     using var spans = CredRemediation.Core.Logging.Spans.Listen(log);
     try

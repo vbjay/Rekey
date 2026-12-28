@@ -175,7 +175,6 @@ public class RemediationTests
         File.WriteAllBytes(Path.Combine(site, "app.config"), Encoding.Latin1.GetBytes("""<?xml version="1.0" encoding="iso-8859-1"?><configuration><!-- é --><appSettings><add key="OldPassword" value="old-Latin-1"/></appSettings></configuration>"""));
         using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
         store.ShellOnlyForTest = shell;
-        store.RemediationRounds = 1000;
         store.Ingest(await Scan(site));
         var ids = store.ListCredentials().Select(c => c.Id).ToList();
         var plan = store.PlanRemediation(ids, false);
@@ -272,7 +271,7 @@ public class RemediationTests
 
         // Made for another computer: refused.
         store.Ingest((await Scan(Path.GetDirectoryName(file)!)) with { Host = new() { MachineName = "OTHER" }, Findings = [new() { Analyzer = "appsettings.json", FilePath = file, Location = "A:Password", Name = "A:Password", Kind = CredentialKind.Password, Value = "zzz-old" }] });
-        var other = store.ListCredentials().Single(c => c.SecretValue == "zzz-old").Id;
+        var other = store.ListCredentials().Single(c => c.Holds("zzz-old")).Id;
         (code, output) = Run(Assert.Single(store.MakeRemediation([other], false, new Dictionary<long, string> { [other] = "n1" })), dir.File("run"), true, shell);
         Assert.Equal(2, code);
         Assert.Contains("is for OTHER", output);
@@ -304,7 +303,7 @@ public class RemediationTests
             F("dotnet user-secrets list --id abc (dev)", "One:Password", "one-old", meta: new() { ["userSecretsId"] = "abc" }));
         Host("lin\n1; rm -rf /", "Ubuntu", F("/srv/$(x)\n/appsettings.json", "Two:Password", "two-old"), F("https://v01.vault.azure.net/secrets/x", "x", "vault-old", analyzer: "azure-key-vault"),
             F("/srv/web.config", "sec", "cipher", CredentialKind.ProtectedConfigSection, "web.config"), F("/srv/other.txt", "Three:Password", "three-old", analyzer: "custom"));
-        long Id(string value) => s.ListCredentials().First(c => c.SecretValue == value).Id;
+        long Id(string value) => s.ListCredentials().First(c => c.Holds(value)).Id;
         long one = Id("one-old"), two = Id("two-old");
 
         var scripts = s.MakeRemediation([one, two], false, new Dictionary<long, string> { [one] = "one-new", [two] = "two-new" });
@@ -339,7 +338,7 @@ public class RemediationTests
 
         // With the same old secret they are one item.
         Host("WEB02", "Windows", F(@"C:ppsettings.json", "Other:Password", "one-old"));
-        var same = s.ListCredentials().Single(c => c.SecretValue == "one-old" && c.Id != one).Id;
+        var same = s.ListCredentials().Single(c => c.Holds("one-old") && c.Id != one).Id;
         s.Link([one, same], "manual", null);
         Assert.Equal([one, same], Assert.Single(s.PlanRemediation([one], true).Items).CredentialIds);
         Assert.Equal([one], Assert.Single(s.PlanRemediation([one], false).Items).CredentialIds);
@@ -421,12 +420,11 @@ public class RemediationTests
 
         using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
         store.ShellOnlyForTest = shell;
-        store.RemediationRounds = 1000;
         Finding F(string vault, string name, string value) => new() { Analyzer = KeyVaultCollector.AnalyzerName, FilePath = $"https://{vault}.vault.azure.net/secrets/{name}", Location = name, Name = name, Kind = CredentialKind.Password, Value = value };
         foreach (var host in new[] { "A", "B" }) // read from two computers, still one place
             store.Ingest(new GatherBundle { GatheredAtUtc = DateTimeOffset.UtcNow, Host = new() { MachineName = host, OsDescription = "Windows" }, Findings = [F("vault-one", "Smtp--Password", "old-smtp-1"), F("vault-two", "ConnectionStrings--Main", "old;main2")] });
-        var smtp = store.ListCredentials().Single(c => c.SecretValue == "old-smtp-1").Id;
-        var main = store.ListCredentials().Single(c => c.SecretValue == "old;main2").Id;
+        var smtp = store.ListCredentials().Single(c => c.Holds("old-smtp-1")).Id;
+        var main = store.ListCredentials().Single(c => c.Holds("old;main2")).Id;
         const string NewSmtp = "n\"e'w;1 & %PATH% \u00fc\\", NewMain = "it's;\"new\"";
         var script = Assert.Single(store.MakeRemediation([smtp, main], false, new Dictionary<long, string> { [smtp] = NewSmtp, [main] = NewMain }));
         Assert.Equal($"remediate-Azure-Key-Vault-{smtp}-{main}.{(shell ? "sh" : "ps1")}", script.FileName);
@@ -488,7 +486,6 @@ public class RemediationTests
         File.WriteAllText(Store("by-file"), """{ "Smtp": { "Password": "old-smtp-1", "Host": "h\u00fc" }, "ConnectionStrings:Main": "Server=s;User Id=u;Password=old-main-2" }""");
         File.WriteAllText(Store("by-command"), """{ "Api:Password": "old-api-3" }""");
         using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
-        store.RemediationRounds = 1000;
         var scan = await Scan(Path.Combine(root, "by-file"));
         store.Ingest(scan with { Findings = [.. scan.Findings, new() { Analyzer = "appsettings.json", FilePath = "dotnet user-secrets list --id by-command  (me)", Location = "Api:Password", Name = "Api:Password", Kind = CredentialKind.Password, Value = "old-api-3", Metadata = new() { ["userSecretsId"] = "by-command" } }] });
         var values = store.ListCredentials().ToDictionary(c => c.Id, c => $"n\"e'w; {c.Id}\\\u20ac");
@@ -504,7 +501,7 @@ public class RemediationTests
         Assert.True(code == 0, output);
         Assert.Contains("3 value(s) changed, 0 problem(s)", output);
         string? Now(string id, string key) => JsonDocument.Parse(File.ReadAllText(Store(id))).RootElement.GetProperty(key).GetString(); // the command writes flat keys
-        long Id(string old) => store.ListCredentials().Single(c => c.SecretValue == old).Id;
+        long Id(string old) => store.ListCredentials().Single(c => c.Holds(old)).Id;
         Assert.Equal(values[Id("old-smtp-1")], Now("by-file", "Smtp:Password"));
         Assert.Equal("h\u00fc", Now("by-file", "Smtp:Host"));
         Assert.Equal(values[Id("old-main-2")], ConnectionStringParser.Parse(Now("by-file", "ConnectionStrings:Main")!)!.Password);
@@ -521,9 +518,9 @@ public class RemediationTests
         var file = Path.Combine(site, "appsettings.json");
         File.WriteAllText(file, """{ "A": { "Password": "old-value-1" }, "B": { "Password": "old-value-2" }, "C": { "Password": "old-value-3" } }""");
         using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
-        (store.ShellOnlyForTest, store.RemediationRounds) = (shell, 1000);
+        store.ShellOnlyForTest = shell;
         store.Ingest(await Scan(site));
-        long Id(string old) => store.ListCredentials().Single(c => c.SecretValue == old).Id;
+        long Id(string old) => store.ListCredentials().Single(c => c.Holds(old)).Id;
         long a = Id("old-value-1"), b = Id("old-value-2"), c = Id("old-value-3");
 
         var collected = new RemediationCollection();

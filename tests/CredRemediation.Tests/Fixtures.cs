@@ -27,7 +27,7 @@ public sealed class KeyPairFixture : IDisposable
 
     /// <summary>An intake that opens this pair's bundles. Without tokens it doesn't check who sent them.</summary>
     internal Intake OpenIntake(CredentialStore store, Func<IReadOnlyList<UploadToken>>? tokens = null) =>
-        new(store, () => BundleKeys.LoadPrivate(_privatePem, null), true, tokens);
+        new(store, () => BundleKeys.LoadPrivate(_privatePem, null), tokens);
 
     public void Dispose() => Public.Dispose();
 }
@@ -86,7 +86,8 @@ public sealed class MemoryIntakeFixture : IAsyncLifetime
         DatabaseKey = File.ReadAllText(cfg.DatabaseKeyFile).Trim();
         PrivateKeyPassword = File.ReadAllText(cfg.PrivateKeyPasswordFile).Trim();
         _store = CredentialStore.Open(cfg.Provider, DatabaseTarget.Read(cfg.Database), DatabaseKey, createIfMissing: true);
-        _intake = new Intake(_store, () => BundleKeys.LoadPrivate(File.ReadAllText(cfg.PrivateKey), PrivateKeyPassword), true, () => UploadToken.Load(cfg.UploadTokensFile));
+        _store.HashFor(PublicKey);
+        _intake = new Intake(_store, () => BundleKeys.LoadPrivate(File.ReadAllText(cfg.PrivateKey), PrivateKeyPassword), () => UploadToken.Load(cfg.UploadTokensFile));
 
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();

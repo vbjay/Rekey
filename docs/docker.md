@@ -485,7 +485,7 @@ is for one user.
 | `Postgres` with `--postgres-connection-file` | A PostgreSQL server you already run. |
 | `SqlServer` with `--sqlserver-connection-file` | A SQL Server you already run. |
 
-Secret values are encrypted by credrem in all of them. With SQLite the whole file is encrypted; the others hold host names, logins and paths in clear.
+None holds a secret that was found: only its [hash](security-plan.md#hashes-instead-of-secrets), which credrem encrypts in all of them. With SQLite the whole file is encrypted; the others hold host names, logins and paths in clear.
 Projects can be exported from any of them and imported into any other, in the viewers or with `credrem project`. That is not a full backup: keys, tokens and config aren't in it, see [Backup and restore](#backup-and-restore).
 
 An existing deployment keeps its database. Running setup with another `--provider` starts an empty one. To take the findings along, export the project first and import it afterwards.
@@ -582,7 +582,7 @@ cat /run/credrem-unlock-credrem/key
 
 | Someone has | Can they read the deployment? |
 | --- | --- |
-| a backup of the volumes, made as below | Not the secrets that were found, or the bundles. Host names, logins, paths and tokens, yes |
+| a backup of the volumes, made as below | Not the hashes of the secrets that were found, or the bundles. Host names, logins, paths and tokens, yes |
 | a copy of the WSL disk, such as from `wsl --export`, on another computer or Windows account | no |
 | the disk of a Linux computer with a TPM | no, only in that computer |
 | the disk of a Linux computer without a TPM | yes: the key file is on it. Encrypt that disk |

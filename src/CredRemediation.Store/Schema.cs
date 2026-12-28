@@ -3,7 +3,7 @@ namespace CredRemediation.Store;
 /// <summary>Portable schema. Column types come from the dialect; nothing engine-specific beyond that.</summary>
 internal static class Schema
 {
-    public const int Version = 2;
+    public const int Version = 3;
 
     public static IEnumerable<string> Statements(IStoreDialect d)
     {
@@ -25,14 +25,14 @@ internal static class Schema
             $"""
              CREATE TABLE files (
                  id {ID}, bundle_id {K} NOT NULL REFERENCES bundles(id), host_id {B} NOT NULL REFERENCES hosts(id), path {T} NOT NULL,
-                 analyzer {T} NOT NULL, size {B}, last_write {K}, sha256 {K}, finding_count {B} NOT NULL)
+                 analyzer {T} NOT NULL, size {B}, last_write {K}, finding_count {B} NOT NULL)
              """,
             $"CREATE TABLE gather_errors (id {ID}, bundle_id {K} NOT NULL REFERENCES bundles(id), path {T}, message {T})",
             $"CREATE TABLE link_groups (id {ID}, label {T}, created_at {K} NOT NULL)",
             $"""
              CREATE TABLE credentials (
                  id {ID}, fingerprint {K} NOT NULL UNIQUE, value_fingerprint {K} NOT NULL, kind {K} NOT NULL, name {T} NOT NULL,
-                 display_name {T} NOT NULL, scope {T} NOT NULL, secret_value {T}, masked {T} NOT NULL, service {K},
+                 display_name {T} NOT NULL, scope {T} NOT NULL, secret_hash {T}, masked {T} NOT NULL, service {K},
                  endpoint_host {K}, endpoint_port {B}, endpoint_instance {K}, endpoint_login {K}, endpoint_is_local {B} NOT NULL,
                  confidence {K} NOT NULL, status {K} NOT NULL, status_note {T}, rotated_at {K},
                  group_id {B} REFERENCES link_groups(id), first_seen {K} NOT NULL, last_seen {K} NOT NULL)

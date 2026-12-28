@@ -175,7 +175,7 @@ $known = @{}
 function Test-Old([string]$s, $edit) {
     $id = "$($edit.salt)|$s"
     if (-not $known.ContainsKey($id)) {
-        $k = New-Object Security.Cryptography.Rfc2898DeriveBytes([Text.Encoding]::UTF8.GetBytes($s), [Convert]::FromBase64String($edit.salt), [int]$plan.rounds)
+        $k = New-Object Security.Cryptography.Rfc2898DeriveBytes([Text.Encoding]::UTF8.GetBytes($s), [Convert]::FromBase64String($edit.salt), [int]$edit.rounds)
         try { $known[$id] = [Convert]::ToBase64String($k.GetBytes(20)) } finally { $k.Dispose() }
     }
     return $known[$id] -ceq $edit.old

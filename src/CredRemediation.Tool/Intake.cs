@@ -31,7 +31,7 @@ internal sealed class LoadedParts
                 var (n, files) = Analyzers.TryGetValue(f.Analyzer, out var a) ? a : (0, []);
                 files.Add(f.FilePath.GetHashCode()); // only to count them
                 Analyzers[f.Analyzer] = (n + 1, files);
-                if (Findings.Count < Most) Findings.Add(f with { Value = null });
+                if (Findings.Count < Most) Findings.Add(f with { Hash = null });
             }
             yield return p;
         }
@@ -42,7 +42,7 @@ internal sealed class LoadedParts
 /// <param name="timestampCertificates">Time servers trusted to confirm dates. When there are any, bundles that weren't uploaded need a timestamp.</param>
 /// <param name="tokens">The intake's upload tokens, to check signatures with. Null when there is no deployment to take them from: signatures are then not checked.</param>
 /// <param name="lookup">Asks DNS for a computer's addresses (<see cref="Arrival.LookUp"/>). Null: arrivals aren't compared with the network.</param>
-internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool storeSecretValues, Func<IReadOnlyList<UploadToken>>? tokens = null,
+internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, Func<IReadOnlyList<UploadToken>>? tokens = null,
     IReadOnlyCollection<string>? timestampCertificates = null, Func<string, IReadOnlyList<System.Net.IPAddress>>? lookup = null)
 {
     private const int MaxAttempts = 5;
@@ -201,7 +201,7 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
             _from.TryRemove(hash, out _);
             return new($"{IntakeServer.Printable(name)} checked in and may send its findings", new(bundle.BundleId, name, false, 0, 0, 0, 0), ok.TokenName, parts);
         }
-        var r = store.Ingest(bundle, parts.Of(reader.Parts()), Path.GetFullPath(file), storeSecretValues, hash);
+        var r = store.Ingest(bundle, parts.Of(reader.Parts()), Path.GetFullPath(file), hash);
         _log?.Debug("Bundle {BundleId}: {Files} file(s), {Findings} finding(s) and {GatherErrors} gather error(s) read", bundle.BundleId, parts.FilesRead, parts.FindingsRead, r.Errors);
         store.RememberMachine(name, bundle.Host.Identity ?? [], bundle.Host.IdentityVersion, replace: ok.Accepted);
         if (ok.Accepted && !store.IsAllowed(name, bundle.Host.Fqdn)) store.AddAllowedHosts([name]); // so its next one isn't held for that again

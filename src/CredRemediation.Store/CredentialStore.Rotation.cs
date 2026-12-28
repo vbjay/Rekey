@@ -165,13 +165,6 @@ public sealed partial class CredentialStore
         return true;
     }
 
-    /// <summary>Turns a credential into the value-only form older versions stored, so tests can cover the upgrade.</summary>
-    internal void MakeValueOnlyForTest(long id, string value)
-    {
-        var fingerprint = Fingerprint("", value);
-        Exec("UPDATE credentials SET fingerprint = @fingerprint, secret_value = @secret WHERE id = @id", new { fingerprint, secret = _vault.EncryptValue(value, fingerprint), id });
-    }
-
     /// <summary>Every change of value that involved a credential, as the old or the new value; newest first.</summary>
     public IReadOnlyList<ValueChange> ValueChangesFor(long credentialId)
     {

@@ -26,13 +26,13 @@ The gatherer runs on machines that may still have an attacker on them, so nothin
 
 | Asset | Where it lives | Threat | Control |
 | --- | --- | --- | --- |
-| Secrets in a bundle | Target machine, then in transit | An attacker on the target, or anyone on the way, reads them | Encrypted on write to the analyst's RSA-4096 public key (AES-256-GCM payload). The gatherer has no plaintext option and holds no key that can decrypt. |
+| Findings in a bundle | Target machine, then in transit | An attacker on the target, or anyone on the way, reads them | Holds [hashes instead of secrets](#hashes-instead-of-secrets). Encrypted on write to the analyst's RSA-4096 public key (AES-256-GCM payload). The gatherer has no plaintext option and holds no key that can decrypt. |
 | Bundle integrity | In transit | A bundle is altered or swapped | The GCM tag covers payload and header, the upload token signs the whole file (HMAC), and a SHA-256 is compared on arrival. |
 | Bundle origin | The intake | One server reports for another, for example to mark its secrets as rotated | Each bundle carries a fingerprint of its computer. A known name with another fingerprint is held until a person accepts it. So is every name that isn't on the list of allowed hosts, which starts empty. |
 | Bundle date | The intake | An old or future-dated bundle outranks real ones | Uploads must be dated within 15 minutes of the intake's clock, or carry timestamps from a time server you trust. |
 | Private key | Analyst side only | Theft opens every bundle | Password-protected PKCS#8 (AES-256, PBKDF2-SHA256, 600,000 rounds), readable by its owner only, never copied to targets. |
-| Findings database | Analyst side | Disk theft, backups, shared drives | SQLite: the whole file is encrypted with SQLCipher. Every engine: secret values are encrypted by credrem under a data key that only the database key unlocks. |
-| Secrets on screen, in exports and logs | Analyst session | Shoulder-surfing, tickets, log servers | Always masked, with no option to show them. Values are never logged, at any level. CSV export guards against formula injection. |
+| Findings database | Analyst side | Disk theft, backups, shared drives | SQLite: the whole file is encrypted with SQLCipher. No secret is in it. Every engine: the hashes are encrypted by credrem under a data key that only the database key unlocks. |
+| Secrets on screen, in exports and logs | Analyst session | Shoulder-surfing, tickets, log servers | The analyst side doesn't have them. It shows at most their length. Neither secrets nor their hashes are logged, at any level. CSV export guards against formula injection. |
 | Gatherer config | Inside the gatherer | Someone redirects the bundles | The config is signed with the deployment's key and checked at every start. |
 | The tool itself | Anywhere | Used to harvest secrets over the internet | Private networks only, with no option to turn that off. The one exception carries only hashes: public time servers, which you can turn off. |
 | Attacker-made config files | Target machine | Hostile XML or JSON aimed at the tools | No DTDs or external entities, size limits, no opening of files on other computers, errors recorded and never fatal. |
@@ -58,6 +58,17 @@ flowchart LR
 ```
 
 Only the inbox watcher decrypts. The upload endpoint, the transfer and the target only ever handle ciphertext.
+
+## Hashes instead of secrets
+
+The gatherer hashes each secret in memory. Only the hash, the length, and where it was found go into the bundle. That is enough for the three things the hash is for: seeing that a secret changed, seeing that two places use the same one, and letting a remediation script check that it replaces the right one.
+
+* **Slow.** PBKDF2-HMAC-SHA1 with 1,300,000 rounds, about a third of a second per secret for the gatherer. Someone who gets the hashes pays that for every guess.
+* **Salted per deployment.** The salt comes from the deployment's public key, so a table made in advance (a rainbow table), or made for another deployment, is useless. It is the same for all secrets of one deployment: without that, the intake couldn't see that two hosts share a password. So one guess can be checked against all hashes of a deployment, which is one more reason for encrypting them.
+* **Encrypted too.** The hash is inside the encrypted bundle, and encrypted again in the database.
+* **Why SHA-1.** The scripts have to make the same hash in Windows PowerShell 5.1, whose older .NET versions offer PBKDF2 only with SHA-1. The known weakness of SHA-1, two inputs with the same hash, doesn't help to find a password here. The number of rounds is what OWASP advises for it.
+* **Checked.** The intake refuses a bundle whose hashes weren't made for its key. After setup with a new key pair, start a new project: old and new hashes can't be compared.
+* **No hashes of files.** A quick hash of a small file that holds little but a password would undo all this.
 
 ## On the target machine
 
@@ -104,12 +115,11 @@ At the intake:
 | Config signing key | ECDSA P-256, readable by its owner only | `keys/config-signing.key.pem` |
 | Database key | From a file, `CREDREM_DB_KEY` or a prompt; never on a command line | `secrets/db_key.txt` |
 | Data key | Random 256-bit key wrapped under the database key; `credrem rekey` wraps it again | `meta` table |
-| Secret values | AES-256-GCM, bound to their row | `credentials.secret_value`, on every engine |
+| Hashes of secrets | PBKDF2 with 1,300,000 rounds, then AES-256-GCM, bound to their row | `credentials.secret_hash`, on every engine |
 | PostgreSQL, SQL Server | DBAs and backups see only ciphertext for secrets. Host names, logins and paths are stored in clear. The PostgreSQL that Docker runs by default can only be reached by the intake and the API, has a random password, and has no way out. | your server, or the volume `credrem_pgdata` |
 
 * **Folders.** Setup lets only you open the deployment's folders; on Windows also Administrators and SYSTEM. `credrem serve` warns when others can, and `credrem protect` fixes it.
-* **Values are optional.** `--no-store-values` keeps only fingerprints and masked previews.
-* **Never shown.** No viewer, command, export or API call shows a secret that was found, only a masked preview: its length and at most its first four characters. The database keeps the encrypted value, to recognize it later and to make remediation scripts. Those hold a salted hash of the old secret, not the secret.
+* **Never shown.** No viewer, command, export or API call can show a secret that was found, because none has it. They show its length. Remediation scripts recognize the old secret by its hash.
 * **File times are a hint.** The details show when a file was last changed, as that computer tells it. Anyone who can write the file can fake that, so nothing is decided by it: a secret counts as rotated only when its value changed.
 * **Three parts.** The intake is the only one other computers can reach, and it only takes in bundles. The API and the web viewer listen on 127.0.0.1. With Docker each has its own container and only the keys it needs: the web viewer has no key at all, and the API can't open bundles or pose as the intake.
 * **API.** Every call needs the token of a viewer config; the server keeps only its hash. Tokens have names and are revoked one by one, at once. Requests from web pages, or under another host name, are refused even with a token. No call returns a secret that was found; what a viewer does is logged with its name.
@@ -148,7 +158,8 @@ At the intake:
 * **The source code can be changed.** Someone who builds their own version, or carries a bundle off the machine themselves, isn't stopped by the private-network rule.
 * **Behind NAT, a reverse proxy or Docker Desktop** the intake sees the forwarder's address, not the sender's. The address check then warns, or in Docker leaves the sender out.
 * **Not code-signed.** The built-in config is signed, but Windows can't tell who made the program. Compare the SHA-256 shown when it was built.
-* **Secrets in memory.** They are held until the bundle is encrypted, and .NET can't guarantee they are wiped.
+* **A weak password can be guessed from its hash.** Whoever gets past the encryption can try guesses, slowly and only for this deployment. A long random key can't be found that way; `Summer2026!` can. So bundles and the database stay secret.
+* **Secrets in memory.** The gatherer holds them until they are hashed, and .NET can't guarantee they are wiped.
 * **Docker's volumes** are on an encrypted disk whose key is sealed to the computer (`systemd-creds`, and in WSL also Windows DPAPI). Root, Docker access, or your Windows account on the running computer still open them, and so does the disk of a Linux computer without a TPM. See [Encrypted volumes](docker.md#encrypted-volumes).
 * **Metadata in clear on server databases**, and so by default with Docker. Use SQLite (`--provider Sqlite`) or server-side encryption if host names and logins matter.
 * **SQLCipher** comes from a community build; Zetetic's supported package is the safer choice for production.

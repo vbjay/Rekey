@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using System.Security.Cryptography;
 using CredRemediation.Core.Analyzers;
 using CredRemediation.Core.Models;
 
@@ -53,12 +52,10 @@ public static class LargeFileReader
     internal static int AtOnce => Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
 
     /// <summary>Reads the file once and gives every piece to all the analyzers, some pieces at the same time. An analyzer that fails stops; the others go on.</summary>
-    /// <returns>A result for each analyzer, the same whatever ran at once, and the file's hash: empty when nobody needed its end.</returns>
-    public static async Task<(IReadOnlyList<Result> Results, string Sha256)> ReadAsync(Stream file, IReadOnlyCollection<IFileAnalyzer> analyzers, FileAnalysisContext about, CancellationToken ct = default, int pieceChars = PieceChars, int overlapChars = OverlapChars)
+    /// <returns>A result for each analyzer, the same whatever ran at once.</returns>
+    public static async Task<IReadOnlyList<Result>> ReadAsync(Stream file, IReadOnlyCollection<IFileAnalyzer> analyzers, FileAnalysisContext about, CancellationToken ct = default, int pieceChars = PieceChars, int overlapChars = OverlapChars)
     {
-        using var sha = SHA256.Create();
-        await using var hashed = new CryptoStream(file, sha, CryptoStreamMode.Read, leaveOpen: true);
-        using var reader = TextEncoding.Open(file, hashed);
+        using var reader = TextEncoding.Open(file);
         var readings = analyzers.Select(a => new Reading(a)).ToList();
         var running = new Queue<Task<(Reading, IReadOnlyList<Finding>, Exception?)[]>>();
         var pieces = new Queue<Piece>();
@@ -67,13 +64,13 @@ public static class LargeFileReader
             // A database backup or another binary file: nothing in it is text, whatever its name says.
             if (piece.First && piece.Text.Contains('\0')) foreach (var r in readings.Where(r => r.Analyzer.IsFallback)) r.Binary = true;
             var going = readings.Where(r => r.Goes).ToList();
-            if (going.Count == 0) { await Task.WhenAll(running); return ([.. readings.Select(r => r.Result)], ""); }
+            if (going.Count == 0) { await Task.WhenAll(running); return [.. readings.Select(r => r.Result)]; }
             running.Enqueue(Task.Run(() => going.Select(r => Analyze(r, piece, about)).ToArray(), CancellationToken.None));
             pieces.Enqueue(piece);
             if (running.Count >= AtOnce) await TakeAsync();
         }
         while (running.Count > 0) await TakeAsync();
-        return ([.. readings.Select(r => r.Result)], Convert.ToHexString(sha.Hash!).ToLowerInvariant());
+        return [.. readings.Select(r => r.Result)];
 
         // In the order of the file, so names and numbers don't depend on what was ready first.
         async Task TakeAsync()

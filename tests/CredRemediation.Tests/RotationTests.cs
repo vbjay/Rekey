@@ -15,7 +15,7 @@ public class RotationTests
     private static GatherBundle B(int day, string host, params Finding[] findings) =>
         new() { GatheredAtUtc = Day.AddDays(day), Host = new HostInfo { MachineName = host }, Findings = [.. findings] };
 
-    private static CredentialRow Of(CredentialStore s, string value) => s.ListCredentials(new() { Replacements = true }).Single(c => c.SecretValue == value);
+    private static CredentialRow Of(CredentialStore s, string value) => s.ListCredentials(new() { Replacements = true }).Single(c => c.Holds(value));
 
     [Theory]
     [MemberData(nameof(TestDb.Providers), MemberType = typeof(TestDb))]
@@ -27,9 +27,9 @@ public class RotationTests
         var r = s.Ingest(B(2, "WEB01", F("new-value")));
         Assert.Equal((1, 0, 0), (r.Rotated, r.PartlyRotated, r.NewCredentials));
         Assert.Equal(CredentialStatus.Rotated, Assert.Single(r.Changes).To);
-        Assert.Equal("old-value", Assert.Single(s.ListCredentials()).SecretValue);
+        Assert.True(Assert.Single(s.ListCredentials()).Holds("old-value"));
         Assert.Equal((1, 0, 1), (s.Summary().Credentials, s.Summary().NeedsRotation, s.Summary().Rotated));
-        Assert.Equal("new-value", Assert.Single(s.ListCredentials(new() { Status = CredentialStatus.Current })).SecretValue);
+        Assert.True(Assert.Single(s.ListCredentials(new() { Status = CredentialStatus.Current })).Holds("new-value"));
         var (old, @new) = (Of(s, "old-value"), Of(s, "new-value"));
         Assert.Equal(CredentialStatus.Rotated, old.Status);
         Assert.Contains($"#{@new.Id}", old.StatusNote);
@@ -45,11 +45,11 @@ public class RotationTests
         s.Ingest(B(4, "WEB01", F("third-value")));
         Assert.Equal(CredentialStatus.Rotated, Of(s, "new-value").Status);
         Assert.Equal(CredentialStatus.Current, Of(s, "third-value").Status);
-        Assert.Equal("old-value", Assert.Single(s.ListCredentials()).SecretValue);
+        Assert.True(Assert.Single(s.ListCredentials()).Holds("old-value"));
 
         // Found again after it was replaced itself: now it is a finding.
         s.Ingest(B(5, "WEB02", F("new-value")));
-        Assert.Equal(["new-value", "old-value"], s.ListCredentials().Select(c => c.SecretValue!).Order());
+        Assert.All(new[] { "new-value", "old-value" }, v => Assert.Single(s.ListCredentials(), c => c.Holds(v)));
     }
 
     [Fact]
@@ -61,7 +61,7 @@ public class RotationTests
         s.Ingest(B(1, "WEB01", F("old-value", location: Key) with { Kind = CredentialKind.StorageAccountKey }, F("old-value", "bin/app.json", Key) with { Kind = CredentialKind.StorageAccountKey }));
         var r = s.Ingest(B(2, "WEB01", F("new-value", location: Key), F("new-value", "bin/app.json", Key)));
         Assert.Equal((1, 0, 0), (r.Rotated, r.PartlyRotated, r.NewCredentials));
-        Assert.Equal(("old-value", CredentialStatus.Rotated), (s.ListCredentials().Single().SecretValue, s.ListCredentials().Single().Status));
+        Assert.Equal((true, CredentialStatus.Rotated), (s.ListCredentials().Single().Holds("old-value"), s.ListCredentials().Single().Status));
     }
 
     [Fact]
@@ -178,29 +178,12 @@ public class RotationTests
     }
 
     [Fact]
-    public void Rows_from_an_older_database_are_split_by_setting_and_keep_their_status()
-    {
-        using var db = new TestDb(StoreProvider.Sqlite);
-        using var s = db.Open();
-        s.Ingest(B(1, "WEB01", F("same", "a.json", "Orders:Feed")));
-        // Rebuild what the older version stored: one value-only credential holding both settings.
-        s.MakeValueOnlyForTest(s.ListCredentials().Single().Id, "same");
-        s.Ingest(B(1, "WEB01", F("same", "a.json", "Orders:Feed")));
-        Assert.Single(s.ListCredentials());
-        s.SetStatus([s.ListCredentials().Single().Id], CredentialStatus.AcceptedRisk, null);
-        var r = s.Ingest(B(2, "WEB01", F("same", "a.json", "Orders:Feed"), F("same", "b.json", "Billing:Feed")));
-        Assert.Equal((1, 0, 0), (r.NewCredentials, r.Rotated, r.PartlyRotated));
-        Assert.Equal([CredentialStatus.AcceptedRisk, CredentialStatus.NeedsRotation], s.ListCredentials().Select(c => c.Status).Order());
-        Assert.All(s.ListCredentials(), c => Assert.Equal("same", c.SecretValue));
-    }
-
-    [Fact]
     public async Task Matches_wait_for_approval_unless_automatic_linking_is_on()
     {
         using var db = new TestDb(StoreProvider.Sqlite);
         using var s = db.Open();
         s.Ingest(B(1, "WEB01", F("same", "a.json", "Stripe:ApiKey"), F("same", "b.json", "Payments:Stripe:ApiKey")));
-        var intake = new CredRemediation.Tool.Intake(s, () => throw new InvalidOperationException(), true);
+        var intake = new CredRemediation.Tool.Intake(s, () => throw new InvalidOperationException());
         Assert.Contains("0 by DNS, 1 by same secret, ", await intake.MatchAsync(apply: false, default));
         Assert.Empty(s.ListGroups());
         Assert.StartsWith("Linked 1", await intake.MatchAsync(apply: true, default));

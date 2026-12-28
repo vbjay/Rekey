@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
+using CredRemediation.Core.Detection;
 using CredRemediation.Core.Models;
 
 namespace CredRemediation.Core.Bundles;
@@ -12,6 +13,7 @@ namespace CredRemediation.Core.Bundles;
 public sealed class BundleReader : IDisposable
 {
     private readonly BundleSerializer.Envelope _env;
+    private readonly SecretHash _hashes;
     private readonly IncrementalHash _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
     private readonly DecryptingStream _pieces;
     private readonly GZipStream _json;
@@ -23,6 +25,7 @@ public sealed class BundleReader : IDisposable
     internal BundleReader(Stream file, RSA? privateKey, BundleSerializer.Envelope checkedAs)
     {
         if (privateKey is null) throw new CryptographicException("This bundle is encrypted; a private key is required.");
+        _hashes = SecretHash.For(privateKey);
         file.Position = 0;
         (_env, var header) = BundleSerializer.Header(file);
         _env = _env with { ContentHash = checkedAs.ContentHash };
@@ -87,11 +90,14 @@ public sealed class BundleReader : IDisposable
         }
     }
 
-    private static BundlePart Parse(ReadOnlySpan<byte> line)
+    private BundlePart Parse(ReadOnlySpan<byte> line)
     {
         var part = JsonSerializer.Deserialize<BundlePart>(line, BundleSerializer.StrictOptions);
         var things = new object?[] { part?.Head, part?.File, part?.Error, part?.Dns, part?.Finding }.Count(x => x is not null);
-        return things == 1 ? part! : throw new InvalidDataException("An entry of the bundle is empty or unknown.");
+        if (things != 1) throw new InvalidDataException("An entry of the bundle is empty or unknown.");
+        if (part!.Finding is { } f && (f.Hash is null ? f.Length is not null : f.Length is not >= 0 || !_hashes.Made(f.Hash)))
+            throw new InvalidDataException("The hash of a secret in the bundle wasn't made for this intake's key.");
+        return part;
     }
 
     public void Dispose()

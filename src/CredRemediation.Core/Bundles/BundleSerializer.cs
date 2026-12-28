@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using CredRemediation.Core.Detection;
 using CredRemediation.Core.Models;
 
 namespace CredRemediation.Core.Bundles;
@@ -12,11 +13,12 @@ namespace CredRemediation.Core.Bundles;
 /// The contents are one JSON line for each <see cref="BundlePart"/>.
 /// Always encrypted: AES-256-GCM with a random key, that key wrapped with the analyst's RSA public key (OAEP-SHA256). Every piece is bound to the header, so tampering with any part fails.
 /// There is deliberately no plaintext mode: a bundle is never readable on the machine that wrote it.
+/// Even decrypted it holds no secrets, only their hashes (<see cref="SecretHash"/>).
 /// </summary>
 public static class BundleSerializer
 {
     public const string FormatName = "credrem-bundle";
-    public const int EnvelopeVersion = 2;
+    public const int EnvelopeVersion = 3;
     public const string EncryptionRsaAesGcm = "rsa-oaep-sha256+aes-256-gcm";
 
     /// <summary>The most one line may hold: one finding, or what is known about one computer. There is no limit on how many lines there are.</summary>
@@ -79,6 +81,8 @@ public static class BundleSerializer
     {
         ArgumentNullException.ThrowIfNull(recipientPublicKey);
         if (recipientPublicKey.KeySize < 3072) throw new CryptographicException("The recipient key must be RSA 3072 bits or larger.");
+        var hashes = SecretHash.For(recipientPublicKey);
+        hashes.Prepare(head.Findings);
         var key = RandomNumberGenerator.GetBytes(32);
         var env = new Envelope
         {
@@ -95,7 +99,7 @@ public static class BundleSerializer
             using (var zip = new GZipStream(pieces, CompressionLevel.SmallestSize, leaveOpen: true))
                 foreach (var part in parts.Prepend(new BundlePart { Head = head with { Files = [], Findings = [], DnsResolutions = [], Errors = [] } }))
                 {
-                    JsonSerializer.Serialize(zip, part, JsonOptions);
+                    JsonSerializer.Serialize(zip, part.Finding is { } f ? part with { Finding = hashes.Apply(f) } : part, JsonOptions);
                     zip.WriteByte((byte)'\n');
                 }
             pieces.Finish();

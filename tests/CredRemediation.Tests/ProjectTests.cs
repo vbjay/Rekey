@@ -16,7 +16,7 @@ public class ProjectTests
     {
         Host = new HostInfo { MachineName = host },
         Findings = [F(value, "a.json", "Stripe:ApiKey"), F(value, "b.json", "Payments:Stripe:ApiKey")],
-        Files = [new ScannedFile { Path = "a.json", Analyzer = "t", Size = 1, Sha256 = "00" }],
+        Files = [new ScannedFile { Path = "a.json", Analyzer = "t", Size = 1, }],
         Errors = [new GatherError("c.json", "denied")],
         DnsResolutions = [new DnsResolution { Name = "sql01", Addresses = ["10.0.0.1"] }],
     };
@@ -46,7 +46,7 @@ public class ProjectTests
         Assert.Equal(["corp.example.test"], s.ListDnsSuffixes());
         Assert.Equal("manual", Assert.Single(s.ListResolutions()).Source);
         Assert.False(s.Ingest(bundle).AlreadyIngested); // the same bundle can go into the new project
-        Assert.Equal("fake-value-1", s.ListCredentials()[0].SecretValue);
+        Assert.True(s.ListCredentials()[0].Holds("fake-value-1"));
 
         s.NewProject(null, Discard with { KeepDnsSettings = false });
         Assert.False(s.ProjectHasData);
@@ -75,7 +75,7 @@ public class ProjectTests
         Assert.Equal(("Contoso / web: tier?", 2, 1), (r.Project, r.Credentials, r.Hosts));
         Assert.Contains("Next-", r.SavedTo);
         Assert.Equal(before, File.ReadAllBytes(saved));
-        Assert.Equal(["fake-value-1", "fake-value-1"], s.ListCredentials().Select(c => c.SecretValue));
+        Assert.Equal([true, true], s.ListCredentials().Select(c => c.Holds("fake-value-1")));
         Assert.Equal("ticket 1", s.GetCredential(1).StatusNote);
         Assert.Single(s.ListGroups());
         Assert.Equal(["corp.example.test"], s.ListDnsSuffixes());
@@ -107,14 +107,14 @@ public class ProjectTests
         b.Ingest(Bundle("OLD", "fake-value-7"));
         foreach (var wrong in new[] { null, "wrong-password-here" })
             Assert.Throws<InvalidOperationException>(() => b.ImportProject(file, wrong, Discard));
-        Assert.Equal("fake-value-7", b.ListCredentials()[0].SecretValue);
+        Assert.True(b.ListCredentials()[0].Holds("fake-value-7"));
 
         b.ImportProject(file, Password, Discard);
         // The other connection reads and writes with the imported project's own data key.
-        Assert.Equal("fake-value-1", intake.ListCredentials()[0].SecretValue);
+        Assert.True(intake.ListCredentials()[0].Holds("fake-value-1"));
         Assert.Equal(0, intake.Ingest(Bundle("WEB02")).NewCredentials);
         Assert.Equal(1, intake.Ingest(new GatherBundle { Host = new HostInfo { MachineName = "WEB03" }, Findings = [F("fake-value-3", "z.json", "Other:Thing")] }).NewCredentials);
-        Assert.Contains("fake-value-3", b.ListCredentials().Select(c => c.SecretValue));
+        Assert.Contains(b.ListCredentials(), c => c.Holds("fake-value-3"));
         b.Dispose();
         intake.Dispose();
         using var again = db.Open();
@@ -176,14 +176,32 @@ public class ProjectTests
         stop.Cancel();
         await writer;
         // Every host is in exactly one project, with a value that its key opens.
-        var values = s.ListCredentials().Select(c => c.SecretValue).ToList();
+        var values = s.ListCredentials().Select(c => c.SecretHash).ToList();
         foreach (var f in saved)
         {
             using var old = CredentialStore.Open(f, TestDb.Key, createIfMissing: false);
-            values.AddRange(old.ListCredentials().Select(c => c.SecretValue));
+            values.AddRange(old.ListCredentials().Select(c => c.SecretHash));
         }
         Assert.Equal(2 * (hosts + 1), values.Count);
         Assert.Equal(hosts + 1, values.Distinct().Count());
+    }
+
+    [Fact]
+    public void Hashes_for_another_key_pair_are_refused_until_a_new_project()
+    {
+        using var dir = new TempDir();
+        using var a = System.Security.Cryptography.RSA.Create(3072);
+        using var s = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
+        s.ProjectsFolder = dir.File("projects");
+        s.Ingest(Bundle());
+        var export = s.ExportProject();
+        s.HashFor(a); // as after setting up again, with new keys
+        Assert.Contains("another key pair", Assert.Throws<InvalidDataException>(() => s.Ingest(Bundle())).Message);
+        Assert.All(s.ListCredentials(), c => Assert.Equal(CredentialStatus.NeedsRotation, c.Status)); // and nothing counts as changed
+        s.NewProject("next", new ProjectOptions { SaveCurrent = false });
+        s.Ingest(Bundle());
+        s.ImportProject(export, null, new ProjectOptions { SaveCurrent = false });
+        Assert.Throws<InvalidDataException>(() => s.Ingest(Bundle()));
     }
 
     [Fact]
@@ -194,7 +212,7 @@ public class ProjectTests
         s.Ingest(Bundle());
         s.Rekey(TestDb.Key, "second-key-not-real");
         using var copy = CredentialStore.Open(s.ExportProject(), "second-key-not-real", createIfMissing: false);
-        Assert.Equal("fake-value-1", copy.ListCredentials()[0].SecretValue);
+        Assert.True(copy.ListCredentials()[0].Holds("fake-value-1"));
     }
 
     [Fact]

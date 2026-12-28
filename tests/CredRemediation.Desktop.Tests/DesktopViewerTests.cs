@@ -11,6 +11,7 @@ using CredRemediation.Core.Gathering;
 using CredRemediation.Desktop;
 using CredRemediation.Core.Models;
 using CredRemediation.Store;
+using CredRemediation.Tests;
 
 [assembly: AvaloniaTestApplication(typeof(CredRemediation.Desktop.Tests.HeadlessApp))]
 
@@ -106,7 +107,7 @@ public class DesktopViewerTests
         var key = new Finding { Analyzer = "t", FilePath = @"C:\\inetpub\\app\\web.config", Location = "Smtp:Password", Name = "Smtp:Password", Kind = CredentialKind.Password, Value = "fake-not-real-1", Scope = "" };
         GatherBundle Of(int day) => new() { GatheredAtUtc = DateTimeOffset.UtcNow.AddDays(day), Host = new HostInfo { MachineName = "WEB02" }, Findings = [key], Errors = [new(@"C:\\inetpub\\locked.config", "Access to the path is denied.")] };
         store.Ingest(Of(-1));
-        store.SetStatus([store.ListCredentials().Single(c => c.Name == "Smtp:Password" && c.SecretValue == "fake-not-real-1").Id], CredentialStatus.Rotated, null);
+        store.SetStatus([store.ListCredentials().Single(c => c.Name == "Smtp:Password" && c.Holds("fake-not-real-1")).Id], CredentialStatus.Rotated, null);
         store.Ingest(Of(1));
         store.AddAllowedHosts(["web02", "sql01.corp.test", "app07"]);
         Directory.CreateDirectory(Path.Combine(dir, "failed"));
@@ -648,7 +649,7 @@ public class DesktopViewerTests
         await Shot("desktop-farm-host.png");
         InDetails("Web farm Shop: WEB02, WEB03");
         InDetails("Value 2 on WEB03");
-        await window.SelectCredentialAsync(store.ListCredentials().Single(c => c.SecretValue == "fake-not-real-2").Id);
+        await window.SelectCredentialAsync(store.ListCredentials().Single(c => c.Holds("fake-not-real-2")).Id);
         await Settle();
         await Until(() => HasText("Value 2 on WEB03") && HasText("#20 "));
         InDetails("Value 2 on WEB03");

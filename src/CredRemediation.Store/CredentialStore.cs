@@ -71,6 +71,9 @@ public sealed partial class CredentialStore : IDisposable
                 return new CredentialStore(conn, dialect, vault, Describe(provider, target), key);
             }
 
+            var version = conn.QueryFirstOrDefault<string>("SELECT value FROM meta WHERE name = 'schema_version'");
+            if (version != Schema.Version.ToString())
+                throw new InvalidOperationException($"This database was made by a different version of credrem (format {version}, this one uses {Schema.Version}). Start over with a new one.");
             var w = LoadWrapped(conn, null);
             return new CredentialStore(conn, dialect, KeyVault.Unlock(key, w), Describe(provider, target), key);
         }
@@ -122,11 +125,11 @@ public sealed partial class CredentialStore : IDisposable
 
     // ---------------------------------------------------------------- fingerprints
 
-    /// <summary>Identity of a credential: scope (service/host/port/login) + value. Equal passwords for different logins stay separate.</summary>
-    public string Fingerprint(string scope, string? value) => Hmac($"c\0{scope}\0{value}");
+    /// <summary>Identity of a credential: scope (service/host/port/login) + the secret's hash. Equal passwords for different logins stay separate.</summary>
+    public string Fingerprint(string scope, string? hash) => Hmac($"c\0{scope}\0{hash}");
 
-    /// <summary>Value only: finds the same secret reused across different credentials.</summary>
-    public string ValueFingerprint(string? value) => Hmac($"v\0{value}");
+    /// <summary>The hash only: finds the same secret reused across different credentials.</summary>
+    public string ValueFingerprint(string? hash) => Hmac($"v\0{hash}");
 
     private string Hmac(string s) => Convert.ToHexString(HMACSHA256.HashData(_vault.Pepper, Encoding.UTF8.GetBytes(s))).ToLowerInvariant();
 
@@ -136,17 +139,14 @@ public sealed partial class CredentialStore : IDisposable
     /// Loads one gatherer bundle. Ingesting the same bundle twice is a no-op.
     /// A credential marked rotated that shows up in a bundle gathered after the rotation goes back to needs_rotation.
     /// A place whose value changed since an earlier gather marks the old value rotated (see DetectRotations).
+    /// Each part is stored as it comes. When reading fails, even at the very end, nothing of it stays.
     /// </summary>
-    public IngestResult Ingest(GatherBundle bundle, string? sourceFile = null, bool storeSecretValues = true, string? sourceSha256 = null) =>
-        Ingest(bundle, BundlePart.Of(bundle), sourceFile, storeSecretValues, sourceSha256);
-
-    /// <summary>The same for a bundle that is still being read: each part is stored as it comes. When reading fails, even at the very end, nothing of it stays.</summary>
     /// <param name="bundle">Everything but the lists, which come from <paramref name="parts"/>.</param>
-    public IngestResult Ingest(GatherBundle bundle, IEnumerable<BundlePart> parts, string? sourceFile, bool storeSecretValues, string? sourceSha256) =>
+    public IngestResult Ingest(GatherBundle bundle, IEnumerable<BundlePart> parts, string? sourceFile, string? sourceSha256) =>
         Spans.Run("store bundle", span =>
         {
             span.With("BundleId", bundle.BundleId).With("Host", bundle.Host.MachineName);
-            var r = IngestCore(bundle, parts, sourceFile, storeSecretValues, sourceSha256);
+            var r = IngestCore(bundle, parts, sourceFile, sourceSha256);
             span.With("AlreadyIngested", r.AlreadyIngested).With("Findings", r.Findings).With("NewCredentials", r.NewCredentials)
                 .With("Rotated", r.Rotated).With("PartlyRotated", r.PartlyRotated).With("Reappeared", r.Reappeared);
             return r;
@@ -155,7 +155,7 @@ public sealed partial class CredentialStore : IDisposable
     /// <summary>The part of a bundle's metadata that the intake writes.</summary>
     public const string IntakeSection = "intake";
 
-    private IngestResult IngestCore(GatherBundle bundle, IEnumerable<BundlePart> parts, string? sourceFile, bool storeSecretValues, string? sourceSha256)
+    private IngestResult IngestCore(GatherBundle bundle, IEnumerable<BundlePart> parts, string? sourceFile, string? sourceSha256)
     {
         var bundleId = bundle.BundleId.ToString();
         if (Scalar<long>("SELECT count(*) FROM bundles WHERE id = @bundleId", new { bundleId }) > 0)
@@ -203,8 +203,8 @@ public sealed partial class CredentialStore : IDisposable
         return new IngestResult(bundle.BundleId, bundle.Host.MachineName, false, findings, created.Count, reappeared, (int)errors, rotated, partly) { Changes = [.. _changes] };
 
         void AddFile(ScannedFile f) =>
-            Exec("INSERT INTO files (bundle_id, host_id, path, analyzer, size, last_write, sha256, finding_count) VALUES (@bundleId, @hostId, @p, @a, @s, @w, @x, @n)",
-                new { bundleId, hostId, p = f.Path, a = f.Analyzer, s = f.Size, w = Iso(f.LastWriteUtc), x = f.Sha256, n = (long)f.FindingCount });
+            Exec("INSERT INTO files (bundle_id, host_id, path, analyzer, size, last_write, finding_count) VALUES (@bundleId, @hostId, @p, @a, @s, @w, @n)",
+                new { bundleId, hostId, p = f.Path, a = f.Analyzer, s = f.Size, w = Iso(f.LastWriteUtc), n = (long)f.FindingCount });
 
         void AddDns(DnsResolution d)
         {
@@ -219,31 +219,28 @@ public sealed partial class CredentialStore : IDisposable
 
         void AddFinding(Finding f)
         {
-            var value = f.Value;
-            var fingerprint = value is null
+            var hash = f.Hash;
+            if (hash is not null) CheckSalt(hash);
+            var fingerprint = hash is null
                 ? Fingerprint($"novalue|{bundle.Host.MachineName}|{PathKey.Of(f.FilePath)}|{f.Location}", null)
-                : Fingerprint(f.Scope.Length > 0 ? f.Scope : SettingIdentity.Key(f.Name, f.Location, f.FilePath), value);
+                : Fingerprint(f.Scope.Length > 0 ? f.Scope : SettingIdentity.Key(f.Name, f.Location, f.FilePath), hash);
             var credId = Scalar<long?>("SELECT id FROM credentials WHERE fingerprint = @fingerprint", new { fingerprint });
-            long? splitFrom = null;
-            if (credId is null && value is not null && f.Scope.Length == 0 && ValueOnlyCredential(value) is { } old)
-                (credId, splitFrom) = SameSetting(old, f) ? ((long?)old, (long?)null) : (null, old);
             if (credId is null)
             {
                 var e = f.Endpoint;
                 credId = Scalar<long>(_dialect.InsertReturningId("credentials",
-                    "fingerprint, value_fingerprint, kind, name, display_name, scope, secret_value, masked, service, endpoint_host, endpoint_port, " +
+                    "fingerprint, value_fingerprint, kind, name, display_name, scope, secret_hash, masked, service, endpoint_host, endpoint_port, " +
                     "endpoint_instance, endpoint_login, endpoint_is_local, confidence, status, first_seen, last_seen",
                     "@fingerprint, @vf, @kind, @name, @display, @scope, @secret, @masked, @service, @host, @port, @instance, @login, @local, @confidence, " +
                     "'needs_rotation', @gatheredAt, @gatheredAt"),
                     new
                     {
-                        fingerprint, vf = ValueFingerprint(value), kind = f.Kind.ToString(), name = f.Name, display = DisplayName(f), scope = f.Scope,
-                        secret = storeSecretValues ? _vault.EncryptValue(value, fingerprint) : null, masked = SecretHeuristics.Mask(value),
+                        fingerprint, vf = ValueFingerprint(hash), kind = f.Kind.ToString(), name = f.Name, display = DisplayName(f), scope = f.Scope,
+                        secret = _vault.EncryptValue(hash, fingerprint), masked = SecretHeuristics.Mask(f.Length),
                         service = e?.Service, host = e?.Host, port = (long?)e?.EffectivePort, instance = e?.Instance, login = e?.Login,
                         local = e?.IsLocal == true ? 1L : 0L, confidence = f.Confidence.ToString(), gatheredAt,
                     });
                 AddHistory(credId.Value, null, CredentialStatus.NeedsRotation, $"First seen on {bundle.Host.MachineName} in {f.FilePath}", now);
-                if (splitFrom is { } from) CopyStatusIfSplit(from, credId.Value, bundle.Host.MachineName, f, now);
                 created.Add(credId.Value);
             }
             else
@@ -264,13 +261,6 @@ public sealed partial class CredentialStore : IDisposable
                 // Named by the last part of its key only, before the full key was recorded.
                 if (f.Name.Contains(':') && Scalar<string>("SELECT name FROM credentials WHERE id = @credId", new { credId }) is { } shortName && f.Name.EndsWith(":" + shortName, StringComparison.Ordinal))
                     Exec("UPDATE credentials SET name = @name, display_name = @display WHERE id = @credId", new { name = f.Name, display = DisplayName(f), credId });
-                if (storeSecretValues && value is not null)
-                {
-                    // Values are encrypted against the row's own fingerprint, which for older rows is not the one computed above.
-                    var own = Scalar<string>("SELECT fingerprint FROM credentials WHERE id = @credId", new { credId })!;
-                    Exec("UPDATE credentials SET secret_value = @secret WHERE id = @credId AND secret_value IS NULL",
-                        new { secret = _vault.EncryptValue(value, own), credId });
-                }
             }
 
             if (!places.Add(new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"{f.Kind}\0{f.FilePath}\0{f.Location}")).AsSpan(0, 16)))) return;
@@ -287,29 +277,15 @@ public sealed partial class CredentialStore : IDisposable
         }
     }
 
-    /// <summary>
-    /// Databases from before setting names counted hold one credential per value, whatever the settings were called.
-    /// Returns that credential for a value, if there is one.
-    /// </summary>
-    private long? ValueOnlyCredential(string value) =>
-        Scalar<long?>("SELECT id FROM credentials WHERE fingerprint = @fp", new { fp = Fingerprint("", value) });
+    private const string SaltKey = "secret_salt";
 
-    /// <summary>An old value-only credential keeps the setting it was first found in; other settings get their own credential.</summary>
-    private bool SameSetting(long credentialId, Finding f)
+    /// <summary>Hashes made with another salt can't be compared: every secret would look changed, and be marked rotated.</summary>
+    private void CheckSalt(string hash)
     {
-        var first = QueryFirstOrDefault<(string Name, string Location, string FilePath)?>(
-            "SELECT name, location, file_path FROM findings WHERE credential_id = @credentialId ORDER BY id", new { credentialId });
-        return first is { } x && SettingIdentity.Key(x.Name, x.Location, x.FilePath) == SettingIdentity.Key(f.Name, f.Location, f.FilePath);
-    }
-
-    /// <summary>A setting split off from an old value-only credential keeps the status people gave it there.</summary>
-    private void CopyStatusIfSplit(long from, long to, string host, Finding f, string now)
-    {
-        if (Scalar<long>("SELECT count(*) FROM findings f JOIN hosts h ON h.id = f.host_id WHERE f.credential_id = @from AND h.machine_key = @host AND f.file_path = @p AND f.location = @l",
-                new { from, host = host.ToLowerInvariant(), p = f.FilePath, l = f.Location }) == 0) return;
-        var (status, _) = StatusOf(from);
-        if (status is CredentialStatus.NeedsRotation or CredentialStatus.Rotated) return; // found again, so it still needs rotation
-        SetStatusCore(to, status, $"Separated from #{from}, which held every setting with this value", now);
+        var salt = SecretHash.PrefixOf(hash);
+        var before = Meta(SaltKey);
+        if (before is null) SetMeta(SaltKey, salt);
+        else if (before != salt) throw new InvalidDataException("This project's findings were gathered for another key pair, so this bundle can't be compared with them. Start a new project for it, or import the project where that key pair is.");
     }
 
     private static string DisplayName(Finding f)
@@ -413,7 +389,7 @@ public sealed partial class CredentialStore : IDisposable
         public string Name { get; set; } = "";
         public string DisplayName { get; set; } = "";
         public string Masked { get; set; } = "";
-        public string? SecretValue { get; set; }
+        public string? SecretHash { get; set; }
         public string Fingerprint { get; set; } = "";
         public string ValueFingerprint { get; set; } = "";
         public string? Service { get; set; }
@@ -457,7 +433,7 @@ public sealed partial class CredentialStore : IDisposable
         }
 
         var rows = Query<CredentialDb>($"""
-            SELECT c.id, c.kind, c.name, c.display_name, c.masked, c.secret_value, c.fingerprint, c.value_fingerprint, c.service, c.endpoint_host,
+            SELECT c.id, c.kind, c.name, c.display_name, c.masked, c.secret_hash, c.fingerprint, c.value_fingerprint, c.service, c.endpoint_host,
                    c.endpoint_port, c.endpoint_instance, c.endpoint_login, c.status, c.status_note, c.rotated_at, c.group_id, c.confidence,
                    c.first_seen, c.last_seen
             FROM credentials c
@@ -477,7 +453,7 @@ public sealed partial class CredentialStore : IDisposable
             return new CredentialRow
             {
                 Id = r.Id, Kind = r.Kind, Name = r.Name, DisplayName = r.DisplayName, Masked = r.Masked,
-                SecretValue = _vault.DecryptValue(r.SecretValue, r.Fingerprint), Service = r.Service, EndpointHost = r.EndpointHost,
+                SecretHash = _vault.DecryptValue(r.SecretHash, r.Fingerprint), Service = r.Service, EndpointHost = r.EndpointHost,
                 EndpointPort = (int?)r.EndpointPort, EndpointInstance = r.EndpointInstance, EndpointLogin = r.EndpointLogin, Status = r.Status,
                 StatusNote = r.StatusNote, RotatedAt = r.RotatedAt, GroupId = r.GroupId, Confidence = r.Confidence, FirstSeen = r.FirstSeen,
                 LastSeen = r.LastSeen, Occurrences = s.Count, HostCount = s.Hosts?.Count ?? 0, Hosts = s.Hosts is null ? "" : string.Join(",", s.Hosts),

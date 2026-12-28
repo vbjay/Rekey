@@ -18,7 +18,7 @@ public sealed record CredentialView(long Id, string Kind, string Name, string Di
 
 public sealed record MemberView(CredentialView Credential, string LinkedBy);
 
-public sealed record CredentialDetail(CredentialView Credential, bool HasStoredValue, IReadOnlyList<FindingRow> Findings,
+public sealed record CredentialDetail(CredentialView Credential, bool Readable, IReadOnlyList<FindingRow> Findings,
     IReadOnlyList<HistoryRow> History, IReadOnlyList<MemberView> Members,
     IReadOnlyList<ValueChange> Changes, IReadOnlyList<CredentialView> SameValue, IReadOnlyList<FarmDifference> Differences);
 
@@ -144,9 +144,9 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
                 .Select(m => new MemberView(CredentialView.From(m), reasons.GetValueOrDefault(m.Id, ""))).ToList();
         }
         // Same value but not linked: possible reuse, for a person to judge.
-        var sameValue = c.SecretValue is null && c.Masked.Length == 0 ? [] : store.ListCredentials(new() { Replacements = true })
+        var sameValue = c.SecretHash is null ? [] : store.ListCredentials(new() { Replacements = true })
             .Where(o => o.Id != id && o.ValueFingerprint == c.ValueFingerprint && (o.GroupId is null || o.GroupId != c.GroupId)).Select(CredentialView.From).ToList();
-        return new CredentialDetail(CredentialView.From(c), c.SecretValue is not null, store.FindingsFor(id), store.HistoryFor(id), members, store.ValueChangesFor(id), sameValue,
+        return new CredentialDetail(CredentialView.From(c), c.SecretHash is not null, store.FindingsFor(id), store.HistoryFor(id), members, store.ValueChangesFor(id), sameValue,
             store.FarmViews().SelectMany(f => f.Differences).Where(d => d.Values.Any(v => v.CredentialId == id)).ToList());
     });
 

@@ -15,12 +15,12 @@ public static partial class TextEncoding
     static TextEncoding() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
     /// <summary>A reader for a file at its start. The stream has to allow going back.</summary>
-    public static StreamReader Open(Stream file, Stream? readThrough = null)
+    public static StreamReader Open(Stream file)
     {
         var sample = new byte[SampleBytes];
         var n = file.ReadAtLeast(sample, sample.Length, throwOnEndOfStream: false);
         file.Position = 0;
-        return new StreamReader(readThrough ?? file, Detect(sample.AsSpan(0, n)), detectEncodingFromByteOrderMarks: true, SampleBytes);
+        return new StreamReader(file, Detect(sample.AsSpan(0, n)), detectEncodingFromByteOrderMarks: true, SampleBytes);
     }
 
     /// <summary>The encoding of a text from its first bytes. A byte order mark isn't needed, but wins.</summary>

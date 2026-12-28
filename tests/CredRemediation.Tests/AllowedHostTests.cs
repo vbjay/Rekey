@@ -159,7 +159,7 @@ public class AllowedHostTests(MemoryIntakeFixture intake) : IClassFixture<Memory
         var pair = BundleKeys.Generate(null);
         using var pub = BundleKeys.LoadPublic(pair.PublicKeyPem);
         var (answer, asked) = ("10.0.0.8", 0);
-        Intake Open() => new(store, () => BundleKeys.LoadPrivate(pair.PrivateKeyPem, null), true, lookup: _ => { asked++; return [IPAddress.Parse(answer)]; });
+        Intake Open() => new(store, () => BundleKeys.LoadPrivate(pair.PrivateKeyPem, null), lookup: _ => { asked++; return [IPAddress.Parse(answer)]; });
         var intake = Open();
         void Load(double days, bool lies = false)
         {

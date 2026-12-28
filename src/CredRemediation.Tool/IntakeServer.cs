@@ -144,7 +144,7 @@ internal static class IntakeServer
         using var store = CredentialStore.Open(cfg.Provider, dbTarget, dbKey, createIfMissing: true);
         var pem = File.ReadAllText(cfg.PrivateKey);
         BundleKeys.LoadPrivate(pem, keyPassword).Dispose();
-        var intake = new Intake(store, () => BundleKeys.LoadPrivate(pem, keyPassword), cfg.StoreSecretValues, () => UploadToken.Load(cfg.UploadTokensFile), cfg.TimestampCertificates, Arrival.LookUp);
+        var intake = new Intake(store, () => BundleKeys.LoadPrivate(pem, keyPassword), () => UploadToken.Load(cfg.UploadTokensFile), cfg.TimestampCertificates, Arrival.LookUp);
 
         var secrets = new KnownSecrets().Add(dbKey, keyPassword, tlsPassword);
         if (cfg.Provider != StoreProvider.Sqlite) secrets.AddConnectionString(dbTarget);

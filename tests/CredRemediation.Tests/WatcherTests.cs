@@ -274,7 +274,7 @@ public class WatcherTests(KeyPairFixture keys) : IClassFixture<KeyPairFixture>
         var intake = keys.OpenIntake(s);
         await intake.WatchAsync(inbox.Path, TimeSpan.Zero, once: true, autoLink: false, new TestLog().Logger, default);
         intake.Dispose();
-        string Status(string value) => s.ListCredentials(new() { Replacements = true }).Single(c => c.SecretValue == value).Status;
+        string Status(string value) => s.ListCredentials(new() { Replacements = true }).Single(c => c.Holds(value)).Status;
         Assert.Equal((CredentialStatus.Rotated, CredentialStatus.NeedsRotation), (Status("a-old"), Status("b-value")));
         Assert.Single(s.ListHosts());
     }

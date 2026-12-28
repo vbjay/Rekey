@@ -26,7 +26,6 @@ public sealed record IntakeConfig
     public required string UploadTokensFile { get; init; }
     public int MaxBundleMegabytes { get; init; } = 64;
     public int WatchIntervalSeconds { get; init; } = 5;
-    public bool StoreSecretValues { get; init; } = true;
     /// <summary>Link matching credentials after each ingest without asking. Off by default: matches wait to be approved in a viewer.</summary>
     public bool AutoLink { get; init; }
     /// <summary>Viewer to start with 'credrem serve': "none", "web" (Blazor, in the browser) or "desktop" (Avalonia). --gui overrides.</summary>

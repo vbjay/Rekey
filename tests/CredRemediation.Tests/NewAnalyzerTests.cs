@@ -292,9 +292,8 @@ public class NewAnalyzerTests
         var whole = sql.Analyze(ctx).Select(f => (f.Location, f.Value, f.Metadata["line"])).Order().ToList();
         Assert.Equal(401, whole.Count);
         using var file = new MemoryStream(Encoding.UTF8.GetBytes(ctx.Content));
-        var (results, hash) = await LargeFileReader.ReadAsync(file, [sql], ctx, default, 3000, 1000);
+        var results = await LargeFileReader.ReadAsync(file, [sql], ctx, default, 3000, 1000);
         Assert.Equal(whole, Assert.Single(results).Findings.Select(f => (f.Location, f.Value, f.Metadata["line"])).Order());
-        Assert.Equal(Core.Sha256Hex.Of(file.ToArray()), hash);
     }
 
     /// <summary>Counts what is read from a file.</summary>
@@ -325,9 +324,8 @@ public class NewAnalyzerTests
         var about = new FileAnalysisContext { FilePath = "a.sql", Content = "" };
         IFileAnalyzer[] all = [new SqlScriptAnalyzer(), new Failing(), new PlainTextAnalyzer(), new YamlAnalyzer()];
         using var file = new Counted(bytes);
-        var (results, hash) = await LargeFileReader.ReadAsync(file, all, about, default, 3000, 1000);
+        var results = await LargeFileReader.ReadAsync(file, all, about, default, 3000, 1000);
         Assert.InRange(file.BytesRead, bytes.Length, bytes.Length + 70_000); // the start is read twice, to find the encoding
-        Assert.Equal(Core.Sha256Hex.Of(bytes), hash);
         Assert.Equal(all, results.Select(r => r.Analyzer));
         Assert.Equal([2, 0, 1, 2], results.Select(r => r.Findings.Count)); // one that fails doesn't stop the others
         Assert.IsType<InvalidDataException>(results[1].Error);
@@ -335,8 +333,7 @@ public class NewAnalyzerTests
         // Binary: only the analyzers that insist on the file go on, and without one its end isn't read.
         using var binary = new Counted([0, 1, .. bytes]);
         var skipped = await LargeFileReader.ReadAsync(binary, [new PlainTextAnalyzer()], about, default, 3000, 1000);
-        Assert.True(Assert.Single(skipped.Results).Binary);
-        Assert.Equal("", skipped.Sha256);
+        Assert.True(Assert.Single(skipped).Binary);
         Assert.True(binary.BytesRead < bytes.Length + 70_000);
     }
 
