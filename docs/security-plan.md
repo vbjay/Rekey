@@ -2,7 +2,7 @@
 
 Designed by [Jay Asbury](https://github.com/vbjay) with [Claude](https://claude.com/claude-code).
 
-What this tool protects, from whom, and what you have to do yourself. For running it in containers, see the [Docker guide](docker.md).
+What Rekey protects, from whom, and what you have to do yourself. For running it in containers, see the [Docker guide](docker.md).
 
 ## Purpose
 
@@ -31,7 +31,7 @@ The gatherer runs on machines that may still have an attacker on them, so nothin
 | Bundle origin | The intake | One server reports for another, for example to mark its secrets as rotated | Each bundle carries a fingerprint of its computer. A known name with another fingerprint is held until a person accepts it. So is every name that isn't on the list of allowed hosts, which starts empty. |
 | Bundle date | The intake | An old or future-dated bundle outranks real ones | Uploads must be dated within 15 minutes of the intake's clock, or carry timestamps from a time server you trust. |
 | Private key | Analyst side only | Theft opens every bundle | Password-protected PKCS#8 (AES-256, PBKDF2-SHA256, 600,000 rounds), readable by its owner only, never copied to targets. |
-| Findings database | Analyst side | Disk theft, backups, shared drives | SQLite: the whole file is encrypted with SQLCipher. No secret is in it. Every engine: the hashes are encrypted by credrem under a data key that only the database key unlocks. |
+| Findings database | Analyst side | Disk theft, backups, shared drives | SQLite: the whole file is encrypted with SQLCipher. No secret is in it. Every engine: the hashes are encrypted by rekey under a data key that only the database key unlocks. |
 | Secrets on screen, in exports and logs | Analyst session | Shoulder-surfing, tickets, log servers | The analyst side doesn't have them. It shows at most their length. Neither secrets nor their hashes are logged, at any level. CSV export guards against formula injection. |
 | Gatherer config | Inside the gatherer | Someone redirects the bundles | The config is signed with the deployment's key and checked at every start. |
 | The tool itself | Anywhere | Used to harvest secrets over the internet | Private networks only, with no option to turn that off. The one exception carries only hashes: public time servers, which you can turn off. |
@@ -77,8 +77,8 @@ The gatherer hashes each secret in memory. Only the hash, the length, and where 
 * **Read-only.** Files are opened for reading only. Files over 2 GB are skipped by default, and junctions, symlinks and links to other computers are not followed.
 * **Private addresses only.** The intake's address is checked before the scan starts, and again when connecting. Proxies are not used. Allowed: 10/8, 172.16/12, 192.168/16, 100.64/10 (VPN overlays), loopback, link-local and IPv6 fc00::/7. The intake, the API and the web viewer drop connections from any other address.
 * **Looking on the other side of WSL or Docker.** When the intake's address means "this computer", the gatherer also tries `localhost` and, in WSL or a container, the computer it runs on. It checks the pinned certificate before it sends the token or the bundle.
-* **One exception, which you can turn off.** Unless setup got `--no-timestamp`, or `credgather --no-timestamp` is used for one run, the gatherer asks DigiCert, GlobalSign or Sectigo for two timestamps, whichever answers first. It sends hashes only, but they see your network's public address and when you scan. The list is built in; no other internet address can be set.
-  The intake then trusts any timestamp signer that an authority in its system's list vouches for, so whoever can add an authority to the intake's computer could fake a date. With `credrem timestamp --url`, only that server's own certificate is trusted.
+* **One exception, which you can turn off.** Unless setup got `--no-timestamp`, or `rekey-scan --no-timestamp` is used for one run, the gatherer asks DigiCert, GlobalSign or Sectigo for two timestamps, whichever answers first. It sends hashes only, but they see your network's public address and when you scan. The list is built in; no other internet address can be set.
+  The intake then trusts any timestamp signer that an authority in its system's list vouches for, so whoever can add an authority to the intake's computer could fake a date. With `rekey timestamp --url`, only that server's own certificate is trusted.
 * **Output stays on the machine.** `--out` must be a local folder. Each bundle's SHA-256 is printed and written beside it, and checked when it is loaded. Once the intake has loaded an uploaded bundle, the local copy is deleted (`--no-delete-after-upload` keeps it).
 * **Nothing is tried out.** The gatherer never uses a key or password it finds, and never contacts the service it belongs to. It has no database drivers.
 * **Hostile files.** XML is read without DTDs, YAML aliases aren't expanded, nesting and layers of encoding have limits, every search pattern has a time limit, and large files are read in pieces.
@@ -101,7 +101,7 @@ At the intake:
 
 * **Upload-only tokens**, one per batch. Only their hash is stored. A stolen one can send, never read.
 * **Revoking works everywhere.** A revoked token can't upload, and bundles it signed are not loaded from the inbox either. Nobody can wave that through.
-* **Held, not dropped.** Unsigned bundles, unknown tokens, unconfirmed dates, changed computers and hosts that aren't allowed wait in `inbox/failed/` with the reason, shown in both viewers. `credrem accept` loads one.
+* **Held, not dropped.** Unsigned bundles, unknown tokens, unconfirmed dates, changed computers and hosts that aren't allowed wait in `inbox/failed/` with the reason, shown in both viewers. `rekey accept` loads one.
 * **Limits.** 30 uploads per minute per address, 64 MB per bundle (`maxBundleMegabytes`). Uploads go straight to disk and are checked and loaded one at a time. The number of findings in a bundle isn't limited. In Docker every container has a memory limit.
 * **Read as a stream.** A bundle is encrypted in pieces of 64 KB, each checked before it is used; a missing, swapped, repeated or cut-off piece is noticed. It is unpacked and loaded one entry at a time, and one entry may be 16 MB at most, so a small file that unpacks to gigabytes doesn't fill the memory. Everything goes into one database transaction: when anything is wrong, even at the very end, nothing of the bundle stays.
 * **Checked before opened.** The first line of an upload names its key and token; when they are wrong, the rest isn't received. The intake then checks the hash, signature, dates and computer, and only then moves the bundle to `inbox/processing/` and loads it.
@@ -114,21 +114,21 @@ At the intake:
 
 | Item | Protection | Where |
 | --- | --- | --- |
-| Bundle private key | RSA-4096, PKCS#8, AES-256, PBKDF2-SHA256 with 600,000 rounds | `keys/credrem.key.pem` |
+| Bundle private key | RSA-4096, PKCS#8, AES-256, PBKDF2-SHA256 with 600,000 rounds | `keys/rekey.key.pem` |
 | Config signing key | ECDSA P-256, readable by its owner only | `keys/config-signing.key.pem` |
-| Database key | From a file, `CREDREM_DB_KEY` or a prompt; never on a command line | `secrets/db_key.txt` |
-| Data key | Random 256-bit key wrapped under the database key; `credrem rekey` wraps it again | `meta` table |
+| Database key | From a file, `REKEY_DB_KEY` or a prompt; never on a command line | `secrets/db_key.txt` |
+| Data key | Random 256-bit key wrapped under the database key; `rekey reset-db-key` wraps it again | `meta` table |
 | Hashes of secrets | PBKDF2 with 1,300,000 rounds, then AES-256-GCM, bound to their row | `credentials.secret_hash`, on every engine |
-| PostgreSQL, SQL Server | DBAs and backups see only ciphertext for secrets. Host names, logins and paths are stored in clear. The PostgreSQL that Docker runs by default can only be reached by the intake and the API, has a random password, and has no way out. | your server, or the volume `credrem_pgdata` |
+| PostgreSQL, SQL Server | DBAs and backups see only ciphertext for secrets. Host names, logins and paths are stored in clear. The PostgreSQL that Docker runs by default can only be reached by the intake and the API, has a random password, and has no way out. | your server, or the volume `rekey_pgdata` |
 
-* **Folders.** Setup lets only you open the deployment's folders; on Windows also Administrators and SYSTEM. `credrem serve` warns when others can, and `credrem protect` fixes it.
+* **Folders.** Setup lets only you open the deployment's folders; on Windows also Administrators and SYSTEM. `rekey serve` warns when others can, and `rekey protect` fixes it.
 * **Never shown.** No viewer, command, export or API call can show a secret that was found, because none has it. They show its length. Remediation scripts recognize the old secret by its hash.
 * **File times are a hint.** The details show when a file was last changed, as that computer tells it. Anyone who can write the file can fake that, so nothing is decided by it: a secret counts as rotated only when its value changed.
 * **Three parts.** The intake is the only one other computers can reach, and it only takes in bundles. The API and the web viewer listen on 127.0.0.1. With Docker each has its own container and only the keys it needs: the web viewer has no key at all, and the API can't open bundles or pose as the intake.
 * **API.** Every call needs the token of a viewer config; the server keeps only its hash. Tokens have names and are revoked one by one, at once. Requests from web pages, or under another host name, are refused even with a token. No call returns a secret that was found; what a viewer does is logged with its name.
 * **Viewer config.** It names the API's certificate, and a viewer talks to no other. An antivirus program that opens HTTPS puts its own in between. A viewer accepts that only on this computer, only when an administrator installed what it was made with, and only after the API signed a random number with the right certificate's key. The token is sent after that. The viewer shows it, because that program can then read the findings. Whoever can read a viewer config can read every finding.
 * **Audit trail.** Seq records who did what (`Audit = true`): the API writes it under the name of the viewer config's token, so a viewer can't act under another name. Secret values, tokens and typed notes are left out. Seq's administrator can delete entries, so it isn't tamper-proof.
-* **API help page.** Off until someone types `api help` in the window of `credrem serve` or `docker-up.sh -i`; in Docker it then runs in a container of its own, with only the web viewer's config, until that window closes. It has a port of its own on 127.0.0.1 and a link that changes with every start, lends nobody a token, and its Content-Security-Policy lets it contact nothing else.
+* **API help page.** Off until someone types `api help` in the window of `rekey serve` or `docker-up.sh -i`; in Docker it then runs in a container of its own, with only the web viewer's config, until that window closes. It has a port of its own on 127.0.0.1 and a link that changes with every start, lends nobody a token, and its Content-Security-Policy lets it contact nothing else.
 * **Web viewer.** On 127.0.0.1 only, opened with a link that works once, for 15 minutes. The link holds a random id, not the access token, so one left in a terminal or history opens nothing. Other sites' requests are refused, a Content-Security-Policy allows only its own scripts, and it can't be framed.
 * **Host text stays text** in both viewers, and is escaped in Markdown reports. Those are always masked.
 * **A new secret goes only where the old one was.** A computer can claim any server and login, but not know the password. Credentials that match by name with different secrets are never linked automatically, and even when linked, remediation leaves them out, names their hosts, and refuses one new value for both. This is checked where the scripts are made, not only in the viewers.
@@ -138,10 +138,10 @@ At the intake:
 
 ## Operator checklist
 
-- [ ] Run `credrem setup` on a clean analyst machine, never on a system under investigation.
-- [ ] Copy `secrets/` and `keys/` to encrypted offline storage. With Docker, also save the [unlock key](docker.md#encrypted-volumes), apart from them. Losing `db_key.txt`, `key_password.txt` or `credrem.key.pem` makes everything unreadable.
+- [ ] Run `rekey setup` on a clean analyst machine, never on a system under investigation.
+- [ ] Copy `secrets/` and `keys/` to encrypted offline storage. With Docker, also save the [unlock key](docker.md#encrypted-volumes), apart from them. Losing `db_key.txt`, `key_password.txt` or `rekey.key.pem` makes everything unreadable.
 - [ ] Keep a firewall in front of the intake, and never publish its port to the internet.
-- [ ] Decide whether scanned computers may contact public time servers. If not, use `credrem setup --no-timestamp`.
+- [ ] Decide whether scanned computers may contact public time servers. If not, use `rekey setup --no-timestamp`.
 - [ ] Make one gatherer config per batch or site, and revoke its token when that batch is done.
 - [ ] Note the config key id that setup shows, and check that the gatherer shows the same one on each server.
 - [ ] Run the gatherer as administrator or root, so every profile, site and program behind a web port is readable. The viewers warn about a host where it wasn't.

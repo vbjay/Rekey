@@ -1,0 +1,26 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Rekey.Core/Rekey.Core.csproj" />
+    <Project Path="src/Rekey.Desktop/Rekey.Desktop.csproj" />
+    <Project Path="src/Rekey.Gatherer/Rekey.Gatherer.csproj" />
+    <Project Path="src/Rekey.Store/Rekey.Store.csproj" />
+    <Project Path="src/Rekey.Tool/Rekey.Tool.csproj" />
+  </Folder>
+  <Folder Name="/src/Analyzers/">
+    <Project Path="src/Analyzers/Rekey.Analyzers.AppSettings/Rekey.Analyzers.AppSettings.csproj" />
+    <Project Path="src/Analyzers/Rekey.Analyzers.KeyValue/Rekey.Analyzers.KeyValue.csproj" />
+    <Project Path="src/Analyzers/Rekey.Analyzers.LoginFiles/Rekey.Analyzers.LoginFiles.csproj" />
+    <Project Path="src/Analyzers/Rekey.Analyzers.PlainText/Rekey.Analyzers.PlainText.csproj" />
+    <Project Path="src/Analyzers/Rekey.Analyzers.Scripts/Rekey.Analyzers.Scripts.csproj" />
+    <Project Path="src/Analyzers/Rekey.Analyzers.Sql/Rekey.Analyzers.Sql.csproj" />
+    <Project Path="src/Analyzers/Rekey.Analyzers.UserSecrets/Rekey.Analyzers.UserSecrets.csproj" />
+    <Project Path="src/Analyzers/Rekey.Analyzers.WebCode/Rekey.Analyzers.WebCode.csproj" />
+    <Project Path="src/Analyzers/Rekey.Analyzers.WebConfig/Rekey.Analyzers.WebConfig.csproj" />
+    <Project Path="src/Analyzers/Rekey.Analyzers.XmlFiles/Rekey.Analyzers.XmlFiles.csproj" />
+    <Project Path="src/Analyzers/Rekey.Analyzers.Yaml/Rekey.Analyzers.Yaml.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Rekey.Desktop.Tests/Rekey.Desktop.Tests.csproj" />
+    <Project Path="tests/Rekey.Tests/Rekey.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,94 @@
+@page "/details/{Id:guid}"
+@page "/remediation/{Id:guid}"
+@page "/project/{Id:guid}"
+@page "/allowed/{Id:guid}"
+@page "/linking/{Id:guid}"
+@inject NavigationManager Nav
+@implements IDisposable
+@inject DetailLinks Links
+@inject IJSRuntime JS
+@using Microsoft.JSInterop
+@* A panel in a tab of its own. It follows the list that opened it. *@
+<PageTitle>@(_title ?? DefaultTitle)</PageTitle>
+<div class="app details-page">
+    @if (_back)
+    {
+        <p class="muted">This panel is with the list again. You can close this tab.</p>
+    }
+    else if (_link is not null)
+    {
+        @if (_link.Lists == 0) { <p class="notice" role="status">The list this tab follows is closed, so it no longer changes with it.</p> }
+        <div class="putback"><button @onclick="PutBackAsync">Put back</button></div>
+        @if (Panel == PanelKind.Project) { <ProjectPanel Link="_link" /> }
+        else if (Panel == PanelKind.Allowed) { <AllowedPanel Link="_link" /> }
+        else if (Panel == PanelKind.Linking) { <LinkingPanel Link="_link" /> }
+        else
+        {
+        <div class="detail">
+            @if (Panel == PanelKind.Details && _link.ShowsHost) { <HostDetails Link="_link" /> }
+            else if (Panel == PanelKind.Details) { <CredentialDetails Link="_link" PoppedOut="true" /> }
+            else { <RemediationPanel Link="_link" /> }
+        </div>
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+    private ListLink? _link;
+    private bool _back;
+    private string? _title;
+    private PanelKind Panel => Enum.Parse<PanelKind>(Nav.ToBaseRelativePath(Nav.Uri).Split('/')[0], ignoreCase: true); // one of the routes above
+    private string DefaultTitle => Panel == PanelKind.Details ? "Credential details" : Panel.Title();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _link = Links.Join(Id, Panel);
+            _link.Changed += OnChanged;
+            _link.PutBack += OnPutBack;
+            StateHasChanged();
+        }
+        await TitleAsync();
+    }
+
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+    private void OnPutBack(PanelKind panel) { if (panel == Panel) _ = InvokeAsync(PutBackAsync); }
+
+    private async Task TitleAsync()
+    {
+        if (Panel != PanelKind.Details) return;
+        var title = DefaultTitle;
+        var asked = _link?.Selected;
+        var host = _link is { ShowsHost: true } ? _link.Host : null;
+        if (host is not null) title = host;
+        else if (asked is { } id)
+            try { title = $"#{id} {(await _link!.Viewer.DetailAsync(id)).Credential.DisplayName}"; }
+            catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException or System.Data.Common.DbException) { } // the panel says what is wrong
+        if (title == _title || asked != _link?.Selected) return;
+        _title = title;
+        StateHasChanged();
+    }
+
+    private async Task PutBackAsync()
+    {
+        if (_back) return;
+        _back = true;
+        Leave();
+        StateHasChanged();
+        try { await JS.InvokeVoidAsync("rekey.close"); }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or TaskCanceledException) { } // closed, or it stays open with the text above
+    }
+
+    private void Leave()
+    {
+        if (_link is null) return;
+        _link.Changed -= OnChanged;
+        _link.PutBack -= OnPutBack;
+        _link = null;
+        Links.Leave(Id, Panel);
+    }
+
+    public void Dispose() => Leave();
+}

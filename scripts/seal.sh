@@ -8,9 +8,9 @@
 #        seal.sh forget <unit>    deletes all of it
 set -eu; umask 077
 what="$1"; unit="$2"
-case "$unit" in credrem-unlock-*[!a-z0-9_-]* | credrem-unlock-) echo "error: bad name $unit" >&2; exit 1 ;; credrem-unlock-*) ;; *) echo "error: bad name $unit" >&2; exit 1 ;; esac
-sealed="/etc/credrem/$unit.cred"; service="/etc/systemd/system/$unit.service"; opener="/etc/credrem/$unit.sh"
-store=/var/lib/credrem; disk="$store/$unit.img"; at="$store/$unit"
+case "$unit" in rekey-unlock-*[!a-z0-9_-]* | rekey-unlock-) echo "error: bad name $unit" >&2; exit 1 ;; rekey-unlock-*) ;; *) echo "error: bad name $unit" >&2; exit 1 ;; esac
+sealed="/etc/rekey/$unit.cred"; service="/etc/systemd/system/$unit.service"; opener="/etc/rekey/$unit.sh"
+store=/var/lib/rekey; disk="$store/$unit.img"; at="$store/$unit"
 
 close_disk() {
   if mountpoint -q "$at" 2>/dev/null; then umount "$at"; fi
@@ -26,9 +26,9 @@ if [ "$what" = forget ]; then
 fi
 
 user="$3"; windows="$4"
-tmp="$(mktemp -p /run credrem.XXXXXX)"; trap 'rm -f "$tmp" "$tmp.w"' EXIT
+tmp="$(mktemp -p /run rekey.XXXXXX)"; trap 'rm -f "$tmp" "$tmp.w"' EXIT
 cat > "$tmp"
-mkdir -p /etc/credrem
+mkdir -p /etc/rekey
 case "$what" in
   open) cryptsetup open --test-passphrase --key-file "$tmp" "$disk" || { echo "error: that key doesn't open the encrypted disk. Nothing was changed." >&2; exit 1; } ;;
   new)
@@ -88,7 +88,7 @@ WINDOWS
 stop=""; if [ "$what" != key ]; then stop="ExecStop=+/bin/sh -c \"umount $at && cryptsetup close $unit\""; fi
 cat > "$service" <<UNIT
 [Unit]
-Description=Unlocks the credrem deployment for Docker
+Description=Unlocks the rekey deployment for Docker
 Before=docker.service
 RequiresMountsFor=$store
 

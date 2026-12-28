@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1.7
 # Builds both programs from source. Targets:
-#   intake   - credrem (the main tool; runs 'serve' in docker compose, also 'setup' and every other command)
-#   gatherer - credgather (Linux container; on Windows/IIS servers use the single-file .exe instead, see README)
-#   desktop  - credrem-desktop for WSL and Linux desktops, shown in a window there (scripts/desktop-wsl.sh opens it)
+#   intake   - rekey (the main tool; runs 'serve' in docker compose, also 'setup' and every other command)
+#   gatherer - rekey-scan (Linux container; on Windows/IIS servers use the single-file .exe instead, see README)
+#   desktop  - rekey-desktop for WSL and Linux desktops, shown in a window there (scripts/desktop-wsl.sh opens it)
 #
 # Behind a TLS-inspecting proxy, pass its CA so 'dotnet restore' can reach NuGet:
 #   docker build --secret id=extra_ca,src=proxy-ca.crt ...
@@ -12,68 +12,68 @@ ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 RUN --mount=type=secret,id=extra_ca,required=false \
     if [ -f /run/secrets/extra_ca ]; then cp /run/secrets/extra_ca /usr/local/share/ca-certificates/extra-ca.crt && update-ca-certificates; fi
 WORKDIR /src
-COPY Directory.Build.props CredentialRemediation.slnx docker-compose.yml ./
+COPY Directory.Build.props Rekey.slnx docker-compose.yml ./
 COPY src/ src/
-RUN dotnet restore src/CredRemediation.Tool/CredRemediation.Tool.csproj \
- && dotnet restore src/CredRemediation.Gatherer/CredRemediation.Gatherer.csproj
-RUN dotnet publish src/CredRemediation.Tool/CredRemediation.Tool.csproj -c Release -o /out/credrem --no-restore \
- && dotnet publish src/CredRemediation.Gatherer/CredRemediation.Gatherer.csproj -c Release -o /out/credgather --no-restore
+RUN dotnet restore src/Rekey.Tool/Rekey.Tool.csproj \
+ && dotnet restore src/Rekey.Gatherer/Rekey.Gatherer.csproj
+RUN dotnet publish src/Rekey.Tool/Rekey.Tool.csproj -c Release -o /out/rekey --no-restore \
+ && dotnet publish src/Rekey.Gatherer/Rekey.Gatherer.csproj -c Release -o /out/rekey-scan --no-restore
 
 # Everything the intake needs to build gatherers without internet access: the gatherer's source, and every package a build uses.
 # Publishing once per system, with the same options as GathererBuilder.cs, is what fetches the packages.
 FROM build AS gatherer-kit
 WORKDIR /kit/src
-COPY Directory.Build.props CredentialRemediation.slnx ./
-COPY src/CredRemediation.Core/ src/CredRemediation.Core/
+COPY Directory.Build.props Rekey.slnx ./
+COPY src/Rekey.Core/ src/Rekey.Core/
 COPY src/Analyzers/ src/Analyzers/
-COPY src/CredRemediation.Gatherer/ src/CredRemediation.Gatherer/
+COPY src/Rekey.Gatherer/ src/Rekey.Gatherer/
 RUN cp -r /kit/src /tmp/warm && cd /tmp/warm && for rid in win-x64 linux-x64; do \
-      NUGET_PACKAGES=/kit/packages dotnet publish src/CredRemediation.Gatherer/CredRemediation.Gatherer.csproj -c Release -r $rid --self-contained \
+      NUGET_PACKAGES=/kit/packages dotnet publish src/Rekey.Gatherer/Rekey.Gatherer.csproj -c Release -r $rid --self-contained \
         -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o /tmp/out/$rid || exit 1; \
     done && chmod -R a+rX /kit
 
-# The .NET 10 SDK rather than the smaller runtime image: "Get gatherer" and 'credrem setup' compile a credgather with its config inside.
+# The .NET 10 SDK rather than the smaller runtime image: "Get gatherer" and 'rekey setup' compile a rekey-scan with its config inside.
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS intake
-LABEL org.opencontainers.image.title="credrem intake" \
-      org.opencontainers.image.description="Decrypts credgather bundles and tracks credential rotation"
+LABEL org.opencontainers.image.title="rekey intake" \
+      org.opencontainers.image.description="Decrypts rekey-scan bundles and tracks credential rotation"
 WORKDIR /app
-COPY --from=build /out/credrem/ ./
+COPY --from=build /out/rekey/ ./
 COPY --from=gatherer-kit /kit/ /kit/
 COPY docker/first-run.sh docker/start.sh ./
-COPY --chmod=755 docker/credrem.sh /usr/local/bin/credrem
+COPY --chmod=755 docker/rekey.sh /usr/local/bin/rekey
 COPY --chmod=755 docker/get-viewer.sh /usr/local/bin/get-viewer
 # The container's own disk is read-only: builds work on a copy in /tmp.
-ENV CREDREM_SOURCE=/kit/src NUGET_PACKAGES=/kit/packages NuGetAudit=false \
+ENV REKEY_SOURCE=/kit/src NUGET_PACKAGES=/kit/packages NuGetAudit=false \
     DOTNET_CLI_HOME=/tmp/dotnet HOME=/tmp DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
-# credrem serve binds its own HTTPS port; switch off the image's default HTTP listener.
+# rekey serve binds its own HTTPS port; switch off the image's default HTTP listener.
 ENV ASPNETCORE_HTTP_PORTS=
-# The deployment when this image runs alone: docker run -v credrem:/deploy ... A new volume gets this owner.
+# The deployment when this image runs alone: docker run -v rekey:/deploy ... A new volume gets this owner.
 RUN install -d -m 700 -o 1654 -g 1654 /deploy
 # Non-root user that ships with the .NET images (compose overrides it with the owner of the files).
 USER 1654
-# Without arguments: sets up /deploy the first time, then serves. With arguments: that credrem command.
+# Without arguments: sets up /deploy the first time, then serves. With arguments: that rekey command.
 ENTRYPOINT ["/bin/sh", "/app/start.sh"]
 CMD []
 
 FROM build AS desktop-build
-RUN AVALONIA_TELEMETRY_OPTOUT=1 dotnet publish src/CredRemediation.Desktop/CredRemediation.Desktop.csproj -c Release --use-current-runtime --self-contained \
+RUN AVALONIA_TELEMETRY_OPTOUT=1 dotnet publish src/Rekey.Desktop/Rekey.Desktop.csproj -c Release --use-current-runtime --self-contained \
       -p:PublishSingleFile=false -p:DebugType=none -o /out/desktop
 
 # Only the viewer: it asks the API for everything.
 FROM mcr.microsoft.com/dotnet/runtime-deps:10.0 AS desktop
-LABEL org.opencontainers.image.title="credrem desktop viewer"
+LABEL org.opencontainers.image.title="rekey desktop viewer"
 RUN apt-get update && apt-get install -y --no-install-recommends libx11-6 libice6 libsm6 libxext6 libxi6 libxrandr2 libxcursor1 libfontconfig1 fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
 COPY --from=desktop-build /out/desktop/ /desktop/
 USER 1654
-ENTRYPOINT ["/desktop/credrem-desktop"]
+ENTRYPOINT ["/desktop/rekey-desktop"]
 CMD []
 
 FROM mcr.microsoft.com/dotnet/runtime:10.0 AS gatherer
-LABEL org.opencontainers.image.title="credgather" \
+LABEL org.opencontainers.image.title="rekey-scan" \
       org.opencontainers.image.description="Collects credentials from config files into an encrypted bundle"
 WORKDIR /app
-COPY --from=build /out/credgather/ ./
+COPY --from=build /out/rekey-scan/ ./
 # Runs as root so it can read config files owned by any user on the mounted (read-only) host paths.
 # Compose drops every capability except DAC_READ_SEARCH and makes the root filesystem read-only.
-ENTRYPOINT ["dotnet", "/app/credgather.dll"]
+ENTRYPOINT ["dotnet", "/app/rekey-scan.dll"]
 CMD ["--help"]

@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <Authors>Jay Asbury</Authors>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>rekey</AssemblyName>
+    <RootNamespace>Rekey.Tool</RootNamespace>
+    <ApplicationIcon>rekey.ico</ApplicationIcon>
+    <!-- The web viewer's files are inside the program (see WebFiles.cs), so nothing goes beside it. -->
+    <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
+    <IsTransformWebConfigDisabled>true</IsTransformWebConfigDisabled>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Scalar.AspNetCore" Version="3.6.0" />
+    <PackageReference Include="Serilog.Extensions.Logging" Version="11.0.1" />
+    <PackageReference Include="SerilogTracing.Instrumentation.AspNetCore" Version="2.5.1" />
+    <PackageReference Include="System.CommandLine" Version="2.0.16" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 'rekey setup' writes this compose file into the deployment folder. -->
+    <EmbeddedResource Include="..\..\docker-compose.yml" LogicalName="docker-compose.yml" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Remove="wwwroot\**" />
+    <EmbeddedResource Include="wwwroot\**" LogicalName="wwwroot/$([System.String]::Copy('%(RecursiveDir)').Replace('\', '/'))%(Filename)%(Extension)" />
+  </ItemGroup>
+  <!-- Blazor's own script, from a package that the SDK adds; its build file sets this folder. -->
+  <Target Name="EmbedBlazorScript" BeforeTargets="AssignTargetPaths">
+    <Error Condition="!Exists('$(BlazorFrameworkStaticWebAssetRoot)/blazor.web.js')" Text="blazor.web.js wasn't found, and the web viewer doesn't work without it." />
+    <ItemGroup>
+      <EmbeddedResource Include="$(BlazorFrameworkStaticWebAssetRoot)/blazor.web.js" LogicalName="wwwroot/_framework/blazor.web.js" />
+    </ItemGroup>
+  </Target>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Rekey.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Rekey.Core\Rekey.Core.csproj" />
+    <ProjectReference Include="..\Rekey.Store\Rekey.Store.csproj" />
+  </ItemGroup>
+</Project>

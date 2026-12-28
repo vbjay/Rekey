@@ -1,4 +1,4 @@
-# Running with Docker
+# Running Rekey with Docker
 
 Designed by [Jay Asbury](https://github.com/vbjay) with [Claude](https://claude.com/claude-code).
 
@@ -47,15 +47,15 @@ scripts/docker-up.sh --open    # open the web viewer, the log viewer and the des
 scripts/docker-up.sh -i        # the same, then stay in this terminal and take commands (--interactive)
 ```
 
-With `-i` the terminal works like the window of `credrem serve`: it shows what the intake, the API and the web viewer report, and you can type `gui`, `gui desktop`, `logs`, `api help` or `?` whenever you like. `exit` leaves
+With `-i` the terminal works like the window of `rekey serve`: it shows what the intake, the API and the web viewer report, and you can type `gui`, `gui desktop`, `logs`, `api help` or `?` whenever you like. `exit` leaves
 everything running in the background. Ctrl+C stops the containers; keys and findings stay. `-i` and `--open` can be used together.
 
-The first run takes some minutes: it builds the image and makes a default gatherer. It creates new keys, secrets and config in the Docker volume `credrem_config`, a PostgreSQL database in Docker, and an intake that only this
+The first run takes some minutes: it builds the image and makes a default gatherer. It creates new keys, secrets and config in the Docker volume `rekey_config`, a PostgreSQL database in Docker, and an intake that only this
 computer can reach. **[Back up the keys](#backup-and-restore) now**; without them nothing can be decrypted.
 
 By hand it is `docker compose up -d --build`, then `docker compose exec intake get-viewer` for the links. Run `docker compose` in the source folder; `docker-up.sh` writes the ports and other settings to `.env` there.
 
-To have the keys and config in a folder instead, put `CREDREM_DIR=/opt/credrem` in front of the scripts. That folder then gets its own `docker-compose.yml` and `.env`, and you run `docker compose` there.
+To have the keys and config in a folder instead, put `REKEY_DIR=/opt/rekey` in front of the scripts. That folder then gets its own `docker-compose.yml` and `.env`, and you run `docker compose` there.
 
 In WSL, keep a window open while the intake runs: Windows can shut WSL down, containers included, soon after the last one closes.
 
@@ -69,31 +69,31 @@ flowchart LR
   DW["Desktop viewer<br/>outside Docker (optional),<br/>such as in Windows"]
 
   subgraph Docker
-    subgraph SC["setup container<br/>image: credrem/intake"]
-      S["credrem setup<br/>runs first, then stops"]
+    subgraph SC["setup container<br/>image: rekey/intake"]
+      S["rekey setup<br/>runs first, then stops"]
     end
-    subgraph IC["intake container<br/>image: credrem/intake"]
+    subgraph IC["intake container<br/>image: rekey/intake"]
       I["Intake<br/>receives bundles only<br/>port 8543"]
     end
-    subgraph AC["api container<br/>image: credrem/intake"]
+    subgraph AC["api container<br/>image: rekey/intake"]
       A["API for the viewers<br/>port 8546"]
       GB["Gatherer builder<br/>.NET 10 SDK"]
     end
-    subgraph WC["web container<br/>image: credrem/intake"]
+    subgraph WC["web container<br/>image: rekey/intake"]
       W["Web viewer<br/>port 8544"]
     end
-    subgraph DC["desktop container<br/>image: credrem/desktop"]
+    subgraph DC["desktop container<br/>image: rekey/desktop"]
       DV["Desktop viewer<br/>opens a window"]
     end
     subgraph PC["db container<br/>image: postgres:19-alpine"]
-      P["PostgreSQL 19 server<br/>serves the database credrem<br/>not reachable from outside"]
+      P["PostgreSQL 19 server<br/>serves the database rekey<br/>not reachable from outside"]
     end
     subgraph QC["seq container<br/>image: datalust/seq"]
       Q["Seq server<br/>log search website<br/>port 8545"]
     end
-    CV[("Storage volume<br/>credrem_config<br/><br/>keys, secrets, config,<br/>inbox, gatherers,<br/>viewer configs")]
-    PV[("Storage volume<br/>credrem_pgdata<br/><br/>files of the database<br/>credrem: the findings")]
-    SV[("Storage volume<br/>credrem_seqdata<br/><br/>Seq's files:<br/>logs and traces")]
+    CV[("Storage volume<br/>rekey_config<br/><br/>keys, secrets, config,<br/>inbox, gatherers,<br/>viewer configs")]
+    PV[("Storage volume<br/>rekey_pgdata<br/><br/>files of the database<br/>rekey: the findings")]
+    SV[("Storage volume<br/>rekey_seqdata<br/><br/>Seq's files:<br/>logs and traces")]
   end
 
   G -->|"encrypted bundles"| I
@@ -124,10 +124,10 @@ flowchart LR
 
 Blue is a running program and green a viewer, each inside its container. Orange is storage on disk. Thin arrows are connections; thick arrows read or write files in a volume. The dotted one is optional: see [Viewers](#viewers).
 
-**The database, step by step:** the image `postgres:19-alpine` holds only the PostgreSQL 19 program. The `db` container runs that program, which serves the database `credrem`. The intake and the API ask it over the network and never
-touch its files. The viewers never ask it: they ask the API. It keeps those files in the volume `credrem_pgdata`. So the image can be updated and the container removed, and the findings stay. Seq works the same way: program from the image `datalust/seq`, files in `credrem_seqdata`.
+**The database, step by step:** the image `postgres:19-alpine` holds only the PostgreSQL 19 program. The `db` container runs that program, which serves the database `rekey`. The intake and the API ask it over the network and never
+touch its files. The viewers never ask it: they ask the API. It keeps those files in the volume `rekey_pgdata`. So the image can be updated and the container removed, and the findings stay. Seq works the same way: program from the image `datalust/seq`, files in `rekey_seqdata`.
 
-Not drawn: `seq-key`, which gives Seq its API key once per start, and that `db`, `seq`, `seq-key`, `web` and `desktop` can read their own password or viewer config in `credrem_config`, and nothing else there.
+Not drawn: `seq-key`, which gives Seq its API key once per start, and that `db`, `seq`, `seq-key`, `web` and `desktop` can read their own password or viewer config in `rekey_config`, and nothing else there.
 
 | Service | Runs | What it does |
 | --- | --- | --- |
@@ -158,21 +158,21 @@ Settings are variables. For the first run, put them in front of the command; aft
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `CREDREM_DIR` | (empty: a Docker volume) | Keep keys and config in this folder instead. For the scripts. A full path, not on a Windows drive (`/mnt/c`). |
-| `CREDREM_PUBLIC_HOST` | `localhost` | Name gatherers use for this computer. First run only. |
-| `CREDREM_UID`, `CREDREM_GID` | `1000` | The user the containers run as, who owns the files. |
+| `REKEY_DIR` | (empty: a Docker volume) | Keep keys and config in this folder instead. For the scripts. A full path, not on a Windows drive (`/mnt/c`). |
+| `REKEY_PUBLIC_HOST` | `localhost` | Name gatherers use for this computer. First run only. |
+| `REKEY_UID`, `REKEY_GID` | `1000` | The user the containers run as, who owns the files. |
 | `INTAKE_PORT`, `GUI_PORT`, `SEQ_PORT`, `API_PORT` | 8543, 8544, 8545, 8546 | Ports on this computer. |
-| `CREDREM_IMAGE`, `CREDREM_PULL_POLICY` | `credrem/intake:latest`, `never` | Use a [published image](#publishing-the-image) instead of building one: its name, and `missing`. |
+| `REKEY_IMAGE`, `REKEY_PULL_POLICY` | `rekey/intake:latest`, `never` | Use a [published image](#publishing-the-image) instead of building one: its name, and `missing`. |
 | `INTAKE_GUI` | `web` | `none` turns the web viewer off. |
 | `SEQ_REPLICAS`, `DB_REPLICAS` | `1` | Set by setup when Seq or PostgreSQL isn't wanted; don't change them by hand. |
-| `CREDREM_MEMORY`, `CREDREM_DB_MEMORY`, `CREDREM_SEQ_MEMORY` | `3g`, `2g`, `2g` | The most memory the intake and the API (each), PostgreSQL and Seq may use. Building a gatherer needs most of the 3 GB. |
-| `CREDREM_LOCK` | (empty) | `off`: don't [encrypt the volumes](#encrypted-volumes) or lock the keys. |
-| `CREDREM_DISK_SIZE` | `64G` | The most the encrypted disk may hold. First run only. |
-| `CREDREM_UNLOCK` | set by `scripts/docker-up.sh` | Where the unlock key is in memory. |
-| `CREDREM_LOG_LEVEL` | (empty) | `Debug` or `Verbose` shows more in `docker compose logs`. A deployment made before this setting needs setup run again once. |
+| `REKEY_MEMORY`, `REKEY_DB_MEMORY`, `REKEY_SEQ_MEMORY` | `3g`, `2g`, `2g` | The most memory the intake and the API (each), PostgreSQL and Seq may use. Building a gatherer needs most of the 3 GB. |
+| `REKEY_LOCK` | (empty) | `off`: don't [encrypt the volumes](#encrypted-volumes) or lock the keys. |
+| `REKEY_DISK_SIZE` | `64G` | The most the encrypted disk may hold. First run only. |
+| `REKEY_UNLOCK` | set by `scripts/docker-up.sh` | Where the unlock key is in memory. |
+| `REKEY_LOG_LEVEL` | (empty) | `Debug` or `Verbose` shows more in `docker compose logs`. A deployment made before this setting needs setup run again once. |
 
 ```sh
-CREDREM_PUBLIC_HOST=intake.example.com scripts/docker-up.sh
+REKEY_PUBLIC_HOST=intake.example.com scripts/docker-up.sh
 ```
 
 To change ports, database or names of an existing deployment, run setup again with only what should change; it keeps the rest. Then recreate the containers:
@@ -194,20 +194,20 @@ docker compose up -d
 
 Add `--no-timestamp` if the gatherers must not contact the [public time servers](security-plan.md#on-the-target-machine), which get hashes only. It works on an existing deployment too.
 
-In Windows with Docker Desktop, use `scripts\setup.ps1` with the same options. For a deployment in a folder, name it first: `scripts/setup.sh /opt/credrem --port 9543`, or `scripts\setup.ps1 -Dir C:\credrem ...`, which also locks
+In Windows with Docker Desktop, use `scripts\setup.ps1` with the same options. For a deployment in a folder, name it first: `scripts/setup.sh /opt/rekey --port 9543`, or `scripts\setup.ps1 -Dir C:\rekey ...`, which also locks
 the folders to your account.
 
 ## Where everything is kept
 
 | Docker volume | Holds | `docker compose down` | `docker compose down -v` |
 | --- | --- | --- | --- |
-| `credrem_config` | keys, secrets, certificate, config, inbox, gatherers | stays | **deleted** |
-| `credrem_pgdata` | the findings, in PostgreSQL | stays | **deleted** |
-| `credrem_seqdata` | Seq's logs | stays | deleted |
+| `rekey_config` | keys, secrets, certificate, config, inbox, gatherers | stays | **deleted** |
+| `rekey_pgdata` | the findings, in PostgreSQL | stays | **deleted** |
+| `rekey_seqdata` | Seq's logs | stays | deleted |
 
-So `down` is safe, and `down -v` deletes everything: make a [backup](#backup-and-restore) first if you may need it. The one exception is a deployment in a folder (`CREDREM_DIR`): its keys are in that folder, so `down -v` there leaves the findings too, and deletes only the logs.
+So `down` is safe, and `down -v` deletes everything: make a [backup](#backup-and-restore) first if you may need it. The one exception is a deployment in a folder (`REKEY_DIR`): its keys are in that folder, so `down -v` there leaves the findings too, and deletes only the logs.
 
-`credrem_config` has these folders:
+`rekey_config` has these folders:
 
 | Folder | Holds | In the intake |
 | --- | --- | --- |
@@ -229,17 +229,17 @@ docker compose cp intake.json intake:/config/
 docker compose restart intake api
 ```
 
-Settings that setup knows are better changed with `scripts/setup.sh`. With `CREDREM_DIR`, the same folders are in that folder, beside its `docker-compose.yml` and `.env`. Setup replaces the compose file there when it is run
+Settings that setup knows are better changed with `scripts/setup.sh`. With `REKEY_DIR`, the same folders are in that folder, beside its `docker-compose.yml` and `.env`. Setup replaces the compose file there when it is run
 again and keeps the old one as `docker-compose.yml.old`.
 
 ## Without compose: docker run
 
 The normal setup is compose: separate containers that each do one thing, with PostgreSQL for the findings and Seq for the logs. Use this instead when you want just the intake, as one container and one command. It then keeps the findings
-in an encrypted SQLite file in its volume, and its logs are in `docker logs credrem`. The first start sets up the volume with defaults and new keys; every later start uses them:
+in an encrypted SQLite file in its volume, and its logs are in `docker logs rekey`. The first start sets up the volume with defaults and new keys; every later start uses them:
 
 ```sh
-docker run -d --name credrem -p 8443:8443 -p 127.0.0.1:8444:8444 -p 127.0.0.1:8445:8445 -v credrem:/deploy credrem/intake
-docker exec credrem get-viewer
+docker run -d --name rekey -p 8443:8443 -p 127.0.0.1:8444:8444 -p 127.0.0.1:8445:8445 -v rekey:/deploy rekey/intake
+docker exec rekey get-viewer
 ```
 
 ```mermaid
@@ -249,13 +249,13 @@ flowchart LR
   B["Browser"]
 
   subgraph Docker
-    subgraph IC["credrem container<br/>image: credrem/intake"]
+    subgraph IC["rekey container<br/>image: rekey/intake"]
       I["Intake<br/>port 8443"]
       W["Web viewer<br/>port 8444"]
       A["API<br/>port 8445"]
       GB["Gatherer builder<br/>.NET 10 SDK"]
     end
-    V[("Storage volume<br/>credrem<br/><br/>keys, secrets, config,<br/>inbox, gatherers,<br/>SQLite database file:<br/>the findings")]
+    V[("Storage volume<br/>rekey<br/><br/>keys, secrets, config,<br/>inbox, gatherers,<br/>SQLite database file:<br/>the findings")]
   end
 
   G -->|"encrypted bundles"| I
@@ -277,17 +277,17 @@ flowchart LR
 
 You can still connect it to a PostgreSQL or Seq that runs elsewhere (below). The web viewer is the one to use here: `desktop-wsl.sh` is for compose.
 
-To choose for yourself, run setup first, or again later to change something. It takes every option of `credrem setup`:
+To choose for yourself, run setup first, or again later to change something. It takes every option of `rekey setup`:
 
 ```sh
-docker run --rm -v credrem:/deploy credrem/intake setup --public-host intake.example.com
-docker run --rm -v credrem:/deploy credrem/intake setup --help
+docker run --rm -v rekey:/deploy rekey/intake setup --public-host intake.example.com
+docker run --rm -v rekey:/deploy rekey/intake setup --help
 ```
 
 * Another port must be the same on both sides: `setup --port 9443 --gui-port 9444 --api-port 9445`, then `-p 9443:9443 -p 127.0.0.1:9444:9444 -p 127.0.0.1:9445:9445`. Port 8445 is only for a desktop viewer outside the container; leave it out if you don't use one.
 * A database or Seq you already run: `--postgres-connection-file`, `--sqlserver-connection-file`, `--seq-url`. Give the file with `-v /path/db.txt:/tmp/db.txt:ro`; setup copies it into the volume.
-* Any credrem command: `docker exec credrem credrem token list`.
-* A gatherer: `docker exec credrem credrem build-gatherer --name site-a --runtime win-x64 --current`, then `docker cp credrem:/deploy/gatherers/site-a .`. Or **Get gatherer** in the web viewer.
+* Any rekey command: `docker exec rekey rekey token list`.
+* A gatherer: `docker exec rekey rekey build-gatherer --name site-a --runtime win-x64 --current`, then `docker cp rekey:/deploy/gatherers/site-a .`. Or **Get gatherer** in the web viewer.
 * Always keep `127.0.0.1:` in front of the ports of the viewer and the API, or other computers can reach them.
 
 Without a volume it doesn't start, since the keys would be lost with the container.
@@ -298,7 +298,7 @@ An image never holds anything from a volume, so nobody gets your keys, config, g
 
 | In the image | Not in it |
 | --- | --- |
-| credrem with the web viewer | keys, secrets, certificates, config, upload tokens |
+| rekey with the web viewer | keys, secrets, certificates, config, upload tokens |
 | the .NET SDK, the gatherer's source code and the packages it needs, to build gatherers offline | gatherers that were built, bundles, findings |
 | `docker-compose.yml`, as setup writes it into a folder | `.env`, the tests, git history |
 
@@ -306,15 +306,15 @@ An image never holds anything from a volume, so nobody gets your keys, config, g
 
 ```sh
 docker compose build --pull intake   # on the newest .NET images
-docker tag credrem/intake:latest registry.example.com/credrem/intake:latest
-docker push registry.example.com/credrem/intake:latest
+docker tag rekey/intake:latest registry.example.com/rekey/intake:latest
+docker push registry.example.com/rekey/intake:latest
 ```
 
 Others then use `docker run` as above. For PostgreSQL and Seq too, they need only `docker-compose.yml`, with this `.env` beside it, and `docker compose up -d`:
 
 ```
-CREDREM_IMAGE=registry.example.com/credrem/intake:latest
-CREDREM_PULL_POLICY=missing
+REKEY_IMAGE=registry.example.com/rekey/intake:latest
+REKEY_PULL_POLICY=missing
 ```
 
 Never publish your volume, or a container saved with `docker commit`.
@@ -328,10 +328,10 @@ also looks on the other side, and says which address it used. It sends only to t
 | --- | --- | --- |
 | Docker in WSL | Windows | `localhost:8543`, which Windows passes on to WSL |
 | Docker | WSL, Linux, or the `gatherer` container | `localhost:8543` |
-| `credrem serve` in Windows | WSL, or the `gatherer` container there | Windows' address as WSL sees it (the default gateway) |
-| `credrem serve` in WSL or Linux | the `gatherer` container | `localhost:8443` |
+| `rekey serve` in Windows | WSL, or the `gatherer` container there | Windows' address as WSL sees it (the default gateway) |
+| `rekey serve` in WSL or Linux | the `gatherer` container | `localhost:8443` |
 
-* For an intake in Windows, Windows' firewall must let WSL in. If the gatherer can't connect, run this once in an administrator PowerShell: `New-NetFirewallRule -DisplayName 'credrem intake (WSL)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8443 -RemoteAddress 172.16.0.0/12`
+* For an intake in Windows, Windows' firewall must let WSL in. If the gatherer can't connect, run this once in an administrator PowerShell: `New-NetFirewallRule -DisplayName 'rekey intake (WSL)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8443 -RemoteAddress 172.16.0.0/12`
 * Antivirus in Windows that scans HTTPS replaces the intake's certificate, also on `localhost`, and the gatherer then refuses to send. Add the intake's address (such as `https://localhost:8543`) to its exceptions.
 * The compose file runs the gatherer on the host's network. A container you start yourself on Docker's own network finds an intake in Docker, but one in Windows only by its name or address, not by `localhost`.
 
@@ -350,10 +350,10 @@ Docker Desktop or a proxy it sees the forwarder's private address instead of the
 
 ## Gatherers
 
-Setup makes `credgather.exe` with the config inside. Get it out of the volume, copy that one file to a server and run it as administrator:
+Setup makes `rekey-scan.exe` with the config inside. Get it out of the volume, copy that one file to a server and run it as administrator:
 
 ```sh
-docker compose cp intake:/gatherers/default/credgather.exe .
+docker compose cp intake:/gatherers/default/rekey-scan.exe .
 ```
 
 For a Linux server, build one with `--runtime linux-x64` (below) and run it with `sudo`.
@@ -361,7 +361,7 @@ For a Linux server, build one with `--runtime linux-x64` (below) and run it with
 For another one, use **Get gatherer** in either viewer, or:
 
 ```sh
-docker compose exec intake credrem build-gatherer --name site-a --runtime win-x64 --current
+docker compose exec intake rekey build-gatherer --name site-a --runtime win-x64 --current
 docker compose cp intake:/gatherers/site-a .
 ```
 
@@ -378,10 +378,10 @@ On another Linux server, which has no deployment, give the container a gatherer 
 ```sh
 docker run --rm --network host --cap-drop ALL --cap-add DAC_READ_SEARCH -v /etc/machine-id:/etc/machine-id:ro \
   -v ./site-a.json:/config/gatherer.json:ro -v /var/www:/scan:ro -v ./outbox:/out \
-  credrem/gatherer --config=/config/gatherer.json --root=/scan --host-name=$(hostname) --out=/out/$(hostname).credbundle
+  rekey/gatherer --config=/config/gatherer.json --root=/scan --host-name=$(hostname) --out=/out/$(hostname).credbundle
 ```
 
-`docker-up.sh` passes on your user name and this computer's full name, which new gatherers and received bundles record. With plain `docker compose up`, set `CREDREM_HOST_USER` and `CREDREM_HOST_NAME`
+`docker-up.sh` passes on your user name and this computer's full name, which new gatherers and received bundles record. With plain `docker compose up`, set `REKEY_HOST_USER` and `REKEY_HOST_NAME`
 yourself, or the container's own made-up names are recorded.
 
 ## Viewers
@@ -406,18 +406,18 @@ Setup makes two, `viewers/web.json` for the web viewer and `viewers/desktop.json
 ```sh
 # in WSL, from the source folder; scripts/publish.ps1 has built dist/win-x64
 docker compose cp intake:/viewers/desktop.json dist/win-x64/
-dist/win-x64/credrem-desktop.exe
+dist/win-x64/rekey-desktop.exe
 ```
 
-That config opens every finding and secret. Keep it in a folder only you can read; it stays valid when the containers are updated. Beside `credrem-desktop.exe` it is found without `--config`, so you can also start that from Explorer. Publishing again empties `dist`: copy the config again then. When the containers aren't running, the viewer says so and waits.
+That config opens every finding and secret. Keep it in a folder only you can read; it stays valid when the containers are updated. Beside `rekey-desktop.exe` it is found without `--config`, so you can also start that from Explorer. Publishing again empties `dist`: copy the config again then. When the containers aren't running, the viewer says so and waits.
 
 One more viewer, for another person on this computer, gets its own config, which can be taken back without the others noticing:
 
 ```sh
-docker compose exec intake credrem viewer-config --name laptop    # writes viewers/laptop.json
+docker compose exec intake rekey viewer-config --name laptop    # writes viewers/laptop.json
 docker compose cp intake:/viewers/laptop.json .
-docker compose exec intake credrem api-token list
-docker compose exec intake credrem api-token revoke laptop        # works at once
+docker compose exec intake rekey api-token list
+docker compose exec intake rekey api-token revoke laptop        # works at once
 ```
 
 If you revoke `web` or `desktop` itself, run `scripts/setup.sh` and `docker compose up -d --force-recreate` for new ones.
@@ -455,8 +455,8 @@ through decrypting and storing to finding rotated secrets. Useful searches:
 | `@Level = 'Error'` | failed steps |
 | `has(@Start) and @Elapsed > 1s` | slow steps |
 
-**Who** is the name of the viewer config (`Viewer`), which the API takes from its token. The web viewer has one config for everybody who uses it, so give each person a config of their own (`credrem viewer-config`) when you need to tell people apart.
-`credrem` commands are recorded with the user and computer that ran them, and only with arguments that can't be secret. Setup commands aren't recorded.
+**Who** is the name of the viewer config (`Viewer`), which the API takes from its token. The web viewer has one config for everybody who uses it, so give each person a config of their own (`rekey viewer-config`) when you need to tell people apart.
+`rekey` commands are recorded with the user and computer that ran them, and only with arguments that can't be secret. Setup commands aren't recorded.
 
 Every entry also has `MachineName` and `UserName`: the computer that part runs on (its full name, or the short one when it has no domain or DNS doesn't answer) and the account that started it, for example `Part = 'desktop viewer' and MachineName like 'LAPTOP1%'`. WSL has the same full name as the Windows it runs in. For the web viewer, the API and the intake that is whoever started them, not who uses them; the computer a bundle came from is `Host`. In Docker, `docker-up.sh` passes on the real names; with plain `docker compose up` they are the container's. A viewer says this itself, so for who did something go by `Viewer`.
 
@@ -467,9 +467,9 @@ Seq is a log, not a vault: its administrator can delete entries. For an audit tr
 How much is kept is set in `config/intake.json`; restart the intake afterwards:
 
 * `logLevel` for Seq: `Debug` by default. `Verbose` adds every viewer refresh and every SQL statement (without its values), which is a lot.
-* `consoleLogLevel` for the console: `Information` by default. `CREDREM_LOG_LEVEL` in `.env` wins over it.
+* `consoleLogLevel` for the console: `Information` by default. `REKEY_LOG_LEVEL` in `.env` wins over it.
 
-Gathered secrets, tokens and keys are never logged, at any level. Names of settings, servers, logins and files are. Notes that people type are left out, because they could hold a password. The gatherer never talks to Seq, because it runs on servers that may be compromised. Use `credgather --verbose` to see its steps; how long each part of a scan took is
+Gathered secrets, tokens and keys are never logged, at any level. Names of settings, servers, logins and files are. Notes that people type are left out, because they could hold a password. The gatherer never talks to Seq, because it runs on servers that may be compromised. Use `rekey-scan --verbose` to see its steps; how long each part of a scan took is
 in the host's metadata under `timings`.
 
 To do without Seq: `scripts/setup.sh --no-seq`. To use one you already have on your private network, add `--seq-url http://seq.corp.example:5341 --seq-api-key-file key.txt` instead.
@@ -480,19 +480,19 @@ is for one user.
 
 | `--provider` | What runs |
 | --- | --- |
-| `Postgres` (default) | A PostgreSQL container, with its data in the volume `credrem_pgdata`. |
+| `Postgres` (default) | A PostgreSQL container, with its data in the volume `rekey_pgdata`. |
 | `Sqlite` | One encrypted file, `data/findings.db`. |
 | `Postgres` with `--postgres-connection-file` | A PostgreSQL server you already run. |
 | `SqlServer` with `--sqlserver-connection-file` | A SQL Server you already run. |
 
-None holds a secret that was found: only its [hash](security-plan.md#hashes-instead-of-secrets), which credrem encrypts in all of them. With SQLite the whole file is encrypted; the others hold host names, logins and paths in clear.
-Projects can be exported from any of them and imported into any other, in the viewers or with `credrem project`. That is not a full backup: keys, tokens and config aren't in it, see [Backup and restore](#backup-and-restore).
+None holds a secret that was found: only its [hash](security-plan.md#hashes-instead-of-secrets), which rekey encrypts in all of them. With SQLite the whole file is encrypted; the others hold host names, logins and paths in clear.
+Projects can be exported from any of them and imported into any other, in the viewers or with `rekey project`. That is not a full backup: keys, tokens and config aren't in it, see [Backup and restore](#backup-and-restore).
 
 An existing deployment keeps its database. Running setup with another `--provider` starts an empty one. To take the findings along, export the project first and import it afterwards.
 
 ## Everyday commands
 
-In the source folder, or in the folder of `CREDREM_DIR`:
+In the source folder, or in the folder of `REKEY_DIR`:
 
 ```sh
 docker compose ps                      # what is running
@@ -500,13 +500,13 @@ docker compose up -d                   # start
 docker compose stop                    # stop, keep everything
 docker compose restart intake api      # after editing config/intake.json
 docker compose down                    # remove the containers; your data stays
-docker compose exec intake credrem token list
-docker compose exec intake credrem token revoke site-a
-docker compose exec intake credrem accept <bundle id>
-docker compose exec intake credrem hosts add web01 sql02                  # bundles from computers you didn't add are held
-docker compose exec intake credrem hosts allowed                          # who may send, and who is still missing
-docker compose exec -T intake credrem hosts add --file - < hosts.txt      # a list from this computer
-docker compose exec intake credrem folders add 'C:\Windows\SomeCompanyConfig'   # also scanned by gatherers built from now on
+docker compose exec intake rekey token list
+docker compose exec intake rekey token revoke site-a
+docker compose exec intake rekey accept <bundle id>
+docker compose exec intake rekey hosts add web01 sql02                  # bundles from computers you didn't add are held
+docker compose exec intake rekey hosts allowed                          # who may send, and who is still missing
+docker compose exec -T intake rekey hosts add --file - < hosts.txt      # a list from this computer
+docker compose exec intake rekey folders add 'C:\Windows\SomeCompanyConfig'   # also scanned by gatherers built from now on
 ```
 
 A bundle carried by hand goes in the inbox. Copy it under another name and rename it when it is complete:
@@ -533,20 +533,20 @@ Containers that keep running aren't changed until the next start.
 
 Build gatherers again when you want them to have the new version too.
 
-A deployment in a folder gets this version's compose file on the next `CREDREM_DIR=<folder> scripts/docker-up.sh`; the old one is kept as `docker-compose.yml.old`. `setup --force` makes a new certificate and compose file, but
+A deployment in a folder gets this version's compose file on the next `REKEY_DIR=<folder> scripts/docker-up.sh`; the old one is kept as `docker-compose.yml.old`. `setup --force` makes a new certificate and compose file, but
 never new keys or passwords for your data.
 
-### From ~/credrem to the volume
+### From ~/rekey to the volume
 
-Earlier versions kept the keys and config in `~/credrem`. `docker-up.sh` now makes a new deployment in the volume and leaves that folder alone. To go on with the old one, either put `CREDREM_DIR=~/credrem` in front of the scripts,
+Earlier versions kept the keys and config in `~/rekey`. `docker-up.sh` now makes a new deployment in the volume and leaves that folder alone. To go on with the old one, either put `REKEY_DIR=~/rekey` in front of the scripts,
 or move it, before the first start with this version:
 
 ```sh
-cd ~/credrem && docker compose down
-docker compose run --rm --no-deps -v ~/credrem:/from:ro --entrypoint sh setup -c 'cp -a /from/. /deploy/'     # in the source folder
+cd ~/rekey && docker compose down
+docker compose run --rm --no-deps -v ~/rekey:/from:ro --entrypoint sh setup -c 'cp -a /from/. /deploy/'     # in the source folder
 ```
 
-The findings stay in the volume `credrem_pgdata`. The earlier scripts made that one, so `down -v` doesn't delete it; `scripts/docker-reset.sh` does.
+The findings stay in the volume `rekey_pgdata`. The earlier scripts made that one, so `down -v` doesn't delete it; `scripts/docker-reset.sh` does.
 
 ### A newer PostgreSQL
 
@@ -556,29 +556,29 @@ Move the data once, with the earlier `docker-compose.yml`. A deployment in a fol
 ```sh
 docker compose down
 docker compose -f docker-compose.yml.old --profile postgres up -d --wait db
-(umask 077; docker compose -f docker-compose.yml.old exec -T db pg_dump -U credrem credrem > credrem.sql)
+(umask 077; docker compose -f docker-compose.yml.old exec -T db pg_dump -U rekey rekey > rekey.sql)
 docker compose -f docker-compose.yml.old --profile postgres down
 ```
 
-Check that `credrem.sql` ends with `PostgreSQL database dump complete`. Only then delete the old data with `docker volume rm credrem_pgdata`, and load the file as in [Backup and restore](#backup-and-restore).
+Check that `rekey.sql` ends with `PostgreSQL database dump complete`. Only then delete the old data with `docker volume rm rekey_pgdata`, and load the file as in [Backup and restore](#backup-and-restore).
 
-Behind a proxy that opens HTTPS, give the build its certificate: `docker build --secret id=extra_ca,src=proxy-ca.crt --target intake -t credrem/intake:latest .`
+Behind a proxy that opens HTTPS, give the build its certificate: `docker build --secret id=extra_ca,src=proxy-ca.crt --target intake -t rekey/intake:latest .`
 
 ## Encrypted volumes
 
-`scripts/docker-up.sh` puts the three volumes of a new deployment (keys and config, PostgreSQL, Seq) on an encrypted disk: a LUKS image, `/var/lib/credrem/credrem-unlock-credrem.img`. Docker, `docker compose` and tools that browse volumes see ordinary volumes while it is open.
+`scripts/docker-up.sh` puts the three volumes of a new deployment (keys and config, PostgreSQL, Seq) on an encrypted disk: a LUKS image, `/var/lib/rekey/rekey-unlock-rekey.img`. Docker, `docker compose` and tools that browse volumes see ordinary volumes while it is open.
 
 * **The unlock key** is random. `systemd-creds` seals it to the computer: with its TPM chip if it has one, otherwise with a key file that only root can read.
 * **In WSL only**, which has no TPM, Windows encrypts it first (DPAPI). Only your Windows account on this computer can undo that.
-* **A service**, `credrem-unlock-credrem`, unseals it into memory and opens the disk whenever Linux starts, before Docker. There is nothing to type after `wsl --shutdown` or a restart of Windows.
+* **A service**, `rekey-unlock-rekey`, unseals it into memory and opens the disk whenever Linux starts, before Docker. There is nothing to type after `wsl --shutdown` or a restart of Windows.
 * **Two files are locked once more** with the same key: the database key (`db_key.txt`) and the password of the key that opens bundles (`key_password.txt`). So a backup of the volumes is of no use without it either.
 
-It needs systemd and `cryptsetup` (`sudo apt install cryptsetup-bin`), and asks for `sudo` once. The image grows with what is in it, up to 64 GB; `CREDREM_DISK_SIZE=200G` before the first run allows more. `CREDREM_LOCK=off` goes on without encryption.
+It needs systemd and `cryptsetup` (`sudo apt install cryptsetup-bin`), and asks for `sudo` once. The image grows with what is in it, up to 64 GB; `REKEY_DISK_SIZE=200G` before the first run allows more. `REKEY_LOCK=off` goes on without encryption.
 
 **Save the unlock key with your backup, not on this computer.** Without it nobody can open the findings after a new installation of Linux or Windows, a lost disk, a Windows password that an administrator reset, or (with a TPM) some firmware changes:
 
 ```sh
-cat /run/credrem-unlock-credrem/key
+cat /run/rekey-unlock-rekey/key
 ```
 
 | Someone has | Can they read the deployment? |
@@ -590,7 +590,7 @@ cat /run/credrem-unlock-credrem/key
 | your Windows account, root, or Docker access on the running computer | yes |
 
 Volumes from before, and those that `docker compose up` makes without the script, are not encrypted, and can't be where they are; the script then locks only the two files. To change that, start over with `scripts/docker-reset.sh`, or [move them](#backup-and-restore). A deployment in a
-folder (`CREDREM_DIR`) and one with plain `docker run` are not encrypted.
+folder (`REKEY_DIR`) and one with plain `docker run` are not encrypted.
 
 After `docker compose down -v`, the disk with the deleted deployment is still there, encrypted. The next `scripts/docker-up.sh` asks whether to delete it or use it again; `scripts/docker-reset.sh` deletes it at once.
 
@@ -601,8 +601,8 @@ Two things belong together: the volume with the keys and config, and the finding
 ```sh
 docker compose stop intake api
 umask 077
-docker compose exec -T db pg_dump -U credrem credrem > credrem.sql
-docker run --rm --user 0 --entrypoint tar -v credrem_config:/deploy:ro credrem/intake czpf - -C /deploy . > credrem-config.tgz
+docker compose exec -T db pg_dump -U rekey rekey > rekey.sql
+docker run --rm --user 0 --entrypoint tar -v rekey_config:/deploy:ro rekey/intake czpf - -C /deploy . > rekey-config.tgz
 docker compose start intake api
 ```
 
@@ -612,14 +612,14 @@ To restore, on a computer without a deployment (see [Starting over](#starting-ov
 
 ```sh
 scripts/docker-up.sh --prepare           # makes encrypted volumes. Give it the unlock key from the backup
-docker compose run --rm -T --no-deps --entrypoint tar setup xzpf - -C /deploy < credrem-config.tgz
+docker compose run --rm -T --no-deps --entrypoint tar setup xzpf - -C /deploy < rekey-config.tgz
 docker compose up -d --wait db
-docker compose exec -T db psql -q -v ON_ERROR_STOP=1 -U credrem credrem < credrem.sql
+docker compose exec -T db psql -q -v ON_ERROR_STOP=1 -U rekey rekey < rekey.sql
 ```
 
 Then run `scripts/docker-up.sh`.
 
-With `docker run`, stop the container and save its one volume the same way: `-v credrem:/deploy`.
+With `docker run`, stop the container and save its one volume the same way: `-v rekey:/deploy`.
 
 ## Starting over
 
@@ -632,7 +632,7 @@ A setup script puts the settings of a deployment back into a new, empty one: pro
 Make it while the deployment is as you want it: **Project** > **Setup script** in either viewer, where you can change what goes in, or:
 
 ```sh
-docker compose exec -T intake credrem setup-script > known-good.sh
+docker compose exec -T intake rekey setup-script > known-good.sh
 ```
 
 Then, as often as you like:
@@ -646,7 +646,7 @@ docker compose cp intake:/gatherers ./new-gatherers           # to copy to your 
 ```
 
 * In PowerShell, `<` doesn't work: use `cmd /c "docker compose run --rm -T intake script < known-good.sh"`. It is a `.sh` on Windows too, because it runs inside the container. A deployment [without Docker](../README.md#projects-new-export-and-import) on Windows gets a PowerShell script.
-* The script is a list of `credrem` commands without keys, passwords, tokens or findings. It does name your hosts and folders.
+* The script is a list of `rekey` commands without keys, passwords, tokens or findings. It does name your hosts and folders.
 * **Setup makes new keys**, so gatherers from before stop working and earlier bundles can't be opened. To keep keys and findings, use a [backup](#backup-and-restore) instead.
 * The API gets a new certificate and token too, so a desktop viewer on Windows needs the new [`desktop.json`](#how-viewers-get-the-findings).
 * `docker compose run` also works without `docker-up.sh` before it, and sets up what is missing. The new volumes are then **not encrypted**. Start the rest with `docker compose up -d`.
@@ -656,14 +656,14 @@ docker compose cp intake:/gatherers ./new-gatherers           # to copy to your 
 To delete the images, the settings in `.env` and leftovers too, as if it had never run:
 
 ```sh
-scripts/docker-reset.sh                  # CREDREM_DIR=<folder> before it for a deployment in a folder
+scripts/docker-reset.sh                  # REKEY_DIR=<folder> before it for a deployment in a folder
 ```
 
-It lists what it found and asks you to type `reset` (`--yes` skips that). Then it deletes the containers, their networks and volumes (keys, findings, logs), the credrem and Seq images, the settings in `.env`, and with `CREDREM_DIR` that
+It lists what it found and asks you to type `reset` (`--yes` skips that). Then it deletes the containers, their networks and volumes (keys, findings, logs), the rekey and Seq images, the settings in `.env`, and with `REKEY_DIR` that
 folder. The next `scripts/docker-up.sh` sets everything up as if for the first time. It leaves other Docker projects alone, and stops without deleting anything when the containers or the folder aren't the ones you named. Docker's build
 cache and the `postgres` image stay, since other projects can use them.
 
-With `docker run`: `docker rm -f credrem && docker volume rm credrem`.
+With `docker run`: `docker rm -f rekey && docker volume rm rekey`.
 
 **There is no way back.** Bundles made for that deployment can never be opened again, and its gatherers stop working. Make a backup first if you may need them.
 
@@ -685,27 +685,27 @@ Start with `docker compose ps -a` and `docker compose logs setup intake api web`
 
 | What you see | What to do |
 | --- | --- |
-| `belongs to user X, not Y` | Use `scripts/docker-up.sh`, which writes the right user to `.env`, or set `CREDREM_UID` and `CREDREM_GID`. |
+| `belongs to user X, not Y` | Use `scripts/docker-up.sh`, which writes the right user to `.env`, or set `REKEY_UID` and `REKEY_GID`. |
 | `was set up for port X, not Y` | `.env` has other settings than the deployment. Delete it and run `scripts/docker-up.sh`, which writes it again. For a folder, run compose in that folder. |
-| `is on a Windows drive` | Leave `CREDREM_DIR` out, or choose a folder inside WSL. File permissions don't protect the keys on `/mnt/c`. |
-| `The keys of this deployment are locked`, or `no such file` or `does not exist` for `/run/credrem-unlock-...` or `/var/lib/credrem/...` | The encrypted disk isn't open. Run `scripts/docker-up.sh`. `systemctl status credrem-unlock-credrem` says why its service didn't run. |
+| `is on a Windows drive` | Leave `REKEY_DIR` out, or choose a folder inside WSL. File permissions don't protect the keys on `/mnt/c`. |
+| `The keys of this deployment are locked`, or `no such file` or `does not exist` for `/run/rekey-unlock-...` or `/var/lib/rekey/...` | The encrypted disk isn't open. Run `scripts/docker-up.sh`. `systemctl status rekey-unlock-rekey` says why its service didn't run. |
 | `port is already allocated` | Another program has it. Choose another port with `scripts/setup.sh`, see above. |
 | The viewer says 401 | The link was used already, is older than 15 minutes, or the viewer was started again. Get a new one with `docker compose exec intake get-viewer`. |
 | `The web viewer has not started` | It is still starting or has stopped: `docker compose logs web`. |
 | `The API at ... isn't answering` in a viewer | It is still starting or has stopped: `docker compose logs api`. The viewer goes on by itself when it is back. |
 | `unknown or revoked` in a viewer | Its config is from another deployment, or its token was revoked. Copy `viewers/desktop.json` again. |
 | `has another certificate than this viewer config names` | Another program has that port, the config is from another deployment, or something replaces the certificate that this computer doesn't know. |
-| `from different versions of credrem` in a viewer | Update both: `scripts/docker-up.sh`, and the desktop viewer in Windows. |
-| `external volume "credrem_pgdata" not found` | The database's volume was deleted. `scripts/docker-up.sh` makes an empty one; or restore a [backup](#backup-and-restore). |
+| `from different versions of rekey` in a viewer | Update both: `scripts/docker-up.sh`, and the desktop viewer in Windows. |
+| `external volume "rekey_pgdata" not found` | The database's volume was deleted. `scripts/docker-up.sh` makes an empty one; or restore a [backup](#backup-and-restore). |
 | `this database was made with PostgreSQL ...` | See [A newer PostgreSQL](#a-newer-postgresql). |
 | `there is a database from an earlier setup, but its keys are gone` | The volume with the keys was deleted by itself. Restore the keys from a [backup](#backup-and-restore), or start over with `scripts/docker-reset.sh`. |
-| `password authentication failed for user "credrem"` | The volume `credrem_pgdata` is from another deployment: the same. |
-| `the keys would be lost with this container` | `docker run` needs `-v credrem:/deploy`. |
+| `password authentication failed for user "rekey"` | The volume `rekey_pgdata` is from another deployment: the same. |
+| `the keys would be lost with this container` | `docker run` needs `-v rekey:/deploy`. |
 | `Seq doesn't accept the password` | Seq still has data from an earlier setup. The message says which volume to remove. |
 | Logs only on the console | `docker compose logs seq seq-key`. The intake works without Seq. |
 | `the certificate does not match` on a gatherer | It was built before the certificate changed (build it again), or antivirus on that computer opens HTTPS (exclude the intake there). |
 | `Also tried https://...` on a gatherer | It found no intake on either side: see [Intake and gatherer on different sides](#intake-and-gatherer-on-different-sides). |
 | `this computer isn't allowed yet` on a gatherer | Press **Add to allowed hosts** on its warning card, then run it again. Nothing was gathered. |
 | A bundle was uploaded but isn't in the viewer | It is held. The warnings panel and `inbox/failed/` say why; `accept` loads it. |
-| `the intake stopped twice while it was loading this bundle` | It probably needs more memory than `CREDREM_MEMORY` allows. If you know where it came from, raise that in `.env`, run `docker compose up -d`, and `accept` it. |
-| The desktop viewer doesn't open | `~/.local/share/credrem/desktop.log`. In WSL: `wsl --update`, then `wsl --shutdown`, which stops everything in WSL. |
+| `the intake stopped twice while it was loading this bundle` | It probably needs more memory than `REKEY_MEMORY` allows. If you know where it came from, raise that in `.env`, run `docker compose up -d`, and `accept` it. |
+| The desktop viewer doesn't open | `~/.local/share/rekey/desktop.log`. In WSL: `wsl --update`, then `wsl --shutdown`, which stops everything in WSL. |

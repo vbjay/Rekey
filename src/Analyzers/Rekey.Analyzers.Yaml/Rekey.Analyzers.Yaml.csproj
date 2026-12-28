@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- YAML: compose files, Kubernetes, pipelines, application.yml. An analyzer pack like any other: it only uses what Rekey.Core offers to everyone. -->
+  <PropertyGroup>
+    <Authors>Jay Asbury</Authors>
+    <RootNamespace>Rekey.Analyzers</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Rekey.Core\Rekey.Core.csproj" />
+  </ItemGroup>
+</Project>

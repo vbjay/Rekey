@@ -30,6 +30,8 @@ gatherers/
 !/tests/**/Samples/**/config/
 
 # Made by remediation scripts and their backups: these hold real secrets.
+rekey-backup-*/
+# From before the program was called Rekey.
 credrem-backup-*/
 remediate-*.ps1
 remediate-*.sh

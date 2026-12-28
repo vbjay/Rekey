@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Authors>Jay Asbury</Authors>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="10.1.1" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.16" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Rekey.Core\Rekey.Core.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\Rekey.Analyzers.AppSettings\Rekey.Analyzers.AppSettings.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\Rekey.Analyzers.KeyValue\Rekey.Analyzers.KeyValue.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\Rekey.Analyzers.LoginFiles\Rekey.Analyzers.LoginFiles.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\Rekey.Analyzers.PlainText\Rekey.Analyzers.PlainText.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\Rekey.Analyzers.Scripts\Rekey.Analyzers.Scripts.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\Rekey.Analyzers.Sql\Rekey.Analyzers.Sql.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\Rekey.Analyzers.UserSecrets\Rekey.Analyzers.UserSecrets.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\Rekey.Analyzers.WebConfig\Rekey.Analyzers.WebConfig.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\Rekey.Analyzers.WebCode\Rekey.Analyzers.WebCode.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\Rekey.Analyzers.XmlFiles\Rekey.Analyzers.XmlFiles.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\Rekey.Analyzers.Yaml\Rekey.Analyzers.Yaml.csproj" />
+    <ProjectReference Include="..\..\src\Rekey.Store\Rekey.Store.csproj" />
+    <ProjectReference Include="..\..\src\Rekey.Gatherer\Rekey.Gatherer.csproj" />
+    <ProjectReference Include="..\..\src\Rekey.Tool\Rekey.Tool.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Samples\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Recorded\digicert-timestamp.txt" LogicalName="digicert-timestamp.txt" />
+  </ItemGroup>
+</Project>

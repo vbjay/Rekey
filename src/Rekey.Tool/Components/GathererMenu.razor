@@ -1,0 +1,81 @@
+@using Rekey.Core.Gathering
+@inherits ListPanel
+@* Builds a gatherer, in a panel that drops down from the button. It stays open until something outside it is clicked. *@
+<details class="menu form"><summary class="button">Get gatherer ▾</summary><div>
+    @if (Error is not null) { <p class="error" role="alert">@Error <button class="link" @onclick="() => Error = null">dismiss</button></p> }
+    @if (_gatherer is null) { <p class="muted">...</p> }
+    else if (_gatherer.Unavailable is { } why) { <p class="muted">@why</p> }
+    else
+    {
+        <div class="stack">
+            <input @bind="S.GathererName" @bind:event="oninput" placeholder="Name" aria-label="Gatherer name" maxlength="40" disabled="@S.Building" />
+            <input @bind="S.GathererHost" @bind:event="oninput" placeholder="Intake host name (optional)" aria-label="Intake host name" title="Name or IP address the scanned computers use to reach this intake. Blank keeps the present one." maxlength="253" disabled="@S.Building" />
+            <select @bind="S.GathererRuntime" aria-label="System to scan" disabled="@S.Building">
+                @foreach (var r in GathererBuilder.Runtimes) { <option value="@r">@SystemName(r)</option> }
+            </select>
+            <details class="folders" open="@(_folders.Count > 0)"><summary>Folders of your own (@_folders.Count)</summary>
+                @if (_folders.Count > 0)
+                {
+                    <ul class="hosts-allowed">
+                        @foreach (var f in _folders) { <li @key="f"><span title="@f">@ExtraFolders.Shown(f)</span> <button class="link" aria-label="@($"Remove {ExtraFolders.Shown(f)}")" @onclick="() => Guard(() => RemoveAsync(f))" disabled="@S.Building">remove</button></li> }
+                    </ul>
+                }
+                <div class="stack">
+                    <textarea @bind="S.GathererFolders" rows="2" placeholder="@("C:\\Windows\\SomeCompanyConfig\n/srv/config")" aria-label="Folders, one per line" disabled="@S.Building"></textarea>
+                    <button @onclick="() => Guard(AddAsync)" disabled="@S.Building">Add folders</button>
+                    <p class="muted">Every gatherer built from now on scans these besides the usual places. A computer that doesn't have one skips it.</p>
+                </div>
+            </details>
+            <button class="primary" @onclick="BuildGathererAsync" disabled="@S.Building">@(S.Building ? "Building..." : "Build gatherer")</button>
+            @if (S.Building) { <p class="muted" role="status">This can take a minute.</p> }
+            @if (S.Built is not null) { <p class="@(S.Built.File is null ? "error" : "notice")" role="status">@S.Built.Message</p> }
+            @if (S.Built is { File: { } file, Path: var path })
+            {
+                <a class="button" href="@($"gatherer/{S.BuiltName}?runtime={S.BuiltRuntime}")" download="@file">Download @file</a>
+                <p class="muted path">@path</p>
+            }
+        </div>
+        <p class="muted">Builds a rekey-scan that sends to @_gatherer.Address unless you enter another host name, which is then kept. An existing name keeps its upload token; a new name gets its own. The file holds that token, so keep it private.</p>
+    }
+</div></details>
+
+@code {
+    // Shared with the list's other tabs, so what is being built is still there after a reload.
+    private ProjectInput S => Link.Project;
+    private GathererInfo? _gatherer;
+
+    private IReadOnlyList<string> _folders = [];
+
+    protected override async Task LoadAsync()
+    {
+        _gatherer ??= await Viewer.GathererAsync();
+        _folders = await Viewer.GathererFoldersAsync();
+    }
+
+    private async Task AddAsync()
+    {
+        Error = null;
+        await Viewer.AddGathererFoldersAsync([S.GathererFolders]);
+        S.GathererFolders = "";
+        Link.DataChanged();
+    }
+
+    private async Task RemoveAsync(string folder)
+    {
+        Error = null;
+        await Viewer.RemoveGathererFolderAsync(folder);
+        Link.DataChanged();
+    }
+
+    private static string SystemName(string runtime) => runtime switch { "win-x64" => "For Windows", "linux-x64" => "For Linux", _ => $"For {runtime}" };
+
+    private async Task BuildGathererAsync()
+    {
+        if (S.Building) return;
+        (S.Building, S.Built, S.BuiltName, S.BuiltRuntime) = (true, null, S.GathererName.Trim(), S.GathererRuntime);
+        try { S.Built = await Viewer.MakeGathererAsync(S.BuiltName, S.BuiltRuntime, S.GathererHost); }
+        catch (InvalidOperationException ex) { S.Built = new(null, ex.Message); }
+        finally { S.Building = false; }
+        Link.DataChanged(); // the page may have been loaded again by now
+    }
+}

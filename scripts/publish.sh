@@ -3,24 +3,24 @@
 # Always compiles everything again. Once all three programs are built, the dist folder is emptied, other platforms too, and they go in.
 # A folder elsewhere is not emptied: only the programs in it are replaced.
 # Usage: scripts/publish.sh [win-x64|linux-x64|osx-arm64] [outdir]
-#   -> outdir/credgather(.exe), outdir/credrem(.exe) and outdir/credrem-desktop(.exe)
+#   -> outdir/rekey-scan(.exe), outdir/rekey(.exe) and outdir/rekey-desktop(.exe)
 set -eu
 export AVALONIA_TELEMETRY_OPTOUT=1 DOTNET_CLI_TELEMETRY_OPTOUT=1
 cd "$(dirname "$0")/.."
 RID="${1:-win-x64}"; OUT="${2:-dist/$RID}"
-fresh=src/CredRemediation.Tool/obj/publish-all; rm -rf src/CredRemediation.Tool/obj/publish-all
+fresh=src/Rekey.Tool/obj/publish-all; rm -rf src/Rekey.Tool/obj/publish-all
 for p in Gatherer Tool Desktop; do
-  dotnet restore "src/CredRemediation.$p" -r "$RID" -v quiet
-  dotnet clean "src/CredRemediation.$p" -c Release -r "$RID" -v quiet --nologo
-  dotnet publish "src/CredRemediation.$p" -c Release -r "$RID" --self-contained \
+  dotnet restore "src/Rekey.$p" -r "$RID" -v quiet
+  dotnet clean "src/Rekey.$p" -c Release -r "$RID" -v quiet --nologo
+  dotnet publish "src/Rekey.$p" -c Release -r "$RID" --self-contained \
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o "$fresh"
 done
 case "$OUT" in
   *..*) ;;
   dist | dist/* | ./dist | ./dist/* | "$PWD"/dist | "$PWD"/dist/*)
     # Moved out first, and back if one is in use (Windows): never half of it gone. The folder itself stays, since a window may have it open.
-    old=src/CredRemediation.Tool/obj/old-dist
-    rm -rf src/CredRemediation.Tool/obj/old-dist; mkdir -p "$old" dist
+    old=src/Rekey.Tool/obj/old-dist
+    rm -rf src/Rekey.Tool/obj/old-dist; mkdir -p "$old" dist
     for f in dist/* dist/.[!.]*; do
       [ -e "$f" ] || continue
       mv "$f" "$old/" && continue
@@ -28,11 +28,11 @@ case "$OUT" in
       echo "dist can't be emptied, so it is unchanged: something in it is open or running. Close it and publish again." >&2
       exit 1
     done
-    rm -rf src/CredRemediation.Tool/obj/old-dist ;;
+    rm -rf src/Rekey.Tool/obj/old-dist ;;
 esac
 mkdir -p "$OUT"
 case "$RID" in win-*) x=.exe ;; *) x= ;; esac
-set -- "credgather$x" "credrem$x" "credrem-desktop$x"
+set -- "rekey-scan$x" "rekey$x" "rekey-desktop$x"
 for f; do cp -f "$fresh/$f" "$OUT/$f"; done
-rm -rf src/CredRemediation.Tool/obj/publish-all
+rm -rf src/Rekey.Tool/obj/publish-all
 (cd "$OUT" && sha256sum "$@")

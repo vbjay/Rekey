@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Rebuilds the image if the source changed, starts everything in the background, and shows the links of the web viewer and the log viewer.
-# The first time it also sets everything up with defaults and new keys, in the Docker volume credrem_config. CREDREM_DIR=<folder> before it uses a folder instead.
+# The first time it also sets everything up with defaults and new keys, in the Docker volume rekey_config. REKEY_DIR=<folder> before it uses a folder instead.
 # Extra options go to 'docker compose up'. Once a day it looks for newer versions of Seq, PostgreSQL and the .NET images.
 # Usage: scripts/docker-up.sh            start and show the links
 #        scripts/docker-up.sh --open     open them all: web viewer and log viewer in the browser, and the desktop viewer. Then show the links, with a new one for the web viewer
 #        scripts/docker-up.sh --prepare  only make the encrypted volumes, to put a backup in them ('Backup and restore' in docs/docker.md)
-#        scripts/docker-up.sh -i         (--interactive) then stay in this terminal, like 'credrem serve': shows what happens and takes commands; ? lists them
+#        scripts/docker-up.sh -i         (--interactive) then stay in this terminal, like 'rekey serve': shows what happens and takes commands; ? lists them
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source="$PWD"
@@ -31,17 +31,17 @@ browse() { # name, address. Fails when no browser opened.
 }
 . scripts/volume.sh
 . scripts/unlock.sh
-folder="${CREDREM_DIR:-}"
-case "$folder" in "" | /*) ;; *) echo "error: CREDREM_DIR must be a full path" >&2; exit 1 ;; esac
+folder="${REKEY_DIR:-}"
+case "$folder" in "" | /*) ;; *) echo "error: REKEY_DIR must be a full path" >&2; exit 1 ;; esac
 
 # Recorded with the deployment, new gatherers and received bundles. Inside a container only made-up names are known.
-export CREDREM_HOST_USER="${CREDREM_HOST_USER:-$(id -un)}"
-export CREDREM_HOST_NAME="${CREDREM_HOST_NAME:-$(hostname -f 2>/dev/null || hostname)}"
+export REKEY_HOST_USER="${REKEY_HOST_USER:-$(id -un)}"
+export REKEY_HOST_NAME="${REKEY_HOST_NAME:-$(hostname -f 2>/dev/null || hostname)}"
 
 newest_dotnet
 docker compose build intake
 # New keys can't read an earlier database, and its password is another one.
-old_database() { has_volume "$pgdata" && [ -n "$(docker run --rm --user 0 --network none -v "$pgdata:/v:ro" --entrypoint ls credrem/intake:latest -A /v)" ]; }
+old_database() { has_volume "$pgdata" && [ -n "$(docker run --rm --user 0 --network none -v "$pgdata:/v:ro" --entrypoint ls rekey/intake:latest -A /v)" ]; }
 earlier=""
 if [ -n "$folder" ]; then
   if [ ! -e "$folder/config/deployment.json" ]; then
@@ -49,7 +49,7 @@ if [ -n "$folder" ]; then
       echo "error: there is no deployment in $folder, but Docker still has the database of another one (volume $pgdata). Put that one's keys back, or delete the rest of it too with scripts/docker-reset.sh." >&2
       exit 1
     fi
-    bash scripts/setup.sh "$folder" --public-host "${CREDREM_PUBLIC_HOST:-localhost}" ${INTAKE_PORT:+--port "$INTAKE_PORT"} ${GUI_PORT:+--gui-port "$GUI_PORT"} ${SEQ_PORT:+--seq-port "$SEQ_PORT"} ${API_PORT:+--api-port "$API_PORT"} < /dev/null
+    bash scripts/setup.sh "$folder" --public-host "${REKEY_PUBLIC_HOST:-localhost}" ${INTAKE_PORT:+--port "$INTAKE_PORT"} ${GUI_PORT:+--gui-port "$GUI_PORT"} ${SEQ_PORT:+--seq-port "$SEQ_PORT"} ${API_PORT:+--api-port "$API_PORT"} < /dev/null
   fi
   cd "$folder" # its own ports and database settings are in .env there
   docker compose run --rm setup # brings an older deployment up to date first, so 'up' below reads its new files
@@ -59,18 +59,18 @@ if [ -n "$folder" ]; then
   keep_database
 else
   used_before=false; if grep -qs '^# Settings of the deployment' .env; then used_before=true; fi
-  if ! has_volume "$configvol" && old_database && { $used_before || [ ! -f "$HOME/credrem/config/deployment.json" ]; }; then
+  if ! has_volume "$configvol" && old_database && { $used_before || [ ! -f "$HOME/rekey/config/deployment.json" ]; }; then
     echo "error: the volume $configvol with the keys is gone, but the findings of that deployment are still in the volume $pgdata. Nobody can read them without those keys, so nothing was changed." >&2
     echo "  With a backup of the keys:  see 'Backup and restore' in docs/docker.md" >&2
     echo "  To start over:              scripts/docker-reset.sh" >&2
     exit 1
   fi
-  if ! has_volume "$configvol" && ! $used_before && [ -f "$HOME/credrem/config/deployment.json" ]; then
+  if ! has_volume "$configvol" && ! $used_before && [ -f "$HOME/rekey/config/deployment.json" ]; then
     if old_database; then
-      echo "error: Docker's database (volume $pgdata) belongs to the deployment in $HOME/credrem. Go on using that one with CREDREM_DIR=$HOME/credrem before this command, or delete it with CREDREM_DIR=$HOME/credrem scripts/docker-reset.sh." >&2
+      echo "error: Docker's database (volume $pgdata) belongs to the deployment in $HOME/rekey. Go on using that one with REKEY_DIR=$HOME/rekey before this command, or delete it with REKEY_DIR=$HOME/rekey scripts/docker-reset.sh." >&2
       exit 1
     fi
-    earlier="NOTE: this is a new deployment, in the Docker volume $configvol. The one in $HOME/credrem is not used any more, and its gatherers don't work with this one. To use it instead: CREDREM_DIR=$HOME/credrem scripts/docker-up.sh"
+    earlier="NOTE: this is a new deployment, in the Docker volume $configvol. The one in $HOME/rekey is not used any more, and its gatherers don't work with this one. To use it instead: REKEY_DIR=$HOME/rekey scripts/docker-up.sh"
   fi
   if [ ! -f .env ] && has_volume "$configvol"; then save_env; fi # another copy of the source set it up
   use_my_ids
@@ -84,7 +84,7 @@ docker compose up -d ${args[@]+"${args[@]}"} || {
   echo "That didn't work. Trying again with the images that are here, in case only the look for newer ones failed (offline?)." >&2
   docker compose up -d --pull missing ${args[@]+"${args[@]}"}
 }
-if [ -z "$folder" ] && ! grep -qs '^CREDREM_UID=' .env; then save_env; fi
+if [ -z "$folder" ] && ! grep -qs '^REKEY_UID=' .env; then save_env; fi
 keep_unlock
 if [ -n "$earlier" ]; then echo; echo "$earlier"; fi
 echo
@@ -98,7 +98,7 @@ if ! $open; then printf '%s\n\n' "$links"; fi
 address() { printf '%s\n' "$links" | sed -n "/^$1/{n;s/^ *//p;}"; }
 open_desktop() {
   echo "Building and opening the desktop viewer..."
-  CREDREM_DIR="$folder" bash "$source/scripts/desktop-wsl.sh" < /dev/null || { echo "The desktop viewer didn't open; the reason is above." >&2; return 1; }
+  REKEY_DIR="$folder" bash "$source/scripts/desktop-wsl.sh" < /dev/null || { echo "The desktop viewer didn't open; the reason is above." >&2; return 1; }
 }
 if $open; then
   web="$(address 'Web viewer')"; logs="$(address 'Log viewer')"
@@ -119,7 +119,7 @@ if $open; then
 fi
 if ! $interactive; then exit "$rc"; fi
 
-# ---------------------------------------------------------------- --interactive: what 'credrem serve' does in its window, for the containers
+# ---------------------------------------------------------------- --interactive: what 'rekey serve' does in its window, for the containers
 commands() {
   cat <<'HELP'
 Commands:
@@ -155,7 +155,7 @@ open_api_help() { # in a container of its own that has only the web viewer's con
     echo "The API help didn't start." >&2; docker logs "$helper" >&2 || true
     return
   fi
-  echo "API help, on this computer only. Trying a call needs the token of a viewer config ('docker compose exec intake credrem viewer-config --name <you>'):"
+  echo "API help, on this computer only. Trying a call needs the token of a viewer config ('docker compose exec intake rekey viewer-config --name <you>'):"
   echo "  http://$port$url"; browse "API help" "http://$port$url" || true
 }
 

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- .env, .ini, .properties and other name = value files. An analyzer pack like any other: it only uses what Rekey.Core offers to everyone. -->
+  <PropertyGroup>
+    <Authors>Jay Asbury</Authors>
+    <RootNamespace>Rekey.Analyzers</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Rekey.Core\Rekey.Core.csproj" />
+  </ItemGroup>
+</Project>

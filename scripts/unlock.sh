@@ -1,14 +1,14 @@
-# For docker-up.sh and docker-reset.sh, which read this in after volume.sh. A new deployment's volumes are on an encrypted disk (LUKS, a file in /var/lib/credrem), and the two
+# For docker-up.sh and docker-reset.sh, which read this in after volume.sh. A new deployment's volumes are on an encrypted disk (LUKS, a file in /var/lib/rekey), and the two
 # files that open the findings and the bundles (db_key.txt and key_password.txt) are locked with the same key, so a backup of the volumes is of no use without it either.
 # The unlock key is random. systemd-creds seals it to this computer, with its TPM chip if it has one, and a service opens everything when the computer starts, before Docker.
 # In WSL only, Windows encrypts it as well (DPAPI): see seal.sh.
-unlock_unit="credrem-unlock-$project"
+unlock_unit="rekey-unlock-$project"
 unlock_key="/run/$unlock_unit/key"
-unlock_disk="/var/lib/credrem/$unlock_unit.img"
+unlock_disk="/var/lib/rekey/$unlock_unit.img"
 seqvol="${project}_seqdata"
 sealer="$PWD/scripts/seal.sh"
 
-intake_image() { local i="${CREDREM_IMAGE:-$(env_value CREDREM_IMAGE)}"; echo "${i:-credrem/intake:latest}"; }
+intake_image() { local i="${REKEY_IMAGE:-$(env_value REKEY_IMAGE)}"; echo "${i:-rekey/intake:latest}"; }
 windows() { # powershell.exe when this is WSL, otherwise -
   if ! grep -qi microsoft /proc/sys/kernel/osrelease; then echo -; return; fi
   local p; p="$(wslpath 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' 2>/dev/null)" || p=""
@@ -28,11 +28,11 @@ can_seal() { # says why not
 
 lock_state() { # locked, open, or nothing when there are no keys yet
   docker run --rm --user 0 --network none -v "$configvol:/v:ro" --entrypoint sh "$(intake_image)" -c \
-    'cd /v/secrets 2>/dev/null && [ -f db_key.txt ] || exit 0; if grep -qs "^credrem-locked:" db_key.txt key_password.txt; then echo locked; else echo open; fi'
+    'cd /v/secrets 2>/dev/null && [ -f db_key.txt ] || exit 0; if grep -qs "^rekey-locked:" db_key.txt key_password.txt; then echo locked; else echo open; fi'
 }
 opens() { # the key on its input opens this deployment
-  docker run --rm -i --user 0 --network none --tmpfs /tmp -v "$configvol:/deploy:ro" -e CREDREM_UNLOCK_FILE=/tmp/key --entrypoint sh "$(intake_image)" -c \
-    'umask 077; cat > /tmp/key; exec dotnet /app/credrem.dll lock --dir /deploy' >/dev/null
+  docker run --rm -i --user 0 --network none --tmpfs /tmp -v "$configvol:/deploy:ro" -e REKEY_UNLOCK_FILE=/tmp/key --entrypoint sh "$(intake_image)" -c \
+    'umask 077; cat > /tmp/key; exec dotnet /app/rekey.dll lock --dir /deploy' >/dev/null
 }
 new_key() { head -c 32 /dev/urandom | base64 -w 0; }
 ask_key() { # sets key
@@ -42,7 +42,7 @@ ask_key() { # sets key
 encrypted_volumes() { # on the disk. With Compose's labels, so it takes them for its own
   local v
   for v in config pgdata seqdata; do
-    docker volume create --driver local --opt type=none --opt o=bind --opt "device=/var/lib/credrem/$unlock_unit/$v" \
+    docker volume create --driver local --opt type=none --opt o=bind --opt "device=/var/lib/rekey/$unlock_unit/$v" \
       --label "com.docker.compose.project=$project" --label "com.docker.compose.volume=$v" "${project}_$v" >/dev/null
   done
 }
@@ -56,11 +56,11 @@ try_again() {
 
 # Before 'docker compose up'. The setup container locks the two files itself, once this has made sure that the key is kept. With 'prepare': a key from a backup can be given.
 prepare_unlock() {
-  local key="" why="" answer="" off="${CREDREM_LOCK:-$(env_value CREDREM_LOCK)}" v some=false
+  local key="" why="" answer="" off="${REKEY_LOCK:-$(env_value REKEY_LOCK)}" v some=false
   for v in "$configvol" "$pgdata" "$seqvol"; do if has_volume "$v"; then some=true; fi; done
   if ! $some; then
     if [ "$off" = off ] && [ ! -e "$unlock_disk" ]; then return 0; fi
-    why="$(can_seal disk)" || no "the Docker volumes can't be encrypted: $why. To go on without: CREDREM_LOCK=off scripts/docker-up.sh"
+    why="$(can_seal disk)" || no "the Docker volumes can't be encrypted: $why. To go on without: REKEY_LOCK=off scripts/docker-up.sh"
     if [ -e "$unlock_disk" ]; then
       [ -t 0 ] || no "the Docker volumes are gone, but the encrypted disk they were on is still there. Run this in a terminal to choose, or delete it with scripts/docker-reset.sh."
       echo "The Docker volumes are gone, but the encrypted disk they were on is still there ($unlock_disk)."
@@ -69,7 +69,7 @@ prepare_unlock() {
         try_again
         if [ ! -s "$unlock_key" ]; then ask_key; printf %s "$key" | seal open; fi
         encrypted_volumes
-        export CREDREM_UNLOCK="$unlock_key" CREDREM_LOCK_NEW=1
+        export REKEY_UNLOCK="$unlock_key" REKEY_LOCK_NEW=1
         return 0
       fi
     fi
@@ -77,10 +77,10 @@ prepare_unlock() {
     [ -z "$key" ] || [ "${#key}" -ge 32 ] || no "that isn't an unlock key. Nothing was changed."
     echo "Making an encrypted disk for the Docker volumes, that only this computer can open. This needs sudo, once."
     key="${key:-$(new_key)}"
-    printf %s "$key" | seal new "${CREDREM_DISK_SIZE:-64G}"
+    printf %s "$key" | seal new "${REKEY_DISK_SIZE:-64G}"
     [ "$(cat "$unlock_key")" = "$key" ] || no "the unlock key could not be read back, so nothing was set up."
     encrypted_volumes
-    export CREDREM_UNLOCK="$unlock_key" CREDREM_LOCK_NEW=1; tell_key=true
+    export REKEY_UNLOCK="$unlock_key" REKEY_LOCK_NEW=1; tell_key=true
     return 0
   fi
 
@@ -90,7 +90,7 @@ prepare_unlock() {
       echo "The encrypted disk with the Docker volumes isn't open. 'systemctl status $unlock_unit' says why. If this computer can't unseal its key any more, give it here." >&2
       if why="$(can_seal disk)"; then ask_key; printf %s "$key" | seal open; else no "$why"; fi
     fi
-    export CREDREM_UNLOCK="$unlock_key" CREDREM_LOCK_NEW=1
+    export REKEY_UNLOCK="$unlock_key" REKEY_LOCK_NEW=1
     return 0
   fi
 
@@ -105,7 +105,7 @@ prepare_unlock() {
       printf %s "$key" | opens || exit 1
       printf %s "$key" | seal key
     fi
-    export CREDREM_UNLOCK="$unlock_key"
+    export REKEY_UNLOCK="$unlock_key"
     return 0
   fi
   if [ "$off" = off ]; then return 0; fi
@@ -114,17 +114,17 @@ prepare_unlock() {
   echo "Locking the keys to this computer. This needs sudo, once."
   key="$(new_key)"
   if ! printf %s "$key" | seal key || [ "$(cat "$unlock_key" 2>/dev/null)" != "$key" ]; then
-    echo "NOTE: that didn't work, so the keys stay as they were, not locked. The reason is above. To stop asking: CREDREM_LOCK=off in .env." >&2; return 0
+    echo "NOTE: that didn't work, so the keys stay as they were, not locked. The reason is above. To stop asking: REKEY_LOCK=off in .env." >&2; return 0
   fi
-  export CREDREM_UNLOCK="$unlock_key" CREDREM_LOCK_NEW=1; tell_key=true
+  export REKEY_UNLOCK="$unlock_key" REKEY_LOCK_NEW=1; tell_key=true
 }
 tell_key=false
 
 # 'docker compose' by hand needs it too.
 keep_unlock() {
-  [ -n "${CREDREM_UNLOCK:-}" ] || return 0
-  if [ "$(env_value CREDREM_UNLOCK)" != "$CREDREM_UNLOCK" ]; then
-    { if [ -f .env ]; then grep -v '^CREDREM_UNLOCK=' .env || true; fi; echo "CREDREM_UNLOCK=$CREDREM_UNLOCK"; } > .env.new
+  [ -n "${REKEY_UNLOCK:-}" ] || return 0
+  if [ "$(env_value REKEY_UNLOCK)" != "$REKEY_UNLOCK" ]; then
+    { if [ -f .env ]; then grep -v '^REKEY_UNLOCK=' .env || true; fi; echo "REKEY_UNLOCK=$REKEY_UNLOCK"; } > .env.new
     mv .env.new .env
   fi
   if $tell_key; then

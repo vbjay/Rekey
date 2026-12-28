@@ -1,0 +1,74 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Authors>Jay Asbury</Authors>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>rekey-scan</AssemblyName>
+    <RootNamespace>Rekey.Gatherer</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ApplicationIcon>rekey-scan.ico</ApplicationIcon>
+  </PropertyGroup>
+  <!-- rekey build-gatherer: a signed config inside the exe. Own build folders, because these hold the upload token and are deleted afterwards. -->
+  <PropertyGroup Condition="'$(BuiltInConfig)' != ''">
+    <DefineConstants>$(DefineConstants);BUILTIN_CONFIG</DefineConstants>
+    <IntermediateOutputPath>obj/builtin/</IntermediateOutputPath>
+    <OutputPath>bin/builtin/</OutputPath>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(BuiltInConfig)' != ''">
+    <EmbeddedResource Include="$(BuiltInConfig)" LogicalName="rekey-scan.config" />
+    <EmbeddedResource Include="$(BuiltInConfigKey)" LogicalName="rekey-scan.config-key" />
+  </ItemGroup>
+  <!-- What this program is for, for whoever finds it on a server: the about option shows it -->
+  <ItemGroup>
+    <EmbeddedResource Include="README.md" LogicalName="README.md" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="System.CommandLine" Version="2.0.16" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Rekey.Core\Rekey.Core.csproj" />
+  </ItemGroup>
+
+  <!-- Analyzer packs: those that come with it, then what a deployment added or left out ('rekey analyzers'; build-gatherer writes that file). Each becomes an
+       assembly attribute, and rekey-scan composes exactly those. -->
+  <ItemGroup>
+    <AnalyzerPack Include="Rekey.Analyzers.AppSettings" />
+    <AnalyzerPack Include="Rekey.Analyzers.KeyValue" />
+    <AnalyzerPack Include="Rekey.Analyzers.LoginFiles" />
+    <AnalyzerPack Include="Rekey.Analyzers.PlainText" />
+    <AnalyzerPack Include="Rekey.Analyzers.Scripts" />
+    <AnalyzerPack Include="Rekey.Analyzers.Sql" />
+    <AnalyzerPack Include="Rekey.Analyzers.UserSecrets" />
+    <AnalyzerPack Include="Rekey.Analyzers.WebConfig" />
+    <AnalyzerPack Include="Rekey.Analyzers.WebCode" />
+    <AnalyzerPack Include="Rekey.Analyzers.XmlFiles" />
+    <AnalyzerPack Include="Rekey.Analyzers.Yaml" />
+    <ProjectReference Include="..\Analyzers\Rekey.Analyzers.AppSettings\Rekey.Analyzers.AppSettings.csproj" />
+    <ProjectReference Include="..\Analyzers\Rekey.Analyzers.KeyValue\Rekey.Analyzers.KeyValue.csproj" />
+    <ProjectReference Include="..\Analyzers\Rekey.Analyzers.LoginFiles\Rekey.Analyzers.LoginFiles.csproj" />
+    <ProjectReference Include="..\Analyzers\Rekey.Analyzers.PlainText\Rekey.Analyzers.PlainText.csproj" />
+    <ProjectReference Include="..\Analyzers\Rekey.Analyzers.Scripts\Rekey.Analyzers.Scripts.csproj" />
+    <ProjectReference Include="..\Analyzers\Rekey.Analyzers.Sql\Rekey.Analyzers.Sql.csproj" />
+    <ProjectReference Include="..\Analyzers\Rekey.Analyzers.UserSecrets\Rekey.Analyzers.UserSecrets.csproj" />
+    <ProjectReference Include="..\Analyzers\Rekey.Analyzers.WebConfig\Rekey.Analyzers.WebConfig.csproj" />
+    <ProjectReference Include="..\Analyzers\Rekey.Analyzers.WebCode\Rekey.Analyzers.WebCode.csproj" />
+    <ProjectReference Include="..\Analyzers\Rekey.Analyzers.XmlFiles\Rekey.Analyzers.XmlFiles.csproj" />
+    <ProjectReference Include="..\Analyzers\Rekey.Analyzers.Yaml\Rekey.Analyzers.Yaml.csproj" />
+  </ItemGroup>
+  <Import Project="$(AnalyzerPacks)" Condition="'$(AnalyzerPacks)' != ''" />
+  <Target Name="NameAnalyzerPacks" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="ResolvePackageAssets">
+    <PropertyGroup>
+      <_AnalyzerPackages>;@(AnalyzerPackage);</_AnalyzerPackages>
+    </PropertyGroup>
+    <ItemGroup>
+      <_FromPackage Include="@(RuntimeCopyLocalItems)" />
+      <AnalyzerPack Include="@(_FromPackage->'%(Filename)')" Condition="'@(AnalyzerPackage)' != '' and $(_AnalyzerPackages.ToLowerInvariant().Contains(';$([System.String]::new('%(_FromPackage.NuGetPackageId)').ToLowerInvariant());'))" />
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>AnalyzerPack</_Parameter1>
+        <_Parameter2>%(AnalyzerPack.Identity)</_Parameter2>
+      </AssemblyAttribute>
+    </ItemGroup>
+  </Target>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Rekey.Tests" />
+  </ItemGroup>
+</Project>

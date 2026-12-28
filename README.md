@@ -1,18 +1,22 @@
-# Credential remediation tool (.NET 10)
+# Rekey
 
 Designed by [Jay Asbury](https://github.com/vbjay) with [Claude](https://claude.com/claude-code).
 
-Finds every credential on a compromised system that needs rotating, and tracks each one until it is rotated.
+**Find stored credentials and replace them safely.**
+
+When someone may have copied your keys, you rekey the locks: the old keys stop working. Rekey helps you do that for the passwords and keys stored on your computers.
+
+It finds every credential on a compromised system that needs rotating, and tracks each one until it is rotated.
 
 | Program | Runs on | Does |
 | --- | --- | --- |
-| **Gatherer** (`credgather`) | Each machine under investigation | Scans config files, extracts connection strings, API keys, passwords and `machineKey` values, resolves the server names it found with that machine's DNS, and writes one **encrypted** `.credbundle` (plus a `.sha256`). |
-| `credrem` | The analyst workstation (or the Docker intake) | Decrypts bundles, stores findings in an encrypted database (SQLite/SQLCipher, PostgreSQL or SQL Server), de-duplicates across machines, links findings that are the same login, tracks rotation status. |
+| **Gatherer** (`rekey-scan`) | Each machine under investigation | Scans config files, extracts connection strings, API keys, passwords and `machineKey` values, resolves the server names it found with that machine's DNS, and writes one **encrypted** `.credbundle` (plus a `.sha256`). |
+| `rekey` | The analyst workstation (or the Docker intake) | Decrypts bundles, stores findings in an encrypted database (SQLite/SQLCipher, PostgreSQL or SQL Server), de-duplicates across machines, links findings that are the same login, tracks rotation status. |
 
 Both programs parse arguments with **System.CommandLine** (`--help` on any command).
 
 Guides: [running with Docker](docs/docker.md) and the [security plan](docs/security-plan.md).
-The [gatherer's own README](src/CredRemediation.Gatherer/README.md) explains the goal to whoever finds it on a server. It is built into the program; `credgather --about` shows it.
+The [gatherer's own README](src/Rekey.Gatherer/README.md) explains the goal to whoever finds it on a server. It is built into the program; `rekey-scan --about` shows it.
 
 ## Why this exists
 
@@ -20,7 +24,7 @@ When a system has been broken into, every password and key on it has to be treat
 
 This tool finds them, shows which belong together, and keeps each one on a list until it has really been replaced everywhere. **The goal is that the secrets it finds stop working.**
 
-**Use it only on systems you own or are authorized to check.** Tell the people who run them: the program says what it is (`credgather --about`), and has nothing to hide itself with.
+**Use it only on systems you own or are authorized to check.** Tell the people who run them: the program says what it is (`rekey-scan --about`), and has nothing to hide itself with.
 
 ### Why it works the way it does
 
@@ -50,26 +54,26 @@ dotnet test                                    # leaves out integration tests; t
 dotnet test -p:Integration=true                # everything: also starts a real intake and viewer on this computer
 dotnet test --filter Category=Integration      # only the integration tests
 
-# 1. On your workstation: key pair. Keep credrem.key.pem here; copy credrem.pub.pem to the targets.
-credrem keygen --out keys            # prompts for a private key password; prints the key id
+# 1. On your workstation: key pair. Keep rekey.key.pem here; copy rekey.pub.pem to the targets.
+rekey keygen --out keys            # prompts for a private key password; prints the key id
 
 # 2. On each target (Windows: the single-file exe from scripts/publish.ps1)
-credgather --public-key credrem.pub.pem --key-id <key id from step 1> [--root D:\Sites] [--dns-suffix corp.example.com]
-#   or, with an intake running: credgather --config gatherer.json   (see "Deploying the intake")
+rekey-scan --public-key rekey.pub.pem --key-id <key id from step 1> [--root D:\Sites] [--dns-suffix corp.example.com]
+#   or, with an intake running: rekey-scan --config gatherer.json   (see "Deploying the intake")
 #   Run it as administrator (Linux: sudo). Without --root it finds this computer's websites itself, see "Where it looks".
-#   Writes bundles/credgather-<MACHINE>-<time>-<bundle id>.credbundle and .credbundle.sha256 under the current folder (--out to change)
+#   Writes bundles/rekey-scan-<MACHINE>-<time>-<bundle id>.credbundle and .credbundle.sha256 under the current folder (--out to change)
 
 # 3. Back on the workstation
-export CREDREM_DB_KEY=...            # or --db-key-file, or you are prompted
-credrem init   --db findings.db
-credrem ingest --db findings.db --private-key keys/credrem.key.pem bundles/   # verifies .sha256 sidecars, counts possible links
-credrem list   --db findings.db --status needs_rotation
-credrem list   --db findings.db --confidence medium                           # leaves out what may only look like a password
-credrem show   --db findings.db 12
-credrem mark   --db findings.db 12 --status rotated --note "CHG-1234"         # linked group moves together
-credrem export --db findings.db --out rotation.csv                            # CSV; holds no secrets
-credrem export --db findings.db --format markdown --out report.md             # full Markdown report; holds no secrets
-credrem host-info --db findings.db WEB01                                      # OS, network, gatherer arguments
+export REKEY_DB_KEY=...            # or --db-key-file, or you are prompted
+rekey init   --db findings.db
+rekey ingest --db findings.db --private-key keys/rekey.key.pem bundles/   # verifies .sha256 sidecars, counts possible links
+rekey list   --db findings.db --status needs_rotation
+rekey list   --db findings.db --confidence medium                           # leaves out what may only look like a password
+rekey show   --db findings.db 12
+rekey mark   --db findings.db 12 --status rotated --note "CHG-1234"         # linked group moves together
+rekey export --db findings.db --out rotation.csv                            # CSV; holds no secrets
+rekey export --db findings.db --format markdown --out report.md             # full Markdown report; holds no secrets
+rekey host-info --db findings.db WEB01                                      # OS, network, gatherer arguments
 ```
 
 Other databases: add `--provider Postgres` or `--provider SqlServer` and give `--db` a connection string,
@@ -79,16 +83,16 @@ or better `--db env:VAR` / `--db file:/path` so the server password stays off th
 
 With Docker, start with the [Docker guide](docs/docker.md): first start, settings, updates, backup and troubleshooting.
 
-`credrem setup` needs no options: no Docker, a SQLite database, this computer's name, and port 8443 or the next one that works here. It uses the current
-folder if that is empty, otherwise `credrem` in it. Run again, it keeps what was chosen before. It also makes a gatherer config named `default` and builds
-`gatherers/default/credgather` with that config inside (skip with `--no-gatherer`). Building needs the .NET SDK and the source code (`--source`); without
+`rekey setup` needs no options: no Docker, a SQLite database, this computer's name, and port 8443 or the next one that works here. It uses the current
+folder if that is empty, otherwise `rekey` in it. Run again, it keeps what was chosen before. It also makes a gatherer config named `default` and builds
+`gatherers/default/rekey-scan` with that config inside (skip with `--no-gatherer`). Building needs the .NET SDK and the source code (`--source`); without
 them you still get the config. It creates random secrets, the bundle key pair, a self-signed TLS certificate for the intake, `config/intake.json`, an empty
 upload-token list, `docker-compose.yml` and `.env`.
 
 ```sh
 scripts/docker-up.sh                 # Docker: builds, sets up encrypted volumes with defaults, starts, and shows the viewer's link
 scripts/docker-reset.sh              # Docker: deletes all of that again, keys and findings too, to start over
-credrem setup --dir C:\credrem       # no Docker: then 'credrem serve --config C:\credrem\config\intake.json'
+rekey setup --dir C:\rekey       # no Docker: then 'rekey serve --config C:\rekey\config\intake.json'
 ```
 
 `docker-up.sh` asks for `sudo` once and needs `cryptsetup` (`sudo apt install cryptsetup-bin`), for the [encrypted volumes](docs/docker.md#encrypted-volumes).
@@ -96,7 +100,7 @@ Run it as yourself, not with `sudo`.
 
 The database is SQLite, or with Docker a PostgreSQL container that comes along. It can also be a PostgreSQL or SQL Server you already run: see [Choosing a database](docs/docker.md#choosing-a-database).
 
-The intake (`credrem serve`) is an HTTPS upload endpoint plus the inbox watcher. Uploads are written to `./inbox`, then
+The intake (`rekey serve`) is an HTTPS upload endpoint plus the inbox watcher. Uploads are written to `./inbox`, then
 decrypted and ingested; files move to `inbox/processed` or `inbox/failed`. The HTTP side never opens the
 database or the private key. Bundles copied into `./inbox` by hand are ingested the same way.
 
@@ -110,7 +114,7 @@ database or the private key. Bundles copied into `./inbox` by hand are ingested 
 | `inbox/failed/` | Didn't pass, or couldn't be read, with the reason in a file beside it |
 
 A bundle can hold any number of findings. It is compressed, encrypted, sent and loaded as a stream, so its size doesn't decide how much memory that takes. The viewers show new findings as soon as a bundle is loaded; during a long queue, every few seconds.
-Several computers can upload together, a script can run `credgather` several times with a different `--root` each, and several people can copy files in. A run says nothing about folders it didn't read, and the bundles' own dates decide which value is newer, not the order they are loaded in.
+Several computers can upload together, a script can run `rekey-scan` several times with a different `--root` each, and several people can copy files in. A run says nothing about folders it didn't read, and the bundles' own dates decide which value is newer, not the order they are loaded in.
 Bundle names end in the bundle's GUID, so two runs never use the same one. Keep those names when copying: a file with the same name would overwrite one that is still waiting. When one address uploads more than 30 bundles in a minute, its gatherers wait for their turn.
 
 ### Docker
@@ -119,33 +123,33 @@ One command sets up and starts everything, in Linux or WSL. The image also works
 
 ### Logs and Seq
 
-`credrem` and both viewers log to the console, with timed steps (traces) when asked. Docker Compose also runs [Seq](https://datalust.co/seq) to search them: see [Logs and traces](docs/docker.md#logs-and-traces).
+`rekey` and both viewers log to the console, with timed steps (traces) when asked. Docker Compose also runs [Seq](https://datalust.co/seq) to search them: see [Logs and traces](docs/docker.md#logs-and-traces).
 Gathered secrets, tokens and keys are never logged. The gatherer logs to its own console only.
 
 Without Docker, a Seq you already have on the private network can be used:
 
 ```sh
-credrem setup --seq-url http://seq.corp.example:5341 --seq-api-key-file key.txt
+rekey setup --seq-url http://seq.corp.example:5341 --seq-api-key-file key.txt
 ```
 
-`"logLevel"` (for Seq) and `"consoleLogLevel"` in `intake.json` set how much is logged; the variable `CREDREM_LOG_LEVEL` wins over the second. For the gatherer, use `credgather --verbose`.
+`"logLevel"` (for Seq) and `"consoleLogLevel"` in `intake.json` set how much is logged; the variable `REKEY_LOG_LEVEL` wins over the second. For the gatherer, use `rekey-scan --verbose`.
 
 ### Without Docker
 
-Docker is optional everywhere. `scripts/publish.ps1` (or `.sh`) builds self-contained single-file `credgather` and
-`credrem` for Windows, Linux or macOS, so neither machine needs .NET installed. Each run compiles everything again, then empties `dist`, other
+Docker is optional everywhere. `scripts/publish.ps1` (or `.sh`) builds self-contained single-file `rekey-scan` and
+`rekey` for Windows, Linux or macOS, so neither machine needs .NET installed. Each run compiles everything again, then empties `dist`, other
 platforms too; to keep several, give each its own folder outside `dist` (`-Out`, or the second argument of the `.sh`).
 
 ```sh
-credrem setup --dir C:\credrem --mode local --provider Sqlite --public-host intake.example.com
+rekey setup --dir C:\rekey --mode local --provider Sqlite --public-host intake.example.com
 #   Postgres/SqlServer you already run: --provider Postgres --postgres-connection-file pg.txt (or --sqlserver-connection-file)
-credrem serve --config C:\credrem\config\intake.json         # runs while it is open
+rekey serve --config C:\rekey\config\intake.json         # runs while it is open
 ```
 
 Type `gui` in its window to open the web viewer (it is started if it wasn't running), `gui desktop` for the desktop viewer, `logs` for the log viewer (Seq, if setup was given one), `api help` for a page about the API, or `?` for the list. In Docker, `scripts/docker-up.sh -i` gives you such a window, and `get-viewer` shows the links.
 
-While running, `credrem serve` prints how gatherers connect: this machine's addresses with the port, the certificate
-names and SHA-256 fingerprint, the bundle key id, and the `gatherer-config` / `credgather` commands to use.
+While running, `rekey serve` prints how gatherers connect: this machine's addresses with the port, the certificate
+names and SHA-256 fingerprint, the bundle key id, and the `gatherer-config` / `rekey-scan` commands to use.
 
 The images stay useful piecemeal: run only PostgreSQL in Docker, or only the gatherer image on a Linux host, against a
 non-Docker intake.
@@ -153,53 +157,53 @@ non-Docker intake.
 ### Gatherer configs
 
 ```sh
-scripts/credrem.sh gatherer-config --name site-a --url https://intake.example.com:8443   # or: credrem gatherer-config --dir . ...
+scripts/rekey.sh gatherer-config --name site-a --url https://intake.example.com:8443   # or: rekey gatherer-config --dir . ...
 # -> gatherers/site-a.json : public key + key id, intake URL, intake certificate SHA-256 (pinned), upload-only token, DNS suffixes
-scripts/credrem.sh token list                                # or: credrem token list --dir C:\credrem
-scripts/credrem.sh token revoke site-a
+scripts/rekey.sh token list                                # or: rekey token list --dir C:\rekey
+scripts/rekey.sh token revoke site-a
 ```
 
 One config can serve many machines. The gatherer identifies each computer by its hardware id, operating system id, system drive serial number and network cards' built-in addresses
 (sent as hashes inside the encrypted bundle). The intake remembers them the first time it sees a computer name. A later bundle with that name but other values, or with none, is not loaded:
-it goes to `inbox/failed/` and the log says what differs. After a reinstall or new hardware, accept it with `credrem accept <bundle id> --dir <setup folder>`.
+it goes to `inbox/failed/` and the log says what differs. After a reinstall or new hardware, accept it with `rekey accept <bundle id> --dir <setup folder>`.
 The `fingerprint` section of the host metadata lists the version and the parts used, without values. If a later version uses other parts, computers already remembered are compared on the parts both versions share, so updating doesn't hold their bundles.
 This stops another server from using a known name. It can't stop someone who has already read those values on that computer, or who uses a name before the real computer has reported.
 
 **Allowed hosts.** The intake loads bundles only from computers you list, on the **Allowed hosts** panel of either viewer or here. A new setup allows none, so add the computers you expect results from:
 
 ```sh
-credrem hosts add web01 sql02.corp.example.com --dir .     # a short name fits that computer in any domain, a full name only that one
-credrem hosts add --file hosts.txt --dir .                 # one per line, # starts a comment; --file - reads what is piped in
-credrem hosts allowed --dir .                              # who has reported, and who is still missing
-credrem hosts remove web01 --dir .
+rekey hosts add web01 sql02.corp.example.com --dir .     # a short name fits that computer in any domain, a full name only that one
+rekey hosts add --file hosts.txt --dir .                 # one per line, # starts a comment; --file - reads what is piped in
+rekey hosts allowed --dir .                              # who has reported, and who is still missing
+rekey hosts remove web01 --dir .
 ```
 
-**The gatherer asks first.** Before it reads anything, `credgather` sends the intake only its computer's name and fingerprint. If that computer isn't allowed yet, both viewers show a warning card with a short form of the fingerprint, which `credgather` shows too, so you can compare them.
+**The gatherer asks first.** Before it reads anything, `rekey-scan` sends the intake only its computer's name and fingerprint. If that computer isn't allowed yet, both viewers show a warning card with a short form of the fingerprint, which `rekey-scan` shows too, so you can compare them.
 Press **Add to allowed hosts** on the card and the waiting gatherer goes on by itself: it scans and sends its bundle. It waits 3 minutes (`--wait <minutes>`, or 0 not to wait), then stops with exit code 9, having gathered nothing. Run it again once the host is allowed. Closing the card turns the computer away.
 From the first check-in that is let in, the name belongs to that computer's fingerprint. When the intake can't be reached at all, the gatherer still scans and keeps the encrypted bundle, to be carried by hand.
 
 A bundle from any other computer is held, also while the list is empty. Its warning card has **Add to allowed hosts**: that adds the host, and the intake loads the copy it held, so nothing has to be sent again.
-`credrem accept` adds the host too. (`credrem ingest` and `credrem watch` without `--upload-tokens` work on a database of their own; there the list only counts once it has a name on it.) The list stays when you start a new project. A name is only what the sender says it is, so the list works together with the token and the fingerprint.
+`rekey accept` adds the host too. (`rekey ingest` and `rekey watch` without `--upload-tokens` work on a database of their own; there the list only counts once it has a name on it.) The list stays when you start a new project. A name is only what the sender says it is, so the list works together with the token and the fingerprint.
 
 **Addresses.** For each bundle it may load, the intake asks DNS for the computer's name and compares the answer, and the address that sent the bundle, with the addresses the computer reported. When they don't fit, the bundle is loaded and a warning card says what differs: address translation, a VPN or an old DNS entry can be the reason.
 The answers appear under **Name lookups** (source `intake`) and count when linking by DNS; the `arrival` section of the host metadata has the details. The sender isn't known for bundles copied by hand, or when Docker hides it behind its own address.
 
 Bundles are also signed with the config's upload token, over the whole encrypted file. The header holds a token id, not the token. An upload must be signed with the token that sends it, and bundles copied into the inbox by hand are checked the same way.
-Unsigned bundles (`--offline` configs, or `--public-key` without a config) and bundles signed with a token this intake didn't issue are held in `inbox/failed/` until you run `credrem accept`; a wrong signature is never accepted.
+Unsigned bundles (`--offline` configs, or `--public-key` without a config) and bundles signed with a token this intake didn't issue are held in `inbox/failed/` until you run `rekey accept`; a wrong signature is never accepted.
 Both viewers have a warnings panel, urgent ones first: rotated secrets that a later scan still found, bundles that were not loaded (with the reason), hosts whose latest scan had errors (such as files and folders it wasn't allowed to read), hosts whose latest scan ran without administrator or root rights, and hosts whose address doesn't fit. Select a host to see its own warnings on the Details panel, with up to 200 of the paths that couldn't be read. Close a card with its ×. For a bundle that was not loaded, that **deletes the bundle** (it asks first, and it can't be undone); the others are only hidden, for everyone, until it happens again. The gatherer waits 30 seconds after uploading, or longer while bundles ahead of it are being loaded, to say whether its bundle was loaded or held, and why (exit code 9 when held; the local copy is kept).
 WSL has the same host name as Windows, so the gatherer adds the distro there: `PC01-WSL-Ubuntu`. `--host-name` sets another name.
-Revoking a token blocks both routes: uploads with it are refused, bundles it signed are not loaded from the inbox, and `credrem accept` can't override that. Gather again with a new config. Uploads received before the token was revoked still load.
-`credrem ingest` and `credrem watch` check signatures when given `--upload-tokens <setup folder>/config/upload-tokens.json`.
+Revoking a token blocks both routes: uploads with it are refused, bundles it signed are not loaded from the inbox, and `rekey accept` can't override that. Gather again with a new config. Uploads received before the token was revoked still load.
+`rekey ingest` and `rekey watch` check signatures when given `--upload-tokens <setup folder>/config/upload-tokens.json`.
 
 The intake also checks each bundle's date. Without a timestamp, an upload must be dated within 15 minutes of the intake's own clock; bundles dated in the future are never loaded.
 To know the date for certain, also for bundles carried by hand, a new setup uses free public time servers on the internet: DigiCert, GlobalSign or Sectigo, whichever answers first.
-`credrem setup --no-timestamp` leaves them out, also later (then restart the intake and build your gatherers again). An existing setup keeps what it has when setup runs again.
-That choice is the default for the gatherers. For one run, `credgather --no-timestamp` contacts no time server, and `credgather --timestamp` uses one although the config doesn't ask for it. You can use any RFC 3161 time server on your own network instead:
+`rekey setup --no-timestamp` leaves them out, also later (then restart the intake and build your gatherers again). An existing setup keeps what it has when setup runs again.
+That choice is the default for the gatherers. For one run, `rekey-scan --no-timestamp` contacts no time server, and `rekey-scan --timestamp` uses one although the config doesn't ask for it. You can use any RFC 3161 time server on your own network instead:
 
 ```sh
-credrem timestamp --dir . --url http://time.corp.example.com/tsa     # shows and trusts its certificate; --certificate-sha256 to insist on one, --off to stop
-credrem timestamp --dir . --public                                   # the public ones, for a setup from before they were the default; in Docker: docker compose exec intake credrem timestamp --dir / --public
-credrem gatherer-config --dir . --name site-b                        # new configs include the time server; restart the intake too
+rekey timestamp --dir . --url http://time.corp.example.com/tsa     # shows and trusts its certificate; --certificate-sha256 to insist on one, --off to stop
+rekey timestamp --dir . --public                                   # the public ones, for a setup from before they were the default; in Docker: docker compose exec intake rekey timestamp --dir / --public
+rekey gatherer-config --dir . --name site-b                        # new configs include the time server; restart the intake too
 ```
 
 The gatherer then gets two timestamps: one for the bundle's id before it reads the first file, and one over the finished bundle. The intake uses the second as the bundle's date, whatever the scanned machine's clock said and however late the bundle arrives. A hand-carried bundle without both, valid and from that server, is held. The `dates` section of the host metadata shows both times, whether they were confirmed, the name and certificate of the time server that did, and otherwise the reason (`notConfirmedBecause`).
@@ -209,32 +213,32 @@ Scanned computers must be able to reach one of them on port 80 without a proxy. 
 (Ubuntu's own time service, like Windows', only sets the clock. Its answers aren't signed proof that the intake could check later.)
 The time server sees only hashes. The two times show that the bundle was made between them; someone who changes the gatherer could still put in files read earlier. Without a time server, the dates of hand-carried bundles are not confirmed.
 
-On a target: `credgather --config site-a.json` scans, encrypts and uploads. Once the intake has loaded the bundle, the local copy is deleted; `--no-delete-after-upload` keeps it.
+On a target: `rekey-scan --config site-a.json` scans, encrypts and uploads. Once the intake has loaded the bundle, the local copy is deleted; `--no-delete-after-upload` keeps it.
 It also stays when the intake hasn't said in time that it loaded it (30 seconds, or longer while bundles ahead of it are being loaded), when the intake holds it (exit code 9), and when the upload fails (exit code 4), for carrying by hand.
-`credgather --resend` scans nothing and sends the bundles still in the `bundles` folder once more; give a bundle or another folder to send that instead. One the intake has loaded in the meantime isn't sent again, only deleted here. Use it when an upload failed, or when a held bundle was deleted at the intake. Without a timestamp, the intake refuses bundles older than 15 minutes that it doesn't have a held copy of: gather again, or copy them to the inbox.
-`--offline` makes a config with only the public key; its bundles are unsigned, so each needs `credrem accept`.
+`rekey-scan --resend` scans nothing and sends the bundles still in the `bundles` folder once more; give a bundle or another folder to send that instead. One the intake has loaded in the meantime isn't sent again, only deleted here. Use it when an upload failed, or when a held bundle was deleted at the intake. Without a timestamp, the intake refuses bundles older than 15 minutes that it doesn't have a held copy of: gather again, or copy them to the inbox.
+`--offline` makes a config with only the public key; its bundles are unsigned, so each needs `rekey accept`.
 
 A Linux target can also run it in a container: see [Gatherers](docs/docker.md#gatherers).
 
-IIS servers are Windows: use the single-file `credgather.exe` (`scripts/publish.ps1`) with the same `--config`.
+IIS servers are Windows: use the single-file `rekey-scan.exe` (`scripts/publish.ps1`) with the same `--config`.
 
 #### A gatherer with its config built in
 
 ```powershell
-credrem gatherer-config --dir C:\credrem --name site-a
-credrem build-gatherer --dir C:\credrem --name site-a      # needs the .NET SDK and the source code; writes C:\credrem\gatherers\site-a\credgather.exe
+rekey gatherer-config --dir C:\rekey --name site-a
+rekey build-gatherer --dir C:\rekey --name site-a      # needs the .NET SDK and the source code; writes C:\rekey\gatherers\site-a\rekey-scan.exe
 ```
 
 **Get gatherer ▾** at the top of either viewer does both steps for the setup it was started from: it uses the intake's present address, port, certificate and time server, and builds
-`gatherers/<name>/credgather.exe` (or `credgather` for Linux). An existing name keeps its token. The same from the command line: `credrem build-gatherer --current --dir C:\credrem --name site-a`.
-Enter a host name there (or `credrem build-gatherer --host intake.corp.example.com`) when the scanned computers reach the intake under another name than the present one, such as `localhost`. The name is kept for later gatherers; it must be on a private network, and the port stays the same.
+`gatherers/<name>/rekey-scan.exe` (or `rekey-scan` for Linux). An existing name keeps its token. The same from the command line: `rekey build-gatherer --current --dir C:\rekey --name site-a`.
+Enter a host name there (or `rekey build-gatherer --host intake.corp.example.com`) when the scanned computers reach the intake under another name than the present one, such as `localhost`. The name is kept for later gatherers; it must be on a private network, and the port stays the same.
 
 **Folders of your own.** If your settings are somewhere the gatherer wouldn't look by itself, such as `C:\Windows\SomeCompanyConfig`, add the folder under **Get gatherer ▾** > **Folders of your own**, or here:
 
 ```powershell
-credrem folders add "C:\Windows\SomeCompanyConfig" /srv/config --dir C:\credrem     # or --file folders.txt, one per line
-credrem folders list --dir C:\credrem
-credrem folders remove /srv/config --dir C:\credrem
+rekey folders add "C:\Windows\SomeCompanyConfig" /srv/config --dir C:\rekey     # or --file folders.txt, one per line
+rekey folders list --dir C:\rekey
+rekey folders remove /srv/config --dir C:\rekey
 ```
 
 Every gatherer built afterwards scans them besides the [usual places](#where-it-looks); build older ones again. The list is kept in the database as POSIX paths, the way WSL sees them (`/mnt/c/Windows/SomeCompanyConfig`),
@@ -242,20 +246,20 @@ so one list serves all computers: on Windows `/mnt/c/...` becomes `C:\...` again
 `/srv/config` never means `C:\srv\config`: add that one too if you need it. A computer that doesn't have a folder skips it.
 One it isn't allowed to read is listed in the bundle. Network folders aren't accepted. A new project keeps the list.
 
-That copy needs no `gatherer.json` and ignores `--config`, `--public-key`, `--key-id` and `CREDGATHER_CONFIG`. The config is signed with the deployment's own key
+That copy needs no `gatherer.json` and ignores `--config`, `--public-key`, `--key-id` and `REKEY_SCAN_CONFIG`. The config is signed with the deployment's own key
 (`keys/config-signing.key.pem`), and the gatherer stops before reading anything if the config was changed, such as where bundles are sent.
-`credrem setup` shows the signing key's id ("Config key id"), and each copy shows the id of the key that signed its config when it starts. Compare the two: the id stays the same
+`rekey setup` shows the signing key's id ("Config key id"), and each copy shows the id of the key that signed its config when it starts. Compare the two: the id stays the same
 however often you rebuild the gatherer. It shows the config came from your setup, not that the program is unmodified: a rebuilt fake could print any id. `build-gatherer` also prints the SHA-256 of that one build.
 The upload token can still be read out of the exe: treat the exe like the config file, and revoke the token if a copy leaks.
 
 ### Who can open the deployment folder (Windows)
 
-A new folder under `C:\` can be read and changed by every account on the computer. `credrem setup` removes that access before it writes any key: only you, Administrators and SYSTEM can open the deployment.
+A new folder under `C:\` can be read and changed by every account on the computer. `rekey setup` removes that access before it writes any key: only you, Administrators and SYSTEM can open the deployment.
 `serve` warns when a deployment is still open, for example one made by an older version. Lock it from an administrator terminal:
 
 ```powershell
-credrem protect --dir C:\credrem
-credrem protect --dir C:\credrem --allow DOMAIN\svc-credrem   # when another account runs the intake
+rekey protect --dir C:\rekey
+rekey protect --dir C:\rekey --allow DOMAIN\svc-rekey   # when another account runs the intake
 ```
 
 ### Backing up keys
@@ -263,25 +267,25 @@ credrem protect --dir C:\credrem --allow DOMAIN\svc-credrem   # when another acc
 **Back up `secrets/` and `keys/` off the machine.** Without `db_key`, `key_password` and the private key nothing can be decrypted.
 `setup --force` makes a new certificate and compose file, but never a new `db_key`, `key_password` or key pair. `docker compose down` touches none of them, but `down -v` deletes them all ([more](docs/docker.md#backup-and-restore)).
 
-`credrem setup --port <intake> --gui-port <viewer>` changes the ports; running setup again keeps them. Gatherers have the intake's port built in: build them again after changing it.
+`rekey setup --port <intake> --gui-port <viewer>` changes the ports; running setup again keeps them. Gatherers have the intake's port built in: build them again after changing it.
 
 ## Linking findings that are the same account
 
 Each credential is identified by service + host + port/instance + login + secret, so `orders_app @ 10.20.30.40,1433` and
 `orders_app @ somesql.corp.example.com` start as two rows. Linking groups them; marking one rotated marks the group.
 
-* `credrem link-dns` links rows that reach the same login on the same server, using: lookups the gatherer made on each host
-  (that host's view of DNS), each host's DNS search suffixes, saved suffixes (`credrem dns-suffix add corp.example.com`),
-  manual aliases (`credrem alias add somesql.corp.example.com 10.20.30.40`, or name to name), the gathered machines' own
+* `rekey link-dns` links rows that reach the same login on the same server, using: lookups the gatherer made on each host
+  (that host's view of DNS), each host's DNS search suffixes, saved suffixes (`rekey dns-suffix add corp.example.com`),
+  manual aliases (`rekey alias add somesql.corp.example.com 10.20.30.40`, or name to name), the gathered machines' own
   names and IPs (for `.`, `(local)`, `localhost`), and with `--live` lookups from your workstation. `--dry-run` shows the plan.
-* `credrem link-secret` links rows with the same secret **and** the same login, server or setting name (`Stripe:ApiKey` in JSON and `Stripe--ApiKey` in Key Vault are the same name).
+* `rekey link-secret` links rows with the same secret **and** the same login, server or setting name (`Stripe:ApiKey` in JSON and `Stripe--ApiKey` in Key Vault are the same name).
   An equal value alone is never enough: it is reported as possible reuse, here and in the viewers' details panel, for you to judge. Different logins are never linked. Common names such as `ApiKey` or `Password` don't count as a match.
-* `credrem link-setting` finds the same setting on different hosts **whatever its value**: the same key in the same file, in a web farm or not. In another folder it only counts when the name says what it is
+* `rekey link-setting` finds the same setting on different hosts **whatever its value**: the same key in the same file, in a web farm or not. In another folder it only counts when the name says what it is
   (`Stripe:SecretKey`, not just `Password`) or the hosts are in one web farm. Settings with another login or server are other accounts; the same server under several names is what `link-dns` is for.
   Paths are compared in one POSIX form, so `C:\inetpub\shop\web.config` and `/mnt/c/inetpub/shop/web.config` in WSL are the same file. Other Linux paths are never translated, and upper and lower case count there: `/srv/App.json` and `/srv/app.json` are two files. What is stored and shown stays the path as the host has it.
   Those with different secrets are proposed with a warning, and only linked when you check them or give `--different-secrets`.
 * Ingest follows the same rule: findings with no login or server are one credential only when the value and setting name match (and the file, for common names). A database from an older version is split up this way as machines are gathered again; links already made stay until you unlink them.
-* `credrem link 3 14 --note "same service account"` / `credrem unlink 3` / `credrem groups`.
+* `rekey link 3 14 --note "same service account"` / `rekey unlink 3` / `rekey groups`.
 * `ingest` and the intake only count possible links after loading bundles; you approve them in the viewers' DNS and linking panel (or run the commands above). To link without asking, use `ingest --auto-link` or `"autoLink": true` in intake.json.
 * **Same login, different secrets:** one side is out of date, or a computer lies about its settings to be sent the next password. Such a match has a warning that names the hosts. It is never linked automatically, *Check all* skips it, and `link-dns` and `link-setting` only link it with `--different-secrets`.
 
@@ -289,7 +293,7 @@ Ports: a missing port means the service default (1433 for SQL Server). Named ins
 
 ## Web farms: hosts that should have the same settings
 
-Link the hosts that run the same sites, and credrem tells you when a setting has another secret on one of them, for example because a password was only changed on two of three servers.
+Link the hosts that run the same sites, and rekey tells you when a setting has another secret on one of them, for example because a password was only changed on two of three servers.
 
 * **Link:** on the Hosts tab, pick the hosts (check them in the web viewer, Ctrl or Shift+click in the desktop viewer), type a name if you like, and **Link as web farm**. Without a name they join the farm one of them is already in, or become "Web farm 1". Change the name later with the box above the list. A host is in one farm at most.
 * **Alerts:** the details of a credential and of a host have a warning section with a card for each setting that differs: which hosts agree on a value, with the credential, its status and the file. The Hosts tab says how many settings differ. The same is in the Markdown of a credential and in the full report, which also has a section about web farms. No secret is shown; hosts with the same value number have the same secret.
@@ -298,10 +302,10 @@ Link the hosts that run the same sites, and credrem tells you when a setting has
 * Farms belong to the project: an export takes them along, and a new project starts without.
 
 ```sh
-credrem farm link web01 web02 web03 --name shop
-credrem farm rename shop webshop
-credrem farm list                    # the farms, and what differs
-credrem farm unlink web03
+rekey farm link web01 web02 web03 --name shop
+rekey farm rename shop webshop
+rekey farm list                    # the farms, and what differs
+rekey farm unlink web03
 ```
 
 ## Azure Key Vault
@@ -310,8 +314,8 @@ The gatherer can read Key Vault secrets through the Azure CLI, using the sign-in
 
 ```sh
 az login
-credgather --config gatherer.json --key-vault myvault --key-vault othervault    # or --public-key ...
-credgather --config gatherer.json --all-key-vaults --azure-subscription "Production"
+rekey-scan --config gatherer.json --key-vault myvault --key-vault othervault    # or --public-key ...
+rekey-scan --config gatherer.json --all-key-vaults --azure-subscription "Production"
 ```
 
 * With `--key-vault` or `--all-key-vaults` and no `--root`, only the vaults are read. Add `--root` to scan files in the same run.
@@ -382,40 +386,40 @@ it is issued, and don't mark anything rotated: the next scan does that.
 The database holds one project at a time (an engagement, a client, a trial run): its findings, secrets, statuses, links, hosts and DNS settings. Use the **Project** panel in either viewer, or:
 
 ```sh
-credrem project --db data/findings.db                          # what is open, and the exported projects
-credrem project new --db data/findings.db --name "Contoso"     # saves the current one, then starts empty
-credrem project export --db data/findings.db                   # one encrypted file in data/projects/
-credrem project export --db data/findings.db --password        # same, with a password, for another computer or person
-credrem project import --db data/findings.db Contoso-20260105-101500.credproj
+rekey project --db data/findings.db                          # what is open, and the exported projects
+rekey project new --db data/findings.db --name "Contoso"     # saves the current one, then starts empty
+rekey project export --db data/findings.db                   # one encrypted file in data/projects/
+rekey project export --db data/findings.db --password        # same, with a password, for another computer or person
+rekey project import --db data/findings.db Contoso-20260105-101500.credproj
 ```
 
 * **Works with every database**, and an export from one opens in another: a project from PostgreSQL can be imported into SQLite and back.
 * **Nothing is lost by default:** `new` and `import` first export the current project to `data/projects/` of the setup folder (with only `--db`: `projects/` beside the SQLite file, or in the current folder for a server). If that fails, nothing is replaced. To skip it, untick the box (or `--discard-current`) and type DISCARD.
-* **Who can open an export:** without a password, only a database with the same key (as it was at the time; `rekey` doesn't change old exports). With a password (12 characters or more), any credrem database.
+* **Who can open an export:** without a password, only a database with the same key (as it was at the time; `rekey reset-db-key` doesn't change old exports). With a password (12 characters or more), any rekey database.
 * **An export holds the live secrets**, encrypted. Store it like the database, and delete it when it is no longer needed.
 * **Not part of a project:** the database key, key pair, tokens, `config/` and bundle files (`bundles/`, `inbox/processed/`). Delete old bundle files yourself.
 * **Intake:** uploads go into whichever project is open. A bundle already in `inbox/processed/` is refused as a duplicate even in a new project; move it back to `inbox/` to load it again.
 * A new project keeps your DNS suffixes and aliases unless you untick it (`--clear-dns`). An imported one brings its own.
 * **Hashes fit one key pair.** After setting up again with new keys, or after importing a project from a deployment with other keys, bundles for the current keys are refused: start a new project for them.
 * **Meanwhile** nothing else can write: uploads wait until an export or import is done.
-* **In Docker** the files are in the `credrem_config` volume. Use **Download** in the viewers to get one out, and **From this computer** (web) or **Browse for a file** (desktop) to bring one in.
+* **In Docker** the files are in the `rekey_config` volume. Use **Download** in the viewers to get one out, and **From this computer** (web) or **Browse for a file** (desktop) to bring one in.
 
-**Setup script.** To start over with the same settings but new keys and no findings, make a script of them first: project name, allowed hosts, folders, DNS names, time server and gatherers. Either viewer makes one (**Project** > **Setup script**), or `credrem setup-script --dir C:\credrem --out known-good.ps1`. Keep it outside the deployment's folder.
+**Setup script.** To start over with the same settings but new keys and no findings, make a script of them first: project name, allowed hosts, folders, DNS names, time server and gatherers. Either viewer makes one (**Project** > **Setup script**), or `rekey setup-script --dir C:\rekey --out known-good.ps1`. Keep it outside the deployment's folder.
 
-The script runs where `credrem` runs, so a deployment on Windows gets a PowerShell script (`known-good.ps1`), and one on Linux or in Docker gets `known-good.sh`. For Docker, see [Back to a known good state](docs/docker.md#back-to-a-known-good-state). Without Docker, close `credrem serve`, delete the deployment's folder, and run it:
+The script runs where `rekey` runs, so a deployment on Windows gets a PowerShell script (`known-good.ps1`), and one on Linux or in Docker gets `known-good.sh`. For Docker, see [Back to a known good state](docs/docker.md#back-to-a-known-good-state). Without Docker, close `rekey serve`, delete the deployment's folder, and run it:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\known-good.ps1        # -Folder and -Program if they moved
 ```
 
-It runs `credrem setup` with the same names and ports, puts the settings back, and builds each gatherer for Windows and Linux, which needs the .NET SDK and the source code. With PostgreSQL or SQL Server, run `credrem setup` with the connection file first, because the script holds no secrets.
+It runs `rekey setup` with the same names and ports, puts the settings back, and builds each gatherer for Windows and Linux, which needs the .NET SDK and the source code. With PostgreSQL or SQL Server, run `rekey setup` with the connection file first, because the script holds no secrets.
 
 ## Analyzers
 
-Each analyzer finds credentials in one kind of file and knows only `CredRemediation.Core`, not the other analyzers or the rest of the gatherer. The ones it
-comes with are separate projects (`src/Analyzers/CredRemediation.Analyzers.*`), and MEF (`System.Composition`) loads them the same way as any you add.
+Each analyzer finds credentials in one kind of file and knows only `Rekey.Core`, not the other analyzers or the rest of the gatherer. The ones it
+comes with are separate projects (`src/Analyzers/Rekey.Analyzers.*`), and MEF (`System.Composition`) loads them the same way as any you add.
 
-To add one, make a class library that references `CredRemediation.Core` (the project or its DLL) and implement `IFileAnalyzer` in a public class.
+To add one, make a class library that references `Rekey.Core` (the project or its DLL) and implement `IFileAnalyzer` in a public class.
 It needs no attributes:
 
 ```csharp
@@ -432,12 +436,12 @@ public sealed class LicenseAnalyzer : IFileAnalyzer
 Then choose what goes into the gatherers of a setup, and build them again:
 
 ```
-credrem analyzers add Acme.License.dll --dir <setup folder>                  # with the DLLs it needs, if any, in the same command
-credrem analyzers add Acme.Packs --version 1.2.0 --dir <setup folder>       # a NuGet package, at exactly that version
-credrem analyzers remove CredRemediation.Analyzers.UserSecrets --dir <setup folder>   # leave out one it comes with; 'add' puts it back
-credrem analyzers list --dir <setup folder>
-credrem build-gatherer --dir <setup folder>
-credgather --list-analyzers                                                 # what this copy has, and from which pack
+rekey analyzers add Acme.License.dll --dir <setup folder>                  # with the DLLs it needs, if any, in the same command
+rekey analyzers add Acme.Packs --version 1.2.0 --dir <setup folder>       # a NuGet package, at exactly that version
+rekey analyzers remove Rekey.Analyzers.UserSecrets --dir <setup folder>   # leave out one it comes with; 'add' puts it back
+rekey analyzers list --dir <setup folder>
+rekey build-gatherer --dir <setup folder>
+rekey-scan --list-analyzers                                                 # what this copy has, and from which pack
 ```
 
 * **They are compiled into the gatherer**, never picked up from a folder on the scanned server: someone who can put a DLL there gets nothing run.
@@ -518,19 +522,19 @@ The intake adds its own `intake` section when it stores the bundle: its user, ma
 
 The open TCP ports are recorded too, each with its address and the program behind it, from the system's own list (nothing is connected to). A program's command line isn't, since it can hold a password.
 Host details in both viewers have them in a section of their own, beside the metadata: `80 (http)`, `443 (https)`, whether the network can reach it, and the program. The names say what a port is usually for.
-They come from [IANA's registry](https://www.iana.org/assignments/service-names-port-numbers), kept in `src/CredRemediation.Store/ports.tsv`, with corrections in `HostPorts.cs` where another program is what people
+They come from [IANA's registry](https://www.iana.org/assignments/service-names-port-numbers), kept in `src/Rekey.Store/ports.tsv`, with corrections in `HostPorts.cs` where another program is what people
 really meet there (1521 is Oracle's, though registered to nCube). Without administrator or root rights, the programs of other accounts can show as unknown.
 
 ```sh
-credrem host-info --db findings.db WEB01          # newest bundle; --all for every bundle from that machine
+rekey host-info --db findings.db WEB01          # newest bundle; --all for every bundle from that machine
 ```
 
-Add a provider like an analyzer: a public class implementing `IMetadataProvider` (in `CredRemediation.Core/Metadata`)
+Add a provider like an analyzer: a public class implementing `IMetadataProvider` (in `Rekey.Core/Metadata`)
 is discovered automatically; its section appears under its `Name`.
 
 ## Viewing findings (web and desktop)
 
-Two viewers get everything from one API of `credrem serve`, so they behave the same: three tabs (Credentials, Groups, Hosts), Project, Allowed hosts, and DNS and linking panels (on the left), a Details panel about the credential or host picked last (where a credential was found, linked logins and status history; or a host's warnings and what the gatherer recorded about it), a Remediation panel, set status for one, several or a whole linked group, link and unlink, DNS suffixes and aliases, and preview or apply linking.
+Two viewers get everything from one API of `rekey serve`, so they behave the same: three tabs (Credentials, Groups, Hosts), Project, Allowed hosts, and DNS and linking panels (on the left), a Details panel about the credential or host picked last (where a credential was found, linked logins and status history; or a host's warnings and what the gatherer recorded about it), a Remediation panel, set status for one, several or a whole linked group, link and unlink, DNS suffixes and aliases, and preview or apply linking.
 
 The credentials list can be grouped by credential type, host it was found on, server it logs in to, or status; click a heading to collapse it. By host, a credential found on several machines is listed under each one, and it still counts once when you set a status or link.
 
@@ -543,17 +547,17 @@ Linked groups can be managed in both viewers:
 * Ingest never links on its own, unless automatic linking is turned on. With it on, a pair you unlink is linked again by the next ingest if it still matches.
 
 ```sh
-credrem serve --config config/intake.json --gui            # web viewer (Blazor) in your browser
-credrem serve --config config/intake.json --gui desktop    # desktop viewer (Avalonia), Windows, macOS or Linux
-credrem serve --config config/intake.json --gui none       # intake and API only
-credrem-desktop --config viewers/desktop.json              # desktop viewer on its own, while 'credrem serve' runs
-credrem viewer-config --dir . --name laptop                # a config for one more viewer; 'credrem api-token revoke laptop' takes it back
+rekey serve --config config/intake.json --gui            # web viewer (Blazor) in your browser
+rekey serve --config config/intake.json --gui desktop    # desktop viewer (Avalonia), Windows, macOS or Linux
+rekey serve --config config/intake.json --gui none       # intake and API only
+rekey-desktop --config viewers/desktop.json              # desktop viewer on its own, while 'rekey serve' runs
+rekey viewer-config --dir . --name laptop                # a config for one more viewer; 'rekey api-token revoke laptop' takes it back
 ```
 
-* No viewer opens the database itself. They ask the API over HTTPS on 127.0.0.1 only (port 8445; `--api-port` or `apiPort` in intake.json changes it), so `credrem serve` must be running. The API answers only a viewer with a valid **viewer config**: its address, its certificate's SHA-256 and a token. Setup makes `viewers/desktop.json`, and `credrem serve` hands it to the viewer it opens. **It opens every finding: keep it as private as the keys.** [More on this, also about antivirus that opens HTTPS](docs/docker.md#how-viewers-get-the-findings).
-* **For developers:** `api help` in the window of a running `credrem serve` opens a page ([Scalar](https://scalar.com), dark) that lists every call of the API and can try them. It needs a token: make one with `credrem viewer-config --name <you>`, and revoke it afterwards. The calls work on the real findings. Nothing on the page is loaded from or sent to the internet. In Docker, start with `scripts/docker-up.sh -i` and type it there.
-* The default comes from `"gui"` in intake.json (`none`, `web` or `desktop`); `--gui` overrides it. `--gui-port` (default 8444, or 8445 when the intake has 8444; never the same port as the intake), `--gui-bind` (default 127.0.0.1) and `--no-browser` tune the web viewer. `--desktop-path` or `CREDREM_DESKTOP` points to credrem-desktop when it isn't next to credrem.
-* The web viewer listens on 127.0.0.1 only, on its own port, separate from the intake port gatherers use. Its link holds only a random id that works once, for 15 minutes; the browser gets an HttpOnly, SameSite=Strict cookie for it. For another browser, or after a restart, type `gui` in the window of `credrem serve`, or run `get-viewer` in Docker, for a new link. Other sites can't call it (Origin check, strict Content-Security-Policy, no framing). Binding anything other than loopback switches it to HTTPS with the intake certificate.
+* No viewer opens the database itself. They ask the API over HTTPS on 127.0.0.1 only (port 8445; `--api-port` or `apiPort` in intake.json changes it), so `rekey serve` must be running. The API answers only a viewer with a valid **viewer config**: its address, its certificate's SHA-256 and a token. Setup makes `viewers/desktop.json`, and `rekey serve` hands it to the viewer it opens. **It opens every finding: keep it as private as the keys.** [More on this, also about antivirus that opens HTTPS](docs/docker.md#how-viewers-get-the-findings).
+* **For developers:** `api help` in the window of a running `rekey serve` opens a page ([Scalar](https://scalar.com), dark) that lists every call of the API and can try them. It needs a token: make one with `rekey viewer-config --name <you>`, and revoke it afterwards. The calls work on the real findings. Nothing on the page is loaded from or sent to the internet. In Docker, start with `scripts/docker-up.sh -i` and type it there.
+* The default comes from `"gui"` in intake.json (`none`, `web` or `desktop`); `--gui` overrides it. `--gui-port` (default 8444, or 8445 when the intake has 8444; never the same port as the intake), `--gui-bind` (default 127.0.0.1) and `--no-browser` tune the web viewer. `--desktop-path` or `REKEY_DESKTOP` points to rekey-desktop when it isn't next to rekey.
+* The web viewer listens on 127.0.0.1 only, on its own port, separate from the intake port gatherers use. Its link holds only a random id that works once, for 15 minutes; the browser gets an HttpOnly, SameSite=Strict cookie for it. For another browser, or after a restart, type `gui` in the window of `rekey serve`, or run `get-viewer` in Docker, for a new link. Other sites can't call it (Origin check, strict Content-Security-Policy, no framing). Binding anything other than loopback switches it to HTTPS with the intake certificate.
 * When the program behind the web viewer stops, the page shows the command that started it, with a button to copy it. Run it and open the new link it prints. In Docker it shows the `docker compose` command instead.
 * In Docker the intake, the API and the web viewer each have their own container. Compose publishes the web viewer on the host's 127.0.0.1:8544 only. `docker compose exec intake get-viewer` shows the link. Set `INTAKE_GUI=none` in `.env` to turn it off.
 
@@ -574,13 +578,13 @@ With several rows selected (desktop) or checked (web), Details shows one credent
 
 * **Show Markdown** on the details panel (both viewers) shows the credential as a formatted report; switch to **Markdown text** to see or select the source. It stays on as you pick other credentials.
 * **Copy as Markdown** copies one credential.
-* **Confidence filter** (both viewers, or `credrem list --confidence medium`) leaves out findings that may only look like a password. They stay in the project. One that later turns up in a settings file becomes more certain.
-* **Export Markdown report** (both viewers, or `credrem export --format markdown -o report.md`) writes every credential: summary, counts by status, a table of all credentials, linked groups, hosts, web farms, then each credential's details, where it was found and history.
+* **Confidence filter** (both viewers, or `rekey list --confidence medium`) leaves out findings that may only look like a password. They stay in the project. One that later turns up in a settings file becomes more certain.
+* **Export Markdown report** (both viewers, or `rekey export --format markdown -o report.md`) writes every credential: summary, counts by status, a table of all credentials, linked groups, hosts, web farms, then each credential's details, where it was found and history.
 * No secret is in a report, and host-supplied text is escaped so it can't add links, images or HTML. A report is safe to attach to a ticket.
 
 ## Security
 
-* Private networks only, with no option to turn it off. (Only hashes go out, to public time servers; `credrem setup --no-timestamp` stops that too.) For a remote site, use a VPN or carry the encrypted bundle by hand.
+* Private networks only, with no option to turn it off. (Only hashes go out, to public time servers; `rekey setup --no-timestamp` stops that too.) For a remote site, use a VPN or carry the encrypted bundle by hand.
 * Bundles are always encrypted to the analyst's public key; the gatherer can't open its own output.
 * Secrets never leave the computer they are on. Bundles and the database hold a [slow, salted hash](docs/security-plan.md#hashes-instead-of-secrets) and the length; the database encrypts the hash too. Neither is shown or logged.
 * Keep a firewall in front of the intake, and never publish its port.
@@ -590,18 +594,18 @@ The [security plan](docs/security-plan.md) has the threat model, every protectio
 ## Layout
 
 ```
-src/CredRemediation.Core       models, scanner, bundle encryption, what analyzers build on
+src/Rekey.Core       models, scanner, bundle encryption, what analyzers build on
 src/Analyzers/                 one project per analyzer
-src/CredRemediation.Store      Dapper storage: SQLite/SQLCipher, PostgreSQL, SQL Server; linking
-src/CredRemediation.Gatherer   the gatherer (credgather)
-src/CredRemediation.Tool       credrem (CLI, setup, HTTPS intake, Blazor web viewer)
-src/CredRemediation.Desktop    credrem-desktop (Avalonia desktop viewer)
-tests/CredRemediation.Tests    xUnit tests (all secrets are fake). Change the files in Samples as you like: no test expects a value from them
-tests/CredRemediation.Desktop.Tests  headless render of the desktop viewer (CREDREM_SCREENSHOTS=dir keeps PNGs)
+src/Rekey.Store      Dapper storage: SQLite/SQLCipher, PostgreSQL, SQL Server; linking
+src/Rekey.Gatherer   the gatherer (rekey-scan)
+src/Rekey.Tool       rekey (CLI, setup, HTTPS intake, Blazor web viewer)
+src/Rekey.Desktop    rekey-desktop (Avalonia desktop viewer)
+tests/Rekey.Tests    xUnit tests (all secrets are fake). Change the files in Samples as you like: no test expects a value from them
+tests/Rekey.Desktop.Tests  headless render of the desktop viewer (REKEY_SCREENSHOTS=dir keeps PNGs)
 docs/                          Docker guide, security plan
 Dockerfile, docker-compose.yml, scripts/
 ```
 
-Tests run on SQLite always; set `CREDREM_TEST_POSTGRES` (or `CREDREM_TEST_SQLSERVER`) to a connection string to run the store tests on that server too.
+Tests run on SQLite always; set `REKEY_TEST_POSTGRES` (or `REKEY_TEST_SQLSERVER`) to a connection string to run the store tests on that server too.
 
 Avalonia's build tasks try to send anonymous build telemetry; set `AVALONIA_TELEMETRY_OPTOUT=1` (the publish scripts do) to turn that off. `DOTNET_CLI_TELEMETRY_OPTOUT=1` does the same for the .NET CLI.

@@ -1,10 +1,10 @@
-# Runs 'credrem setup' from the intake image, so this computer needs only Docker. Again later, it changes what you give and keeps the rest.
+# Runs 'rekey setup' from the intake image, so this computer needs only Docker. Again later, it changes what you give and keeps the rest.
 # Usage: scripts\setup.ps1 --public-host intake.example.com                       for the deployment in the Docker volume
-#        scripts\setup.ps1 -Dir C:\credrem --public-host intake.example.com       for one in a folder
+#        scripts\setup.ps1 -Dir C:\rekey --public-host intake.example.com       for one in a folder
 param([string]$Dir, [Parameter(ValueFromRemainingArguments = $true)] [string[]]$SetupArgs)
 $ErrorActionPreference = 'Stop'
 if ($Dir -like '--*') { $SetupArgs = @($Dir) + @($SetupArgs | Where-Object { $_ }); $Dir = '' }
-$project = if ($env:COMPOSE_PROJECT_NAME) { $env:COMPOSE_PROJECT_NAME } else { 'credrem' }
+$project = if ($env:COMPOSE_PROJECT_NAME) { $env:COMPOSE_PROJECT_NAME } else { 'rekey' }
 
 function Add-DatabaseVolume { # for a folder, whose keys outlive 'docker compose down -v': that doesn't delete this one
   docker volume inspect "${project}_pgdata" *> $null
@@ -30,7 +30,7 @@ if (-not $Dir) {
 
 New-Item -ItemType Directory -Force -Path $Dir | Out-Null
 $full = (Resolve-Path $Dir).Path
-docker run --rm -it -v "${full}:/deploy" credrem/intake:latest setup --dir /deploy --mode docker @SetupArgs
+docker run --rm -it -v "${full}:/deploy" rekey/intake:latest setup --dir /deploy --mode docker @SetupArgs
 if ($LASTEXITCODE -ne 0) { throw 'Setup failed; the reason is above.' }
 if (Select-String -Path (Join-Path $full '.env') -Pattern '^DB_REPLICAS=1' -Quiet) { Add-DatabaseVolume }
 # Only you, Administrators (S-1-5-32-544) and SYSTEM (S-1-5-18) can open the deployment's folders.
