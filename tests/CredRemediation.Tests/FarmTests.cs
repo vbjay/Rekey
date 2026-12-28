@@ -178,6 +178,44 @@ public class FarmTests
         Assert.DoesNotContain(s.ListCredentials().Single(c => c.EndpointLogin == "report").Id, p.CredentialIds);
     }
 
+    /// <summary>Two entries for one password: a common name, in another folder on each host.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_change_on_one_host_is_in_progress_until_the_linked_ones_have_changed(bool farm)
+    {
+        using var db = new TestDb(StoreProvider.Sqlite);
+        using var s = db.Open();
+        GatherBundle Host(string host, int day, string value) => B(host, day, F(value, $"/srv/{host}/app.json", "Password"));
+        s.Ingest(Host("WEB01", 1, "fake-value-1"));
+        s.Ingest(Host("WEB02", 1, "fake-value-1"));
+        var ids = s.ListCredentials().Select(c => c.Id).ToList();
+        Assert.Equal(2, ids.Count);
+        if (farm) s.LinkHosts(["WEB01", "WEB02"]); else s.Link(ids, "manual", null);
+
+        var r = s.Ingest(Host("WEB01", 2, "fake-value-2"));
+        Assert.Equal((0, 1), (r.Rotated, r.PartlyRotated));
+        var changed = s.ListCredentials(new() { Status = CredentialStatus.InProgress }).Single();
+        Assert.Contains("Not changed yet in 1 linked place(s): WEB02", changed.StatusNote);
+
+        s.Ingest(Host("WEB02", 3, "fake-value-1")); // a new bundle with the old value changes nothing
+        Assert.Equal(CredentialStatus.InProgress, s.GetCredential(changed.Id).Status);
+
+        r = s.Ingest(Host("WEB02", 4, "fake-value-2"));
+        Assert.Equal((2, 0), (r.Rotated, r.PartlyRotated));
+        Assert.All(ids, id => Assert.Equal(CredentialStatus.Rotated, s.GetCredential(id).Status));
+    }
+
+    [Fact]
+    public void Without_a_link_each_host_is_rotated_by_itself()
+    {
+        using var db = new TestDb(StoreProvider.Sqlite);
+        using var s = db.Open();
+        s.Ingest(B("WEB01", 1, F("fake-value-1", "/srv/a/app.json", "Password")));
+        s.Ingest(B("WEB02", 1, F("fake-value-1", "/srv/b/app.json", "Password")));
+        Assert.Equal((1, 0), s.Ingest(B("WEB01", 2, F("fake-value-2", "/srv/a/app.json", "Password"))) is var r ? (r.Rotated, r.PartlyRotated) : default);
+    }
+
     [Fact]
     public void Farms_travel_with_the_project()
     {

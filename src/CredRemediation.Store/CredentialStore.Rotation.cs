@@ -56,7 +56,8 @@ public sealed partial class CredentialStore
 
     /// <summary>
     /// Compares the places in a just-ingested bundle with earlier (and, for bundles loaded out of order, later) gathers.
-    /// An old value found nowhere any more becomes rotated; one still in use elsewhere becomes in_progress. Returns how many of each, and the values that took their place.
+    /// An old value found nowhere any more becomes rotated; one still in use elsewhere becomes in_progress. So does one whose linked credentials, or the same setting on the
+    /// other hosts of its web farm, haven't changed yet: it becomes rotated once they all have. Returns how many of each, and the values that took their place.
     /// </summary>
     private (int Rotated, int Partly, HashSet<long> Replacements) DetectRotations(string bundleId, string now)
     {
@@ -74,11 +75,14 @@ public sealed partial class CredentialStore
             }
         }
 
+        var state = Query<(long Id, long? GroupId, string Fingerprint, string Status, string? Login)>("SELECT id, group_id, value_fingerprint, status, endpoint_login FROM credentials").ToDictionary(c => c.Id);
+        var latestOf = all.Select(p => p[^1]).ToList();
+        var farmOf = Farms().SelectMany((f, i) => f.Hosts.Select(h => (Host: h.ToLowerInvariant(), Farm: i))).DistinctBy(x => x.Host).ToDictionary(x => x.Host, x => x.Farm);
         int rotated = 0, partly = 0;
         HashSet<long> replacements = [];
         foreach (var (id, (old, @new)) in changes)
         {
-            var current = all.Select(p => p[^1]).Where(s => s.CredentialId == id).ToList();
+            var current = latestOf.Where(s => s.CredentialId == id).ToList();
             // The value only moved, e.g. entries in a JSON array changed order.
             if (current.Any(s => s.BundleId == @new.BundleId && s.Host == @new.Host && s.FilePath == @new.FilePath)) continue;
 
@@ -93,22 +97,58 @@ public sealed partial class CredentialStore
                 SetStatusCore(id, CredentialStatus.InProgress, $"{@new.Host} reports a new value, #{@new.CredentialId}, in {@new.FilePath} (gathered {@new.GatheredAt}), but the old value was read by {old.Host}. Check the vault, then set both statuses.", now);
                 partly++;
             }
+            else if (current.Count == 0 && NotChangedYet(id, @new) is { Count: > 0 } waiting)
+            {
+                SetStatusCore(id, CredentialStatus.InProgress, $"{ChangedIn}{where}, now #{@new.CredentialId}. Not changed yet in {waiting.Count} linked place(s): {HostsOf(waiting)}.", now);
+                partly++;
+            }
             else if (current.Count == 0)
             {
-                SetStatusCore(id, CredentialStatus.Rotated, $"Value changed in {where}, now #{@new.CredentialId}. Old value no longer found anywhere.", now);
+                SetStatusCore(id, CredentialStatus.Rotated, $"{ChangedIn}{where}, now #{@new.CredentialId}. Old value no longer found anywhere.", now);
                 // Date it from the gather, so a later gather that still finds the old value reopens it.
                 Exec("UPDATE credentials SET rotated_at = @at WHERE id = @id", new { at = @new.GatheredAt, id });
                 rotated++;
             }
             else
             {
-                var hosts = string.Join(", ", current.Select(s => s.Host).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase));
-                SetStatusCore(id, CredentialStatus.InProgress, $"Value changed in {where}, now #{@new.CredentialId}. Old value was last found in {current.Count} other place(s): {hosts}.", now);
+                SetStatusCore(id, CredentialStatus.InProgress, $"{ChangedIn}{where}, now #{@new.CredentialId}. Old value was last found in {current.Count} other place(s): {HostsOf(current)}.", now);
                 partly++;
             }
         }
+        // Those that only waited for others. When a person or another rule set the status, the note is a different one.
+        foreach (var id in Query<long>("SELECT id FROM credentials WHERE status = @status AND status_note LIKE @note", new { status = CredentialStatus.InProgress, note = ChangedIn + "%" }))
+        {
+            if (latestOf.Any(s => s.CredentialId == id)) continue;
+            var left = all.SelectMany(p => p.Zip(p.Skip(1))).Where(x => x.First.CredentialId == id && x.Second.CredentialId != id).Select(x => x.Second).MaxBy(s => s.GatheredAt, StringComparer.Ordinal);
+            if (left is null || NotChangedYet(id, left).Count > 0) continue;
+            SetStatusCore(id, CredentialStatus.Rotated, $"{ChangedIn}{left.FilePath} on {left.Host} (gathered {left.GatheredAt}), now #{left.CredentialId}. The linked places have changed too.", now);
+            Exec("UPDATE credentials SET rotated_at = @at WHERE id = @id", new { at = left.GatheredAt, id });
+            rotated++;
+        }
         return (rotated, partly, replacements);
+
+        static string HostsOf(IEnumerable<Sighting> places) => string.Join(", ", places.Select(s => s.Host).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase));
+
+        // Where something linked to the credential still has another value than the new one, going by the latest bundle of each host.
+        List<Sighting> NotChangedYet(long id, Sighting to) => latestOf.Where(s => s.CredentialId != id && state[s.CredentialId].Fingerprint != state[to.CredentialId].Fingerprint
+            && state[s.CredentialId].Status is CredentialStatus.NeedsRotation or CredentialStatus.InProgress or CredentialStatus.Current
+            && (state[id].GroupId is { } g && state[s.CredentialId].GroupId == g || SameOnFarm(id, s, to))).ToList();
+
+        bool SameOnFarm(long id, Sighting s, Sighting to)
+        {
+            if (KeyVaultCollector.IsVaultPath(s.FilePath) || s.Location != to.Location || s.Location == "file" || FileName(s.FilePath) != FileName(to.FilePath)) return false;
+            if (s.Host.Equals(to.Host, StringComparison.OrdinalIgnoreCase) || !farmOf.TryGetValue(s.Host.ToLowerInvariant(), out var farm) || !farmOf.TryGetValue(to.Host.ToLowerInvariant(), out var its) || farm != its) return false;
+            if (state[id].Login is { } a && state[s.CredentialId].Login is { } b && a != b) return false; // another account
+            return s.FilePath.Equals(to.FilePath, StringComparison.OrdinalIgnoreCase) || OnlyOne(s) && OnlyOne(to);
+        }
+
+        // The site can be in another folder on each host, unless a host has several files of that name.
+        bool OnlyOne(Sighting s) => latestOf.Where(o => o.Host.Equals(s.Host, StringComparison.OrdinalIgnoreCase) && o.Location == s.Location && FileName(o.FilePath) == FileName(s.FilePath))
+            .Select(o => o.FilePath.ToLowerInvariant()).Distinct().Count() == 1;
     }
+
+    /// <summary>How the note of a status set here starts.</summary>
+    private const string ChangedIn = "Value changed in ";
 
     /// <summary>
     /// Marks the new value as current. Only when it is really new: not a value that was already known before the change
