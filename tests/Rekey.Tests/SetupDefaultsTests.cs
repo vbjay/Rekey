@@ -234,6 +234,12 @@ public class SetupDefaultsTests
         Assert.Contains("- ./:/deploy", folder);
         Assert.Contains("- ./secrets/seq:/run/secrets:ro", folder);
         Assert.Contains("- ./gatherers/${GATHER_NAME:-default}.json:/config/gatherer.json:ro", folder);
+        foreach (var host in Demo.Hosts) // each of the demo's servers sees its own folder, and setup makes that
+        {
+            Assert.Contains($"- ./data/demo/{host}:/srv", folder);
+            Assert.Contains($"hostname: {host}\n", folder);
+            Assert.Contains($"$d/data/demo/{host}", File.ReadAllText(Path.Combine(root, "docker", "first-run.sh")));
+        }
         Assert.DoesNotContain("source: config", folder);
         Assert.DoesNotContain("REKEY_IN_VOLUME", folder);
         Assert.Contains("setup: { condition: service_completed_successfully }", compose); // 'up' alone sets up a new deployment

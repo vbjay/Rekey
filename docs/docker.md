@@ -65,31 +65,36 @@ In WSL, keep a window open while the intake runs: Windows can shut WSL down, con
 bash scripts/demo.sh
 ```
 
-This starts everything, opens the desktop viewer, and shows the links of the web viewer and the log viewer. Then it goes through a whole round:
+This starts everything, opens the desktop viewer, and shows the links of the web viewer and the log viewer. Then it goes through a whole round on three made-up servers, each a small container:
 
-1. It writes a folder of sample files with made-up credentials, at least one for each analyzer: a `web.config`, a `.env`, scripts, a private key, a zip file and more.
-2. It builds the Linux gatherer, scans the folder with it and sends the findings to your intake, the same way a real server does. They are under the computer `rekey-demo`.
-3. It waits, so you can look at them in the viewers.
-4. When you say so, it makes up a new value for each credential and a remediation script, and does a dry run.
-5. When you say so, it runs the script for real. A script can't change the private key and the zip file, so the demo does those as you would by hand.
-6. It scans again, and shows each credential's status before and now.
+| Server | What it is |
+|---|---|
+| `demo-1`, `demo-2` | A web farm: both have the same sites, with at least one sample file for each analyzer (a `web.config`, a `.env`, scripts, a private key, a zip file and more). Only the machine keys of `demo-2` are different, as a mistake to find. |
+| `demo-3` | On its own, with other sites, logins and machine keys. |
+
+1. It writes the sample files. Every secret in them is made up.
+2. It builds the Linux gatherer once and copies it to the three servers.
+3. It allows the three servers to send, and runs the gatherer on all of them at the same time.
+4. It links `demo-1` and `demo-2` as the web farm `demo-farm`, and shows the warning about their machine keys. Then it waits, so you can look around in the viewers.
+5. When you say so, it makes up a new value for each credential and a remediation script for each server, and does a dry run on each.
+6. When you say so, it runs the scripts for real. A script can't change the private key and the zip file, so the demo does those as you would by hand.
+7. It scans all three again, shows each credential's status before and now, and what still differs in the web farm: nothing.
 
 | Option | What it does |
 |---|---|
 | `--yes` | Asks nothing and does the whole round. |
-| `--no-approve` | Waits until you allow the demo's computer in a viewer. Otherwise it allows it itself. |
+| `--no-approve` | Waits until you allow the three servers in a viewer. Otherwise it allows them itself. |
 | `--no-desktop` | Doesn't open the desktop viewer. |
 | `--mix` | Runs even when the project has findings of other computers. |
 
-To keep the sample files and look at them, make a folder for them first. This runs only the demo itself, with everything started already:
+While it waits for your answer, you can look at the files on a server from another window:
 
 ```sh
-mkdir demo
-docker compose run --rm -v ./demo:/samples demo --folder /samples
+docker exec rekey-demo-2 cat /srv/samples/intranet/web.config
 ```
 
-* Only the sample folder is read. The demo's container has no way out to the internet.
-* Its gatherer, its upload token and its place on the list of allowed hosts are gone when it ends.
+* Each server sees only its own folder. None of the demo's containers has a way out to the internet.
+* The servers, their files, the gatherer, its upload token and their places on the list of allowed hosts are gone when it ends. The findings and the web farm stay.
 * It stops when the project already has findings of other computers, because made-up ones would get lost among them.
 * Before you scan your own computers, start an empty project: `docker compose exec intake rekey project new`, or the project panel in the viewers.
 

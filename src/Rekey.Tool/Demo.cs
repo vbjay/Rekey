@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using Rekey.Core.Transport;
@@ -7,110 +6,175 @@ using Rekey.Store;
 namespace Rekey.Tool;
 
 /// <summary>
-/// 'rekey demo': the whole round on sample files with made-up credentials. Builds a gatherer for this deployment, scans, makes the remediation
-/// script with new values, runs it, and scans again. Asks before it goes on. The files, the gatherer and what let it upload are gone afterwards; the findings stay.
+/// 'rekey demo': the whole round on three made-up servers with made-up credentials, two of them a web farm. Builds a gatherer for this deployment, scans
+/// all three at once, makes the remediation scripts with new values, runs them, and scans again. Asks before it goes on. The files, the gatherer and what
+/// let it upload are gone afterwards; the findings stay.
 /// </summary>
 internal static class Demo
 {
-    /// <summary>The computer the findings are listed under, and the name of the gatherer.</summary>
-    internal const string Host = "rekey-demo";
+    /// <summary>The name of the gatherer. One program for all servers, as for real ones.</summary>
+    internal const string Gatherer = "rekey-demo";
 
-    public static async Task<int> RunAsync(string dir, string? url, string? folder, bool mix, bool approve, bool yes, CancellationToken ct)
+    /// <summary>The first two are the web farm.</summary>
+    internal static readonly IReadOnlyList<string> Hosts = ["demo-1", "demo-2", "demo-3"], FarmHosts = ["demo-1", "demo-2"];
+    internal const string Farm = "demo-farm", Alone = "demo-3";
+
+    public static async Task<int> RunAsync(string dir, string? url, bool mix, bool approve, bool yes, CancellationToken ct)
     {
-        if (!OperatingSystem.IsLinux()) throw new InvalidOperationException("The demo runs on Linux. In WSL: scripts/demo.sh.");
         var d = Setup.Existing(dir);
+        var hosts = Hosts.Select(h => new DemoHost(h, Path.Combine(d.Data, "demo", h))).ToList();
+        if (!GathererBuilder.InContainer || !hosts.All(h => Directory.Exists(h.Folder))) throw new InvalidOperationException("The demo's servers are Docker containers. Start it with scripts/demo.sh, on Linux or in WSL.");
         var intake = IntakeConfig.Load(d.IntakeConfig);
         var address = new Uri(url ?? $"https://localhost:{intake.Port}");
         using (var store = Setup.OpenStore(d))
             if (!mix && Blocked(store.ListHosts().Select(h => h.MachineName)) is { } why) throw new InvalidOperationException(why);
 
-        var own = folder is null; // a folder that somebody named is theirs to look at, and to delete
         var work = Directory.CreateTempSubdirectory("rekey-demo-").FullName;
-        // Always the same place: a password without a server is told apart by its file, so elsewhere a second demo would list it again.
-        folder = own ? Path.Combine(d.Data, "demo") : Path.GetFullPath(folder!);
-        if (own) GathererBuilder.Remove(folder); // from a demo that was cut off
+        foreach (var h in hosts) h.Empty(); // from a demo that was cut off
+        using var over = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var alive = SignsOfLifeAsync(hosts, over.Token);
         try
         {
-            Console.WriteLine($"1. Sample files in {folder}. Every secret in them is made up.");
-            var (samples, home) = DemoFiles.Write(folder);
-            Output.Table(["ANALYZER", "FILE", "WHAT IT SHOWS"], DemoFiles.All.OrderBy(f => f.Analyzer, StringComparer.Ordinal).Select(f => (IReadOnlyList<string?>)[f.Analyzer, f.File, f.Shows]));
+            Console.WriteLine($"1. Three servers: {string.Join(" and ", FarmHosts)} run the same sites, as a web farm. {Alone} is separate, with sites and logins of its own. Every secret on them is made up.");
+            DemoFiles.WriteAll(hosts.ToDictionary(h => h.Name, h => h.Folder));
+            Output.Table(["ANALYZER", "FILE", "ON", "WHAT IT SHOWS"], DemoFiles.OnFarm.OrderBy(f => f.Analyzer, StringComparer.Ordinal).Select(f => (f, On: string.Join(", ", FarmHosts)))
+                .Concat(DemoFiles.OnAlone.Select(f => (f, On: Alone))).Select(x => (IReadOnlyList<string?>)[x.f.Analyzer, x.f.File, x.On, x.f.Shows]));
 
             Console.WriteLine("\n2. A gatherer for them.");
-            var runtime = GathererBuilder.InContainer ? "linux-x64" : GathererBuilder.DefaultRuntime; // the image has the packages for that one
+            const string runtime = "linux-x64"; // the image has the packages for that one
             CleanUp(d); // from a demo that was cut off
-            if ((SetupDefaults.MakeConfig(d, Host, _ => address.GetLeftPart(UriPartial.Authority), File.ReadAllText(d.CertificateHash).Trim(), null, [])
-                 ?? GathererBuilder.Build(d, Host, null, runtime, work)) is { } problem) throw new InvalidOperationException($"No gatherer was built: {problem.TrimEnd('.')}.");
+            if ((SetupDefaults.MakeConfig(d, Gatherer, _ => address.GetLeftPart(UriPartial.Authority), File.ReadAllText(d.CertificateHash).Trim(), null, [])
+                 ?? GathererBuilder.Build(d, Gatherer, null, runtime, work)) is { } problem) throw new InvalidOperationException($"No gatherer was built: {problem.TrimEnd('.')}.");
+            foreach (var h in hosts) File.Copy(GathererBuilder.ProgramIn(work, runtime)!, Path.Combine(Directory.CreateDirectory(Path.Combine(h.Folder, "work")).FullName, "rekey-scan"));
 
-            Console.WriteLine($"\n3. It scans them, and sends what it finds to {address.GetLeftPart(UriPartial.Authority)}.");
+            Console.WriteLine($"\n3. It runs on all three at the same time, and sends what it finds to {address.GetLeftPart(UriPartial.Authority)}.");
             await WaitForAsync(address, ct);
-            bool added;
-            using (var store = Setup.OpenStore(d)) added = approve && store.AddAllowedHosts([Host]) > 0;
-            if (!approve) Console.WriteLine($"Allow the computer '{Host}' in a viewer: its warning card has the button. The gatherer waits for that, 30 minutes at most.");
+            List<string> added = [];
+            if (approve)
+                using (var store = Setup.OpenStore(d)) added = [.. Hosts.Where(h => store.AddAllowedHosts([h]) > 0)];
+            Console.WriteLine(approve ? $"{string.Join(", ", Hosts)} are allowed to send.\n"
+                : $"Allow {string.Join(", ", Hosts)} in a viewer: their warning cards have the button. The gatherers wait for that, 30 minutes at most.\n");
             try
             {
-                var scan = Gatherer(GathererBuilder.ProgramIn(work, runtime)!, samples, home, work);
-                if (await RunAsync(scan, ct) is not 0 and var code) throw new InvalidOperationException($"The gatherer stopped with exit code {code}; what it says above is why.");
-                if (!await RotateAsync(d, folder, samples, scan, yes, ct)) return 0;
+                await ScanAsync(hosts, ct);
+                if (!await RotateAsync(d, hosts, yes, ct)) return 0;
             }
             finally
             {
-                if (added)
-                    using (var store = Setup.OpenStore(d)) store.RemoveAllowedHost(Host);
+                if (added.Count > 0)
+                    using (var store = Setup.OpenStore(d)) foreach (var h in added) store.RemoveAllowedHost(h);
             }
         }
         finally
         {
+            await over.CancelAsync();
+            await alive;
             CleanUp(d);
-            foreach (var left in GathererBuilder.Remove(work).Concat(own ? GathererBuilder.Remove(folder) : [])) Console.Error.WriteLine($"WARNING: could not delete {left}.");
+            foreach (var left in GathererBuilder.Remove(work).Concat(hosts.SelectMany(h => h.Empty()))) Console.Error.WriteLine($"WARNING: could not delete {left}.");
+            foreach (var h in hosts) h.Stop();
         }
         Console.WriteLine($"""
 
-            Done. The viewers show it all under the computer '{Host}'.{(own ? "" : $" The sample files are still in {folder}.")}
+            Done. The viewers show it all under the hosts {string.Join(", ", Hosts)}, and the web farm '{Farm}'.
             To begin with your own computers, start an empty project first: 'rekey project new', or the project panel in the viewers.
             """);
         return 0;
     }
 
-    /// <summary>The second half: new values, the remediation script, and a scan that sees the change. False when the person stops before it.</summary>
-    private static async Task<bool> RotateAsync(Deployment d, string folder, string samples, ProcessStartInfo scan, bool yes, CancellationToken ct)
+    /// <summary>The second half: the web farm, new values, the remediation scripts, and a scan that sees the change. False when the person stops before it.</summary>
+    private static async Task<bool> RotateAsync(Deployment d, IReadOnlyList<DemoHost> hosts, bool yes, CancellationToken ct)
     {
-        Console.WriteLine($"""
-
-            The findings are in the viewers now, under the computer '{Host}'. Take your time to look around.
-            The orders_app login is in two files, and is listed as one credential that was seen in both.
-            """);
-        if (!await AskAsync("Make up a new value for each credential, and a remediation script that puts them in the files?", yes, ct)) return false;
-
-        Dictionary<long, string> before;
-        RemediationScript script;
         using (var store = Setup.OpenStore(d))
         {
-            var rows = store.ListCredentials(new() { Host = Host });
-            before = rows.ToDictionary(c => c.Id, c => c.Status);
-            var plan = store.PlanRemediation(before.Keys, wholeGroup: false);
-            script = store.MakeRemediation([.. plan.Items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, i.Places == 0 ? null : i.MachineKey is { } key ? MachineKeyChoice.Recommended.NewKey(key) : NewValue()) { MachineKey = MachineKeyChoice.Recommended })]).Single(s => s.Host == Host);
-            Console.WriteLine($"\n4. A script for {script.Places} settings. {plan.Manual.Count} places are left for a person: no script can change a private key or an archive. It says what to do there.");
+            store.LinkHosts(FarmHosts, Farm);
+            Console.WriteLine($"\n4. {string.Join(" and ", FarmHosts)} are linked as the web farm '{Farm}'. Settings that should be the same on both, but aren't:\n");
+            ShowDifferences(store);
         }
-        var scripts = Directory.CreateDirectory(Path.Combine(folder, "remediation")).FullName;
-        var file = await script.SaveAsync(scripts);
-        Console.WriteLine($"{file}\nFirst a dry run. It changes nothing, and shows what would differ:\n");
-        if (await RunAsync(Script(file), ct) is not 0 and var bad) throw new InvalidOperationException($"The dry run ended with exit code {bad}, so nothing was changed; what it says above is why.");
-        if (!await AskAsync("Run the script for real? The demo then also does what is left by hand, as you would.", yes, ct)) return false;
+        Console.WriteLine($"""
 
-        Console.WriteLine("\n5. The change.\n");
-        if (await RunAsync(Script(file, "--apply"), ct) is not 0 and var failed) throw new InvalidOperationException($"The script ended with exit code {failed}; what it says above is why.");
-        Console.WriteLine($"\nBy hand: {string.Join(", ", DemoFiles.ChangeByHand(samples, NewValue))}");
+            The findings are in the viewers now. Take your time to look around: 'Group by what a machine key is for' shows the farm's keys linked
+            across its two hosts, and those of {Alone} on their own.
+            """);
+        if (!await AskAsync("Make up a new value for each credential, and a remediation script for each host that puts them in the files?", yes, ct)) return false;
 
-        Console.WriteLine("\n6. The gatherer scans again, and the intake compares.");
-        if (await RunAsync(scan, ct) is not 0 and var code) throw new InvalidOperationException($"The gatherer stopped with exit code {code}; what it says above is why.");
+        Dictionary<long, string> before;
+        List<(DemoHost Host, string File)> scripts = [];
+        using (var store = Setup.OpenStore(d))
+        {
+            before = Rows(store).ToDictionary(c => c.Id, c => c.Status);
+            var plan = store.PlanRemediation(before.Keys, wholeGroup: false);
+            Console.WriteLine($"\n5. A script for each host. {plan.Manual.Count} places are left for a person: no script can change a private key or an archive. The scripts say what to do there.");
+            foreach (var script in store.MakeRemediation(Entries(plan)))
+            {
+                var host = hosts.Single(h => h.Name.Equals(script.Host, StringComparison.OrdinalIgnoreCase));
+                await script.SaveAsync(Directory.CreateDirectory(Path.Combine(host.Folder, "remediation")).FullName);
+                scripts.Add((host, host.Inside($"remediation/{script.FileName}")));
+                Console.WriteLine($"   {script.FileName}: {script.Places} settings");
+            }
+        }
+        Console.WriteLine("First a dry run on each. It changes nothing, and shows what would differ:");
+        if (await RunScriptsAsync(scripts, "", ct) is { } bad) throw new InvalidOperationException($"The dry run on {bad}, so nothing was changed; what it says above is why.");
+        if (!await AskAsync("Run the scripts for real? The demo then also does what is left by hand, as you would.", yes, ct)) return false;
+
+        Console.WriteLine("\n6. The change.");
+        if (await RunScriptsAsync(scripts, " --apply", ct) is { } failed) throw new InvalidOperationException($"The script on {failed}; what it says above is why.");
+        Console.WriteLine($"\nBy hand on {string.Join(" and ", FarmHosts)}: {string.Join(", ", DemoFiles.ChangeByHand(hosts.ToDictionary(h => h.Name, h => h.Folder), NewValue))}");
+
+        Console.WriteLine("\n7. The gatherers scan again, and the intake compares.\n");
+        await ScanAsync(hosts, ct);
         Console.WriteLine();
         using (var store = Setup.OpenStore(d))
         {
-            var after = store.ListCredentials(new() { Host = Host }).Where(c => before.ContainsKey(c.Id)).ToList();
-            Output.Table(["ID", "CREDENTIAL", "BEFORE", "NOW"], after.Select(c => (IReadOnlyList<string?>)[c.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), c.DisplayName, before[c.Id], c.Status]));
-            Console.WriteLine($"{after.Count(c => c.Status == CredentialStatus.Rotated)} of {after.Count} are rotated.");
+            var after = Rows(store).Where(c => before.ContainsKey(c.Id)).ToList();
+            Output.Table(["ID", "CREDENTIAL", "HOSTS", "BEFORE", "NOW"], after.Select(c => (IReadOnlyList<string?>)[c.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), c.DisplayName,
+                c.HostCount.ToString(System.Globalization.CultureInfo.InvariantCulture), before[c.Id], c.Status]));
+            Console.WriteLine($"{after.Count(c => c.Status == CredentialStatus.Rotated)} of {after.Count} are rotated.\n\nWhat still differs in the web farm:\n");
+            ShowDifferences(store);
         }
         return true;
+    }
+
+    private static List<CredentialRow> Rows(CredentialStore store) => [.. Hosts.SelectMany(h => store.ListCredentials(new() { Host = h })).DistinctBy(c => c.Id).OrderBy(c => c.Id)];
+
+    /// <summary>A new value for everything a script can change. The keys of a machineKey come in pairs: one for each site, on all hosts of its farm.</summary>
+    internal static List<RemediationEntry> Entries(RemediationPlan plan)
+    {
+        var keys = plan.Items.Where(i => i.Places > 0 && i.MachineKey is not null).GroupBy(i => i.MachineKey!.Set)
+            .SelectMany(set => MachineKeyChoice.Recommended.NewKeys([.. set])).ToDictionary(k => k.Key, k => k.Value);
+        return [.. plan.Items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, i.Places == 0 ? null : keys.GetValueOrDefault(i.Key) ?? NewValue())
+            { MachineKey = i.MachineKey is null ? null : MachineKeyChoice.Recommended })];
+    }
+
+    private static void ShowDifferences(CredentialStore store)
+    {
+        var all = store.FarmViews().Where(f => f.Name == Farm).SelectMany(f => f.Differences).ToList();
+        foreach (var x in all) Console.WriteLine($"   {x.Text}{(x.Advice is null ? "" : $"\n   {x.Advice}")}");
+        if (all.Count == 0) Console.WriteLine("   Nothing.");
+    }
+
+    /// <summary>On all hosts at the same time, so their lines come mixed, with the host in front.</summary>
+    private static async Task ScanAsync(IReadOnlyList<DemoHost> hosts, CancellationToken ct)
+    {
+        var codes = await Task.WhenAll(hosts.Select(async h => (h.Name, Code: await h.RunAsync(ScanCommand(h), line => Console.WriteLine($"{h.Name} | {line}"), ct))));
+        if (codes.Where(c => c.Code != 0).ToList() is { Count: > 0 } failed)
+            throw new InvalidOperationException($"The gatherer stopped {string.Join(" and ", failed.Select(f => $"on {f.Name} with exit code {f.Code}"))}; what it says above is why.");
+    }
+
+    /// <summary>One host after another, to keep what each shows together. Returns which one failed, or null.</summary>
+    private static async Task<string?> RunScriptsAsync(IEnumerable<(DemoHost Host, string File)> scripts, string options, CancellationToken ct)
+    {
+        foreach (var (host, file) in scripts)
+        {
+            Console.WriteLine($"\n--- {host.Name} ---");
+            if (await host.RunAsync($"exec sh {file}{options}", Console.WriteLine, ct) is not 0 and var code) return $"{host.Name} ended with exit code {code}";
+        }
+        return null;
+    }
+
+    private static async Task SignsOfLifeAsync(IReadOnlyList<DemoHost> hosts, CancellationToken ct)
+    {
+        try { for (; ; await Task.Delay(5000, ct)) foreach (var h in hosts) h.SignOfLife(); }
+        catch (OperationCanceledException) { }
     }
 
     /// <summary>Made up like the old ones, so it isn't shown because it never is, not because it matters.</summary>
@@ -127,44 +191,22 @@ internal static class Demo
         return false;
     }
 
-    private static async Task<int> RunAsync(ProcessStartInfo program, CancellationToken ct)
-    {
-        using var p = Process.Start(program)!;
-        try { await p.WaitForExitAsync(ct); }
-        finally { if (!p.HasExited) p.Kill(entireProcessTree: true); }
-        return p.ExitCode;
-    }
-
-    /// <summary>In Docker the container is called rekey-demo, so the script finds itself on the right computer. Elsewhere the name is only the demo's.</summary>
-    internal static ProcessStartInfo Script(string file, params string[] options)
-    {
-        var p = new ProcessStartInfo("/bin/sh") { WorkingDirectory = Path.GetDirectoryName(file)!, UseShellExecute = false };
-        foreach (var a in options.Prepend(file)) p.ArgumentList.Add(a);
-        if (!Environment.MachineName.Equals(Host, StringComparison.OrdinalIgnoreCase)) p.ArgumentList.Add("--any-host");
-        return p;
-    }
-
     /// <summary>Made-up findings among real ones would be mistaken for them.</summary>
-    internal static string? Blocked(IEnumerable<string> hosts) => hosts.Count(h => !h.Equals(Host, StringComparison.OrdinalIgnoreCase)) is > 0 and var real
+    internal static string? Blocked(IEnumerable<string> hosts) => hosts.Count(h => !Hosts.Contains(h, StringComparer.OrdinalIgnoreCase)) is > 0 and var real
         ? $"this project has findings of {real} other computer(s), and the demo would add made-up ones. Start an empty project first ('rekey project new' keeps the current one in a file), or add --mix to do it anyway."
         : null;
 
-    /// <summary>Only the sample folder is read, and nothing but the intake is contacted: no DNS, time server or Azure.</summary>
-    internal static ProcessStartInfo Gatherer(string program, string samples, string home, string work)
-    {
-        var p = new ProcessStartInfo(program) { WorkingDirectory = work, UseShellExecute = false };
-        foreach (var a in new[] { "--root", samples, "--host-name", Host, "--no-dns", "--no-timestamp", "--dotnet-user-secrets", "off", "--wait", "30" }) p.ArgumentList.Add(a);
-        (p.Environment["HOME"], p.Environment["APPDATA"]) = (home, home);
-        p.Environment["DOTNET_BUNDLE_EXTRACT_BASE_DIR"] = Path.Combine(work, "unpacked");
-        return p;
-    }
+    /// <summary>Only the sample folder is read, and nothing but the intake is contacted: no DNS, time server or Azure. User secrets are looked up in the made-up home folder.</summary>
+    internal static string ScanCommand(DemoHost host) =>
+        $"export HOME={host.Inside("home")} APPDATA={host.Inside("home")} DOTNET_BUNDLE_EXTRACT_BASE_DIR={host.Inside("work/unpacked")}\n" +
+        $"cd {host.Inside("work")} && exec ./rekey-scan --root {host.Inside("samples")} --host-name {host.Name} --no-dns --no-timestamp --dotnet-user-secrets off --wait 30";
 
     /// <summary>The demo's config and token. Nobody can send as the demo afterwards.</summary>
     internal static void CleanUp(Deployment d)
     {
-        File.Delete(Path.Combine(d.Gatherers, Host + ".json"));
+        File.Delete(Path.Combine(d.Gatherers, Gatherer + ".json"));
         var tokens = UploadToken.Load(d.Tokens);
-        if (tokens.RemoveAll(t => t.Name.Equals(Host, StringComparison.OrdinalIgnoreCase)) > 0) UploadToken.Save(d.Tokens, tokens);
+        if (tokens.RemoveAll(t => t.Name.Equals(Gatherer, StringComparison.OrdinalIgnoreCase)) > 0) UploadToken.Save(d.Tokens, tokens);
     }
 
     private static async Task WaitForAsync(Uri intake, CancellationToken ct)

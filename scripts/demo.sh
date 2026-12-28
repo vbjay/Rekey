@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Shows what Rekey does, on sample files with made-up credentials: starts everything, opens the desktop viewer, shows the links of the web viewer and the
-# log viewer, builds a gatherer and scans. Then it makes new values and a remediation script, runs that, and scans again. It asks before each of the last steps.
+# Shows what Rekey does, on three made-up servers with made-up credentials: demo-1 and demo-2 are a web farm, demo-3 is on its own. It starts everything,
+# opens the desktop viewer, shows the links of the web viewer and the log viewer, builds a gatherer and scans all three at once. Then it makes new values
+# and a remediation script for each server, runs those, and scans again. It asks before each of the last steps.
 # The findings go in this deployment, so it stops when there are findings of other computers already.
 # Usage: scripts/demo.sh                 REKEY_DIR=<folder> before it for a deployment in a folder
-#        scripts/demo.sh --no-approve    wait until you allow the demo's computer in a viewer
+#        scripts/demo.sh --no-approve    wait until you allow the demo's servers in a viewer
 #        scripts/demo.sh --yes           don't ask, do the whole round
 #        scripts/demo.sh --no-desktop    without the desktop viewer
 #        Other options go to 'rekey demo'.
@@ -33,4 +34,6 @@ echo
 docker compose exec -T intake get-viewer < /dev/null || true
 echo
 tty=(); [ -t 0 ] || tty=(-T)
-exec docker compose run --rm ${tty[@]+"${tty[@]}"} demo ${args[@]+"${args[@]}"}
+# Stopped containers would keep 'docker compose down -v' from deleting the volume.
+trap 'docker compose --profile demo rm -fsv demo-1 demo-2 demo-3 >/dev/null 2>&1 || true' EXIT
+docker compose run --rm ${tty[@]+"${tty[@]}"} demo ${args[@]+"${args[@]}"}

@@ -15,6 +15,7 @@ fi
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 hand_over() {
+  if [ -d "$d/data" ]; then mkdir -p "$d/data/demo/demo-1" "$d/data/demo/demo-2" "$d/data/demo/demo-3"; fi # what the demo's servers see (scripts/demo.sh); Docker can't make these
   for x in secrets keys tls config inbox data gatherers viewers run docker-compose.yml docker-compose.yml.old .env; do
     if [ -e "$d/$x" ]; then chown -R "$uid:$gid" "$d/$x"; fi
   done

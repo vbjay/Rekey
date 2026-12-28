@@ -56,11 +56,12 @@ USER 1654
 ENTRYPOINT ["/bin/sh", "/app/start.sh"]
 CMD []
 
-# 'rekey demo' also runs the remediation script it makes, and those need python3.
+# 'rekey demo' and its servers. They run the remediation scripts it makes, and those need python3.
 FROM intake AS demo
 LABEL org.opencontainers.image.title="rekey demo"
 USER root
 RUN command -v python3 >/dev/null || { apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*; }
+COPY docker/demo-host.sh ./
 USER 1654
 ENTRYPOINT ["dotnet", "/app/rekey.dll", "demo"]
 

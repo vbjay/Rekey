@@ -8,7 +8,7 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
 {
     [Fact]
     public void Every_analyzer_has_a_sample() =>
-        Assert.Equal(TestHelpers.Analyzers().Analyzers.Select(a => a.Name).Order(StringComparer.Ordinal), DemoFiles.All.Select(f => f.Analyzer).Distinct().Order(StringComparer.Ordinal));
+        Assert.Equal(TestHelpers.Analyzers().Analyzers.Select(a => a.Name).Order(StringComparer.Ordinal), DemoFiles.OnFarm.Select(f => f.Analyzer).Distinct().Order(StringComparer.Ordinal));
 
     [Fact]
     public async Task Each_sample_file_shows_something()
@@ -18,36 +18,76 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         var bundle = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [samples], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off });
         Assert.Empty(bundle.Errors);
         // The project file leads to the home folder of whoever runs the gatherer, which isn't changed here.
-        Assert.All(DemoFiles.All.Where(f => f.Analyzer != "user-secrets"), f =>
+        Assert.All(DemoFiles.OnFarm.Where(f => f.Analyzer != "user-secrets"), f =>
             Assert.Contains(bundle.Findings, x => x.Analyzer == f.Analyzer && x.FilePath.StartsWith(Path.Combine(samples, f.File.Replace('/', Path.DirectorySeparatorChar)), StringComparison.Ordinal)));
+        var alone = Path.Combine(dir.Path, Demo.Alone);
+        DemoFiles.WriteAll(Demo.Hosts.ToDictionary(h => h, h => Path.Combine(dir.Path, h)));
+        var other = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [alone], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off });
+        Assert.All(DemoFiles.OnAlone, f => Assert.Contains(other.Findings, x => x.Analyzer == f.Analyzer && x.FilePath.EndsWith(f.File.Replace('/', Path.DirectorySeparatorChar), StringComparison.Ordinal)));
         // Two files, one account.
         Assert.Equal(2, bundle.Findings.Where(f => f.Endpoint?.Login == "orders_app").Select(f => f.FilePath).Distinct().Count());
     }
 
-    /// <summary>What the second half of the demo does, without the intake and the questions.</summary>
+    /// <summary>Folders that stand for the demo's servers, with a scan of each.</summary>
+    private static (Dictionary<string, string> Folders, Func<Task> Scan) Servers(TempDir dir, CredentialStore store)
+    {
+        var folders = Demo.Hosts.ToDictionary(h => h, h => Directory.CreateDirectory(dir.File(h)).FullName);
+        DemoFiles.WriteAll(folders);
+        return (folders, async () =>
+        {
+            foreach (var (host, folder) in folders)
+            {
+                // Every server has its files in the same place.
+                var link = dir.File("srv");
+                if (Path.Exists(link)) Directory.Delete(link);
+                Directory.CreateSymbolicLink(link, folder);
+                store.Ingest(await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [Path.Combine(link, "samples")], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off, MachineNameOverride = host }));
+            }
+        });
+    }
+
+    /// <summary>What the demo does after the first scan, without the intake, the containers and the questions.</summary>
     [Fact]
-    public async Task Every_credential_can_be_rotated()
+    public async Task Every_credential_can_be_rotated_on_all_servers()
     {
         if (!OperatingSystem.IsLinux()) return;
         using var dir = new TempDir();
-        var (samples, _) = DemoFiles.Write(dir.Path);
         using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
-        async Task Scan() => store.Ingest(await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [samples], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off, MachineNameOverride = Demo.Host }));
-        await Scan();
+        var (folders, scan) = Servers(dir, store);
+        await scan();
+        store.LinkHosts(Demo.FarmHosts, Demo.Farm);
+        // Only the machine keys were made to differ, and only those of the farm are linked.
+        var farm = Assert.Single(store.FarmViews());
+        Assert.All(farm.Differences, d => Assert.Contains("/intranet/web.config", d.Values[0].FilePath));
+        Assert.NotEmpty(farm.Differences);
+        var keys = store.ListCredentials().Where(c => c.Kind.StartsWith("MachineKey", StringComparison.Ordinal)).ToList();
+        Assert.Equal([2, 4], keys.GroupBy(k => k.GroupId).Select(g => g.Count()).Order());
+        // The third server has nothing in common with them.
+        var alone = store.ListCredentials(new() { Host = Demo.Alone });
+        Assert.True(alone.Count >= DemoFiles.OnAlone.Count);
+        Assert.All(alone, c => Assert.Equal(1, c.HostCount));
+        Assert.Empty(alone.Select(c => c.GroupId).OfType<long>().Intersect(store.ListCredentials(new() { Host = Demo.FarmHosts[0] }).Select(c => c.GroupId).OfType<long>()));
+
         var plan = store.PlanRemediation([.. store.ListCredentials().Select(c => c.Id)], false);
-        var n = 0;
-        var script = Assert.Single(store.MakeRemediation([.. plan.Items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, i.Places == 0 ? null : i.MachineKey is { } key ? MachineKeyChoice.Recommended.NewKey(key) : $"new-value-{n++}") { MachineKey = MachineKeyChoice.Recommended })]));
-        var file = await script.SaveAsync(Directory.CreateDirectory(dir.File("remediation")).FullName);
-        using (var p = System.Diagnostics.Process.Start(Demo.Script(file, "--apply"))!)
+        var scripts = store.MakeRemediation(Demo.Entries(plan));
+        Assert.Equal(Demo.Hosts, scripts.Select(s => s.Host).Order(StringComparer.Ordinal));
+        foreach (var s in scripts)
         {
+            Directory.Delete(dir.File("srv"));
+            Directory.CreateSymbolicLink(dir.File("srv"), folders[s.Host]);
+            var file = await s.SaveAsync(Directory.CreateDirectory(Path.Combine(folders[s.Host], "remediation")).FullName);
+            using var p = System.Diagnostics.Process.Start("/bin/sh", [file, "--apply", "--any-host"]);
             await p.WaitForExitAsync();
             Assert.Equal(0, p.ExitCode);
         }
+        var n = 0;
         Assert.Equal(plan.Manual.Select(m => m.File.Split('!')[0]).Distinct().Order(StringComparer.Ordinal),
-            DemoFiles.ChangeByHand(samples, () => $"new-value-{n++}").Select(f => Path.Combine(samples, f)).Order(StringComparer.Ordinal));
+            DemoFiles.ChangeByHand(folders, () => $"new-value-{n++}").Select(f => Path.Combine(dir.File("srv"), "samples", f)).Order(StringComparer.Ordinal));
         await Task.Delay(1100); // bundles are ordered by the second
-        await Scan();
-        Assert.All(store.ListCredentials(), c => Assert.Equal((c.DisplayName, CredentialStatus.Rotated), (c.DisplayName, c.Status)));
+        await scan();
+        var before = plan.Items.SelectMany(i => i.CredentialIds).ToHashSet();
+        Assert.All(store.ListCredentials().Where(c => before.Contains(c.Id)), c => Assert.Equal((c.DisplayName, CredentialStatus.Rotated), (c.DisplayName, c.Status)));
+        Assert.Empty(Assert.Single(store.FarmViews()).Differences);
     }
 
     [Fact]
@@ -55,18 +95,40 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
     {
         using var dir = new TempDir();
         var (samples, home) = DemoFiles.Write(dir.Path);
-        var run = Demo.Gatherer("rekey-scan", samples, home, dir.Path);
-        Assert.Equal((home, home), (run.Environment["HOME"], run.Environment["APPDATA"]));
+        Assert.Contains("HOME=/srv/home APPDATA=/srv/home ", Demo.ScanCommand(new("demo-1", dir.Path)));
         Assert.DoesNotContain(home, Directory.GetDirectories(samples));
         Assert.Equal(2, Directory.GetFiles(home, "secrets.json", SearchOption.AllDirectories).Length);
+    }
+
+    [Fact]
+    public async Task A_server_runs_what_the_demo_puts_in_its_folder_and_ends_with_it()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var dir = new TempDir();
+        var root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "Rekey.slnx"))) root = Path.GetDirectoryName(root)!;
+        var host = new DemoHost("demo-1", dir.Path);
+        host.Stop(); // from an earlier demo: it must not end this one
+        using var server = System.Diagnostics.Process.Start("/bin/sh", [Path.Combine(root, "docker", "demo-host.sh"), dir.Path]);
+        host.SignOfLife();
+        List<string> lines = [];
+        Assert.Equal(3, await host.RunAsync("echo één; sleep 0.5; echo two >&2; exit 3", lines.Add, default));
+        Assert.Equal(["één", "two"], lines);
+        lines.Clear();
+        Assert.Equal(0, await host.RunAsync("printf 'no end of line'", lines.Add, default));
+        Assert.Equal(["no end of line"], lines);
+        host.Stop();
+        await server.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Empty(host.Empty());
+        Assert.Empty(Directory.GetFileSystemEntries(dir.Path));
     }
 
     [Fact]
     public void It_does_not_add_made_up_findings_to_real_ones_by_itself()
     {
         Assert.Null(Demo.Blocked([]));
-        Assert.Null(Demo.Blocked(["REKEY-DEMO"]));
-        Assert.Contains("1 other computer", Demo.Blocked(["rekey-demo", "web01"]));
+        Assert.Null(Demo.Blocked(["DEMO-1", "demo-3"]));
+        Assert.Contains("1 other computer", Demo.Blocked(["demo-2", "web01"]));
     }
 
     [Fact]
@@ -74,10 +136,10 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
     {
         var d = setup.Deployment;
         var before = UploadToken.Load(d.Tokens).Count;
-        Assert.Null(SetupDefaults.MakeConfig(d, Demo.Host, _ => "https://localhost:8443", File.ReadAllText(d.CertificateHash).Trim(), null, []));
+        Assert.Null(SetupDefaults.MakeConfig(d, Demo.Gatherer, _ => "https://localhost:8443", File.ReadAllText(d.CertificateHash).Trim(), null, []));
         Assert.Equal(before + 1, UploadToken.Load(d.Tokens).Count);
         Demo.CleanUp(d);
         Assert.Equal(before, UploadToken.Load(d.Tokens).Count);
-        Assert.False(File.Exists(Path.Combine(d.Gatherers, Demo.Host + ".json")));
+        Assert.False(File.Exists(Path.Combine(d.Gatherers, Demo.Gatherer + ".json")));
     }
 }

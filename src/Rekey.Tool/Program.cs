@@ -863,14 +863,13 @@ foreach (var o in new Option[] { tsUrl, tsPublic, tsCert, tsOff }) timestamp.Opt
 timestamp.SetAction((p, ct) => Setup.Timestamp(p.GetValue(dirOpt)!, p.GetValue(tsUrl), p.GetValue(tsCert), p.GetValue(tsOff), ct, p.GetValue(tsPublic)));
 root.Subcommands.Add(timestamp);
 
-var demo = new Command("demo", "Try it out on sample files with made-up credentials: build a gatherer, scan, make a remediation script, run it and scan again. It asks before it goes on. The intake must be running. With Docker: scripts/demo.sh.") { dirOpt };
+var demo = new Command("demo", "Try it out on three made-up servers, two of them a web farm: build a gatherer, scan them all, make remediation scripts, run them and scan again. It asks before it goes on. It needs Docker: scripts/demo.sh starts it.") { dirOpt };
 var demoUrl = new Option<string?>("--url") { Description = "Where the intake is. Default: this computer, on the port in its config." };
-var demoFolder = new Option<string?>("--folder") { Description = "Put the sample files here and keep them. Default: a temporary folder." };
 var demoMix = new Option<bool>("--mix") { Description = "Do it although the project already has findings of other computers." };
-var demoNoApprove = new Option<bool>("--no-approve") { Description = "Don't allow the demo's computer to send: wait until you do that in a viewer." };
+var demoNoApprove = new Option<bool>("--no-approve") { Description = "Don't allow the demo's servers to send: wait until you do that in a viewer." };
 var demoYes = new Option<bool>("--yes", "-y") { Description = "Don't ask, do the whole round." };
-foreach (var o in new Option[] { demoUrl, demoFolder, demoMix, demoNoApprove, demoYes }) demo.Options.Add(o);
-demo.SetAction((p, ct) => Demo.RunAsync(p.GetValue(dirOpt)!, p.GetValue(demoUrl), p.GetValue(demoFolder), p.GetValue(demoMix), !p.GetValue(demoNoApprove), p.GetValue(demoYes), ct));
+foreach (var o in new Option[] { demoUrl, demoMix, demoNoApprove, demoYes }) demo.Options.Add(o);
+demo.SetAction((p, ct) => Demo.RunAsync(p.GetValue(dirOpt)!, p.GetValue(demoUrl), p.GetValue(demoMix), !p.GetValue(demoNoApprove), p.GetValue(demoYes), ct));
 root.Subcommands.Add(demo);
 
 var token = new Command("token", "List or revoke gatherer upload tokens.");

@@ -17,6 +17,23 @@ name: rekey
 
 # Each container gets only its own part of the volume: Seq and PostgreSQL see their own password and nothing else.
 
+x-demo-host: &demo-host
+  profiles: [demo]
+  image: rekey/demo:latest
+  pull_policy: never
+  init: true
+  depends_on:
+    setup: { condition: service_completed_successfully }   # makes their folders
+  entrypoint: ["/bin/sh", "/app/demo-host.sh"]
+  networks: [backend]         # the intake, and no way out
+  restart: "no"
+  mem_limit: 1g
+  user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
+  read_only: true
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  tmpfs: [/tmp]
+
 networks:
   backend:
     internal: true          # database <-> intake and API only; no route out
@@ -292,19 +309,21 @@ services:
     cap_add: [DAC_READ_SEARCH]
     tmpfs: [/tmp]
 
-  # Try it out:  scripts/demo.sh, or without the desktop viewer: docker compose run --rm demo
-  # On sample files with made-up credentials: builds the Linux gatherer, scans, makes a remediation script, runs it and scans again. 'up' never starts it.
-  # To keep the files and look at them:  mkdir demo && docker compose run --rm -v ./demo:/samples demo --folder /samples
+  # Try it out:  scripts/demo.sh, which also removes the demo's servers when it is done.
+  # On three made-up servers with made-up credentials: builds the Linux gatherer, scans, makes remediation scripts, runs them and scans again. 'up' never starts it.
   demo:
     profiles: [demo]
     image: rekey/demo:latest
     pull_policy: never
-    build: { context: ., target: demo }       # holds the .NET 10 SDK, the gatherer's source, and python3 for the remediation script
-    hostname: rekey-demo                      # the remediation script runs only on the computer it was made for
+    build: { context: ., target: demo }       # holds the .NET 10 SDK, the gatherer's source, and python3 for the remediation scripts
+    container_name: "${COMPOSE_PROJECT_NAME:-rekey}-demo"
     depends_on:
       setup: { condition: service_completed_successfully }
       db: { condition: service_healthy, required: false }
       intake: { condition: service_started }
+      demo-1: { condition: service_started }
+      demo-2: { condition: service_started }
+      demo-3: { condition: service_started }
     entrypoint: ["dotnet", "/app/rekey.dll", "demo", "--dir", "/", "--url", "https://intake:8443"]
     command: []
     environment:
@@ -330,7 +349,31 @@ services:
     read_only: true
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
-    tmpfs: ["/tmp:exec"]        # the gatherer is built and run here
+    tmpfs: ["/tmp:exec"]        # the gatherer is built here
+
+  # The demo's servers. Each sees only its own folder and runs what the demo puts there: the gatherer, and the remediation script that was made for its name.
+  # demo-1 and demo-2 are a web farm.
+  demo-1:
+    <<: *demo-host
+    hostname: demo-1
+    container_name: "${COMPOSE_PROJECT_NAME:-rekey}-demo-1"
+    volumes:
+      - { type: volume, source: config, target: /srv, volume: { subpath: data/demo/demo-1, nocopy: true } }
+      - /etc/machine-id:/etc/machine-id:ro   # the intake wants to know which computer a bundle comes from
+  demo-2:
+    <<: *demo-host
+    hostname: demo-2
+    container_name: "${COMPOSE_PROJECT_NAME:-rekey}-demo-2"
+    volumes:
+      - { type: volume, source: config, target: /srv, volume: { subpath: data/demo/demo-2, nocopy: true } }
+      - /etc/machine-id:/etc/machine-id:ro   # the intake wants to know which computer a bundle comes from
+  demo-3:
+    <<: *demo-host
+    hostname: demo-3
+    container_name: "${COMPOSE_PROJECT_NAME:-rekey}-demo-3"
+    volumes:
+      - { type: volume, source: config, target: /srv, volume: { subpath: data/demo/demo-3, nocopy: true } }
+      - /etc/machine-id:/etc/machine-id:ro   # the intake wants to know which computer a bundle comes from
 
   # The desktop viewer, in a window of this computer (WSL or a Linux desktop). scripts/desktop-wsl.sh opens it. It has only its viewer config, and asks the API.
   desktop:

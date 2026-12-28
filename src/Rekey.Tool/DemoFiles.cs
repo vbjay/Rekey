@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 namespace Rekey.Tool;
 
 /// <summary>
-/// The made-up configuration files that 'rekey demo' scans: at least one for each analyzer. None of the secrets is valid anywhere, and the servers
+/// The made-up configuration files on the demo's servers: at least one for each analyzer. None of the secrets is valid anywhere, and the servers
 /// are under .test, a name that never exists. They stay the same, so a second demo finds the same ones. The keys are put together from pieces,
 /// so that no scanner takes this file for a leak.
 /// </summary>
@@ -13,12 +13,18 @@ internal static partial class DemoFiles
 {
     private const string SecretsId = "rekey-demo-shop";
 
-    /// <summary>Under the folder that is scanned: the file, the analyzer it is for, and what it shows.</summary>
-    internal static IReadOnlyList<(string File, string Analyzer, string Shows)> All => [.. Texts.Select(t => (t.File, t.Analyzer, t.Shows)), (Archive, "key-value", "a .env inside a zip file")];
+    /// <summary>What the web farm's hosts have, under the folder that is scanned: the file, the analyzer it is for, and what it shows.</summary>
+    internal static IReadOnlyList<(string File, string Analyzer, string Shows)> OnFarm => [.. Texts.Select(t => (t.File, t.Analyzer, t.Shows)), (Archive, "key-value", "a .env inside a zip file")];
+
+    /// <summary>What the server outside the farm has. Nothing on it is the same as on the others.</summary>
+    internal static IReadOnlyList<(string File, string Analyzer, string Shows)> OnAlone => [.. AloneTexts.Select(t => (t.File, t.Analyzer, t.Shows))];
 
     private const string Archive = "backup/old-site.zip", KeyFile = "home/deploy/.ssh/id_rsa";
 
-    /// <summary>Writes them anew. Returns the folder to scan, and the home folder that .NET user secrets are looked up in.</summary>
+    private const string Site = "intranet/web.config";
+    private const string ValidationKey = "A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F90", DecryptionKey = "0F1E2D3C4B5A69788796A5B4C3D2E1F00F1E2D3C4B5A6978";
+
+    /// <summary>Writes the farm's. Returns the folder to scan, and the home folder that .NET user secrets are looked up in.</summary>
     internal static (string Samples, string Home) Write(string folder)
     {
         var (samples, home) = (Path.Combine(folder, "samples"), Path.Combine(folder, "home"));
@@ -30,12 +36,30 @@ internal static partial class DemoFiles
         return (samples, home);
     }
 
-    /// <summary>What a person would do: a new key and a new archive, which no script makes. Returns those files.</summary>
-    internal static IReadOnlyList<string> ChangeByHand(string samples, Func<string> newValue)
+    /// <summary>The farm's files are written once, for its first host, and copied to the second. The third server gets its own.</summary>
+    /// <param name="folders">By server.</param>
+    internal static void WriteAll(IReadOnlyDictionary<string, string> folders)
     {
+        var (first, second, alone) = (folders[Demo.FarmHosts[0]], folders[Demo.FarmHosts[1]], folders[Demo.Alone]);
+        Write(first);
+        foreach (var part in new[] { "samples", "home" }) GathererBuilder.CopySource(Path.Combine(first, part), Path.Combine(second, part));
+        foreach (var (file, _, _, text) in AloneTexts) Save(Path.Combine(alone, "samples", file), text);
+        Directory.CreateDirectory(Path.Combine(alone, "home"));
+        // Someone set up the second host of the farm with machine keys of its own, which is what the farm's warning is for.
+        var site = Path.Combine(second, "samples", Site);
+        File.WriteAllText(site, File.ReadAllText(site).Replace(ValidationKey, "7C4E19A05B8D2F63" + ValidationKey[16..], StringComparison.Ordinal)
+            .Replace(DecryptionKey, "93B6D8F1A27C0E45" + DecryptionKey[16..], StringComparison.Ordinal));
+    }
+
+    /// <summary>What a person would do on the farm's hosts: a new key and a new archive, which no script makes. Returns those files.</summary>
+    internal static IReadOnlyList<string> ChangeByHand(IReadOnlyDictionary<string, string> folders, Func<string> newValue)
+    {
+        var samples = Path.Combine(folders[Demo.FarmHosts[0]], "samples");
         Save(Path.Combine(samples, KeyFile), Texts.Single(t => t.File == KeyFile).Text.Replace("Demo-Key-90!", newValue(), StringComparison.Ordinal));
         WriteArchive(samples, newValue());
-        return [KeyFile, Archive];
+        string[] changed = [KeyFile, Archive];
+        foreach (var f in changed) File.Copy(Path.Combine(samples, f), Path.Combine(folders[Demo.FarmHosts[1]], "samples", f), overwrite: true);
+        return changed;
     }
 
     private static void WriteArchive(string samples, string password)
@@ -57,9 +81,38 @@ internal static partial class DemoFiles
     [GeneratedRegex(@"\[base64:([^\]]*)\]")]
     private static partial Regex Encoded();
 
+    private static readonly (string File, string Analyzer, string Shows, string Text)[] AloneTexts =
+    [
+        ("payroll/web.config", "web.config", "another IIS site, with a login and machine keys of its own", """
+            <?xml version="1.0" encoding="utf-8"?>
+            <configuration>
+              <connectionStrings>
+                <add name="Payroll" providerName="System.Data.SqlClient"
+                     connectionString="Data Source=sql07.example.test;Initial Catalog=Payroll;User ID=payroll_app;Password=Demo-Payroll-46!;" />
+              </connectionStrings>
+              <system.web>
+                <machineKey validationKey="5D2C9B7E1F4A8036E6B1D0C3F7A2958456E8D1B70C3FA92E14D7B6058C9FE321" decryptionKey="C81D5EF20A9B7436D2E47F0B1C6A8953E07B4D92F1A6C358" validation="HMACSHA256" decryption="AES" />
+              </system.web>
+            </configuration>
+            """),
+        ("payroll/.env", "key-value", "a queue password", """
+            QUEUE_HOST=mq07.example.test
+            QUEUE_USERNAME=payroll
+            QUEUE_PASSWORD=Demo-Queue-84!
+            """),
+        ("payroll/docker-compose.yml", "yaml", "a database password in a compose file", """
+            services:
+              db:
+                image: postgres
+                environment:
+                  POSTGRES_USER: timesheets
+                  POSTGRES_PASSWORD: Demo-Timesheets-13!
+            """),
+    ];
+
     private static readonly (string File, string Analyzer, string Shows, string Text)[] Texts =
     [
-        ("intranet/web.config", "web.config", "SQL login, mail password and machine keys of an IIS site", """
+        (Site, "web.config", "SQL login, mail password and machine keys of an IIS site", $"""
             <?xml version="1.0" encoding="utf-8"?>
             <configuration>
               <connectionStrings>
@@ -67,7 +120,7 @@ internal static partial class DemoFiles
                      connectionString="Data Source=sql01.example.test;Initial Catalog=Orders;User ID=orders_app;Password=Demo-Orders-17!;" />
               </connectionStrings>
               <system.web>
-                <machineKey validationKey="A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F90" decryptionKey="0F1E2D3C4B5A69788796A5B4C3D2E1F00F1E2D3C4B5A6978" validation="HMACSHA256" decryption="AES" />
+                <machineKey validationKey="{ValidationKey}" decryptionKey="{DecryptionKey}" validation="HMACSHA256" decryption="AES" />
               </system.web>
               <system.net>
                 <mailSettings><smtp><network host="smtp.example.test" port="587" userName="mailer" password="Demo-Mail-42!" /></smtp></mailSettings>
