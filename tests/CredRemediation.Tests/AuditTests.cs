@@ -25,7 +25,6 @@ public class AuditTests
         var before = api.Store.ListCredentials().Select(c => c.SecretValue).OfType<string>().Where(v => v.Length >= 6).ToList();
         await viewer.DetailAsync(a);
         await viewer.DetailAsync(a);
-        await viewer.RevealAsync(a);
         await viewer.SetStatusAsync([a], "rotated", "typed-note-with-a-password", false);
         await viewer.LinkAsync([a, b], "typed-note-with-a-password");
         await viewer.UnlinkAsync([a]);
@@ -37,10 +36,10 @@ public class AuditTests
         var audit = api.Log.Events.Where(e => Fact(e, "Audit") is true).ToList();
         Assert.All(audit, e => { Assert.Equal("alex", Fact(e, "Viewer")); Assert.Equal(Parts.Api, Fact(e, LogContext.Part)); });
         var actions = audit.Select(e => (string)Fact(e, "Action")!).ToList();
-        foreach (var expected in new[] { "OpenViewer", "Reveal", "SetStatus", "Link", "Unlink", "AddAlias", "AddSuffix" }) Assert.Single(actions, expected);
+        foreach (var expected in new[] { "OpenViewer", "SetStatus", "Link", "Unlink", "AddAlias", "AddSuffix" }) Assert.Single(actions, expected);
         Assert.Single(actions, "Detail"); // not again for each refresh
         Assert.Equal(["Failed", null], audit.Where(e => (string?)Fact(e, "Action") == "ExportProject").Select(e => (string?)Fact(e, "Outcome")).Order().Reverse());
-        Assert.Contains($"#{a} {all[0].DisplayName}", audit.Single(e => (string?)Fact(e, "Action") == "Reveal").Properties["Credentials"].ToString().Replace("\\\"", "\"").Replace(@"\\", @"\"));
+        Assert.Contains($"#{a} {all[0].DisplayName}", audit.Single(e => (string?)Fact(e, "Action") == "Detail").Properties["Credentials"].ToString().Replace("\\\"", "\"").Replace(@"\\", @"\"));
 
         var text = All(api.Log);
         Assert.True(before.Count > 5);

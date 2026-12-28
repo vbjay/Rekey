@@ -141,7 +141,6 @@ public class ApiTests
         await Same(v => v.CredentialsAsync());
         await Same(v => v.CredentialsAsync(new CredentialFilter { Status = CredentialStatus.All[0] }));
         await Same(v => v.DetailAsync(linked));
-        await Same(v => v.RevealAsync(linked));
         await Same(v => v.GroupsAsync());
         await Same(v => v.GroupNamesAsync());
         foreach (var host in new[] { "FARM1", "FARM2" })
@@ -215,7 +214,7 @@ public class ApiTests
     }
 
     [Fact]
-    public async Task A_revealed_secret_is_logged_with_the_viewers_name_and_lists_have_none()
+    public async Task No_call_returns_or_logs_a_secret()
     {
         await using var api = await TestApi.StartAsync();
         var viewer = api.Viewer(api.Config("laptop"));
@@ -224,9 +223,7 @@ public class ApiTests
         Assert.NotEmpty(secrets);
         var lists = Text(all) + Text(await viewer.GroupsAsync()) + Text(await viewer.DetailAsync(all[0].Id)) + Text(await viewer.WarningsAsync());
         Assert.All(secrets, s => Assert.DoesNotContain(s, lists));
-        Assert.DoesNotContain(api.Log.Lines, l => l.Contains("revealed", StringComparison.Ordinal));
-        await viewer.RevealAsync(all[0].Id);
-        Assert.Contains(api.Log.Lines, l => l.Contains("revealed in \"laptop\"", StringComparison.Ordinal) || l.Contains("revealed in laptop", StringComparison.Ordinal));
+        Assert.DoesNotContain(typeof(IFindings).GetMethods(), m => m.Name.Contains("reveal", StringComparison.OrdinalIgnoreCase));
         // New passwords for the scripts aren't kept or logged.
         var entry = new RemediationEntry([all[0].Id], "x", "fake-new-value-123");
         await viewer.MakeRemediationAsync([entry]);

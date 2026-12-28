@@ -34,7 +34,7 @@ A program that collects credentials is dangerous in the wrong hands. These choic
 | Loads results only from computers a person allowed | Nobody can quietly add computers, or report in another one's name |
 | Has its config signed and built in | A gatherer that was made for you can't be pointed at someone else |
 | Runs once, visibly, and only reads. It installs nothing, doesn't spread and doesn't stay | It is a check, not an implant |
-| Shows secrets masked, and logs who revealed one | Most of the work doesn't need the value, and looking at one should leave a trace |
+| Never shows a secret it found, only a masked preview. There is no option to change that | Replacing a secret doesn't take knowing the old one |
 | Makes remediation scripts that change nothing until told to | The point is to replace secrets, without breaking what uses them |
 | Encrypts its own database, and with Docker its volumes | One place with all those secrets is itself a target |
 
@@ -65,7 +65,7 @@ credrem ingest --db findings.db --private-key keys/credrem.key.pem bundles/   # 
 credrem list   --db findings.db --status needs_rotation
 credrem show   --db findings.db 12
 credrem mark   --db findings.db 12 --status rotated --note "CHG-1234"         # linked group moves together
-credrem export --db findings.db --out rotation.csv                            # masked unless --show-secrets
+credrem export --db findings.db --out rotation.csv                            # secrets are masked
 credrem export --db findings.db --format markdown --out report.md             # full Markdown report, always masked
 credrem host-info --db findings.db WEB01                                      # OS, network, gatherer arguments
 ```
@@ -340,8 +340,8 @@ sudo sh ./remediate-lin01-5.sh --apply
   same old secret share a value. **Linked ones with another secret are left out** and listed with their hosts: tick one to include it, and it gets a value of its own. So a new secret only reaches hosts that had the old one, unless you enter it for another.
 * **Collecting:** *Add to collection* keeps what you entered while you select other rows and add more. *Generate* then makes one script per
   host for everything collected. Entering a credential again replaces its value. The collection is in memory only.
-* **The dry run** makes the changes to a copy in memory, checks that the new value reads back, shows the lines that differ with the secrets
-  hidden (`-ShowSecrets` / `--show-secrets` shows them), and says when a file couldn't be written.
+* **The dry run** makes the changes to a copy in memory, checks that the new value reads back, shows what differs with the old and new
+  secrets left out, and says when a file couldn't be written.
 * **Only the old secret is replaced,** and only in the setting where it was found. A setting that holds something else is left alone and
   reported. Comments, layout, encoding and permissions stay. The exit code is 1 when anything needs attention.
 * **Quoting** is done for you: type the secret as it is. The script holds it as base64 and writes it as the XML, JSON, connection string or
@@ -491,7 +491,7 @@ is discovered automatically; its section appears under its `Name`.
 
 ## Viewing findings (web and desktop)
 
-Two viewers get everything from one API of `credrem serve`, so they behave the same: three tabs (Credentials, Groups, Hosts), Project, Allowed hosts, and DNS and linking panels (on the left), a Details panel about the credential or host picked last (where a credential was found, linked logins and status history; or what the gatherer recorded about the host), a Remediation panel, Reveal on click (logged, hides itself after a minute), set status for one, several or a whole linked group, link and unlink, DNS suffixes and aliases, and preview or apply linking.
+Two viewers get everything from one API of `credrem serve`, so they behave the same: three tabs (Credentials, Groups, Hosts), Project, Allowed hosts, and DNS and linking panels (on the left), a Details panel about the credential or host picked last (where a credential was found, linked logins and status history; or what the gatherer recorded about the host), a Remediation panel, set status for one, several or a whole linked group, link and unlink, DNS suffixes and aliases, and preview or apply linking.
 
 The credentials list can be grouped by credential type, host it was found on, server it logs in to, or status; click a heading to collapse it. By host, a credential found on several machines is listed under each one, and it still counts once when you set a status or link.
 
@@ -536,7 +536,7 @@ With several rows selected (desktop) or checked (web), Details shows one credent
 * **Show Markdown** on the details panel (both viewers) shows the credential as a formatted report; switch to **Markdown text** to see or select the source. It stays on as you pick other credentials.
 * **Copy as Markdown** copies one credential.
 * **Export Markdown report** (both viewers, or `credrem export --format markdown -o report.md`) writes every credential: summary, counts by status, a table of all credentials, linked groups, hosts, web farms, then each credential's details, where it was found and history.
-* Secret values are always masked in Markdown, even with `--show-secrets`, and host-supplied text is escaped so it can't add links, images or HTML. A report is safe to attach to a ticket.
+* Secret values are always masked, and host-supplied text is escaped so it can't add links, images or HTML. A report is safe to attach to a ticket.
 
 ## Security
 

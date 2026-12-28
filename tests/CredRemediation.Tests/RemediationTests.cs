@@ -247,10 +247,10 @@ public class RemediationTests
         var values = store.ListCredentials().ToDictionary(c => c.Id, c => "new-value-" + c.Name[0]);
         var script = Assert.Single(store.MakeRemediation(values.Keys, false, values));
 
-        // The whole lines, only when asked for.
-        var (_, shown) = Run(script, dir.File("run"), false, shell, shell ? "--show-secrets" : "-ShowSecrets");
-        Assert.Contains("""- { "A": { "Password": "old-value-1" }, "B": { "Password": "old-value-2" }""", shown);
-        Assert.Contains("""+ { "A": { "Password": "new-value-A" }, "B": { "Password": "old-value-2" }""", shown);
+        // The dry run says what changes, without either secret.
+        var (_, shown) = Run(script, dir.File("run"), false, shell);
+        Assert.Contains("<new secret>", shown);
+        Assert.All(new[] { "old-value-", "new-value-" }, s => Assert.DoesNotContain(s, shown));
 
         File.WriteAllText(file, """{ "A": { "Password": "changed-since" }, "C": { "Password": "old-value-3" } }""");
         var (code, output) = Run(script, dir.File("run"), true, shell);

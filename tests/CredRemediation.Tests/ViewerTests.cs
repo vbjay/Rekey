@@ -25,7 +25,7 @@ internal static class ViewerFixture
 public class FindingsViewerTests
 {
     [Fact]
-    public async Task Lists_details_reveals_with_audit_and_sets_status_for_group()
+    public async Task Lists_details_without_secrets_and_sets_status_for_group()
     {
         using var dir = new TempDir();
         var audit = new TestLog();
@@ -44,7 +44,8 @@ public class FindingsViewerTests
         Assert.NotEmpty(detail.Findings);
         Assert.NotEmpty(detail.Members);
 
-        var secret = await viewer.RevealAsync(linked.Id);
+        Assert.All(detail.Findings, f => Assert.NotNull(f.FileChanged));
+        var secret = store.GetCredential(linked.Id).SecretValue;
         Assert.False(string.IsNullOrEmpty(secret));
         Assert.Contains(audit.Lines, a => a.Contains($"#{linked.Id}", StringComparison.Ordinal) || a.Contains(linked.Id.ToString(), StringComparison.Ordinal));
         Assert.DoesNotContain(audit.Lines, a => a.Contains(secret!, StringComparison.Ordinal)); // the audit line never holds the value
@@ -380,6 +381,7 @@ public class MarkdownReportTests
         var (dir, viewer) = await ViewerFixture.CreateAsync();
         using var _ = dir;
         using var __ = viewer;
+        using var store = CredentialStore.Open(dir.File("viewer.db"), TestDb.Key);
         var all = await viewer.CredentialsAsync();
         var md = await MarkdownReport.FullAsync(viewer);
         Assert.StartsWith("# Credential remediation report", md);
@@ -388,7 +390,7 @@ public class MarkdownReportTests
         foreach (var c in all)
         {
             Assert.Contains($"### #{c.Id} ", md);
-            var secret = await viewer.RevealAsync(c.Id);
+            var secret = store.GetCredential(c.Id).SecretValue;
             if (secret is { Length: >= 6 }) Assert.DoesNotContain(secret, md);
         }
 

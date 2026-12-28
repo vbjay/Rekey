@@ -102,8 +102,8 @@ public static class MarkdownReport
         if (d.Findings.Count > 0)
         {
             sb.AppendLine("Where it was found:").AppendLine();
-            sb.AppendLine("| Host | File | Location | Linked from |").AppendLine("|---|---|---|---|");
-            foreach (var f in d.Findings) sb.AppendLine($"| {Cell(f.Host)} | {Code(f.FilePath)} | {Code(f.Location)} | {(f.LinkedFrom is null ? "" : Code(f.LinkedFrom))} |");
+            sb.AppendLine("| Host | File | Location | File changed (UTC) | Linked from |").AppendLine("|---|---|---|---|---|");
+            foreach (var f in d.Findings) sb.AppendLine($"| {Cell(f.Host)} | {Code(f.FilePath)} | {Code(f.Location)} | {Cell(f.FileChanged ?? "")} | {(f.LinkedFrom is null ? "" : Code(f.LinkedFrom))} |");
             sb.AppendLine();
         }
         if (d.Members.Count > 0)

@@ -56,7 +56,11 @@ public sealed record CredentialRow
 }
 
 public sealed record FindingRow(long Id, string Host, string FilePath, string Location, string Name, string Analyzer, string Kind,
-    string Metadata, string? Note, string? LinkedFrom, string GatheredAt, string BundleId);
+    string Metadata, string? Note, string? LinkedFrom, string GatheredAt, string BundleId)
+{
+    /// <summary>When the file was last changed, by that computer's own account. Easily faked, so it is shown as a hint and nothing is decided by it.</summary>
+    public string? FileChanged { get; init; }
+}
 
 public sealed record LinkRow(long GroupId, long CredentialId, string Method, string? Reason, string CreatedAt);
 

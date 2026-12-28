@@ -438,9 +438,8 @@ through decrypting and storing to finding rotated secrets. Useful searches:
 
 | Search | Finds |
 | --- | --- |
-| `Audit = true` | who did what: uploads, loaded and held bundles, new credentials, secrets shown, status and link changes, scripts, exports, gatherers, refusals |
+| `Audit = true` | who did what: uploads, loaded and held bundles, new credentials, details opened, status and link changes, scripts, exports, gatherers, refusals |
 | `Audit = true and Viewer = 'laptop'` | what was done with one viewer config |
-| `Action = 'Reveal'` | every secret that was shown, and to whom |
 | `Credentials[?] like '%sql01%'` | what was done with credentials of that name or server |
 | `Part = 'web viewer'` | one part: `intake`, `API`, `web viewer`, `desktop viewer` or `command line` |
 | `Analyzer = 'web.config'` | what one analyzer found or had trouble with, in loaded bundles |

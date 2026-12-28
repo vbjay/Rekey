@@ -23,7 +23,7 @@ namespace CredRemediation.Desktop;
 public sealed class MainWindow : Window
 {
     private readonly IFindings _viewer;
-    private readonly DispatcherTimer _refreshTimer, _hideTimer;
+    private readonly DispatcherTimer _refreshTimer;
 
     // header
     private readonly StackPanel _summary = new() { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
@@ -48,7 +48,6 @@ public sealed class MainWindow : Window
     private string? _groupsShown;
     private readonly StackPanel _detail = new() { Spacing = 6, Margin = new Thickness(14) };
     private CredentialDetail? _current;
-    private string? _secret;
     private readonly ComboBox _newStatus = new() { Width = 150 };
     private readonly TextBox _note = new() { PlaceholderText = "Note (ticket, who rotated it...)", Width = 170 };
     private readonly CheckBox _wholeGroup = new() { Content = "Whole linked group", IsChecked = true };
@@ -140,11 +139,9 @@ public sealed class MainWindow : Window
         _space.ViewsChanged += async () => { Notice(""); DetailsFollowViews(); await Guard(LoadTabAsync); };
 
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
-        _refreshTimer.Tick += async (_, _) => { if (_auto.IsChecked == true && _secret is null) await RefreshAsync(); };
-        _hideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
-        _hideTimer.Tick += (_, _) => HideSecret();
+        _refreshTimer.Tick += async (_, _) => { if (_auto.IsChecked == true) await RefreshAsync(); };
         Opened += async (_, _) => { await RefreshAsync(); _refreshTimer.Start(); _ = Task.Run(() => QueueStatus.FollowAsync(_viewer, QueueChangedAsync, _closed.Token)); };
-        Closed += (_, _) => { _refreshTimer.Stop(); _closed.Cancel(); _hideTimer.Stop(); _space.CloseWindows(); };
+        Closed += (_, _) => { _refreshTimer.Stop(); _closed.Cancel(); _space.CloseWindows(); };
     }
 
     /// <summary>Selects a tab by header and waits for it to load (also used by the headless render test).</summary>
@@ -878,7 +875,6 @@ public sealed class MainWindow : Window
     /// <summary>Another project took over (here or in another window): its numbers mean different credentials, so nothing stays selected.</summary>
     private void DropSelections()
     {
-        HideSecret(redraw: false);
         _current = null;
         DrawDetail();
         _reloading = true;
@@ -945,7 +941,7 @@ public sealed class MainWindow : Window
     {
         var done = q.ShouldReload(_queue, DateTime.UtcNow - _reloaded);
         ShowQueue(q);
-        if (done && _auto.IsChecked == true && _secret is null) await RefreshAsync();
+        if (done && _auto.IsChecked == true) await RefreshAsync();
     });
 
     private void ShowQueue(QueueStatus q)
@@ -985,7 +981,7 @@ public sealed class MainWindow : Window
         await _remediation.LoadAsync();
         if (_current is null) return;
         try { await _viewer.DetailAsync(_current.Credential.Id); }
-        catch (KeyNotFoundException) { HideSecret(redraw: false); _current = null; DrawDetail(); return; } // the data was reset elsewhere
+        catch (KeyNotFoundException) { _current = null; DrawDetail(); return; } // the data was reset elsewhere
         await ShowDetailAsync(_current.Credential.Id);
     }
 
@@ -1074,7 +1070,7 @@ public sealed class MainWindow : Window
 
     private Task ShowDetailAsync(long id) => Guard(async () =>
     {
-        if (_current?.Credential.Id != id) { HideSecret(redraw: false); _status2.Text = ""; }
+        if (_current?.Credential.Id != id) _status2.Text = "";
         _current = await _viewer.DetailAsync(id);
         DrawDetail();
     });
@@ -1082,7 +1078,7 @@ public sealed class MainWindow : Window
     private void DrawDetail(bool force = false)
     {
         // An auto refresh with no news keeps the text selection, and the cursor where someone is typing.
-        var state = JsonSerializer.Serialize(new { _current, _secret, _showMarkdown, _rawMarkdown, _status2.Text, Group = _current?.Credential.GroupId is { } linked ? _groupNames.GetValueOrDefault(linked) : null });
+        var state = JsonSerializer.Serialize(new { _current, _showMarkdown, _rawMarkdown, _status2.Text, Group = _current?.Credential.GroupId is { } linked ? _groupNames.GetValueOrDefault(linked) : null });
         if (state == _drawn && !force) { UpdateDetailButtons(); return; }
         _drawn = state;
         var markdown = _showMarkdown && _current is not null ? MarkdownReport.Credential(_current) : null;
@@ -1109,17 +1105,8 @@ public sealed class MainWindow : Window
 
         var facts = new Grid { ColumnDefinitions = new ColumnDefinitions("110,*"), RowSpacing = 4 };
         var secretRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        if (_secret is not null)
-        {
-            secretRow.Children.Add(new SelectableTextBlock { Text = _secret, FontFamily = _metadata.FontFamily, Background = Brushes.LightYellow, Padding = new Thickness(4, 1) });
-            secretRow.Children.Add(Btn("Hide", () => { HideSecret(); return Task.CompletedTask; }));
-        }
-        else
-        {
-            secretRow.Children.Add(new TextBlock { Text = c.Masked, FontFamily = _metadata.FontFamily, VerticalAlignment = VerticalAlignment.Center });
-            if (_current.HasStoredValue) secretRow.Children.Add(Btn("Reveal", RevealAsync));
-            else secretRow.Children.Add(Muted("(no value stored)"));
-        }
+        secretRow.Children.Add(new TextBlock { Text = c.Masked, FontFamily = _metadata.FontFamily, VerticalAlignment = VerticalAlignment.Center });
+        if (!_current.HasStoredValue) secretRow.Children.Add(Muted("(no value stored)"));
         AddFact(facts, "Kind", new TextBlock { Text = $"{c.Kind} ({c.Confidence} confidence)" });
         AddFact(facts, "Status", new TextBlock { Text = $"{c.Status}  {c.StatusNote}{(c.RotatedAt is null ? "" : $" (rotated {c.RotatedAt})")}" });
         AddFact(facts, "Endpoint", new SelectableTextBlock { Text = c.Endpoint.Length == 0 ? "(none)" : c.Endpoint, TextWrapping = TextWrapping.Wrap });
@@ -1137,7 +1124,7 @@ public sealed class MainWindow : Window
 
         if (_current.Differences.Count > 0) _detail.Children.Add(Differences(_current.Differences, c.Id));
         _detail.Children.Add(Section("Where it was found"));
-        _detail.Children.Add(SmallGrid(_current.Findings, ("Host", "Host"), ("File", "FilePath"), ("Location", "Location"), ("Linked from", "LinkedFrom"), ("Note", "Note")));
+        _detail.Children.Add(SmallGrid(_current.Findings, ("Host", "Host"), ("File", "FilePath"), ("Location", "Location"), ("File changed", "FileChanged"), ("Linked from", "LinkedFrom"), ("Note", "Note")));
         if (_current.Members.Count > 0)
         {
             _detail.Children.Add(Section("Linked with"));
@@ -1166,7 +1153,6 @@ public sealed class MainWindow : Window
     public void ShowMarkdown(bool on, bool raw = false)
     {
         (_showMarkdown, _rawMarkdown) = (on, raw);
-        HideSecret(redraw: false); // the Markdown only ever shows it masked
         DrawDetail();
     }
 
@@ -1216,23 +1202,6 @@ public sealed class MainWindow : Window
             if (b.Content is string s && s.StartsWith("Set ", StringComparison.Ordinal)) b.Content = SetStatusLabel();
             if (b.Content as string == "Unlink this one") b.IsEnabled = _current?.Credential.GroupId is not null;
         }
-    }
-
-    private async Task RevealAsync()
-    {
-        if (_current is null) return;
-        _secret = await _viewer.RevealAsync(_current.Credential.Id);
-        _hideTimer.Stop();
-        _hideTimer.Start();
-        DrawDetail();
-    }
-
-    private void HideSecret(bool redraw = true)
-    {
-        _hideTimer.Stop();
-        if (_secret is null) return;
-        _secret = null;
-        if (redraw) DrawDetail();
     }
 
     private async Task SetStatusAsync()

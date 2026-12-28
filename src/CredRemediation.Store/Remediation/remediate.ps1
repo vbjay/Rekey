@@ -6,12 +6,12 @@
 #
 # Dry run, changes nothing:    powershell -ExecutionPolicy Bypass -File .\@@NAME@@
 # Change the files:            powershell -ExecutionPolicy Bypass -File .\@@NAME@@ -Apply
-# Add -ShowSecrets to see the whole lines, with the old and new secrets readable on the screen.
+# It never shows the old or the new secret.
 #
 # A value is changed only where the old secret is still in that very setting. Everything else in the file stays as it is.
 # The names below are encoded, so that nothing found on a computer can run as part of this script. The dry run shows them.
 [CmdletBinding()]
-param([switch]$Apply, [switch]$AnyHost, [switch]$ShowSecrets)
+param([switch]$Apply, [switch]$AnyHost)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
 
@@ -195,16 +195,12 @@ function Edit-Text([string]$text, $edit) {
             $to = $span.Start + $value.Map[$spot.Start + $spot.Length]
             $written = Protect-Text (Format-Secret $new $spot) $edit.kind
             $line = $text.Substring(0, $from).Split("`n").Length
-            if ($ShowSecrets) {
-                $first = $text.LastIndexOf("`n", [Math]::Max($from - 1, 0)) + 1
-                if ($from -eq 0) { $first = 0 }
-                $last = $text.IndexOf("`n", $to); if ($last -lt 0) { $last = $text.Length }
-            } else { $first = $span.Start; $last = $span.Start + $span.Length }
+            $first = $span.Start; $last = $span.Start + $span.Length
             $head = $text.Substring($first, $from - $first); $tail = $text.Substring($to, $last - $to).TrimEnd("`r")
             $diff += @{
                 Line = $line
-                Old = $head + $(if ($ShowSecrets) { $text.Substring($from, $to - $from) } else { '<old secret>' }) + $tail
-                New = $head + $(if ($ShowSecrets) { $written } elseif ($written -ceq $new) { '<new secret>' } else { '<new secret, quoted or escaped for this file>' }) + $tail
+                Old = $head + '<old secret>' + $tail
+                New = $head + $(if ($written -ceq $new) { '<new secret>' } else { '<new secret, quoted or escaped for this file>' }) + $tail
             }
             $text = $text.Substring(0, $from) + $written + $text.Substring($to)
             if ($null -eq $final) { $final = $value.Text.Substring(0, $spot.Start) + (Format-Secret $new $spot) + $value.Text.Substring($spot.Start + $spot.Length) }

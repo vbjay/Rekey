@@ -31,8 +31,6 @@ public interface IFindings
     Task<IReadOnlyList<CredentialView>> CredentialsAsync(CredentialFilter? filter = null);
     [Category("Findings"), Description("One credential: where it was found, its linked group and its history. The secret is masked.")]
     Task<CredentialDetail> DetailAsync(long id);
-    [Category("Findings"), Description("The stored secret in clear, or null when none is stored. The only call that returns one, and it is logged with the name of the token.")]
-    Task<string?> RevealAsync(long id);
     [Category("Findings"), Description("Sets a status, with an optional note, for the credentials or for their whole groups.")]
     Task<IReadOnlyList<long>> SetStatusAsync(IReadOnlyCollection<long> ids, string status, string? note, bool wholeGroup);
 

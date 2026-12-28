@@ -7,7 +7,7 @@
 #
 # Dry run, changes nothing:    sudo sh ./@@NAME@@
 # Change the files:            sudo sh ./@@NAME@@ --apply
-# Add --show-secrets to see the whole lines, with the old and new secrets readable on the screen.
+# It never shows the old or the new secret.
 #
 # A value is changed only where the old secret is still in that very setting. Everything else in the file stays as it is.
 # The names below are encoded, so that nothing found on a computer can run as part of this script. The dry run shows them.
@@ -22,8 +22,8 @@ PLAN = '@@PLAN@@'
 SECRET = '@@SECRET@@'  # one for each item, in order; it asks for an empty one
 
 plan = json.loads(base64.b64decode(PLAN).decode('utf-8'))
-apply, any_host, show_secrets = ('--apply' in sys.argv, '--any-host' in sys.argv, '--show-secrets' in sys.argv)
-unknown = [a for a in sys.argv[1:] if a not in ('--apply', '--any-host', '--show-secrets')]
+apply, any_host = ('--apply' in sys.argv, '--any-host' in sys.argv)
+unknown = [a for a in sys.argv[1:] if a not in ('--apply', '--any-host')]
 
 
 def stop(text):
@@ -216,10 +216,10 @@ def change(text, edit, new):
             elif is_old(pairs(plain), edit):
                 a, b = start + where[s], start + where[e]
                 written = protect(spell(new, how, outer), kind)
-                first, last = (text.rfind('\n', 0, a) + 1, text.find('\n', b)) if show_secrets else (start, end)
-                head, tail = text[first:a], text[b:len(text) if last < 0 else last].rstrip('\r')
+                first, last = start, end
+                head, tail = text[first:a], text[b:last].rstrip('\r')
                 hidden = '<new secret>' if written == new else '<new secret, quoted or escaped for this file>'
-                diff.append((text.count('\n', 0, a) + 1, head + (text[a:b] if show_secrets else '<old secret>') + tail, head + (written if show_secrets else hidden) + tail))
+                diff.append((text.count('\n', 0, a) + 1, head + '<old secret>' + tail, head + hidden + tail))
                 text = text[:a] + written + text[b:]
                 final = value[:s] + spell(new, how, outer) + value[e:]
                 changed += 1
@@ -335,7 +335,7 @@ def write(path, data):
 
 
 if unknown:
-    stop('Unknown option %s. Use --apply to change the files, --any-host to run on another computer, --show-secrets to see the secrets.' % unknown[0])
+    stop('Unknown option %s. Use --apply to change the files, --any-host to run on another computer.' % unknown[0])
 name, wanted = socket.gethostname(), plan['host'].lower()
 wrong = ''
 if wanted and wanted not in (name.lower(), name.split('.')[0].lower()) and not wanted.startswith(name.lower() + '-wsl'):

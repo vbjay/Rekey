@@ -41,7 +41,7 @@ public sealed record SummaryView(int Credentials, int NeedsRotation, int Rotated
 
 /// <summary>
 /// What the viewers do with the findings database, in one place: the API has one of these for each viewer window. One call at a time.
-/// Secret values leave only through <see cref="RevealAsync"/>.
+/// Nothing here returns a secret value: they are only ever shown masked.
 /// </summary>
 /// <param name="who">The viewer, for the log.</param>
 /// <param name="project">The project the window already shows, when the API started again since. Null: the present one.</param>
@@ -148,15 +148,6 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
             .Where(o => o.Id != id && o.ValueFingerprint == c.ValueFingerprint && (o.GroupId is null || o.GroupId != c.GroupId)).Select(CredentialView.From).ToList();
         return new CredentialDetail(CredentialView.From(c), c.SecretValue is not null, store.FindingsFor(id), store.HistoryFor(id), members, store.ValueChangesFor(id), sameValue,
             store.FarmViews().SelectMany(f => f.Differences).Where(d => d.Values.Any(v => v.CredentialId == id)).ToList());
-    });
-
-    /// <summary>Returns the stored secret value (null when none is stored) and records that it was shown.</summary>
-    public Task<string?> RevealAsync(long id) => Run(() =>
-    {
-        CheckProject();
-        var value = store.GetCredential(id).SecretValue;
-        Audit([id])?.Information("secret of credential #{CredentialId} revealed in {Viewer}", id, who);
-        return value;
     });
 
     public Task<IReadOnlyList<long>> SetStatusAsync(IReadOnlyCollection<long> ids, string status, string? note, bool wholeGroup) => Run(() =>

@@ -25,13 +25,13 @@ internal static class Output
             return c.Contains(',') || c.Contains('"') || c.Contains('\n') ? "\"" + c.Replace("\"", "\"\"") + "\"" : c;
         }));
 
-    public static void WriteCredentialsCsv(TextWriter w, IEnumerable<CredentialRow> rows, bool includeSecrets)
+    public static void WriteCredentialsCsv(TextWriter w, IEnumerable<CredentialRow> rows)
     {
         w.WriteLine(Csv(["id", "group", "status", "kind", "name", "display_name", "service", "host", "port", "instance", "login",
-            includeSecrets ? "secret" : "masked", "hosts", "occurrences", "first_seen", "last_seen", "rotated_at", "status_note"]));
+            "masked", "hosts", "occurrences", "first_seen", "last_seen", "rotated_at", "status_note"]));
         foreach (var c in rows)
             w.WriteLine(Csv([c.Id.ToString(), c.GroupId?.ToString(), c.Status, c.Kind, c.Name, c.DisplayName, c.Service, c.EndpointHost,
-                c.EndpointPort?.ToString(), c.EndpointInstance, c.EndpointLogin, includeSecrets ? c.SecretValue : c.Masked, c.Hosts,
+                c.EndpointPort?.ToString(), c.EndpointInstance, c.EndpointLogin, c.Masked, c.Hosts,
                 c.Occurrences.ToString(), c.FirstSeen, c.LastSeen, c.RotatedAt, c.StatusNote]));
     }
 }

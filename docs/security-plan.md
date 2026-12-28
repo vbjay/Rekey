@@ -16,7 +16,7 @@ That makes the tool itself a risk twice over: it could be *used* as a credential
 | Can someone redirect a gatherer that we made? | Its config, with the key and the address, is signed and built in, and checked at each start. The intake's certificate is pinned. | A gatherer lies around on servers where an attacker may be. Editing it must not turn it into theirs. |
 | Can someone add or fake computers? | Only allowed computers are loaded, each known by its fingerprint. Everything else waits for a person. | A false "it was changed" would leave a stolen password in use. |
 | Can someone read what was collected? | Secrets are encrypted in the database, and Docker's volumes as a whole. The key is sealed to the computer. | Backups, copied disks and exported WSL images go to places nobody watches. |
-| Can someone inside misuse it? | Values are masked, revealing one is logged by name, and viewer tokens can be revoked one by one. | People who do the work need the list, rarely the values. |
+| Can someone inside misuse it? | Nothing shows a found value, what each viewer does is logged by name, and viewer tokens can be revoked one by one. | People who do the work need the list, not the values. |
 
 These controls don't bind someone who changes the source and builds their own; see [Known limits](#known-limits). Who may run the tool, and where, stays a decision for your organization.
 
@@ -32,7 +32,7 @@ The gatherer runs on machines that may still have an attacker on them, so nothin
 | Bundle date | The intake | An old or future-dated bundle outranks real ones | Uploads must be dated within 15 minutes of the intake's clock, or carry timestamps from a time server you trust. |
 | Private key | Analyst side only | Theft opens every bundle | Password-protected PKCS#8 (AES-256, PBKDF2-SHA256, 600,000 rounds), readable by its owner only, never copied to targets. |
 | Findings database | Analyst side | Disk theft, backups, shared drives | SQLite: the whole file is encrypted with SQLCipher. Every engine: secret values are encrypted by credrem under a data key that only the database key unlocks. |
-| Secrets on screen, in exports and logs | Analyst session | Shoulder-surfing, tickets, log servers | Masked by default. Values are never logged, at any level. CSV export is masked unless asked and guards against formula injection. |
+| Secrets on screen, in exports and logs | Analyst session | Shoulder-surfing, tickets, log servers | Always masked, with no option to show them. Values are never logged, at any level. CSV export guards against formula injection. |
 | Gatherer config | Inside the gatherer | Someone redirects the bundles | The config is signed with the deployment's key and checked at every start. |
 | The tool itself | Anywhere | Used to harvest secrets over the internet | Private networks only, with no option to turn that off. The one exception carries only hashes: public time servers, which you can turn off. |
 | Attacker-made config files | Target machine | Hostile XML or JSON aimed at the tools | No DTDs or external entities, size limits, no opening of files on other computers, errors recorded and never fatal. |
@@ -109,9 +109,10 @@ At the intake:
 
 * **Folders.** Setup lets only you open the deployment's folders; on Windows also Administrators and SYSTEM. `credrem serve` warns when others can, and `credrem protect` fixes it.
 * **Values are optional.** `--no-store-values` keeps only fingerprints and masked previews.
-* **Masked first.** Revealing a value is a click on one credential. It is logged with the id, never the value, and hides itself after a minute.
+* **Never shown.** No viewer, command, export or API call shows a secret that was found, only a masked preview: its length and at most its first four characters. The database keeps the encrypted value, to recognize it later and to make remediation scripts. Those hold a salted hash of the old secret, not the secret.
+* **File times are a hint.** The details show when a file was last changed, as that computer tells it. Anyone who can write the file can fake that, so nothing is decided by it: a secret counts as rotated only when its value changed.
 * **Three parts.** The intake is the only one other computers can reach, and it only takes in bundles. The API and the web viewer listen on 127.0.0.1. With Docker each has its own container and only the keys it needs: the web viewer has no key at all, and the API can't open bundles or pose as the intake.
-* **API.** Every call needs the token of a viewer config; the server keeps only its hash. Tokens have names and are revoked one by one, at once. Requests from web pages, or under another host name, are refused even with a token. Lists hold no secrets; revealing one is a separate call, logged with the viewer's name.
+* **API.** Every call needs the token of a viewer config; the server keeps only its hash. Tokens have names and are revoked one by one, at once. Requests from web pages, or under another host name, are refused even with a token. No call returns a secret that was found; what a viewer does is logged with its name.
 * **Viewer config.** It names the API's certificate, and a viewer talks to no other. An antivirus program that opens HTTPS puts its own in between. A viewer accepts that only on this computer, only when an administrator installed what it was made with, and only after the API signed a random number with the right certificate's key. The token is sent after that. The viewer shows it, because that program can then read the findings. Whoever can read a viewer config can read every finding.
 * **Audit trail.** Seq records who did what (`Audit = true`): the API writes it under the name of the viewer config's token, so a viewer can't act under another name. Secret values, tokens and typed notes are left out. Seq's administrator can delete entries, so it isn't tamper-proof.
 * **API help page.** Off until someone types `api help` in the window of `credrem serve` or `docker-up.sh -i`; in Docker it then runs in a container of its own, with only the web viewer's config, until that window closes. It has a port of its own on 127.0.0.1 and a link that changes with every start, lends nobody a token, and its Content-Security-Policy lets it contact nothing else.
@@ -133,7 +134,7 @@ At the intake:
 - [ ] Run the gatherer as administrator or root, so every profile, site and program behind a web port is readable. The viewers warn about a host where it wasn't.
 - [ ] List the computers you will scan as allowed hosts before the first one reports, and look at who is still missing at the end.
 - [ ] Look at held bundles before accepting them: is there a reason that computer changed?
-- [ ] Review with secrets masked. Share the Markdown report, not a CSV with secrets.
+- [ ] Share the Markdown report. It still names hosts, files and logins.
 - [ ] Before ticking a credential that remediation left out, check on that host that it really uses the login.
 - [ ] Run remediation scripts as a dry run first, then delete them and their backups when the change works.
 - [ ] After rotating, gather again: anything still present goes back to "needs rotation" by itself.

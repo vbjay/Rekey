@@ -289,8 +289,7 @@ var hostOpt = new Option<string?>("--host") { Description = "Only credentials fo
 var kindOpt = new Option<string?>("--kind") { Description = "Only this kind (e.g. ConnectionStringPassword, ApiKey, MachineKeyValidationKey)." };
 var groupOpt = new Option<long?>("--group", "-g") { Description = "Only this link group." };
 var searchOpt = new Option<string?>("--search", "-q") { Description = "Text to match in name, server or login." };
-var showSecretsOpt = new Option<bool>("--show-secrets") { Description = "Print secret values instead of masked previews." };
-foreach (var o in new Option[] { stOpt, hostOpt, kindOpt, groupOpt, searchOpt, showSecretsOpt }) list.Options.Add(o);
+foreach (var o in new Option[] { stOpt, hostOpt, kindOpt, groupOpt, searchOpt }) list.Options.Add(o);
 list.SetAction(p =>
 {
     RequireDb(p);
@@ -299,10 +298,9 @@ list.SetAction(p =>
     {
         Status = p.GetValue(stOpt), Host = p.GetValue(hostOpt), Kind = p.GetValue(kindOpt), GroupId = p.GetValue(groupOpt), Search = p.GetValue(searchOpt),
     });
-    var show = p.GetValue(showSecretsOpt);
-    Output.Table(["ID", "GROUP", "STATUS", "KIND", "CREDENTIAL", show ? "SECRET" : "MASKED", "HOSTS", "SEEN"],
+    Output.Table(["ID", "GROUP", "STATUS", "KIND", "CREDENTIAL", "MASKED", "HOSTS", "SEEN"],
         rows.Select(c => (IReadOnlyList<string?>)[c.Id.ToString(), c.GroupId?.ToString(), c.Status, c.Kind, c.DisplayName,
-            show ? c.SecretValue ?? "(not stored)" : c.Masked, c.Hosts, c.Occurrences.ToString()]));
+            c.Masked, c.Hosts, c.Occurrences.ToString()]));
     Console.WriteLine($"{rows.Count} credential(s).");
     return 0;
 });
@@ -310,7 +308,6 @@ list.SetAction(p =>
 var show = DbCommand("show", "Show one credential: where it was found, its links and its status history.");
 var idArg = new Argument<long>("id");
 show.Arguments.Add(idArg);
-show.Options.Add(showSecretsOpt);
 show.SetAction(p =>
 {
     RequireDb(p);
@@ -321,11 +318,11 @@ show.SetAction(p =>
     Console.WriteLine($"  Status:     {c.Status}{(c.StatusNote is null ? "" : " - " + c.StatusNote)}");
     if (c.EndpointHost is not null)
         Console.WriteLine($"  Endpoint:   {c.Service ?? "?"} {c.EndpointHost}{(c.EndpointInstance is null ? "" : "\\" + c.EndpointInstance)}{(c.EndpointPort is null ? "" : "," + c.EndpointPort)} login {c.EndpointLogin ?? "(none)"}");
-    Console.WriteLine($"  Secret:     {(p.GetValue(showSecretsOpt) ? c.SecretValue ?? "(not stored)" : c.Masked)}");
+    Console.WriteLine($"  Secret:     {c.Masked}");
     Console.WriteLine($"  Seen:       {c.FirstSeen} .. {c.LastSeen} on {c.Hosts}");
     Console.WriteLine("  Found in:");
     foreach (var f in s.FindingsFor(c.Id))
-        Console.WriteLine($"    {f.Host}: {f.FilePath} [{f.Location}]{(f.LinkedFrom is null ? "" : $" (linked from {f.LinkedFrom})")}{(f.Note is null ? "" : $"\n      note: {f.Note}")}");
+        Console.WriteLine($"    {f.Host}: {f.FilePath} [{f.Location}]{(f.LinkedFrom is null ? "" : $" (linked from {f.LinkedFrom})")}{(f.FileChanged is null ? "" : $" (file changed {f.FileChanged})")}{(f.Note is null ? "" : $"\n      note: {f.Note}")}");
     if (c.GroupId is { } g)
     {
         Console.WriteLine($"  Link group {g}:");
@@ -564,18 +561,17 @@ dns.SetAction(p =>
 });
 
 // ------------------------------------------------------------------ export
-var export = DbCommand("export", "Export credentials as CSV (masked unless --show-secrets) or as a Markdown report (always masked).");
+var export = DbCommand("export", "Export credentials as CSV or as a Markdown report. Secrets are always masked.");
 var exportOut = new Option<string?>("--out", "-o") { Description = "Output file. Default: standard output." };
 var formatOpt = new Option<string>("--format", "-f") { Description = "csv or markdown.", DefaultValueFactory = _ => "csv" };
 formatOpt.AcceptOnlyFromAmong("csv", "markdown", "md");
-export.Options.Add(exportOut); export.Options.Add(showSecretsOpt); export.Options.Add(stOpt); export.Options.Add(formatOpt);
+export.Options.Add(exportOut); export.Options.Add(stOpt); export.Options.Add(formatOpt);
 export.SetAction(async (p, ct) =>
 {
     RequireDb(p);
     using var s = OpenStore(p);
     if (p.GetValue(formatOpt) is "markdown" or "md")
     {
-        if (p.GetValue(showSecretsOpt)) Console.Error.WriteLine("--show-secrets is ignored for Markdown: reports always mask secret values.");
         using var viewer = new FindingsViewer(s);
         var md = await MarkdownReport.FullAsync(viewer, new CredentialFilter { Status = p.GetValue(stOpt) });
         if (p.GetValue(exportOut) is { } file) { await File.WriteAllTextAsync(file, md, ct); Console.Error.WriteLine($"Wrote {file}"); }
@@ -584,8 +580,7 @@ export.SetAction(async (p, ct) =>
     }
     var rows = s.ListCredentials(new CredentialFilter { Status = p.GetValue(stOpt) });
     using var w = p.GetValue(exportOut) is { } path ? new StreamWriter(path) : new StreamWriter(Console.OpenStandardOutput());
-    Output.WriteCredentialsCsv(w, rows, p.GetValue(showSecretsOpt));
-    if (p.GetValue(showSecretsOpt) && p.GetValue(exportOut) is not null) Console.Error.WriteLine("WARNING: the export holds live secrets in plain text.");
+    Output.WriteCredentialsCsv(w, rows);
     return 0;
 });
 

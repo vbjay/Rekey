@@ -491,11 +491,12 @@ public sealed partial class CredentialStore : IDisposable
 
     public IReadOnlyList<FindingRow> FindingsFor(long credentialId) =>
         Query<(long Id, string Host, string FilePath, string Location, string Name, string Analyzer, string Kind, string Metadata, string? Note,
-                string? LinkedFrom, string GatheredAt, string BundleId)>("""
-            SELECT f.id, h.machine_name, f.file_path, f.location, f.name, f.analyzer, f.kind, f.metadata, f.note, f.linked_from, f.gathered_at, f.bundle_id
+                string? LinkedFrom, string GatheredAt, string BundleId, string? FileChanged)>("""
+            SELECT f.id, h.machine_name, f.file_path, f.location, f.name, f.analyzer, f.kind, f.metadata, f.note, f.linked_from, f.gathered_at, f.bundle_id,
+                (SELECT MAX(s.last_write) FROM files s WHERE s.bundle_id = f.bundle_id AND s.path = f.file_path)
             FROM findings f JOIN hosts h ON h.id = f.host_id WHERE f.credential_id = @credentialId ORDER BY f.gathered_at, h.machine_name, f.id
             """, new { credentialId })
-            .Select(x => new FindingRow(x.Id, x.Host, x.FilePath, x.Location, x.Name, x.Analyzer, x.Kind, x.Metadata, x.Note, x.LinkedFrom, x.GatheredAt, x.BundleId))
+            .Select(x => new FindingRow(x.Id, x.Host, x.FilePath, x.Location, x.Name, x.Analyzer, x.Kind, x.Metadata, x.Note, x.LinkedFrom, x.GatheredAt, x.BundleId) { FileChanged = x.FileChanged })
             .ToList();
 
     public IReadOnlyList<HistoryRow> HistoryFor(long credentialId) =>

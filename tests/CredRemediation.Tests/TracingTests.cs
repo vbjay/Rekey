@@ -32,7 +32,6 @@ public class TracingTests(MemoryIntakeFixture intake) : IClassFixture<MemoryInta
         await intake.CheckInboxAsync();
         using var viewer = new FindingsViewer(intake.Store, log.Logger);
         var id = (await viewer.CredentialsAsync())[0].Id;
-        await viewer.RevealAsync(id);
         await viewer.SetStatusAsync([id], "rotated", null, false);
         await Assert.ThrowsAnyAsync<Exception>(() => viewer.DetailAsync(-1));
 
