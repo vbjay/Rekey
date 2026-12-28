@@ -20,7 +20,7 @@ public sealed record MemberView(CredentialView Credential, string LinkedBy);
 
 public sealed record CredentialDetail(CredentialView Credential, bool Readable, IReadOnlyList<FindingRow> Findings,
     IReadOnlyList<HistoryRow> History, IReadOnlyList<MemberView> Members,
-    IReadOnlyList<ValueChange> Changes, IReadOnlyList<CredentialView> SameValue, IReadOnlyList<FarmDifference> Differences, MachineKeyUse? MachineKey = null, SshKeyUse? SshKey = null);
+    IReadOnlyList<ValueChange> Changes, IReadOnlyList<CredentialView> SameValue, IReadOnlyList<FarmDifference> Differences, MachineKeyUse? MachineKey = null, SshKeyUse? SshKey = null, string? Exposure = null);
 
 public sealed record GroupView(long GroupId, string? Label, string Statuses, IReadOnlyList<CredentialView> Members, IReadOnlyList<string> Reasons);
 
@@ -50,6 +50,8 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     public static IReadOnlyList<string> Statuses => CredentialStatus.All;
+    /// <summary>Those a person can set.</summary>
+    public static IReadOnlyList<string> SettableStatuses => CredentialStatus.Settable;
 
     /// <summary>Asked again on every refresh.</summary>
     private static readonly HashSet<string> Reads = [nameof(SummaryAsync), nameof(CredentialsAsync), nameof(DetailAsync), nameof(GroupsAsync), nameof(GroupNamesAsync), nameof(HostsAsync), nameof(FarmsAsync), nameof(AllowedHostsAsync), nameof(GathererFoldersAsync),
@@ -155,7 +157,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         var sameValue = c.SecretHash is null ? [] : store.ListCredentials(new() { Replacements = true })
             .Where(o => o.Id != id && o.ValueFingerprint == c.ValueFingerprint && (o.GroupId is null || o.GroupId != c.GroupId)).Select(CredentialView.From).ToList();
         return new CredentialDetail(CredentialView.From(c), c.SecretHash is not null, store.FindingsFor(id), store.HistoryFor(id), members, store.ValueChangesFor(id), sameValue,
-            store.FarmViews().SelectMany(f => f.Differences).Where(d => d.Values.Any(v => v.CredentialId == id)).ToList(), store.MachineKeyUseOf(id), store.SshKeyUseOf(id));
+            store.FarmViews().SelectMany(f => f.Differences).Where(d => d.Values.Any(v => v.CredentialId == id)).ToList(), store.MachineKeyUseOf(id), store.SshKeyUseOf(id), store.ExposureOf(id));
     });
 
     public Task<IReadOnlyList<long>> SetStatusAsync(IReadOnlyCollection<long> ids, string status, string? note, bool wholeGroup) => Run(() =>
@@ -307,6 +309,14 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         var n = store.UnlinkHosts(hosts);
         Audit()?.Information("hosts {Hosts} taken out of their web farms", hosts);
         return n;
+    });
+
+    public Task<VerdictResult> JudgeHostsAsync(IReadOnlyCollection<string> hosts, string? verdict) => Run(() =>
+    {
+        CheckProject();
+        var r = store.JudgeHosts(hosts, verdict);
+        Audit()?.Information("hosts {Hosts} marked as {Verdict}: {ToRotate} more credential(s) to rotate, {NotExposed} no longer", r.Hosts, verdict ?? "not judged", r.ToRotate, r.NotExposed);
+        return r;
     });
 
     public Task<AllowedHosts> AllowedHostsAsync() => Run(store.HostsAllowed);

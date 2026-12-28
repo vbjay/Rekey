@@ -1,0 +1,5 @@
+@inherits WarningCard<WithinReachWarning>
+<div class="warning-top"><strong>@Item.Host</strong><span class="tag">Within reach</span><time>@Item.AtUtc.ToString("u")</time></div>
+<p>@WithinReachWarning.Text</p>
+<ul>@foreach (var w in Item.Ways) { <li class="mono">@w</li> }</ul>
+@if (Links!.OpenHost.HasDelegate) { <button class="link" @onclick="() => Links!.OpenHost.InvokeAsync(Item.Host)">Open host</button> }

@@ -173,7 +173,7 @@
                     <button @onclick="() => RenameAsync(g.GroupId)">Save name</button>
                     <span class="gap"></span>
                     <select aria-label="New status for the group" value="@_groupStatus.GetValueOrDefault(g.GroupId, CredentialStatus.Rotated)" @onchange="e => _groupStatus[g.GroupId] = (string)e.Value!">
-                        @foreach (var s in FindingsViewer.Statuses) { <option value="@s">@s</option> }
+                        @foreach (var s in FindingsViewer.SettableStatuses) { <option value="@s">@s</option> }
                     </select>
                     <button @onclick="() => SetGroupStatusAsync(g.GroupId)">Set on all @g.Members.Count</button>
                     <span class="gap"></span>
@@ -202,6 +202,13 @@
                 <button @onclick="UnlinkHostsAsync" disabled="@(!_hosts.Any(h => h.Farm is not null && _farmPick.Contains(h.MachineName)))">Take out of web farm</button>
                 <span class="muted" role="status">@_farmNotice</span>
             </div>
+            <div class="filters verdicts" title="@HostVerdict.Help">
+                <strong>Compromised?</strong>
+                <button @onclick="() => JudgeAsync(HostVerdict.Compromised)" disabled="@(_farmPick.Count == 0)" title="What was on it needs rotation, also where else it is used.">Yes</button>
+                <button @onclick="() => JudgeAsync(HostVerdict.NotCompromised)" disabled="@(_farmPick.Count == 0)" title="Only when you know it never was. After cleaning a host up, rotate its credentials first.">No</button>
+                <button @onclick="() => JudgeAsync(null)" disabled="@(_farmPick.Count == 0)">Not judged</button>
+                <span class="muted" role="status">@_verdictNotice</span>
+            </div>
             @foreach (var f in _farms)
             {
                 <div class="filters farm" @key="f.Name">
@@ -214,16 +221,16 @@
             }
             <div class="list">
                 <table>
-                    <thead><tr><th></th><th>Machine</th><th>FQDN</th><th>Web farm</th><th>Credentials</th><th>Bundles</th><th>Last gathered</th></tr></thead>
+                    <thead><tr><th></th><th>Machine</th><th>Compromised</th><th>FQDN</th><th>Web farm</th><th>Credentials</th><th>Bundles</th><th>Last gathered</th></tr></thead>
                     <tbody>
                         @foreach (var h in _hosts)
                         {
                             <tr class="@(h.MachineName == _link.Host ? "selected" : "")" data-host="@h.MachineName" @onclick="() => _link.SelectHost(h.MachineName)">
                                 <td class="check" @onclick:stopPropagation="true"><input type="checkbox" aria-label="@($"Pick {h.MachineName}")" checked="@_farmPick.Contains(h.MachineName)" @onchange="e => { if (e.Value is true) _farmPick.Add(h.MachineName); else _farmPick.Remove(h.MachineName); }" /></td>
-                                <td>@h.MachineName</td><td>@h.Fqdn</td><td>@h.Farm</td><td>@h.Credentials</td><td>@h.Bundles</td><td>@h.LastSeen</td>
+                                <td>@h.MachineName</td><td>@if (h.Verdict is null) { <span class="muted">@h.VerdictText</span> } else { <span class="status @(h.Verdict == HostVerdict.Compromised ? "compromised" : "rotated")">@h.VerdictText</span> }</td><td>@h.Fqdn</td><td>@h.Farm</td><td>@h.Credentials</td><td>@h.Bundles</td><td>@h.LastSeen</td>
                             </tr>
                         }
-                        @foreach (var name in _allowed.Waiting) { <tr class="waiting"><td></td><td>@name</td><td colspan="4"></td><td>waiting for its first bundle</td></tr> }
+                        @foreach (var name in _allowed.Waiting) { <tr class="waiting"><td></td><td>@name</td><td colspan="5"></td><td>waiting for its first bundle</td></tr> }
                     </tbody>
                 </table>
             </div>
@@ -253,7 +260,7 @@
     private IReadOnlyList<FarmView> _farms = [];
     private readonly HashSet<string> _farmPick = [];
     private readonly Dictionary<string, string> _farmNames = []; // being typed
-    private string _farmName = "", _farmNotice = "";
+    private string _farmName = "", _farmNotice = "", _verdictNotice = "";
 
     private Task RenameFarmAsync(string name) => Guard(async () =>
     {
@@ -276,6 +283,15 @@
         var n = await Viewer.UnlinkHostsAsync(_farmPick.ToList());
         await FarmsChangedAsync();
         _farmNotice = $"{n} {(n == 1 ? "host" : "hosts")} taken out.";
+    });
+
+    private Task JudgeAsync(string? verdict) => Guard(async () =>
+    {
+        var r = await Viewer.JudgeHostsAsync(_farmPick.ToList(), verdict);
+        _farmPick.Clear();
+        await _link.EditedAsync(null);
+        await RefreshAsync();
+        _verdictNotice = r.Text;
     });
 
     private async Task FarmsChangedAsync()
@@ -581,7 +597,7 @@
         _host = _farmName = _farmNotice = "";
     }
 
-    private string RowClass(CredentialView c) => (c.Id == _selected ? "selected " : "") + (c.Status is CredentialStatus.Rotated or CredentialStatus.Current or CredentialStatus.FalsePositive or CredentialStatus.AcceptedRisk ? "done" : "");
+    private string RowClass(CredentialView c) => (c.Id == _selected ? "selected " : "") + (c.Status is CredentialStatus.Rotated or CredentialStatus.Current or CredentialStatus.NotExposed or CredentialStatus.FalsePositive or CredentialStatus.AcceptedRisk ? "done" : "");
 
     private static string? Empty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 

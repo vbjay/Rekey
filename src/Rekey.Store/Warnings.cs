@@ -8,7 +8,7 @@ namespace Rekey.Store;
 /// a name for the API below and a card in both viewers (Components/Warnings and WarningCards.cs). A test fails for a kind without cards.
 /// </summary>
 /// <param name="Key">Stays the same between refreshes.</param>
-[JsonDerivedType(typeof(HeldUploadWarning), "held"), JsonDerivedType(typeof(StillInUseWarning), "stillInUse"), JsonDerivedType(typeof(ScanErrorsWarning), "scanErrors"), JsonDerivedType(typeof(LimitedScanWarning), "limitedScan"), JsonDerivedType(typeof(AddressWarning), "address")]
+[JsonDerivedType(typeof(HeldUploadWarning), "held"), JsonDerivedType(typeof(StillInUseWarning), "stillInUse"), JsonDerivedType(typeof(ScanErrorsWarning), "scanErrors"), JsonDerivedType(typeof(LimitedScanWarning), "limitedScan"), JsonDerivedType(typeof(AddressWarning), "address"), JsonDerivedType(typeof(WithinReachWarning), "withinReach")]
 public abstract record ViewerWarning(string Key, DateTime AtUtc)
 {
     /// <summary>What to call one and several of them in the panel's heading.</summary>
@@ -73,6 +73,19 @@ public sealed record AddressWarning(string Host, string Problem, DateTime AtUtc)
     public const string Advice = "The bundle was loaded. Address translation, a VPN or an old DNS entry can explain this. If none does, find out who sent it.";
     public override (string, string) Label => ("address that doesn't fit", "addresses that don't fit");
     public override bool IsAbout(string host) => Same(Host, host);
+}
+
+/// <summary>A host that isn't marked as compromised lets in an SSH key that was on one that is. Gone once the key no longer gets in, or this host is marked as compromised too.</summary>
+/// <param name="Ways">The accounts, keys and compromised hosts.</param>
+public sealed record WithinReachWarning(string Host, IReadOnlyList<string> Ways, DateTime AtUtc) : ViewerWarning("reach:" + Host, AtUtc)
+{
+    public const string Text = "SSH keys that were on a compromised host get in here, so whoever has them can have been here too. Look at the logins there. If it was entered, mark it as compromised. Take these keys out of its authorized_keys files:";
+    public override (string, string) Label => ("host within reach of a compromised one", "hosts within reach of a compromised one");
+    public override bool IsAbout(string host) => Same(Host, host);
+    public override bool Urgent => true;
+
+    public bool Equals(WithinReachWarning? o) => o is not null && (Key, AtUtc) == (o.Key, o.AtUtc) && Ways.SequenceEqual(o.Ways);
+    public override int GetHashCode() => HashCode.Combine(Key, AtUtc);
 }
 
 /// <param name="Newest">Urgent ones first, then newest first, at most <see cref="Most"/>.</param>
@@ -148,6 +161,7 @@ public sealed partial class CredentialStore
             if (Said(b.Metadata, AddressWarning.Section, AddressWarning.Field) is { } p && p.GetValueKind() == System.Text.Json.JsonValueKind.String)
                 found.Add(new AddressWarning(b.Host, Core.PlainText.OneLine(p.GetValue<string>()), Time(b.GatheredAt)));
         }
+        found.AddRange(WithinReach());
         return found;
     }
 

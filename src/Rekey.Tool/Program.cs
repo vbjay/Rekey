@@ -351,8 +351,21 @@ hosts.SetAction(p =>
 {
     RequireDb(p);
     using var s = OpenStore(p);
-    Output.Table(["ID", "MACHINE", "FQDN", "IPS", "DNS SUFFIXES", "BUNDLES", "CREDENTIALS", "LAST GATHERED"],
-        s.ListHosts().Select(h => (IReadOnlyList<string?>)[h.Id.ToString(), h.MachineName, h.Fqdn, h.IpAddresses, h.DnsSuffixes, h.Bundles.ToString(), h.Credentials.ToString(), h.LastSeen]));
+    Output.Table(["ID", "MACHINE", "COMPROMISED", "FQDN", "IPS", "DNS SUFFIXES", "BUNDLES", "CREDENTIALS", "LAST GATHERED"],
+        s.ListHosts().Select(h => (IReadOnlyList<string?>)[h.Id.ToString(), h.MachineName, h.VerdictText, h.Fqdn, h.IpAddresses, h.DnsSuffixes, h.Bundles.ToString(), h.Credentials.ToString(), h.LastSeen]));
+    return 0;
+});
+
+var judge = DbCommand("judge-host", "Note whether hosts are compromised. That decides which of their credentials need rotation.");
+var judgeHosts = new Argument<string[]>("hosts") { Description = "Machine names, as in 'rekey hosts'.", Arity = ArgumentArity.OneOrMore };
+var judgeOpt = new Option<string>("--compromised", "-c") { Description = "yes, no, or unknown for not judged yet.", Required = true };
+judgeOpt.AcceptOnlyFromAmong("yes", "no", "unknown");
+judge.Arguments.Add(judgeHosts); judge.Options.Add(judgeOpt);
+judge.SetAction(p =>
+{
+    RequireDb(p);
+    using var s = OpenStore(p);
+    Console.WriteLine(s.JudgeHosts(p.GetValue(judgeHosts)!, p.GetValue(judgeOpt) switch { "yes" => HostVerdict.Compromised, "no" => HostVerdict.NotCompromised, _ => null }).Text);
     return 0;
 });
 
@@ -425,7 +438,7 @@ FarmCommand(new Command("list", "List the web farms, and the settings whose secr
 // ------------------------------------------------------------------ mark
 var mark = DbCommand("mark", "Set the status of credentials. A linked group moves together unless --no-group.");
 var idsArg = new Argument<long[]>("ids") { Arity = ArgumentArity.OneOrMore };
-var statusOpt = new Option<string>("--status", "-s") { Description = string.Join(", ", CredentialStatus.All), Required = true };
+var statusOpt = new Option<string>("--status", "-s") { Description = string.Join(", ", CredentialStatus.Settable), Required = true };
 var noteOpt = new Option<string?>("--note") { Description = "Why, ticket number, who rotated it..." };
 var noGroupOpt = new Option<bool>("--no-group") { Description = "Change only the given ids, not their linked groups." };
 mark.Arguments.Add(idsArg); mark.Options.Add(statusOpt); mark.Options.Add(noteOpt); mark.Options.Add(noGroupOpt);

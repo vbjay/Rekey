@@ -48,11 +48,13 @@ public sealed partial class CredentialStore
             .OrderByDescending(b => b.At, StringComparer.Ordinal).Select(b => (b.Host, Trust: SshTrust.Read(b.Metadata))).Where(b => b.Trust is not null)
             .DistinctBy(b => b.Host.ToLowerInvariant()).ToDictionary(b => b.Host, b => b.Trust!);
 
+    private static string? SshKeyOf(string findingMetadata) => (JsonSerializer.Deserialize<Dictionary<string, string>>(findingMetadata) ?? []).GetValueOrDefault(FindingKeys.SshKey);
+
     /// <summary>Null for anything but a private key whose public half is known.</summary>
     public SshKeyUse? SshKeyUseOf(long credentialId)
     {
         var print = FindingsFor(credentialId).Where(f => f.Kind == nameof(CredentialKind.PrivateKey))
-            .Select(f => (JsonSerializer.Deserialize<Dictionary<string, string>>(f.Metadata) ?? []).GetValueOrDefault(FindingKeys.SshKey)).FirstOrDefault(p => p is not null);
+            .Select(f => SshKeyOf(f.Metadata)).FirstOrDefault(p => p is not null);
         if (print is null) return null;
         var hosts = TrustedSshKeys();
         return new(print, [.. hosts.SelectMany(h => h.Value.SelectMany(f => f.Keys.Where(k => k.Fingerprint == print).Select(k => new SshKeyPlace(h.Key, f.Account, f.File, k.Comment, k.Limited))))

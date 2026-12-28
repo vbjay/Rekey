@@ -30,6 +30,7 @@ public sealed partial class CredentialStore
         if (proposals.Any(p => p.Method == "reuse")) throw new ArgumentException("Possible reuse is for review only. Link those credentials by hand if they are the same account.");
         using var scope = Begin();
         foreach (var p in proposals) LinkCore(p.CredentialIds, p.Method, p.Reason);
+        ApplyVerdicts();
         scope.Commit();
     }
 
@@ -93,6 +94,7 @@ public sealed partial class CredentialStore
             if (!before.LinkRows.TryGetValue(id, out var old)) Exec("DELETE FROM credential_links WHERE id = @id", new { id });
             else if (old != group) Exec("UPDATE credential_links SET group_id = @old WHERE id = @id", new { old, id });
         }
+        ApplyVerdicts();
         scope.Commit();
     }
 }

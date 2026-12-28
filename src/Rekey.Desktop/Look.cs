@@ -26,7 +26,7 @@ internal static class Look
     {
         "rotated" or "current" => (GoodBack, Good),
         "in_progress" => (InfoBack, Brush.Parse("#145799")),
-        "false_positive" or "accepted_risk" => (QuietBack, Brush.Parse("#4c6273")),
+        "false_positive" or "accepted_risk" or "not_exposed" => (QuietBack, Brush.Parse("#4c6273")),
         _ => (WarnBack, Brush.Parse("#955800")),
     };
 

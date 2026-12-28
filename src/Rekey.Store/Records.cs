@@ -10,7 +10,12 @@ public static class CredentialStatus
     public const string FalsePositive = "false_positive";
     public const string AcceptedRisk = "accepted_risk";
 
-    public static readonly string[] All = [NeedsRotation, InProgress, Rotated, Current, FalsePositive, AcceptedRisk];
+    /// <summary>Found only on hosts that aren't compromised, so there is nothing to do. Follows from what was noted about the hosts, so nobody sets it by hand.</summary>
+    public const string NotExposed = "not_exposed";
+
+    public static readonly string[] All = [NeedsRotation, InProgress, Rotated, Current, NotExposed, FalsePositive, AcceptedRisk];
+    /// <summary>Those a person can set.</summary>
+    public static readonly string[] Settable = [.. All.Where(s => s != NotExposed)];
 
     public static string Normalize(string s)
     {
@@ -66,7 +71,12 @@ public sealed record LinkRow(long GroupId, long CredentialId, string Method, str
 
 public sealed record HistoryRow(string? OldStatus, string NewStatus, string? Note, string ChangedAt);
 
-public sealed record HostRow(long Id, string MachineName, string? Fqdn, string? Os, string IpAddresses, string DnsSuffixes, string FirstSeen, string LastSeen, int Bundles, int Credentials, string? Farm = null);
+public sealed record HostRow(long Id, string MachineName, string? Fqdn, string? Os, string IpAddresses, string DnsSuffixes, string FirstSeen, string LastSeen, int Bundles, int Credentials, string? Farm = null, string? Verdict = null)
+{
+    /// <summary>Whether it is compromised, for people.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string VerdictText => HostVerdict.Text(Verdict);
+}
 
 public sealed record CredentialFilter
 {

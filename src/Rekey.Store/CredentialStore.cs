@@ -199,6 +199,7 @@ public sealed partial class CredentialStore : IDisposable
 
         var (rotated, partly, replacements) = Spans.Run("detect rotations", _ => DetectRotations(bundleId, now));
         if (machineKeys) Spans.Run("link machine keys", _ => { LinkMachineKeys(); return true; });
+        ApplyVerdicts();
         scope.Commit();
         created.ExceptWith(replacements);
         _changes.RemoveAll(c => replacements.Contains(c.CredentialId));
@@ -243,7 +244,7 @@ public sealed partial class CredentialStore : IDisposable
                         service = e?.Service, host = e?.Host, port = (long?)e?.EffectivePort, instance = e?.Instance, login = e?.Login,
                         local = e?.IsLocal == true ? 1L : 0L, confidence = f.Confidence.ToString(), gatheredAt,
                     });
-                AddHistory(credId.Value, null, CredentialStatus.NeedsRotation, $"First seen on {bundle.Host.MachineName} in {f.FilePath}", now);
+                AddHistory(credId.Value, null, CredentialStatus.NeedsRotation, $"{FirstSeenOn}{bundle.Host.MachineName} in {f.FilePath}", now);
                 created.Add(credId.Value);
             }
             else
@@ -338,6 +339,7 @@ public sealed partial class CredentialStore : IDisposable
     public IReadOnlyList<long> SetStatus(IEnumerable<long> credentialIds, string status, string? note, bool applyToLinkedGroup = true)
     {
         status = CredentialStatus.Normalize(status);
+        if (status == CredentialStatus.NotExposed) throw new ArgumentException($"{CredentialStatus.NotExposed} follows from the hosts: mark those as not compromised. To leave this one as it is anyway, use {CredentialStatus.AcceptedRisk}.");
         var ids = new SortedSet<long>();
         foreach (var id in credentialIds)
         {
@@ -497,10 +499,11 @@ public sealed partial class CredentialStore : IDisposable
         var creds = Query<(long HostId, long CredentialId)>("SELECT host_id, credential_id FROM findings")
             .GroupBy(x => x.HostId).ToDictionary(g => g.Key, g => g.Select(x => x.CredentialId).Distinct().Count());
         var farms = Farms().SelectMany(f => f.Hosts.Select(h => (Host: h, f.Name))).DistinctBy(x => x.Host.ToLowerInvariant()).ToDictionary(x => x.Host, x => x.Name, StringComparer.OrdinalIgnoreCase);
+        var verdicts = Verdicts();
         return Query<(long Id, string MachineName, string? Fqdn, string? Os, string IpAddresses, string DnsSuffixes, string FirstSeen, string LastSeen)>(
                 "SELECT id, machine_name, fqdn, os, ip_addresses, dns_suffixes, first_seen, last_seen FROM hosts ORDER BY machine_key")
             .Select(h => new HostRow(h.Id, h.MachineName, h.Fqdn, h.Os, h.IpAddresses, h.DnsSuffixes, h.FirstSeen, h.LastSeen,
-                bundles.GetValueOrDefault(h.Id), creds.GetValueOrDefault(h.Id), farms.GetValueOrDefault(h.MachineName)))
+                bundles.GetValueOrDefault(h.Id), creds.GetValueOrDefault(h.Id), farms.GetValueOrDefault(h.MachineName), verdicts.GetValueOrDefault(h.MachineName)?.State))
             .ToList();
     }
 

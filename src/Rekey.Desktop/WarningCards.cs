@@ -18,6 +18,7 @@ public sealed class WarningCards(Func<long, Task> openCredential, Func<string, T
         [typeof(ScanErrorsWarning)] = (Amber, (c, w) => c.ScanErrors((ScanErrorsWarning)w)),
         [typeof(LimitedScanWarning)] = (Amber, (c, w) => c.LimitedScan((LimitedScanWarning)w)),
         [typeof(AddressWarning)] = (Amber, (c, w) => c.Address((AddressWarning)w)),
+        [typeof(WithinReachWarning)] = (Red, (c, w) => c.WithinReach((WithinReachWarning)w)),
     };
 
     public static IReadOnlyCollection<Type> Supported => Kinds.Keys;
@@ -99,6 +100,8 @@ public sealed class WarningCards(Func<long, Task> openCredential, Func<string, T
         Text(string.Join("\n", w.First.Select(e => "• " + e)) + (w.Count > w.First.Count ? $"\n...and {w.Count - w.First.Count} more." : ""), size: 12),
         .. OpenHost(w.Host),
     ];
+
+    private Control[] WithinReach(WithinReachWarning w) => [Top(w.Host, "Within reach", w.AtUtc, Red), Text(WithinReachWarning.Text), .. w.Ways.Select(x => Text("• " + x)), .. OpenHost(w.Host)];
 
     private Control[] Address(AddressWarning w) => [Top(w.Host, "Address doesn't fit", w.AtUtc, Amber), Text(w.Problem), Text(AddressWarning.Advice), .. OpenHost(w.Host)];
 

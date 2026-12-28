@@ -75,6 +75,8 @@ public interface IFindings
     Task<string> RenameFarmAsync(string name, string? newName);
     [Category("Findings"), Description("Takes hosts out of their web farm, and returns how many were in one. A farm with one host left is gone.")]
     Task<int> UnlinkHostsAsync(IReadOnlyCollection<string> hosts);
+    [Category("Findings"), Description("Notes whether hosts are compromised: 'compromised', 'not_compromised', or nothing for not judged. That decides which of their credentials need rotation.")]
+    Task<VerdictResult> JudgeHostsAsync(IReadOnlyCollection<string> hosts, string? verdict);
 
     [Category("Findings"), Description("The computers bundles may come from, and which of them have reported.")]
     Task<AllowedHosts> AllowedHostsAsync();

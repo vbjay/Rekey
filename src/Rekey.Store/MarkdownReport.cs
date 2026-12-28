@@ -63,9 +63,9 @@ public static class MarkdownReport
         }
 
         sb.AppendLine("## Hosts").AppendLine();
-        sb.AppendLine("| Machine | FQDN | OS | Web farm | Credentials | Bundles | Last gathered |").AppendLine("|---|---|---|---|---:|---:|---|");
+        sb.AppendLine("| Machine | Compromised | FQDN | OS | Web farm | Credentials | Bundles | Last gathered |").AppendLine("|---|---|---|---|---|---:|---:|---|");
         foreach (var h in hosts)
-            sb.AppendLine($"| {Cell(h.MachineName)} | {Cell(h.Fqdn ?? "")} | {Cell(h.Os ?? "")} | {Cell(h.Farm ?? "")} | {h.Credentials} | {h.Bundles} | {Cell(h.LastSeen)} |");
+            sb.AppendLine($"| {Cell(h.MachineName)} | {h.VerdictText} | {Cell(h.Fqdn ?? "")} | {Cell(h.Os ?? "")} | {Cell(h.Farm ?? "")} | {h.Credentials} | {h.Bundles} | {Cell(h.LastSeen)} |");
         sb.AppendLine();
 
         if (farms.Count > 0)
@@ -97,6 +97,7 @@ public static class MarkdownReport
         sb.AppendLine($"- **Secret:** {Code(c.Masked)} (masked)");
         sb.AppendLine($"- **Seen:** {Esc(c.FirstSeen)} to {Esc(c.LastSeen)} on {Esc(c.Hosts)}, {c.Occurrences} place(s)");
         sb.AppendLine($"- **Link group:** {c.GroupId?.ToString() ?? "not linked"}");
+        if (d.Exposure is { } exposure) sb.AppendLine($"- **Exposure:** {Esc(exposure)}");
         if (d.MachineKey is { } use) sb.AppendLine($"- **Used:** {Esc(use.Text)}");
         if (d.SshKey is { } key) sb.AppendLine($"- **Public key:** {Code(key.Fingerprint)}").AppendLine($"- **Gets in:** {Esc(key.Text)}");
         sb.AppendLine();

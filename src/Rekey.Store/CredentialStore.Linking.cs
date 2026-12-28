@@ -18,6 +18,7 @@ public sealed partial class CredentialStore
         if (credentialIds.Count < 2) throw new ArgumentException("Give at least two credentials to link.");
         using var scope = Begin();
         var groupId = LinkCore(credentialIds, method, reason);
+        ApplyVerdicts();
         scope.Commit();
         return groupId;
     }
@@ -70,6 +71,7 @@ public sealed partial class CredentialStore
     {
         using var scope = Begin();
         foreach (var id in credentialIds) UnlinkCore(id);
+        ApplyVerdicts();
         scope.Commit();
     }
 
@@ -269,6 +271,7 @@ public sealed partial class CredentialStore
         {
             using var scope = Begin();
             foreach (var p in proposals.Where(p => !p.AlreadyLinked && (options.LinkDifferentSecrets || !p.SecretsDiffer))) LinkCore(p.CredentialIds.ToList(), p.Method, p.Reason);
+            ApplyVerdicts();
             scope.Commit();
         }
         return proposals;
@@ -330,6 +333,7 @@ public sealed partial class CredentialStore
         {
             using var scope = Begin();
             foreach (var p in proposals.Where(p => !p.AlreadyLinked && p.Method == "same-secret")) LinkCore(p.CredentialIds.ToList(), p.Method, p.Reason);
+            ApplyVerdicts();
             scope.Commit();
         }
         return proposals;
@@ -380,6 +384,7 @@ public sealed partial class CredentialStore
         {
             using var scope = Begin();
             foreach (var p in proposals.Where(p => !p.AlreadyLinked && (differentSecrets || !p.SecretsDiffer))) LinkCore(p.CredentialIds, p.Method, p.Reason);
+            ApplyVerdicts();
             scope.Commit();
         }
         return proposals;

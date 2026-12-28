@@ -293,6 +293,21 @@ Ports: a missing port means the service default (1433 for SQL Server). Named ins
 
 * **Machine keys** are kept per site and per machine level (the .NET Framework's own `web.config` and `machine.config`, 32-bit and 64-bit together), on each host. In a web farm it is one site or machine level for all its hosts. All keys of one are linked automatically, also when they differ, because one new pair has to go everywhere. That follows when you change a farm. The same key for another site or on a host outside the farm is a credential of its own. Unlink one and it stays unlinked. The lists name each after what it is for, and *Group by what a machine key is for* puts them together.
 
+## Compromised hosts: what needs rotation
+
+Not every credential that was found was stolen. Note which hosts someone got into, and Rekey works out the rest:
+
+* **Mark hosts:** on the Hosts tab, pick them and answer **Compromised?** with *Yes*, *No* or *Not judged*. Or on the command line: `rekey judge-host web01 --compromised yes`.
+* **Compromised:** every credential that was ever found on the host gets `needs_rotation`, on all hosts that use it. So does the same secret under another name, and a login that is linked with one of them.
+* **Not compromised:** a credential found only on such hosts gets `not_exposed`: nothing to do.
+* **Not judged** is how each host starts. Its credentials count as needing rotation, so nothing is called safe because nobody looked.
+* **SSH keys:** a host that lets in a key from a compromised one gets a warning, since whoever has the key can have been there too. Rekey doesn't mark that host by itself: look at its logins and decide.
+* The details of a credential say why it is exposed. The filter on the status `needs_rotation` is the list of what to do.
+* What you set yourself stays: `false_positive`, `accepted_risk`, and `needs_rotation`. So do `in_progress` and `rotated`. When a host is marked as compromised *after* a rotation, its new values need rotation again.
+* **After cleaning a host up**, rotate its credentials first, and only then change it to *No*. Changing it earlier would call secrets safe that were taken.
+
+The marks belong to the project: an export takes them along, and a new project starts without.
+
 ## Web farms: hosts that should have the same settings
 
 Link the hosts that run the same sites, and rekey tells you when a setting has another secret on one of them, for example because a password was only changed on two of three servers.
@@ -345,7 +360,7 @@ Run the gatherer again and ingest the new bundle. Each place (file and setting, 
 * The comparison happens at ingest. Gatherers leave no secrets or hashes behind on the target.
 * A Key Vault secret whose new value was read by a different machine than the old one becomes `in_progress` until you confirm it.
 * A different server or login is a repointed setting, not a rotation. A setting that was deleted is not treated as rotated either.
-* The details panel lists **Value changes**, and each status change is in the history. Statuses `false_positive` and `accepted_risk` are never overridden.
+* The details panel lists **Value changes**, and each status change is in the history. Statuses `false_positive` and `accepted_risk` are never overridden. `not_exposed` comes from [the hosts](#compromised-hosts-what-needs-rotation).
 * A changed setting shows that the new value is deployed, not that the old one was disabled. Check that at the server or provider.
 
 ## Remediation scripts

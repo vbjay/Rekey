@@ -365,7 +365,7 @@ public sealed class MainWindow : Window
         _host.SelectedIndex = 0;
         _groupBy.ItemsSource = CredentialGrouping.Options.Select(o => o.Label).ToList();
         _groupBy.SelectedIndex = 0;
-        _newStatus.ItemsSource = FindingsViewer.Statuses;
+        _newStatus.ItemsSource = FindingsViewer.SettableStatuses;
         _newStatus.SelectedItem = CredentialStatus.Rotated;
         _search.TextChanged += async (_, _) => await LoadCredentialsAsync();
         foreach (var c in new[] { _status, _kind, _confidence, _host, _groupBy }) c.SelectionChanged += async (_, _) => await LoadCredentialsAsync();
@@ -503,7 +503,7 @@ public sealed class MainWindow : Window
 
     private Control HostsTab()
     {
-        AddColumns(_hostsGrid, ("Machine", "MachineName"), ("FQDN", "Fqdn"), ("Web farm", "Farm"), ("OS", "Os"), ("Credentials", "Credentials"), ("Bundles", "Bundles"), ("Last gathered", "LastSeen"));
+        AddColumns(_hostsGrid, ("Machine", "MachineName"), ("Compromised", "VerdictText"), ("FQDN", "Fqdn"), ("Web farm", "Farm"), ("OS", "Os"), ("Credentials", "Credentials"), ("Bundles", "Bundles"), ("Last gathered", "LastSeen"));
         _hostsGrid.SelectionMode = DataGridSelectionMode.Extended;
         _hostsGrid.SelectionChanged += async (_, _) =>
         {
@@ -542,9 +542,24 @@ public sealed class MainWindow : Window
             await RefreshAsync();
             _farmNotice.Text = $"{n} {(n == 1 ? "host" : "hosts")} taken out.";
         });
+        Button Judge(string text, string? verdict, string tip)
+        {
+            var b = Btn(text, async () =>
+            {
+                var r = await _viewer.JudgeHostsAsync(PickedHosts(), verdict);
+                await RefreshAsync();
+                _verdictNotice.Text = r.Text;
+            });
+            ToolTip.SetTip(b, tip);
+            return b;
+        }
+        _judge = [Judge("Yes", HostVerdict.Compromised, "What was on it needs rotation, also where else it is used."),
+            Judge("No", HostVerdict.NotCompromised, "Only when you know it never was. After cleaning a host up, rotate its credentials first."),
+            Judge("Not judged", null, "Its credentials count as needing rotation until you know.")];
         UpdateFarmButtons();
         var farmBar = Row(_farmName, _linkHosts, _unlinkHosts, _farmNotice);
-        return new DockPanel { Margin = new Thickness(12), VerticalSpacing = 8, Children = { Dock(_allowedLine, Avalonia.Controls.Dock.Top), Dock(farmBar, Avalonia.Controls.Dock.Top), Dock(_farmList, Avalonia.Controls.Dock.Top), list } };
+        var verdictBar = Row([new TextBlock { Text = "Compromised?", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center }, .. _judge, _verdictNotice]);
+        return new DockPanel { Margin = new Thickness(12), VerticalSpacing = 8, Children = { Dock(_allowedLine, Avalonia.Controls.Dock.Top), Dock(farmBar, Avalonia.Controls.Dock.Top), Dock(verdictBar, Avalonia.Controls.Dock.Top), Dock(_farmList, Avalonia.Controls.Dock.Top), list } };
     }
 
     // ---------------------------------------------------------------- web farms
@@ -555,6 +570,8 @@ public sealed class MainWindow : Window
     private readonly StackPanel _farmList = new() { Spacing = 6 };
     private readonly StackPanel _farmPart = new() { Spacing = 8 };
     private Button? _linkHosts, _unlinkHosts;
+    private Button[] _judge = [];
+    private readonly TextBlock _verdictNotice = Muted("");
     private string? _farmDrawn, _farmsShown;
 
     private List<string> PickedHosts() => _hostsGrid.SelectedItems.OfType<HostRow>().Select(h => h.MachineName).ToList();
@@ -563,6 +580,7 @@ public sealed class MainWindow : Window
     {
         if (_linkHosts is null || _unlinkHosts is null) return;
         _linkHosts.IsEnabled = _hostsGrid.SelectedItems.Count > 0;
+        foreach (var b in _judge) b.IsEnabled = _hostsGrid.SelectedItems.Count > 0;
         _unlinkHosts.IsEnabled = _hostsGrid.SelectedItems.OfType<HostRow>().Any(h => h.Farm is not null);
     }
 
@@ -1201,6 +1219,7 @@ public sealed class MainWindow : Window
         AddFact(facts, "Secret", secretRow);
         AddFact(facts, "Seen", new TextBlock { Text = $"{c.FirstSeen} to {c.LastSeen} on {c.Hosts} ({c.Occurrences} place(s))", TextWrapping = TextWrapping.Wrap });
         AddFact(facts, "Link group", new TextBlock { Text = c.GroupId is { } g ? $"{g}: {_groupNames.GetValueOrDefault(g)}" : "(not linked)" });
+        if (_current.Exposure is { } exposure) AddFact(facts, "Exposure", new SelectableTextBlock { Text = exposure, TextWrapping = TextWrapping.Wrap });
         if (_current.MachineKey is { } use) AddFact(facts, "Used", new SelectableTextBlock { Text = use.Text, TextWrapping = TextWrapping.Wrap });
         if (_current.SshKey is { } key)
         {
@@ -1395,7 +1414,7 @@ public sealed class MainWindow : Window
         ToolTip.SetTip(badge, "Show these rows on the Credentials tab");
         badge.Click += async (_, _) => await ShowGroupRowsAsync(g.GroupId);
         var name = new TextBox { Text = g.Label, Width = 340, MaxLength = CredentialStore.MaxGroupNameLength, PlaceholderText = "Group name" };
-        var status = new ComboBox { Width = 150, ItemsSource = FindingsViewer.Statuses, SelectedItem = CredentialStatus.Rotated };
+        var status = new ComboBox { Width = 150, ItemsSource = FindingsViewer.SettableStatuses, SelectedItem = CredentialStatus.Rotated };
         return Row(pick, badge, name,
             Btn("Save name", async () => { await _viewer.RenameGroupAsync(g.GroupId, name.Text); await RefreshAsync(); Notice($"Group {g.GroupId} renamed."); }),
             status,
@@ -1422,7 +1441,7 @@ public sealed class MainWindow : Window
         var bundles = await _viewer.BundlesAsync(machine);
         if (_hostShown != machine) return; // another host was picked meanwhile
         if (_hostsGrid.SelectedItem is HostRow h && h.MachineName == machine)
-            (_hostTitle.Text, _hostFacts.Text) = (machine, string.Join("\n", new[] { ("FQDN", h.Fqdn), ("OS", h.Os), ("Credentials", $"{h.Credentials}"), ("Last gathered", $"{h.LastSeen}") }.Where(f => !string.IsNullOrEmpty(f.Item2)).Select(f => $"{f.Item1}: {f.Item2}")));
+            (_hostTitle.Text, _hostFacts.Text) = (machine, string.Join("\n", new[] { ("Compromised", h.VerdictText), ("FQDN", h.Fqdn), ("OS", h.Os), ("Credentials", $"{h.Credentials}"), ("Last gathered", $"{h.LastSeen}") }.Where(f => !string.IsNullOrEmpty(f.Item2)).Select(f => $"{f.Item1}: {f.Item2}")));
         if (_bundles.Count > 0 && bundles.Select(b => b.BundleId).SequenceEqual(_bundles.Select(b => b.BundleId))) return; // a refresh: keep the chosen bundle and the scroll position
         _bundles = bundles;
         _bundlePick.ItemsSource = _bundles.Select(b => $"{b.GatheredAt}  ({b.BundleId})").ToList();

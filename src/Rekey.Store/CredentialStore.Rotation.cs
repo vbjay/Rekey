@@ -91,7 +91,7 @@ public sealed partial class CredentialStore
             var otherReader = !string.Equals(old.Host, @new.Host, StringComparison.OrdinalIgnoreCase);
             if (!otherReader && Replace(@new.CredentialId, old, now)) replacements.Add(@new.CredentialId);
             var status = IdentityOf(id).Status;
-            if (status is not (CredentialStatus.NeedsRotation or CredentialStatus.InProgress or CredentialStatus.Current)) continue;
+            if (status is not (CredentialStatus.NeedsRotation or CredentialStatus.InProgress or CredentialStatus.Current or CredentialStatus.NotExposed)) continue;
             var where = $"{@new.FilePath} on {@new.Host} (gathered {@new.GatheredAt})";
             if (otherReader)
             {

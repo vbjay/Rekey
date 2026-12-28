@@ -76,6 +76,7 @@ public sealed partial class CredentialStore
         if (members.Count < 2) throw new ArgumentException("A web farm needs at least two hosts.");
         SaveFarms([.. Without(farms, picked).Where(f => !Same(f, name)), farm with { Hosts = members }]);
         LinkMachineKeys(); // for all its hosts together now
+        ApplyVerdicts();
         scope.Commit();
         return farm.Name;
 
@@ -105,6 +106,7 @@ public sealed partial class CredentialStore
         var after = Without(farms, hosts.Select(h => h.Trim()).ToList());
         SaveFarms(after);
         LinkMachineKeys(); // for each host by itself again
+        ApplyVerdicts();
         scope.Commit();
         return farms.Sum(f => f.Hosts.Count) - after.Sum(f => f.Hosts.Count);
     }

@@ -171,6 +171,7 @@ ASP.NET signs and encrypts login cookies and view state with a site's `machineKe
 ## Known limits
 
 * **A bundle can fill the disk.** Nothing limits how much one bundle, or one token, adds to the database. Someone with a stolen upload token can use that until it is revoked. Watch the free space.
+* **`not_exposed` is as good as the judgement behind it.** It means that a person marked every host with that secret as not compromised. Hosts that nobody judged count as exposed.
 * **A compromised target can lie about itself.** Treat findings as a floor, not a complete list. One that already held the real old secret gets the new one too: clean up the host before rotating.
 * **Fingerprints can be copied** by someone who already read those values on that computer, and a name is free until its real computer has reported once. The list of allowed hosts narrows that to the names on it.
 * **The source code can be changed.** Someone who builds their own version, or carries a bundle off the machine themselves, isn't stopped by the private-network rule.
