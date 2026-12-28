@@ -159,6 +159,8 @@ Settings are variables. For the first run, put them in front of the command; aft
 | `INTAKE_GUI` | `web` | `none` turns the web viewer off. |
 | `SEQ_REPLICAS`, `DB_REPLICAS` | `1` | Set by setup when Seq or PostgreSQL isn't wanted; don't change them by hand. |
 | `CREDREM_MEMORY`, `CREDREM_DB_MEMORY`, `CREDREM_SEQ_MEMORY` | `3g`, `2g`, `2g` | The most memory the intake and the API (each), PostgreSQL and Seq may use. Building a gatherer needs most of the 3 GB. |
+| `CREDREM_LOCK` | (empty) | `off`: don't [lock the keys](#locked-keys) to this computer. |
+| `CREDREM_UNLOCK` | set by `scripts/docker-up.sh` | Where the unlock key is in memory. |
 | `CREDREM_LOG_LEVEL` | (empty) | `Debug` or `Verbose` shows more in `docker compose logs`. A deployment made before this setting needs setup run again once. |
 
 ```sh
@@ -554,6 +556,32 @@ Check that `credrem.sql` ends with `PostgreSQL database dump complete`. Only the
 
 Behind a proxy that opens HTTPS, give the build its certificate: `docker build --secret id=extra_ca,src=proxy-ca.crt --target intake -t credrem/intake:latest .`
 
+## Locked keys
+
+The volume with the keys holds two files that open everything: the database key (`db_key.txt`) and the password of the key that opens bundles (`key_password.txt`). `scripts/docker-up.sh` locks both to this computer:
+
+1. It makes a random unlock key, and `systemd-creds` seals that to the computer: with its TPM chip if it has one, otherwise with a key file that only root can read. WSL has no TPM.
+2. A small service, `credrem-unlock-credrem`, puts the unlock key in memory (`/run`) when Linux starts, before Docker. The containers read it from there.
+3. The two files are encrypted with it.
+
+This asks for `sudo` once. After a restart there is nothing to type. It needs systemd; without it, or without `sudo`, the script says that the keys are not locked and goes on. `CREDREM_LOCK=off` in `.env` turns it off for a deployment that isn't locked yet.
+
+**Save the unlock key with your backup, not on this computer.** Without it nobody can open the findings after a new installation of Linux, a lost disk, or (with a TPM) some firmware changes:
+
+```sh
+cat /run/credrem-unlock-credrem/key
+```
+
+| Someone has | Can they read the secrets that were found? |
+| --- | --- |
+| a copy of the Docker volumes, or a backup | no |
+| the whole disk, with a TPM in the computer | no, only on that computer |
+| the whole disk without a TPM, such as a copy of the WSL disk | yes: the key file is on it. Encrypt the disk (BitLocker) |
+| root or Docker access on the running computer | yes |
+
+Not locked: host names, logins and paths in PostgreSQL, the logs in Seq, viewer configs and upload tokens, and the keys that sign gatherer configs. Files that were there before the lock can leave traces on the disk. A deployment in a folder (`CREDREM_DIR`) and one with plain
+`docker run` are not locked.
+
 ## Backup and restore
 
 Two things belong together: the volume with the keys and config, and the findings. Stop the intake and the API first, so nothing changes meanwhile:
@@ -566,7 +594,7 @@ docker run --rm --user 0 --entrypoint tar -v credrem_config:/deploy:ro credrem/i
 docker compose start intake api
 ```
 
-These two files open everything: store them encrypted, off this computer, and delete them here. With SQLite, the findings are already in the second one. For a deployment in a folder, save that folder instead of the volume.
+When the keys are [locked](#locked-keys), save the unlock key as well, in another place than these files. If they aren't locked, these two files open everything. Either way, store them encrypted, off this computer, and delete them here. With SQLite, the findings are already in the second one. For a deployment in a folder, save that folder instead of the volume.
 
 To restore, on a computer without a deployment (see [Starting over](#starting-over)), after `docker compose build intake`:
 
@@ -576,7 +604,7 @@ docker compose up -d --wait db
 docker compose exec -T db psql -q -v ON_ERROR_STOP=1 -U credrem credrem < credrem.sql
 ```
 
-Then run `scripts/docker-up.sh`.
+Then run `scripts/docker-up.sh`. If the keys were locked, it asks for the unlock key and seals it to the new computer. Do that before the second command above when the database container doesn't start.
 
 With `docker run`, stop the container and save its one volume the same way: `-v credrem:/deploy`.
 
@@ -608,7 +636,7 @@ With `docker run`: `docker rm -f credrem && docker volume rm credrem`.
 * The database has no way out to other computers, and Seq can't reach the database.
 * Passwords and keys are files, not variables, so `docker inspect` doesn't show them.
 
-Anyone in the `docker` group can do whatever root can on this computer, including reading that volume. The [security plan](security-plan.md) covers the rest.
+Anyone in the `docker` group can do whatever root can on this computer, including reading that volume and the unlock key while it runs. The [security plan](security-plan.md) covers the rest.
 
 ## When something goes wrong
 
@@ -619,6 +647,7 @@ Start with `docker compose ps -a` and `docker compose logs setup intake api web`
 | `belongs to user X, not Y` | Use `scripts/docker-up.sh`, which writes the right user to `.env`, or set `CREDREM_UID` and `CREDREM_GID`. |
 | `was set up for port X, not Y` | `.env` has other settings than the deployment. Delete it and run `scripts/docker-up.sh`, which writes it again. For a folder, run compose in that folder. |
 | `is on a Windows drive` | Leave `CREDREM_DIR` out, or choose a folder inside WSL. File permissions don't protect the keys on `/mnt/c`. |
+| `The keys of this deployment are locked` or `bind source path does not exist: /run/credrem-unlock-...` | The unlock key isn't in memory. Run `scripts/docker-up.sh`. `systemctl status credrem-unlock-credrem` says why its service didn't run. |
 | `port is already allocated` | Another program has it. Choose another port with `scripts/setup.sh`, see above. |
 | The viewer says 401 | The link was used already, is older than 15 minutes, or the viewer was started again. Get a new one with `docker compose exec intake get-viewer`. |
 | `The web viewer has not started` | It is still starting or has stopped: `docker compose logs web`. |

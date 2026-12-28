@@ -9,7 +9,7 @@ internal static class Secrets
     /// <summary>Order: key file, environment variable, interactive prompt.</summary>
     public static string Get(string what, string envVar, string? file, bool confirm = false)
     {
-        if (file is not null) return File.ReadAllText(file).TrimEnd('\r', '\n');
+        if (file is not null) return CredRemediation.Store.LockedFile.Read(file);
         var env = Environment.GetEnvironmentVariable(envVar);
         if (!string.IsNullOrEmpty(env)) return env;
         if (Console.IsInputRedirected)
@@ -25,7 +25,7 @@ internal static class Secrets
     }
 
     public static string? GetOptional(string envVar, string? file) =>
-        file is not null ? File.ReadAllText(file).TrimEnd('\r', '\n') : Environment.GetEnvironmentVariable(envVar) is { Length: > 0 } v ? v : null;
+        file is not null ? CredRemediation.Store.LockedFile.Read(file) : Environment.GetEnvironmentVariable(envVar) is { Length: > 0 } v ? v : null;
 
     public static string Prompt(string label)
     {

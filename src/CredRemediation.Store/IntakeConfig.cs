@@ -145,7 +145,7 @@ public static class IntakeConfigHost
         if (cfg.Provider == StoreProvider.Sqlite) target = Map(target);
         else if (cfg.Provider == StoreProvider.Postgres && !(inContainer ?? InContainer) && new Npgsql.NpgsqlConnectionStringBuilder(target).Host == IntakeConfig.DockerDatabaseHost)
             throw new InvalidOperationException("This deployment's PostgreSQL can only be reached inside Docker. Run the command there: docker compose exec intake credrem <command>");
-        var key = File.ReadAllText(Map(cfg.DatabaseKeyFile)).Trim();
+        var key = LockedFile.Read(Map(cfg.DatabaseKeyFile));
         return (cfg.Provider, target, key);
     }
 

@@ -28,6 +28,7 @@ browse() { # name, address. Fails when no browser opened.
   echo "Couldn't open a browser for the $1. Open its link yourself." >&2; return 1
 }
 . scripts/volume.sh
+. scripts/unlock.sh
 folder="${CREDREM_DIR:-}"
 case "$folder" in "" | /*) ;; *) echo "error: CREDREM_DIR must be a full path" >&2; exit 1 ;; esac
 
@@ -71,6 +72,7 @@ else
   fi
   if [ ! -f .env ] && has_volume "$configvol"; then save_env; fi # another copy of the source set it up
   use_my_ids
+  prepare_unlock
 fi
 started="$(date +%s)"
 # Compose looks for a newer Seq and PostgreSQL once a day. It stops when that fails, though nothing is lost without them.
@@ -79,6 +81,7 @@ docker compose up -d ${args[@]+"${args[@]}"} || {
   docker compose up -d --pull missing ${args[@]+"${args[@]}"}
 }
 if [ -z "$folder" ] && ! grep -qs '^CREDREM_UID=' .env; then save_env; fi
+keep_unlock
 if [ -n "$earlier" ]; then echo; echo "$earlier"; fi
 echo
 if ! $open && ! $interactive; then exec docker compose exec -T intake get-viewer; fi

@@ -20,6 +20,8 @@ hand_over() {
   done
   if [ "$(stat -c %u "$d")" = 0 ]; then chown "$uid:$gid" "$d"; fi
 }
+# With the unlock key from scripts/docker-up.sh. Without one it only checks that nothing is locked.
+lock() { dotnet /app/credrem.dll lock --dir "$d" ${CREDREM_LOCK_NEW:+--new}; hand_over; }
 setup() { dotnet /app/credrem.dll setup --dir "$d" --mode docker "$@"; }
 
 if [ -d /seqdata ] && [ "$(stat -c %u /seqdata)" != "$uid" ]; then chown -R "$uid:$gid" /seqdata; fi # Seq isn't root and owns its data
@@ -33,6 +35,7 @@ if [ "${1:-}" = setup ]; then
   shift
   trap hand_over EXIT
   setup "$@"
+  lock
   exit 0
 fi
 
@@ -47,6 +50,7 @@ if [ -f "$info" ]; then
     echo "Bringing docker-compose.yml in $here up to date. Its ports, database, addresses and tokens stay."
     trap hand_over EXIT
     setup --no-gatherer
+    lock
     echo "If you ran 'docker compose up' yourself, run it once more: only then is the new docker-compose.yml used."
     exit 0
   fi
@@ -58,6 +62,7 @@ if [ -f "$info" ]; then
     grep -q "Host=db;" "$d/secrets/db_connection.txt" || die "$here was set up with another database than the bundled PostgreSQL. $fix"
   fi
   grep -q "^ *\"apiLocalPort\": *$API_PORT,*\$" "$d/config/intake.json" || die "$here was set up with another port for the API than $API_PORT. $fix"
+  lock
   echo "Already set up in $here."
   exit 0
 fi
@@ -73,6 +78,7 @@ set -- --public-host "$CREDREM_PUBLIC_HOST" --port "$INTAKE_PORT" --gui-port "$G
 if [ "${SEQ_REPLICAS:-1}" = 0 ]; then set -- "$@" --no-seq; else set -- "$@" --seq-port "$SEQ_PORT"; fi
 if [ "${DB_REPLICAS:-1}" = 0 ]; then set -- "$@" --provider Sqlite; fi
 setup "$@"
+lock
 echo
 echo "Set up in $here. 'docker compose exec intake get-viewer' shows the viewer's link. Gatherers send to '$CREDREM_PUBLIC_HOST'."
 if [ "$CREDREM_PUBLIC_HOST" = localhost ]; then echo "Only this computer can reach that. For other servers: scripts/setup.sh --public-host <this computer's name>"; fi

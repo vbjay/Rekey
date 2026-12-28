@@ -80,7 +80,7 @@ internal sealed class KeyVault : IDisposable
         return Encoding.UTF8.GetString(Open(_valueKey, stored[ValuePrefix.Length..], Encoding.UTF8.GetBytes(fingerprint)));
     }
 
-    private static string Seal(byte[] key, byte[] plain, ReadOnlySpan<byte> aad)
+    internal static string Seal(byte[] key, byte[] plain, ReadOnlySpan<byte> aad)
     {
         var nonce = RandomNumberGenerator.GetBytes(12);
         var cipher = new byte[plain.Length];
@@ -90,7 +90,7 @@ internal sealed class KeyVault : IDisposable
         return Convert.ToBase64String([.. nonce, .. cipher, .. tag]);
     }
 
-    private static byte[] Open(byte[] key, string sealedText, ReadOnlySpan<byte> aad)
+    internal static byte[] Open(byte[] key, string sealedText, ReadOnlySpan<byte> aad)
     {
         var all = Convert.FromBase64String(sealedText);
         if (all.Length < 28) throw new CryptographicException("Sealed value is too short.");

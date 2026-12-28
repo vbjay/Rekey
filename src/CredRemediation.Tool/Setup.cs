@@ -132,7 +132,7 @@ internal static class Setup
                 Restrict(path);
                 created.Add($"secrets/{name}.txt");
             }
-            return File.ReadAllText(path).Trim();
+            return LockedFile.Read(path);
         }
 
         // Never regenerate db_key and key_password on --force: they unlock existing data.
@@ -509,7 +509,7 @@ internal static class Setup
         var cfg = IntakeConfig.Load(d.IntakeConfig);
         string Host(string p) => IntakeConfigHost.MapPath(d.IntakeConfig, p);
         using var store = OpenStore(d);
-        var intake = new Intake(store, () => BundleKeys.LoadPrivate(File.ReadAllText(Host(cfg.PrivateKey)), File.ReadAllText(Host(cfg.PrivateKeyPasswordFile)).Trim()), cfg.StoreSecretValues, () => UploadToken.Load(d.Tokens), cfg.TimestampCertificates, Arrival.LookUp);
+        var intake = new Intake(store, () => BundleKeys.LoadPrivate(File.ReadAllText(Host(cfg.PrivateKey)), LockedFile.Read(Host(cfg.PrivateKeyPasswordFile))), cfg.StoreSecretValues, () => UploadToken.Load(d.Tokens), cfg.TimestampCertificates, Arrival.LookUp);
         try { Console.WriteLine(intake.IngestFile(file, accept: true)); }
         finally { intake.Dispose(); }
         if (Path.GetDirectoryName(file)!.Equals(failed, StringComparison.OrdinalIgnoreCase))

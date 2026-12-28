@@ -79,6 +79,7 @@ services:
     command: []
     environment:
       CREDREM_IN_VOLUME: "1"
+      CREDREM_LOCK_NEW: "${CREDREM_LOCK_NEW:-}"   # scripts/docker-up.sh sets it once, when it has made the unlock key
       PGDATA_NAME: "${COMPOSE_PROJECT_NAME:-credrem}_pgdata"
       CREDREM_UID: "${CREDREM_UID:-1000}"
       CREDREM_GID: "${CREDREM_GID:-1000}"
@@ -92,6 +93,7 @@ services:
       CREDREM_HOST_USER: "${CREDREM_HOST_USER:-}"         # who runs this and on which computer, for the records; docker-up.sh fills them in
       CREDREM_HOST_NAME: "${CREDREM_HOST_NAME:-}"
     volumes:
+      - { type: bind, source: "${CREDREM_UNLOCK:-/dev/null}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }   # the unlock key, in memory; empty when the keys are not locked (scripts/unlock.sh)
       - { type: volume, source: config, target: /deploy, volume: { nocopy: true } }
       - pgdata:/pgdata:ro       # only to see whether there is a database from an earlier setup
       - seqdata:/seqdata        # only to hand it to CREDREM_UID
@@ -123,6 +125,7 @@ services:
       CREDREM_HOST_USER: "${CREDREM_HOST_USER:-}"         # who runs this and on which computer, for the records; docker-up.sh fills them in
       CREDREM_HOST_NAME: "${CREDREM_HOST_NAME:-}"
     volumes:
+      - { type: bind, source: "${CREDREM_UNLOCK:-/dev/null}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
       - { type: volume, source: config, target: /run/secrets, read_only: true, volume: { subpath: secrets, nocopy: true } }
       - { type: volume, source: config, target: /config, volume: { subpath: config, nocopy: true } }            # written by commands such as 'credrem gatherer-config' and 'token revoke'
       - { type: volume, source: config, target: /gatherers, volume: { subpath: gatherers, nocopy: true } }
@@ -160,6 +163,7 @@ services:
       CREDREM_HOST_USER: "${CREDREM_HOST_USER:-}"
       CREDREM_HOST_NAME: "${CREDREM_HOST_NAME:-}"
     volumes:
+      - { type: bind, source: "${CREDREM_UNLOCK:-/dev/null}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
       - { type: volume, source: config, target: /run/secrets/db_key.txt, read_only: true, volume: { subpath: secrets/db_key.txt, nocopy: true } }
       - { type: volume, source: config, target: /run/secrets/db_connection.txt, read_only: true, volume: { subpath: secrets/db_connection.txt, nocopy: true } }
       - { type: volume, source: config, target: /run/secrets/api_tls_password.txt, read_only: true, volume: { subpath: secrets/api_tls_password.txt, nocopy: true } }

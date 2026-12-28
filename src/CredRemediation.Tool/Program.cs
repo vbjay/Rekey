@@ -662,7 +662,7 @@ serve.SetAction(async (p, ct) =>
         return $"Opened the desktop viewer ({exe}).";
     }
     Action? onReady = gui == "desktop" ? () => Console.WriteLine(OpenDesktop()) : null;
-    return await IntakeServer.RunAsync(cfg, f => File.ReadAllText(f).Trim(), ct, onReady, webGui: gui == "web", openBrowser: !p.GetValue(noBrowserOpt), deployment: File.Exists(deployment.Info) ? deployment : null, OpenDesktop, withApi: !p.GetValue(noApiOpt));
+    return await IntakeServer.RunAsync(cfg, f => LockedFile.Read(f), ct, onReady, webGui: gui == "web", openBrowser: !p.GetValue(noBrowserOpt), deployment: File.Exists(deployment.Info) ? deployment : null, OpenDesktop, withApi: !p.GetValue(noApiOpt));
 });
 root.Subcommands.Add(serve);
 
@@ -673,7 +673,7 @@ api.Options.Add(apiConfig); api.Options.Add(apiBind);
 api.SetAction((p, ct) =>
 {
     var file = Path.GetFullPath(p.GetValue(apiConfig)!);
-    return IntakeServer.RunApiAsync(IntakeConfig.Load(file), System.Net.IPAddress.Parse(p.GetValue(apiBind)!), Setup.Existing(Path.GetDirectoryName(Path.GetDirectoryName(file)) ?? "."), f => File.ReadAllText(f).Trim(), ct);
+    return IntakeServer.RunApiAsync(IntakeConfig.Load(file), System.Net.IPAddress.Parse(p.GetValue(apiBind)!), Setup.Existing(Path.GetDirectoryName(Path.GetDirectoryName(file)) ?? "."), f => LockedFile.Read(f), ct);
 });
 root.Subcommands.Add(api);
 
@@ -718,6 +718,18 @@ seqKey.Options.Add(seqConfig);
 seqKey.Options.Add(seqPassword);
 seqKey.SetAction((p, ct) => SeqKey.RunAsync(p.GetValue(seqConfig)!, p.GetValue(seqPassword)!, ct));
 root.Subcommands.Add(seqKey);
+
+var lockKeys = new Command("lock", "Used by docker compose: locks the files that open the findings and the bundles with this computer's unlock key.") { Hidden = true };
+var lockFirst = new Option<bool>("--new") { Description = "Also when nothing is locked yet." };
+lockKeys.Options.Add(dirOpt); lockKeys.Options.Add(lockFirst);
+lockKeys.SetAction(p =>
+{
+    var d = Setup.Existing(p.GetValue(dirOpt)!);
+    var (changed, locked) = LockedFile.Lock([d.Secret("db_key"), d.Secret("key_password")], p.GetValue(lockFirst));
+    if (locked) Console.WriteLine(changed > 0 ? "The keys are now locked to this computer." : "The keys are locked, and this computer can open them.");
+    return 0;
+});
+root.Subcommands.Add(lockKeys);
 
 var gcfg = new Command("gatherer-config", "Make a gatherer.json: public key, intake URL, pinned intake certificate and a new upload-only token.");
 var gName = new Option<string>("--name", "-n") { Description = "Label for this config and its token (engagement, batch, site...).", DefaultValueFactory = _ => "default" };
