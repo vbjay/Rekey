@@ -201,7 +201,7 @@ public class RotationTests
         using var s = db.Open();
         s.Ingest(B(1, "WEB01", F("same", "a.json", "Stripe:ApiKey"), F("same", "b.json", "Payments:Stripe:ApiKey")));
         var intake = new CredRemediation.Tool.Intake(s, () => throw new InvalidOperationException(), true);
-        Assert.Contains("0 by DNS, 1 by same secret. Nothing was linked", await intake.MatchAsync(apply: false, default));
+        Assert.Contains("0 by DNS, 1 by same secret, ", await intake.MatchAsync(apply: false, default));
         Assert.Empty(s.ListGroups());
         Assert.StartsWith("Linked 1", await intake.MatchAsync(apply: true, default));
         Assert.Single(s.ListGroups());

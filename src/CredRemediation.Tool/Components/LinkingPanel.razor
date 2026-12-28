@@ -9,6 +9,7 @@
             <button @onclick="() => PreviewAsync(Viewer.LinkByDnsAsync(false, S.Live))">Preview link by DNS</button>
             <label><input type="checkbox" @bind="S.Live" /> Also resolve from this machine</label>
             <button @onclick="() => PreviewAsync(Viewer.LinkBySecretAsync(false))">Preview link by same secret</button>
+            <button title="The same place in the same file on different hosts, whatever the value" @onclick="() => PreviewAsync(Viewer.LinkBySettingAsync(false))">Preview link by same setting</button>
             @if (S.Proposals is { Count: 0 }) { <p class="muted">No matches found.</p> }
             @if (S.Proposals is { Count: > 0 })
             {

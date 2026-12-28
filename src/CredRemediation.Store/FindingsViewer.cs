@@ -384,6 +384,13 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         return Describe(proposals, apply);
     }, _ => "link by same secret"));
 
+    public Task<IReadOnlyList<ProposalView>> LinkBySettingAsync(bool apply) => Run(() => Undoable(() =>
+    {
+        var proposals = store.LinkBySetting(!apply);
+        if (apply) Audit(proposals.Where(p => !p.AlreadyLinked && !p.SecretsDiffer).SelectMany(p => p.CredentialIds))?.Information("link by same setting applied: {LinkCount} new", proposals.Count(p => !p.AlreadyLinked && !p.SecretsDiffer));
+        return Describe(proposals, apply);
+    }, _ => "link by same setting"));
+
     private IReadOnlyList<ProposalView> Describe(IReadOnlyList<LinkProposal> proposals, bool applied)
     {
         var rows = store.ListCredentials().ToDictionary(c => c.Id);

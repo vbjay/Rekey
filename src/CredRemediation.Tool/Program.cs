@@ -506,6 +506,16 @@ linkSecret.SetAction(p =>
     return 0;
 });
 
+var linkSetting = DbCommand("link-setting", "Link credentials found in the same setting of the same file on different hosts, in a web farm or not. Those with different secrets are only shown.");
+linkSetting.Options.Add(dryOpt); linkSetting.Options.Add(differentOpt);
+linkSetting.SetAction(p =>
+{
+    RequireDb(p);
+    using var s = OpenStore(p);
+    PrintProposals(s, s.LinkBySetting(p.GetValue(dryOpt), p.GetValue(differentOpt)), p.GetValue(dryOpt), p.GetValue(differentOpt));
+    return 0;
+});
+
 var groups = DbCommand("groups", "List link groups.");
 groups.SetAction(p =>
 {

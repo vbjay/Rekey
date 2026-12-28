@@ -231,10 +231,13 @@ Each credential is identified by service + host + port/instance + login + secret
   names and IPs (for `.`, `(local)`, `localhost`), and with `--live` lookups from your workstation. `--dry-run` shows the plan.
 * `credrem link-secret` links rows with the same secret **and** the same login, server or setting name (`Stripe:ApiKey` in JSON and `Stripe--ApiKey` in Key Vault are the same name).
   An equal value alone is never enough: it is reported as possible reuse, here and in the viewers' details panel, for you to judge. Different logins are never linked. Common names such as `ApiKey` or `Password` don't count as a match.
+* `credrem link-setting` finds the same setting on different hosts **whatever its value**: the same key in the same file, in a web farm or not. In another folder it only counts when the name says what it is
+  (`Stripe:SecretKey`, not just `Password`) or the hosts are in one web farm. Settings with another login or server are other accounts; the same server under several names is what `link-dns` is for.
+  Those with different secrets are proposed with a warning, and only linked when you check them or give `--different-secrets`.
 * Ingest follows the same rule: findings with no login or server are one credential only when the value and setting name match (and the file, for common names). A database from an older version is split up this way as machines are gathered again; links already made stay until you unlink them.
 * `credrem link 3 14 --note "same service account"` / `credrem unlink 3` / `credrem groups`.
 * `ingest` and the intake only count possible links after loading bundles; you approve them in the viewers' DNS and linking panel (or run the commands above). To link without asking, use `ingest --auto-link` or `"autoLink": true` in intake.json.
-* **Same login, different secrets:** one side is out of date, or a computer lies about its settings to be sent the next password. Such a match has a warning that names the hosts. It is never linked automatically, *Check all* skips it, and `link-dns` only links it with `--different-secrets`.
+* **Same login, different secrets:** one side is out of date, or a computer lies about its settings to be sent the next password. Such a match has a warning that names the hosts. It is never linked automatically, *Check all* skips it, and `link-dns` and `link-setting` only link it with `--different-secrets`.
 
 Ports: a missing port means the service default (1433 for SQL Server). Named instances match by instance name, not port.
 
@@ -466,7 +469,7 @@ The credentials list can be grouped by credential type, host it was found on, se
 Linked groups can be managed in both viewers:
 
 * On the Credentials tab, pick two or more rows and **Link**; **Unlink** takes the picked rows out of their groups. Click a row's colored group number to pick every row in that group.
-* On the **DNS and linking** panel, preview matches by DNS or by same secret, check the ones you want, and **Apply checked**.
+* On the **DNS and linking** panel, preview matches by DNS, by same secret or by same setting, check the ones you want, and **Apply checked**.
 * On the Groups tab, name a group, merge several, set a status on all of a group, remove one credential, or dissolve the group.
 * **Undo** steps back through the last 20 linking changes made since the viewer started (not status changes).
 * Ingest never links on its own, unless automatic linking is turned on. With it on, a pair you unlink is linked again by the next ingest if it still matches.

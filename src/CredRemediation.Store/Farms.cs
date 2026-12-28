@@ -96,30 +96,36 @@ public sealed partial class CredentialStore
 
     private sealed record FarmSighting(string Host, string FilePath, string Location, string Name, long CredentialId, string GatheredAt, string Fingerprint, string Masked, string Status);
 
+    /// <summary>The settings that hosts have now, going by the latest scan of each file.</summary>
+    /// <param name="hosts">Null for all.</param>
+    private List<FarmSighting> CurrentSightings(IReadOnlySet<string>? hosts = null)
+    {
+        // When a file was last read. A setting that wasn't there any more is gone.
+        var read = Query<(string Host, string Path, string At)>("SELECT DISTINCT h.machine_name, f.path, b.gathered_at FROM files f JOIN bundles b ON b.id = f.bundle_id JOIN hosts h ON h.id = f.host_id")
+            .Where(r => hosts?.Contains(r.Host) != false).GroupBy(r => (r.Host.ToLowerInvariant(), r.Path.ToLowerInvariant())).ToDictionary(g => g.Key, g => g.Select(r => r.At).Max(StringComparer.Ordinal)!);
+        var none = ValueFingerprint(null); // found, but not readable
+        return Query<(string Host, string FilePath, string Location, string Name, long CredentialId, string GatheredAt, string Fingerprint, string Masked, string Status)>("""
+                SELECT h.machine_name, f.file_path, f.location, f.name, f.credential_id, f.gathered_at, c.value_fingerprint, c.masked, c.status
+                FROM findings f JOIN hosts h ON h.id = f.host_id JOIN credentials c ON c.id = f.credential_id
+                """)
+            // A vault has one value for everyone, and a whole login file isn't a setting.
+            .Where(x => hosts?.Contains(x.Host) != false && x.Location != "file" && !KeyVaultCollector.IsVaultPath(x.FilePath))
+            .Select(x => new FarmSighting(x.Host, x.FilePath, x.Location, x.Name, x.CredentialId, x.GatheredAt, x.Fingerprint, x.Masked, x.Status))
+            .GroupBy(s => (Host: s.Host.ToLowerInvariant(), Path: s.FilePath.ToLowerInvariant(), s.Location))
+            .SelectMany(g =>
+            {
+                var latest = g.Select(s => s.GatheredAt).Max(StringComparer.Ordinal)!;
+                return read.TryGetValue((g.Key.Host, g.Key.Path), out var at) && string.CompareOrdinal(at, latest) > 0 ? [] : g.Where(s => s.GatheredAt == latest).DistinctBy(s => s.CredentialId);
+            })
+            .Where(s => s.Fingerprint != none).ToList();
+    }
+
     /// <summary>Every farm, with the settings whose secret isn't the same on all hosts that have it. A setting that a host doesn't have is no difference.</summary>
     public IReadOnlyList<FarmView> FarmViews()
     {
         var farms = Farms();
         if (farms.Count == 0) return [];
-        var hosts = farms.SelectMany(f => f.Hosts).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        // When a file was last read. A setting that wasn't there any more is gone.
-        var read = Query<(string Host, string Path, string At)>("SELECT DISTINCT h.machine_name, f.path, b.gathered_at FROM files f JOIN bundles b ON b.id = f.bundle_id JOIN hosts h ON h.id = f.host_id")
-            .Where(r => hosts.Contains(r.Host)).GroupBy(r => (r.Host.ToLowerInvariant(), r.Path.ToLowerInvariant())).ToDictionary(g => g.Key, g => g.Select(r => r.At).Max(StringComparer.Ordinal)!);
-        var none = ValueFingerprint(null); // found, but not readable
-        var sightings = Query<(string Host, string FilePath, string Location, string Name, long CredentialId, string GatheredAt, string Fingerprint, string Masked, string Status)>("""
-                SELECT h.machine_name, f.file_path, f.location, f.name, f.credential_id, f.gathered_at, c.value_fingerprint, c.masked, c.status
-                FROM findings f JOIN hosts h ON h.id = f.host_id JOIN credentials c ON c.id = f.credential_id
-                """)
-            // A vault has one value for everyone, and a whole login file isn't a setting.
-            .Where(x => hosts.Contains(x.Host) && x.Location != "file" && !KeyVaultCollector.IsVaultPath(x.FilePath))
-            .Select(x => new FarmSighting(x.Host, x.FilePath, x.Location, x.Name, x.CredentialId, x.GatheredAt, x.Fingerprint, x.Masked, x.Status))
-            .GroupBy(s => (s.Host.ToLowerInvariant(), Path: s.FilePath.ToLowerInvariant(), s.Location))
-            .SelectMany(g =>
-            {
-                var latest = g.Select(s => s.GatheredAt).Max(StringComparer.Ordinal)!;
-                return read.TryGetValue((g.Key.Item1, g.Key.Path), out var at) && string.CompareOrdinal(at, latest) > 0 ? [] : g.Where(s => s.GatheredAt == latest).DistinctBy(s => s.CredentialId);
-            })
-            .Where(s => s.Fingerprint != none).ToList();
+        var sightings = CurrentSightings(farms.SelectMany(f => f.Hosts).ToHashSet(StringComparer.OrdinalIgnoreCase));
         return farms.Select(f => new FarmView(f.Name, f.Hosts, Differences(f, sightings.Where(s => f.Hosts.Contains(s.Host, StringComparer.OrdinalIgnoreCase))))).ToList();
     }
 

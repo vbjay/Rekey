@@ -130,6 +130,55 @@ public class FarmTests
     }
 
     [Fact]
+    public async Task The_same_setting_on_hosts_outside_a_farm_is_proposed_whatever_its_value()
+    {
+        using var db = new TestDb(StoreProvider.Sqlite);
+        using var s = db.Open();
+        s.Ingest(B("WEB01", 1, F("fake-value-1")));
+        s.Ingest(B("BATCH7", 1, F("fake-value-2")));
+        s.Ingest(B("OTHER", 1, F("fake-value-3", @"D:\x\settings.json"))); // another file
+        using var viewer = new FindingsViewer(s);
+        var p = Assert.Single(await viewer.LinkBySettingAsync(false));
+        Assert.Equal(2, p.CredentialIds.Count);
+        Assert.Contains("Smtp:Password in " + Site, p.Reason);
+        Assert.Contains("Their secrets differ", p.Warning);
+        Assert.False(p.CanCheckAll);
+
+        await viewer.LinkBySettingAsync(true); // never by itself: a person decides
+        Assert.Empty(s.ListGroups());
+        await viewer.ApplyProposalsAsync([p]);
+        Assert.Equal(2, Assert.Single(s.ListGroups()).Members);
+        Assert.Equal("already linked", Assert.Single(await viewer.LinkBySettingAsync(false)).Result);
+    }
+
+    [Theory]
+    [InlineData("Password", false, false)] // too common to mean the same in another folder
+    [InlineData("Password", true, true)]
+    [InlineData("Stripe:SecretKey", false, true)]
+    public void In_another_folder_the_name_or_a_farm_must_say_that_it_is_the_same(string key, bool farm, bool found)
+    {
+        using var db = new TestDb(StoreProvider.Sqlite);
+        using var s = db.Open();
+        s.Ingest(B("WEB01", 1, F("fake-value-1", "/srv/a/app.json", key)));
+        s.Ingest(B("WEB02", 1, F("fake-value-2", "/srv/b/app.json", key)));
+        if (farm) s.LinkHosts(["WEB01", "WEB02"]);
+        Assert.Equal(found ? 1 : 0, s.LinkBySetting(dryRun: true).Count);
+    }
+
+    [Fact]
+    public void Another_login_in_the_same_setting_is_another_account()
+    {
+        using var db = new TestDb(StoreProvider.Sqlite);
+        using var s = db.Open();
+        Finding Db(string login, string value) => F(value, location: "ConnectionStrings:Main") with { Scope = "sql|db1|" + login, Endpoint = new CredentialEndpoint { Service = "mssql", Host = "db1", Login = login } };
+        s.Ingest(B("WEB01", 1, Db("app", "fake-value-1")));
+        s.Ingest(B("WEB02", 1, Db("report", "fake-value-2")));
+        s.Ingest(B("WEB03", 1, Db("app", "fake-value-3")));
+        var p = Assert.Single(s.LinkBySetting(dryRun: true));
+        Assert.DoesNotContain(s.ListCredentials().Single(c => c.EndpointLogin == "report").Id, p.CredentialIds);
+    }
+
+    [Fact]
     public void Farms_travel_with_the_project()
     {
         using var db = new TestDb(StoreProvider.Sqlite);

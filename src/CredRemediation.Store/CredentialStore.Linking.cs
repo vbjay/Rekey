@@ -335,6 +335,71 @@ public sealed partial class CredentialStore
         return proposals;
     }
 
+    /// <summary>
+    /// Finds the same setting on different hosts, in a web farm or not, whatever its value: the same place in the same file. In a web farm, or when its name says
+    /// what it is (not just "Password"), the folder may differ. A login or server that differs means another account; servers under several names are for <see cref="LinkByDnsAsync"/>.
+    /// Without <paramref name="differentSecrets"/>, those with different secrets are only proposed.
+    /// </summary>
+    public IReadOnlyList<LinkProposal> LinkBySetting(bool dryRun, bool differentSecrets = false) =>
+        Spans.Run("link by same setting", span =>
+        {
+            var found = LinkBySettingCore(dryRun, differentSecrets);
+            span.With("DryRun", dryRun).With("Proposals", found.Count);
+            return found;
+        });
+
+    private List<LinkProposal> LinkBySettingCore(bool dryRun, bool differentSecrets)
+    {
+        var rows = ListCredentials().Where(c => c.Kind != "ProtectedConfigSection").ToDictionary(c => c.Id); // without the new values of rotated ones
+        var farmOf = Farms().SelectMany(f => f.Hosts.Select(h => (Host: h.ToLowerInvariant(), f.Name))).DistinctBy(x => x.Host).ToDictionary(x => x.Host, x => x.Name);
+        var clusters = new List<(List<long> Ids, SortedSet<string> Why)>();
+        foreach (var g in CurrentSightings().Where(s => rows.ContainsKey(s.CredentialId)).GroupBy(s => (File: FileName(s.FilePath), s.Location)))
+        {
+            var generic = SettingIdentity.IsGeneric(SettingIdentity.Parts(g.First().Name, g.Key.Location));
+            var seen = g.ToList();
+            for (var i = 0; i < seen.Count; i++)
+                for (var j = i + 1; j < seen.Count; j++)
+                {
+                    var (a, b) = (seen[i], seen[j]);
+                    var (hostA, hostB) = (a.Host.ToLowerInvariant(), b.Host.ToLowerInvariant());
+                    if (a.CredentialId == b.CredentialId || hostA == hostB) continue;
+                    var samePath = a.FilePath.Equals(b.FilePath, StringComparison.OrdinalIgnoreCase);
+                    var farm = farmOf.TryGetValue(hostA, out var f) && farmOf.GetValueOrDefault(hostB) == f ? f : null;
+                    if (!samePath && farm is null && generic) continue;
+                    Join(a.CredentialId, b.CredentialId, $"{a.Name} in {(samePath ? a.FilePath : g.Key.File)}{(farm is null ? "" : $" on web farm {farm}")}");
+                }
+        }
+
+        var proposals = clusters.Select(c =>
+        {
+            var groups = c.Ids.Select(id => rows[id].GroupId).Distinct().ToList();
+            return new LinkProposal(c.Ids.Order().ToList(), "setting", $"same setting: {string.Join("; ", c.Why.Take(4))}", groups.Count == 1 && groups[0] is not null,
+                c.Ids.Select(id => rows[id].ValueFingerprint).Distinct().Count() > 1);
+        }).OrderBy(p => p.CredentialIds[0]).ToList();
+        if (!dryRun)
+        {
+            using var scope = Begin();
+            foreach (var p in proposals.Where(p => !p.AlreadyLinked && (differentSecrets || !p.SecretsDiffer))) LinkCore(p.CredentialIds, p.Method, p.Reason);
+            scope.Commit();
+        }
+        return proposals;
+
+        void Join(long a, long b, string why)
+        {
+            var (x, y) = (clusters.FindIndex(c => c.Ids.Contains(a)), clusters.FindIndex(c => c.Ids.Contains(b)));
+            if (x >= 0 && x == y) { clusters[x].Why.Add(why); return; }
+            var left = x >= 0 ? clusters[x] : (Ids: [a], Why: new SortedSet<string>(StringComparer.Ordinal));
+            var right = y >= 0 ? clusters[y] : (Ids: [b], Why: new SortedSet<string>(StringComparer.Ordinal));
+            var all = left.Ids.Concat(right.Ids).Select(id => rows[id]).ToList();
+            if (Several(all.Select(r => r.EndpointLogin)) || Several(all.Select(r => r.EndpointHost == "(unspecified)" ? null : r.EndpointHost))
+                || Several(all.Select(r => r.EndpointPort?.ToString())) || Several(all.Select(r => r.EndpointInstance))) return;
+            foreach (var i in new[] { x, y }.Where(i => i >= 0).OrderDescending()) clusters.RemoveAt(i);
+            clusters.Add(([.. left.Ids, .. right.Ids], [.. left.Why, .. right.Why, why]));
+        }
+
+        static bool Several(IEnumerable<string?> values) => values.Where(v => !string.IsNullOrEmpty(v)).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1;
+    }
+
     private static string? SameLogin(CredentialRow a, CredentialRow b) =>
         !string.IsNullOrEmpty(a.EndpointLogin) && a.EndpointLogin == b.EndpointLogin ? $"login {a.EndpointLogin}" : null;
 

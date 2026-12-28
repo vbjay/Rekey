@@ -101,6 +101,8 @@ public interface IFindings
     Task<IReadOnlyList<ProposalView>> LinkByDnsAsync(bool apply, bool live);
     [Category("Linking"), Description("Finds credentials that are the same login by secret and name, and links them with 'apply'.")]
     Task<IReadOnlyList<ProposalView>> LinkBySecretAsync(bool apply);
+    [Category("Linking"), Description("Finds the same setting in the same file on different hosts, whatever its value, and links those with the same secret with 'apply'.")]
+    Task<IReadOnlyList<ProposalView>> LinkBySettingAsync(bool apply);
 
     [Category("Projects"), Description("Whether starting another project would lose something.")]
     Task<bool> ProjectHasDataAsync();

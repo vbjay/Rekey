@@ -708,6 +708,7 @@ public sealed class MainWindow : Window
                     Wide(Btn("Preview link by DNS", () => PreviewAsync(_viewer.LinkByDnsAsync(false, _live.IsChecked == true)))),
                     _live,
                     Wide(Btn("Preview link by same secret", () => PreviewAsync(_viewer.LinkBySecretAsync(false)))),
+                    Wide(Btn("Preview link by same setting", () => PreviewAsync(_viewer.LinkBySettingAsync(false)))),
                     _checkBar, _proposalsList, _apply, _undo3),
                 Card("DNS suffixes", Muted("Short names like somesql are also tried with each suffix."), _suffixes, removeSuffix,
                     new DockPanel { HorizontalSpacing = 8, Children = { Dock(addSuffix, Avalonia.Controls.Dock.Right), _newSuffix } }),

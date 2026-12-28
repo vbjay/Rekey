@@ -154,6 +154,7 @@ public class ApiTests
         await Same(v => v.SuffixesAsync());
         await Same(v => v.ResolutionsAsync());
         await Same(v => v.LinkBySecretAsync(false));
+        await Same(v => v.LinkBySettingAsync(false));
         await Same(v => v.PlanRemediationAsync([linked], true));
         await Same(v => v.ProjectHasDataAsync());
         await Same(v => v.GathererAsync());
