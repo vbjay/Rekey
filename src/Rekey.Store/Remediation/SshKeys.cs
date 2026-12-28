@@ -20,13 +20,14 @@ internal static partial class SshKeys
         return HostKeyName().IsMatch(name) ? HostStep : SshFolder().IsMatch(folder) || KeyName().IsMatch(name) ? UserStep : null;
     }
 
-    internal static IReadOnlyList<string> Commands(string step, bool windows) => (step, windows) switch
+    /// <param name="use">Where the key gets in, as far as Rekey knows.</param>
+    internal static IReadOnlyList<string> Commands(string step, bool windows, SshKeyUse? use = null) => (step, windows) switch
     {
-        (UserStep, false) => User("cat ~/.ssh/config ~/.ssh/known_hosts",
+        (UserStep, false) => User(use, "cat ~/.ssh/config ~/.ssh/known_hosts",
             "ssh-copy-id -f -i {key.new.pub} -o IdentityFile={key} USER@SERVER",
             "mv {key} {key.old} && mv {key.new} {key} && mv {key.new.pub} {key.pub}",
             "rm {key.old}"),
-        (UserStep, true) => User("Get-Content ~/.ssh/config, ~/.ssh/known_hosts",
+        (UserStep, true) => User(use, "Get-Content ~/.ssh/config, ~/.ssh/known_hosts",
             "$new = Get-Content -LiteralPath {key.new.pub}; ssh -i {key} USER@SERVER \"echo '$new' >> .ssh/authorized_keys\"",
             "Move-Item -LiteralPath {key} {key.old}; Move-Item -LiteralPath {key.new} {key}; Move-Item -LiteralPath {key.new.pub} {key.pub} -Force",
             "Remove-Item -LiteralPath {key.old}"),
@@ -35,7 +36,18 @@ internal static partial class SshKeys
         _ => [],
     };
 
-    private static string[] User(string known, string letIn, string swap, string delete) =>
+    private const string Target = "USER@SERVER";
+
+    /// <summary>A command for each account that is known, and as it is for the others.</summary>
+    private static IEnumerable<string> ForEach(SshKeyUse? use, string command) =>
+        (use?.Trusted.Select(t => t.Login).OfType<string>().Distinct().Take(50) ?? []).Append(Target).Select(login => "    " + command.Replace(Target, login, StringComparison.Ordinal));
+
+    /// <summary>The names in it come from scanned computers: one line, and no braces that the script would fill in.</summary>
+    private static IEnumerable<string> Known(SshKeyUse? use) => use is null || use.Checked == 0 ? []
+        : use.Trusted.Count == 0 ? [$"   None of the {use.Checked} computer(s) that Rekey checked trusts it."]
+        : [$"   Rekey found it trusted here. Of the scanned computers these are all; others and Git servers it doesn't know:", .. use.Trusted.Take(50).Select(t => "   - " + Core.PlainText.OneLine(t.Text).Replace('{', '(').Replace('}', ')'))];
+
+    private static string[] User(SshKeyUse? use, string known, string letIn, string swap, string delete) =>
     [
         "If someone may have used the old key already, do step 6 first. Connections that need it then fail until you are done.",
         "1. Make the new pair. Give it a passphrase, unless a program uses it with nobody there to type one:",
@@ -43,15 +55,16 @@ internal static partial class SshKeys
         "2. Find where the old one is trusted. The first shows its public key, to look for in authorized_keys files and on the key pages of Git servers. The second shows servers that this account connects to; names in known_hosts can be scrambled:",
         "    ssh-keygen -y -f {key}",
         "    " + known,
+        .. Known(use),
         "3. Let the new one in on each of those servers, while the old one still works. On a Git server, paste {key.new.pub} on the key page instead:",
-        "    " + letIn,
+        .. ForEach(use, letIn),
         "4. Try it on each. Go on only when this gets in:",
-        "    ssh -F none -o IdentitiesOnly=yes -o PasswordAuthentication=no -i {key.new} USER@SERVER",
+        .. ForEach(use, "ssh -F none -o IdentitiesOnly=yes -o PasswordAuthentication=no -i {key.new} " + Target),
         "5. Put it in the old one's place, so that everything that uses this file has the new one:",
         "    " + swap,
         "6. Take the old one out on each server and key page. Until then it still gets in. Delete the line with this public key from .ssh/authorized_keys (the old key is called {key.old} after step 5):",
         "    ssh-keygen -y -f {key.old}",
-        "7. When everything works, delete the old key. The next scan then sees that it was replaced:",
+        "7. When everything works, delete the old key. The next scan then sees that it was replaced, and Rekey says when a scanned computer still trusts the old one:",
         "    " + delete,
     ];
 

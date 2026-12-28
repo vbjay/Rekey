@@ -98,6 +98,7 @@ public static class MarkdownReport
         sb.AppendLine($"- **Seen:** {Esc(c.FirstSeen)} to {Esc(c.LastSeen)} on {Esc(c.Hosts)}, {c.Occurrences} place(s)");
         sb.AppendLine($"- **Link group:** {c.GroupId?.ToString() ?? "not linked"}");
         if (d.MachineKey is { } use) sb.AppendLine($"- **Used:** {Esc(use.Text)}");
+        if (d.SshKey is { } key) sb.AppendLine($"- **Public key:** {Code(key.Fingerprint)}").AppendLine($"- **Gets in:** {Esc(key.Text)}");
         sb.AppendLine();
 
         WriteDifferences(sb, d.Differences, level + 1);

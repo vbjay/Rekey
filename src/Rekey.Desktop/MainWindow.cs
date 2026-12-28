@@ -1202,6 +1202,11 @@ public sealed class MainWindow : Window
         AddFact(facts, "Seen", new TextBlock { Text = $"{c.FirstSeen} to {c.LastSeen} on {c.Hosts} ({c.Occurrences} place(s))", TextWrapping = TextWrapping.Wrap });
         AddFact(facts, "Link group", new TextBlock { Text = c.GroupId is { } g ? $"{g}: {_groupNames.GetValueOrDefault(g)}" : "(not linked)" });
         if (_current.MachineKey is { } use) AddFact(facts, "Used", new SelectableTextBlock { Text = use.Text, TextWrapping = TextWrapping.Wrap });
+        if (_current.SshKey is { } key)
+        {
+            AddFact(facts, "Public key", new SelectableTextBlock { Text = key.Fingerprint, TextWrapping = TextWrapping.Wrap });
+            AddFact(facts, "Gets in", new SelectableTextBlock { Text = key.Text, TextWrapping = TextWrapping.Wrap });
+        }
         if (_current.SameValue.Count > 0)
             AddFact(facts, "Possible reuse", new SelectableTextBlock { Text = "Same value, not linked: " + string.Join("; ", _current.SameValue.Select(o => $"#{o.Id} {o.DisplayName}")), TextWrapping = TextWrapping.Wrap });
         _detail.Children.Add(facts);

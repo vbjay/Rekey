@@ -53,7 +53,8 @@ Everything found is encrypted before it is written to disk, so this computer nev
    allow this computer yet, it waits 3 minutes (--wait) for someone there to do so, and otherwise stops. Nothing has been read by then.
    If the intake can't be reached, it goes on, and the bundle stays here.
 3. Timestamp: if a time server is used, it confirms when the scan started.
-4. Scan: it reads the configuration files, looks up server names, and records facts about the computer, including a fingerprint of its hardware.
+4. Scan: it reads the configuration files, looks up server names, and records facts about the computer, including a fingerprint of its hardware
+   and the public fingerprints of the SSH keys that may log in to its accounts.
 5. Hash: every secret is replaced by a slow, salted hash (PBKDF2). It can show that a secret was changed or is used elsewhere, but it can't be used to
    log in. The salt differs per deployment, so lists of hashes made in advance (rainbow tables) don't help anyone.
 6. Encrypt: the results are compressed and encrypted with a new random key (AES-256). That key is encrypted with the public key

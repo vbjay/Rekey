@@ -88,6 +88,7 @@ The gatherer hashes each secret in memory. Only the hash, the length, and where 
 * **Chosen analyzers only.** Analyzer packs are fixed when the gatherer is built. A DLL put beside it is not loaded. An added pack's code sees every file it reads: add only what you trust.
 * **Says what it couldn't read.** Files, folders and web server configs that this account may not read are listed in the bundle with the reason, and the viewers show them as a warning for that host. So "nothing found" isn't mistaken for "nothing there".
 * **Nothing secret in metadata.** Names, OS, network settings, arguments, times. No environment variables. Fingerprint parts are sent as hashes, inside the encrypted bundle.
+* **Who trusts an SSH key.** Of `authorized_keys` files the bundle has the path, the account, and each key's public fingerprint and comment. Options are only counted as present, never copied, since a command there can hold a password. This does show which key opens which server, so it is only in the encrypted bundle and the database, like the findings.
 * **Its log stays there.** The gatherer never learns where the logs are kept. `--verbose` shows steps and times, not values.
 
 ## Moving bundles

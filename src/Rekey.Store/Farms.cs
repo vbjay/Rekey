@@ -119,12 +119,12 @@ public sealed partial class CredentialStore
         var read = Query<(string Host, string Path, string At)>("SELECT DISTINCT h.machine_name, f.path, b.gathered_at FROM files f JOIN bundles b ON b.id = f.bundle_id JOIN hosts h ON h.id = f.host_id")
             .Where(r => hosts?.Contains(r.Host) != false).GroupBy(r => (r.Host.ToLowerInvariant(), PathKey.Of(r.Path))).ToDictionary(g => g.Key, g => g.Select(r => r.At).Max(StringComparer.Ordinal)!);
         var none = ValueFingerprint(null); // found, but not readable
-        return Query<(string Host, string FilePath, string Location, string Name, long CredentialId, string GatheredAt, string Fingerprint, string Masked, string Status)>("""
-                SELECT h.machine_name, f.file_path, f.location, f.name, f.credential_id, f.gathered_at, c.value_fingerprint, c.masked, c.status
+        return Query<(string Host, string FilePath, string Location, string Name, string Kind, long CredentialId, string GatheredAt, string Fingerprint, string Masked, string Status)>("""
+                SELECT h.machine_name, f.file_path, f.location, f.name, f.kind, f.credential_id, f.gathered_at, c.value_fingerprint, c.masked, c.status
                 FROM findings f JOIN hosts h ON h.id = f.host_id JOIN credentials c ON c.id = f.credential_id
                 """)
-            // A vault has one value for everyone, and a whole login file isn't a setting.
-            .Where(x => hosts?.Contains(x.Host) != false && x.Location != "file" && !KeyVaultCollector.IsVaultPath(x.FilePath))
+            // A vault has one value for everyone, a whole login file isn't a setting, and each host and account should have an SSH key of its own.
+            .Where(x => hosts?.Contains(x.Host) != false && x.Location != "file" && !IsSshKey(x.Kind, x.FilePath) && !KeyVaultCollector.IsVaultPath(x.FilePath))
             .Select(x => new FarmSighting(x.Host, x.FilePath, x.Location, x.Name, x.CredentialId, x.GatheredAt, x.Fingerprint, x.Masked, x.Status))
             .GroupBy(s => (Host: s.Host.ToLowerInvariant(), Path: PathKey.Of(s.FilePath), s.Location))
             .SelectMany(g =>

@@ -323,7 +323,7 @@ public sealed partial class CredentialStore
             var at = here.Select((i, n) => (i.Key, n)).ToDictionary(x => x.Key, x => x.n);
             var json = JsonSerializer.Serialize(new
             {
-                host = hostKey.Host == VaultHost ? "" : hostKey.Host, machine = Remembered(hostKey.Host)?.Values.FirstOrDefault(v => v.StartsWith("os:", StringComparison.Ordinal))?[3..], items = here.Select(i => i.Label), manual = left.Where(_ => hostKey.Host != VaultHost).Select(m => new { file = m.File, line = m.Line, step = m.Step, how = SshKeys.Commands(m.Step, hostKey.Windows) }),
+                host = hostKey.Host == VaultHost ? "" : hostKey.Host, machine = Remembered(hostKey.Host)?.Values.FirstOrDefault(v => v.StartsWith("os:", StringComparison.Ordinal))?[3..], items = here.Select(i => i.Label), manual = left.Where(_ => hostKey.Host != VaultHost).Select(m => new { file = m.File, line = m.Line, step = m.Step, how = SshKeys.Commands(m.Step, hostKey.Windows, SshKeyUseOf(m.CredentialId)) }),
                 edits = host.Select(e => new { file = e.File, location = e.Location, label = e.Label, vault = e.Vault, component = e.Component, kind = e.Kind, line = e.At?.Number, name = e.At?.Name, length = e.At?.Length, syntax = e.At?.Syntax, set = attributes.GetValueOrDefault(e.Item) is { Count: > 0 } a && IsMachineKey(e.Location) ? a : null, userSecrets = e.UserSecretsId, item = at[e.Item], rounds = hashes[e.CredentialId].Rounds, salt = hashes[e.CredentialId].Salt, old = hashes[e.CredentialId].Hash }),
             });
             var name = FileName(hostKey.Host, here.Count > 0 ? here : plan.Items.Where(i => i.CredentialIds.Any(id => left.Any(m => m.CredentialId == id))).ToList(), hostKey.Windows);

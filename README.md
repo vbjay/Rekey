@@ -389,7 +389,7 @@ sudo sh ./remediate-lin01-5.sh --apply
   Content type and tags are kept; an expiry date is not, and the script says so. The old version stays in the vault until you disable it.
 * **By hand:** encrypted config sections, private keys, archives, certificates in a vault, and secrets that couldn't be read. The script lists those on its host with
   what to do, a `cd` to the folder, and commands for the editors it finds there, such as `code`, Notepad++, `nano` or `vim`. It opens nothing itself.
-  For an SSH key it shows each step with the commands: make a new pair, find where the old one is trusted, let the new one in, try it, swap the files, and take the old one out. A server's own host key has its own steps.
+  For an SSH key it shows each step with the commands: make a new pair, find where the old one is trusted, let the new one in, try it, swap the files, and take the old one out. It names the scanned servers that [trust the key](#who-trusts-an-ssh-key), with a command for each. A server's own host key has its own steps.
 
 A script knows the old secret only by its hash. It holds the new secrets (base64 hides nothing), so keep it private and delete it afterwards, or tick *Keep the new values out of
 the scripts* and it asks when it runs. Its backup folder, beside the script, holds the old files with the old secrets. Scripts don't change the secret where
@@ -523,6 +523,17 @@ Without `--root`, the gatherer scans what this computer has:
 * A folder such as `/`, `/etc`, `/opt` or someone's whole home folder is never scanned because a configuration names it.
 * On Linux, the current folder is scanned when no website or service is found.
 * For scripts and SQL files elsewhere, add [folders of your own](#a-gatherer-with-its-config-built-in): they are scanned besides everything above. Or name a folder with `--root` for one run, which replaces everything above.
+
+### Who trusts an SSH key
+
+A stolen SSH key is as bad as the servers that let it in. So the gatherer also notes which keys may log in to its computer, for every account: `~/.ssh/authorized_keys`, `authorized_keys2`, Windows' `administrators_authorized_keys`, and
+where else `sshd_config` says they are. It does so whatever folders are scanned. Rekey compares them with the private keys it found:
+
+* The details of a private key and the Markdown report show its public fingerprint, and **Gets in**: each account and server that trusts it.
+* After you replaced a key, they warn while a server still lets the old one in. That server has to be scanned again before it shows that the old key is gone.
+* **Only fingerprints are taken**, the same as `ssh-keygen -l` shows, with the comment behind the key. Of options in front of it, only that there are some: a command there can hold a password. The keys are never tried.
+* **Not known:** computers that weren't scanned, Git servers and other services, accounts the gatherer couldn't read (the host's warnings name them), keys that a program hands out (`AuthorizedKeysCommand`, also a warning), and logins by certificate.
+  An old-style PEM key with a passphrase needs its `.pub` file beside it.
 
 [Remediation scripts](#remediation-scripts) change nearly all of these; private keys, archives and encrypted sections are listed with what to do by hand.
 

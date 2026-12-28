@@ -20,7 +20,7 @@ public sealed record MemberView(CredentialView Credential, string LinkedBy);
 
 public sealed record CredentialDetail(CredentialView Credential, bool Readable, IReadOnlyList<FindingRow> Findings,
     IReadOnlyList<HistoryRow> History, IReadOnlyList<MemberView> Members,
-    IReadOnlyList<ValueChange> Changes, IReadOnlyList<CredentialView> SameValue, IReadOnlyList<FarmDifference> Differences, MachineKeyUse? MachineKey = null);
+    IReadOnlyList<ValueChange> Changes, IReadOnlyList<CredentialView> SameValue, IReadOnlyList<FarmDifference> Differences, MachineKeyUse? MachineKey = null, SshKeyUse? SshKey = null);
 
 public sealed record GroupView(long GroupId, string? Label, string Statuses, IReadOnlyList<CredentialView> Members, IReadOnlyList<string> Reasons);
 
@@ -155,7 +155,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         var sameValue = c.SecretHash is null ? [] : store.ListCredentials(new() { Replacements = true })
             .Where(o => o.Id != id && o.ValueFingerprint == c.ValueFingerprint && (o.GroupId is null || o.GroupId != c.GroupId)).Select(CredentialView.From).ToList();
         return new CredentialDetail(CredentialView.From(c), c.SecretHash is not null, store.FindingsFor(id), store.HistoryFor(id), members, store.ValueChangesFor(id), sameValue,
-            store.FarmViews().SelectMany(f => f.Differences).Where(d => d.Values.Any(v => v.CredentialId == id)).ToList(), store.MachineKeyUseOf(id));
+            store.FarmViews().SelectMany(f => f.Differences).Where(d => d.Values.Any(v => v.CredentialId == id)).ToList(), store.MachineKeyUseOf(id), store.SshKeyUseOf(id));
     });
 
     public Task<IReadOnlyList<long>> SetStatusAsync(IReadOnlyCollection<long> ids, string status, string? note, bool wholeGroup) => Run(() =>

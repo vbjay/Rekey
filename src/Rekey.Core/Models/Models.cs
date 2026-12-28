@@ -40,6 +40,8 @@ public static class FindingKeys
     public const string Inside = "inside";
     /// <summary>The line it starts on.</summary>
     public const string Line = "line";
+    /// <summary>The fingerprint of a private key's public half.</summary>
+    public const string SshKey = "sshKey";
 }
 
 /// <summary>Values of <see cref="CredentialEndpoint.Service"/>.</summary>

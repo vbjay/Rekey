@@ -59,6 +59,8 @@ public sealed class ScanOptions
     public AzureCliRunner? AzureCli { get; init; }
     /// <summary>Where IIS and the .NET Framework keep their configuration. In WSL that of the Windows around it; null without a Windows.</summary>
     public string? WindowsFolder { get; init; } = MachineKeyReader.WindowsHere();
+    /// <summary>Also note which SSH keys may log in to this computer's accounts, whatever folders are scanned. Files of that kind in the scanned folders are always read.</summary>
+    public bool TrustedSshKeys { get; init; }
     public Serilog.ILogger? Log { get; init; }
 }
 
@@ -78,6 +80,8 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         public List<string> Roots { get; } = [];
         public int Seen { get; set; }
         public MachineKeyReader MachineKeys { get; } = new(Options.WindowsFolder);
+        public SshTrustReader SshTrust => _sshTrust ??= new(Errors);
+        private SshTrustReader? _sshTrust;
         /// <summary>What an archive says about other files has nothing to do with the files on this computer.</summary>
         public bool InArchive { get; set; }
     }
@@ -126,6 +130,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
                 foreach (var file in File.Exists(root) ? [root] : EnumerateFiles(root, scan, report: known, ct))
                 {
                     if (known) scan.Seen++;
+                    if (known && SshTrustReader.Knows(file)) scan.SshTrust.Add(file);
                     var analyzers = registry.For(file).Where(a => !a.IsFallback).ToList();
                     if (known != analyzers.Count > 0) continue;
                     if (known) await ScanFileAsync(file, analyzers, scan, ct);
@@ -138,6 +143,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
             await ScanFileAsync(file, registry.For(file).Where(a => !a.IsFallback).ToList(), scan, ct);
         var machineKeySites = scan.MachineKeys.Sites();
         if (scan.MachineKeys.Problem is { } problem && errors.All(x => !SamePath.Equals(x.Path, problem.Path))) errors.Add(problem);
+        if (options.TrustedSshKeys) Spans.Run("read trusted SSH keys", _ => { scan.SshTrust.AddAccounts(); return 0; });
         errors.AddRange(options.EarlierErrors.Where(e => errors.All(x => !SamePath.Equals(x.Path, e.Path))).ToList());
         Took("readFilesMs");
         timings["filesSeen"] = scan.Seen;
@@ -171,6 +177,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         metadata["timings"] = timings;
         metadata["skipped"] = scan.Skipped.ToJson();
         if (machineKeySites.Count > 0) metadata[SiteMachineKeys.Section] = SiteMachineKeys.ToJson(machineKeySites);
+        if (scan.SshTrust.Found is { } trust) metadata[SshTrust.Section] = SshTrust.ToJson(trust);
         foreach (var e in errors) options.Log?.Debug("Not read: {Path}: {Error}", e.Path, e.Message);
 
         return new GatherBundle
@@ -316,6 +323,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
             {
                 var found = analyzer.Analyze(ctx).ToList();
                 if (weigh) found = [.. found.Select(TextSecrets.Weigh).OfType<Finding>()];
+                found = [.. found.Select(f => SshFingerprint.Mark(f, pub => scan.InArchive || !File.Exists(pub) ? null : ReadText(pub, options, [], out _)))];
                 step.With("Findings", found.Count);
                 Add(path, size, lastWrite, analyzer, found, guessed, scan);
             }

@@ -139,7 +139,7 @@ public sealed partial class CredentialStore
 
         bool SameOnFarm(long id, Sighting s, Sighting to)
         {
-            if (KeyVaultCollector.IsVaultPath(s.FilePath) || s.Location != to.Location || s.Location == "file" || PathKey.FileName(s.FilePath) != PathKey.FileName(to.FilePath)) return false;
+            if (KeyVaultCollector.IsVaultPath(s.FilePath) || IsSshKey(s.Kind, s.FilePath) || s.Location != to.Location || s.Location == "file" || PathKey.FileName(s.FilePath) != PathKey.FileName(to.FilePath)) return false;
             if (s.Host.Equals(to.Host, StringComparison.OrdinalIgnoreCase) || !farmOf.TryGetValue(s.Host.ToLowerInvariant(), out var farm) || !farmOf.TryGetValue(to.Host.ToLowerInvariant(), out var its) || farm != its) return false;
             if (state[id].Login is { } a && state[s.CredentialId].Login is { } b && a != b) return false; // another account
             return PathKey.Of(s.FilePath) == PathKey.Of(to.FilePath) || OnlyOne(s) && OnlyOne(to);
