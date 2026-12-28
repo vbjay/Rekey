@@ -56,12 +56,13 @@ public sealed partial class AnalyzerRegistry
     /// The analyzers for a text that none knows by its name: by the name it had before somebody made a copy (web.config.bak), then by how it starts.
     /// Empty when only the analyzer for any text is left.
     /// </summary>
-    public IReadOnlyList<IFileAnalyzer> Recognize(string filePath, string start)
+    /// <returns>ByName: it is a copy of a file that they know.</returns>
+    public (IReadOnlyList<IFileAnalyzer> Analyzers, bool ByName) Recognize(string filePath, string start)
     {
         var name = Path.GetFileName(filePath);
         var before = CopyMark().Replace(name, "");
-        if (before.Length > 0 && before != name && _analyzers.Where(a => !a.IsFallback && a.CanAnalyze(Path.Combine(Path.GetDirectoryName(filePath) ?? "", before))).ToList() is { Count: > 0 } byName) return byName;
-        return _analyzers.FirstOrDefault(a => a.Recognizes(start)) is { } one ? [one] : [];
+        if (before.Length > 0 && before != name && _analyzers.Where(a => !a.IsFallback && a.CanAnalyze(Path.Combine(Path.GetDirectoryName(filePath) ?? "", before))).ToList() is { Count: > 0 } byName) return (byName, true);
+        return (_analyzers.FirstOrDefault(a => a.Recognizes(start)) is { } one ? [one] : [], false);
     }
 
     /// <summary>What people and programs add to the name of a copy: .bak, .old, .20240131, ~, " - Copy".</summary>

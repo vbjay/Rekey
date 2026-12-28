@@ -327,7 +327,7 @@ public class NewAnalyzerTests
         var results = await LargeFileReader.ReadAsync(file, all, about, default, 3000, 1000);
         Assert.InRange(file.BytesRead, bytes.Length, bytes.Length + 70_000); // the start is read twice, to find the encoding
         Assert.Equal(all, results.Select(r => r.Analyzer));
-        Assert.Equal([2, 0, 1, 2], results.Select(r => r.Findings.Count)); // one that fails doesn't stop the others
+        Assert.Equal([2, 0, 2, 2], results.Select(r => r.Findings.Count)); // one that fails doesn't stop the others
         Assert.IsType<InvalidDataException>(results[1].Error);
 
         // Binary: only the analyzers that insist on the file go on, and without one its end isn't read.

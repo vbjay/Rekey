@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text.RegularExpressions;
 using CredRemediation.Core.Models;
 
@@ -48,6 +49,13 @@ public static partial class SecretHeuristics
         "secretsfile", "secretfile", "passwordfile", "tokenfile", "secretarn", "publickeytoken", "cancellationtoken", "maxtoken", "tokenlimit", "tokencount", "tokensper", "tokencache",
         "tokenreplay", "tokenissuer", "tokenaudience", "tokenname", "passwordhint", "passwordlabel", "passwordfield", "passwordprompt", "passwordchar", "usersecretsid", "passwordstrength", "enablepassword", "passwordcomplexity",
     ];
+
+    /// <summary>Every name that <see cref="ClassifyName"/> or <see cref="HintsAtSecret"/> takes has one of these, also when it is written with separators, such as access_key.</summary>
+    internal static readonly SearchValues<string> WordsInNames = SearchValues.Create(
+        ["pass", "pwd", "pw", "secret", "token", "credential", "key", "bearer", "hook", "conn", "auth", "salt", "seed", "signature", "hmac", "jwt", "crypt", "cipher", "api", "sas"], StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>For tests: what names are judged by.</summary>
+    internal static IEnumerable<string> NameTokens => NameRules.Select(r => r.Token).Concat(Hints);
 
     public static string NormalizeName(string name) =>
         new string(name.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
@@ -107,6 +115,37 @@ public static partial class SecretHeuristics
         return v.Length == 0 || v[0] == '$' && v.Length > 1 && (char.IsAsciiLetter(v[1]) || v[1] is '_' or '{' or '(') || v.StartsWith("@(", StringComparison.Ordinal) || v[0] is '%' or '!' && v.Length > 2 && v[^1] == v[0]
                || v[0] == '{' && v[^1] == '}' || v.Contains("$(", StringComparison.Ordinal) || v.Contains("${", StringComparison.Ordinal) || IsPlaceholder(v);
     }
+
+    /// <summary>False for what stands after a word such as "password" in code, translations and manuals, but can't be one. Only for texts where the name alone proves little.</summary>
+    /// <param name="quoted">Without quotes it can also be a variable, a type or the next word of a sentence.</param>
+    public static bool CanBeSecret(string value, bool quoted)
+    {
+        var v = value.Trim();
+        if (v.Length < 4 || ProseOrCode().IsMatch(v) || Version().IsMatch(v)) return false;
+        if (!v.All(c => char.IsLetter(c) || c is '_' or '-' or '.')) return quoted || !(Member().IsMatch(v) || Number().IsMatch(v) || PathOrOption().IsMatch(v)); // it has a digit or a sign
+        // Only letters: "changeme" can be a password. "Passwort", "newPassword" and "user.password" are labels and names.
+        return quoted && v.All(char.IsAsciiLetterLower) && ClassifyName(v) is null && v is not ("string" or "text" or "hidden" or "input" or "required" or "optional" or "field" or "basic" or "object" or "number"
+            or "undefined" or "value" or "enter" or "invalid" or "empty" or "user" or "username" or "login" or "email" or "bearer" or "current" or "confirm" or "show" or "hide" or "reset" or "forgot" or "default" or "boolean" or "integer");
+    }
+
+    /// <summary>True for a value with the mix of characters that a password rule or a generator gives. "_", "-" and "." are in names too, so they prove nothing.</summary>
+    public static bool LooksGenerated(string v) => SecretPatterns.LooksRandom(v)
+        || v.Length >= 8 && (v.Any(char.IsAsciiLetterLower) ? 1 : 0) + (v.Any(char.IsAsciiLetterUpper) ? 1 : 0) + (v.Any(char.IsAsciiDigit) ? 1 : 0) + (v.Any(c => !char.IsLetterOrDigit(c) && c is not ('_' or '-' or '.')) ? 1 : 0) >= 3 && v.Any(char.IsAsciiDigit);
+
+    /// <summary>Things like &lt;b&gt;, a path, a translation key, a format string, a CSS selector.</summary>
+    [GeneratedRegex(@"[<>]|^[/\\.#&*]|^[A-Za-z]:[\\/]|^\w+://|\{\w*\}|%[sd]\b|\\[nrtu]|^[*x.•-]+$|\.\.\.|…|\(\)|=>|==", RegexOptions.CultureInvariant)]
+    private static partial Regex ProseOrCode();
+    /// <summary>request.password, this->pw1, Config::KEY1, _password1</summary>
+    [GeneratedRegex(@"^[A-Za-z_]\w*(?:(?:\.|->|::)[A-Za-z_]\w*)+$|^_\w+$", RegexOptions.CultureInvariant)]
+    private static partial Regex Member();
+    /// <summary>2.0.1, ^1.4.0, 7.9.1-rc.57119</summary>
+    [GeneratedRegex(@"^[v^~=]?\d+(?:\.\d+)+(?:[-.+]?(?:alpha|beta|rc|preview|pre|dev|canary|nightly|final|release|post)[\w.+-]*)?$", RegexOptions.CultureInvariant)]
+    private static partial Regex Version();
+    /// <summary>A date, an address or a version.</summary>
+    [GeneratedRegex(@"^v?\d+(?:[.:/,_-]\d+)+[a-z]?$", RegexOptions.CultureInvariant)]
+    private static partial Regex Number();
+    [GeneratedRegex(@"^(?:--?|\+)|/.*/|\\\w+\\", RegexOptions.CultureInvariant)]
+    private static partial Regex PathOrOption();
 
     /// <summary>What is shown for a secret: how long it is, and nothing of it. Its first characters would help to guess the rest.</summary>
     public static string Mask(int? length) => length is not > 0 ? "" : $"******** ({length} chars)";

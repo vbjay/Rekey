@@ -58,9 +58,10 @@ public sealed partial class SqlScriptAnalyzer : IFileAnalyzer
     [GeneratedRegex(@"(?:@|\bDEFINE\s+|\\set\s+|:setvar\s+)(?<name>\w{2,128})\s*(?:(?:AS\s+)?n?(?:var)?char\s*(?:\(\s*\w+\s*\))?|(?:AS\s+)?sysname)?\s*(?:(?::?=\s*)" + Text + @"|(?<=(?:DEFINE|\\set|:setvar)\s+\w+\s+)=?\s*(?:" + Text + @"|""(?<pw>[^""\r\n]{1,300})""|(?<pw>[^\s'"";]{1,300})))", Options, Limit)]
     private static partial Regex Variable();
 
+    /// <summary>A statement about a login, at the start of a line. The same words in a sentence don't count.</summary>
     public bool Recognizes(string start) => Content().IsMatch(start);
 
-    [GeneratedRegex(@"\b(?:(?:CREATE|ALTER)\s+LOGIN|IDENTIFIED\s+BY|sp_addlogin|sp_addlinkedsrvlogin)\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, 5_000)]
+    [GeneratedRegex(@"^[ \t]*(?:(?:CREATE|ALTER)\s+(?:LOGIN|USER|ROLE)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?\S{1,200}\s+(?:WITH|LOGIN|(?:ENCRYPTED\s+)?PASSWORD|IDENTIFIED)\b|GRANT\s[^;\r\n]{1,300}\sIDENTIFIED\s+BY\b|(?:EXEC(?:UTE)?\s+)?(?:\w+\.){0,2}sp_add(?:login|linkedsrvlogin)\b)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Multiline, 5_000)]
     private static partial Regex Content();
 
     public IEnumerable<Finding> Analyze(FileAnalysisContext ctx)

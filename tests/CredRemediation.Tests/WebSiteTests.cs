@@ -115,7 +115,7 @@ public class WebSiteTests
         Assert.Equal("FakePw5", One("config.inc.php", "<?php $cfg['Servers'][$i]['password'] = 'FakePw5';").Value);
         Assert.Equal("FakePw6", One("db.config.js", "module.exports = { password: \"FakePw6\" }").Value);
         Assert.Empty(In("LoginController.php", "<?php $rules = ['password' => 'required|min:8']; $labels = ['password' => 'Password', 'pwd' => 'Enter your password']; $password = \"$input\"; $password = $_POST['password'];"));
-        Assert.Empty(In("view.js", "x = { password: 'FakePw7' }")); // ordinary code: only known formats
+        Assert.Equal(("FakePw7", CredRemediation.Core.Models.Confidence.Low), One("view.js", "x = { password: 'FakePw7' }") is var guess ? (guess.Value, guess.Confidence) : default); // ordinary code: only its name says so
         Assert.Empty(In(Path.Combine("vendor", "test.php"), "<?php $password = 'FakePw8';"));
         Assert.Empty(In("getty.service", "[Service]\nImportCredential=agetty.*\nLoadCredential=db.password\n"));
         Assert.Equal("FakePw9", One(Path.Combine("sysconfig", "myapp"), "DB_PASSWORD=FakePw9").Value);

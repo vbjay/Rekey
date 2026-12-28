@@ -460,7 +460,9 @@ Built in:
 * `xml`: SSIS packages and `.dtsConfig`, report data sources, publish profiles, Windows answer files, group policy preferences, Tomcat, Maven, Hibernate.
 * `login-file`: `.pgpass`, `.netrc`, `.git-credentials`, `.docker/config.json`, `.htpasswd`, private keys (PEM, SSH, PuTTY). A `.pfx` is reported, not opened.
 * `web-code`: settings in the code of websites: PHP (WordPress, phpMyAdmin, Laravel and others), and Python, Ruby and JavaScript files named for settings, such as `settings.py`. Packages of others (`vendor`, `site-packages`) are left out.
-* `text`: any text that no other analyzer takes, whatever its name: source code, web pages, notes, logs. Only keys with a known format, connection strings, addresses with a password, and passwords on command lines.
+* `text`: any text that no other analyzer takes, whatever its name: source code, web pages, notes, logs. Keys with a known format, connection strings, addresses with a password, passwords on command lines,
+  and what is named a password or key: `password = "x"`, `Password: x`, `the password is x`. The last kind is a guess: labels, variables and versions are left out, and what remains has *low* confidence,
+  or *medium* when it has the mix of characters of a real password. In other people's packages (`vendor`, `site-packages`) names alone don't count.
 * `user-secrets`: `.csproj`/`.vbproj`/`.fsproj`/`Directory.Build.props` with `<UserSecretsId>`. Reads that id's `secrets.json`
   in every user profile. Before analyzing, the gatherer runs `dotnet --list-sdks`; when an SDK is present it also uses
   `dotnet user-secrets list --id <id> --json` for the current user (by id, so no project code is evaluated).

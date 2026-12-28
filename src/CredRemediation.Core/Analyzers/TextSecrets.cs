@@ -49,7 +49,7 @@ public sealed partial class TextSecrets(string analyzer, FileAnalysisContext ctx
         }]);
     }
 
-    /// <summary>Everything that can be recognized in any text. Call it last.</summary>
+    /// <summary>Everything that can be recognized in any text by itself. Call it after what an analyzer finds in its own way.</summary>
     public IReadOnlyList<Finding> AddTheRest()
     {
         AddCommands();
@@ -77,6 +77,62 @@ public sealed partial class TextSecrets(string analyzer, FileAnalysisContext ctx
         if (g.Value.Contains(' ') && !g.Value.Contains('=') && !g.Value.Contains("-----", StringComparison.Ordinal)) return;
         Add(g.Index, name, FindingFactory.FromSetting(analyzer, ctx, name, name, g.Value).Where(f => literal || f.Value is null || !SecretHeuristics.IsVariable(f.Value)));
     }
+
+    /// <summary>
+    /// Passwords and keys that are only known by the name before them, in a text of any kind: password = "x", Password: x, "the password is x". Most such words in
+    /// code and manuals aren't secrets, so values that can't be one are left out, and the rest count as uncertain unless they look like a password.
+    /// </summary>
+    public void AddNamed()
+    {
+        // Quoted ones first, all through the text: they say best where a value ends.
+        foreach (var (from, length) in LinesToSearch())
+            for (var m = Assignment.Match(_text, from, length); m.Success; m = m.NextMatch()) Named(m, m.Groups["literal"].Success ? m.Groups["literal"] : m.Groups["v"], quoted: true);
+        foreach (var (from, length) in LinesToSearch())
+            for (var m = Unquoted.Match(_text, from, length); m.Success; m = m.NextMatch()) Named(m, m.Groups["v"], quoted: false);
+    }
+
+    /// <summary>The lines with a word that a secret's name has. Trying the patterns everywhere takes ten times as long.</summary>
+    private IEnumerable<(int From, int Length)> LinesToSearch()
+    {
+        for (var at = 0; at < _text.Length;)
+        {
+            var hit = _text.AsSpan(at).IndexOfAny(SecretHeuristics.WordsInNames);
+            if (hit < 0) yield break;
+            var from = _text.LastIndexOf('\n', at + hit) + 1;
+            var to = EndOfLine(at + hit);
+            // password =
+            //     "x"
+            while (to < _text.Length && _text.AsSpan(from, to - from).TrimEnd() is [.., '=' or ':']) to = EndOfLine(to + 1);
+            yield return (from, to - from);
+            at = to + 1;
+        }
+
+        int EndOfLine(int i) => i < _text.Length && _text.IndexOf('\n', i) is >= 0 and var end ? end : _text.Length;
+    }
+
+    private void Named(Match m, Group g, bool quoted)
+    {
+        var (name, v) = (m.Groups["name"].Value, g.Value);
+        if (v.Contains(' ') || !New(v) || SecretHeuristics.IsVariable(v) || !SecretHeuristics.CanBeSecret(v, quoted)) return;
+        // "pw" is too short to count as a part of other names.
+        var judged = name.Equals("pw", StringComparison.OrdinalIgnoreCase) ? "pw password" : name;
+        Add(g.Index, name, FindingFactory.FromSetting(analyzer, ctx, name, judged, v).Where(f => f.Value is not null && !SecretHeuristics.IsVariable(f.Value))
+            .Select(Weigh).OfType<Finding>().Select(f => f with { Name = f.Name == judged ? name : f.Name }));
+    }
+
+    /// <summary>For a finding that only its name speaks for, in a text that nobody said is a settings file: how sure it is, or null when it can't be a secret.</summary>
+    public static Finding? Weigh(Finding f)
+    {
+        if (f.Confidence == Confidence.High || f.Value is null) return f;
+        if (!SecretHeuristics.CanBeSecret(f.Value, quoted: true)) return null;
+        if (SecretHeuristics.LooksGenerated(f.Value)) return f with { Confidence = Confidence.Medium };
+        // Keys and tokens come from a generator, so a plain word after such a name is something else. People do make up passwords.
+        return f.Kind is CredentialKind.Password or CredentialKind.ClientSecret ? f with { Confidence = Confidence.Low } : null;
+    }
+
+    /// <summary>The value ends at a space or the end of the line. Code is mostly ruled out by what can't be in it.</summary>
+    [GeneratedRegex("""(?<![\w$/&?-])["']?(?<name>[A-Za-z_][\w.-]{1,60})["']?(?:[ \t]*[:=][ \t]*|[ \t]+is[ \t]*:?[ \t]+)(?<v>[^\s"'`<>(){}\[\],;]{6,200})(?=\s|$)""", Options, SecretPatterns.Limit)]
+    private static partial Regex Unquoted { get; }
 
     [GeneratedRegex("""(?<![\w-])(?:-|\$(?:\w+:)?|env:)?["']?(?<name>[A-Za-z_][\w.:]{1,100})["']?(?:\s*(?:=|:=)\s*|(?<=-\w+)\s+|\s*:\s*)(?:\[\w+\]\s*)?(?:"(?<v>[^"\r\n]{1,2000})"|'(?<literal>[^'\r\n]{1,2000})')""", Options, SecretPatterns.Limit)]
     private static partial Regex Assignment { get; }

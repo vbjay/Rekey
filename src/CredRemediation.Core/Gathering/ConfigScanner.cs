@@ -220,6 +220,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
             await ScanStreamAsync(path, file, head, size, info.LastWriteTimeUtc, scan, ct);
         }
         catch (UnauthorizedAccessException ex) { scan.Errors.Add(new GatherError(path, ex.Message)); } // someone has to know that something may be missing
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { } // gone since, or a link to nothing
         catch (IOException) { scan.Skipped.Add(path, SkippedFiles.InUse, size); }
     }
 
@@ -234,7 +235,8 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
         if (!FileContent.IsText(head)) { scan.Skipped.Add(path, SkippedFiles.NotText, size); return; }
         if (size > scan.Options.MaxFileBytes) { scan.Errors.Add(TooLarge(path, size, scan.Options.MaxFileBytes)); return; }
 
-        var guess = registry.Recognize(path, FileContent.Start(head)).ToList();
+        var (known, copy) = registry.Recognize(path, FileContent.Start(head));
+        var guess = known.ToList();
         var any = registry.ForAnyText(path);
         if (guess.Count == 0 && any is null) { scan.Skipped.Add(path, SkippedFiles.NoAnalyzer, size); return; }
 
@@ -250,7 +252,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
         using var reader = TextEncoding.Open(content);
         var text = await reader.ReadToEndAsync(ct);
         if (!FileContent.IsText(text)) { scan.Skipped.Add(path, SkippedFiles.NotText, size); return; }
-        if (guess.Count > 0 && Analyze(path, text, size, lastWrite, guess, guessed: true, scan)) return;
+        if (guess.Count > 0 && Analyze(path, text, size, lastWrite, guess, guessed: true, scan, weigh: !copy)) return;
         if (any is not null) Analyze(path, text, size, lastWrite, [any], guessed: true, scan);
     }
 
@@ -259,8 +261,9 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
     private static FileStream OpenFile(string path, FileOptions options) => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 128 * 1024, options);
 
     /// <param name="guessed">The analyzers were chosen by content.</param>
+    /// <param name="weigh">Nothing but its look says that this is a settings file.</param>
     /// <returns>False when the text wasn't what it looked like.</returns>
-    private bool Analyze(string path, string content, long size, DateTimeOffset lastWrite, IReadOnlyList<IFileAnalyzer> analyzers, bool guessed, Scan scan)
+    private bool Analyze(string path, string content, long size, DateTimeOffset lastWrite, IReadOnlyList<IFileAnalyzer> analyzers, bool guessed, Scan scan, bool weigh = false)
     {
         var (options, understood) = (scan.Options, true);
         foreach (var analyzer in analyzers)
@@ -286,6 +289,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
             try
             {
                 var found = analyzer.Analyze(ctx).ToList();
+                if (weigh) found = [.. found.Select(TextSecrets.Weigh).OfType<Finding>()];
                 step.With("Findings", found.Count);
                 Add(path, size, lastWrite, analyzer, found, guessed, scan);
             }
