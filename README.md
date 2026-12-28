@@ -237,7 +237,8 @@ credrem folders remove /srv/config --dir C:\credrem
 ```
 
 Every gatherer built afterwards scans them besides the [usual places](#where-it-looks); build older ones again. The list is kept in the database as POSIX paths, the way WSL sees them (`/mnt/c/Windows/SomeCompanyConfig`),
-so one list serves all computers: on Windows `/mnt/c/...` becomes `C:\...` again, and a folder without a drive, such as `/srv/config`, is for Linux only. A computer that doesn't have a folder skips it.
+so one list serves all computers: on Windows `/mnt/c/...` becomes `C:\...` again, and any other path, such as `/srv/config`, is for Linux only and kept exactly as you type it (`/srv/Config` is another folder).
+`/srv/config` never means `C:\srv\config`: add that one too if you need it. A computer that doesn't have a folder skips it.
 One it isn't allowed to read is listed in the bundle. Network folders aren't accepted. A new project keeps the list.
 
 That copy needs no `gatherer.json` and ignores `--config`, `--public-key`, `--key-id` and `CREDGATHER_CONFIG`. The config is signed with the deployment's own key
@@ -276,7 +277,7 @@ Each credential is identified by service + host + port/instance + login + secret
   An equal value alone is never enough: it is reported as possible reuse, here and in the viewers' details panel, for you to judge. Different logins are never linked. Common names such as `ApiKey` or `Password` don't count as a match.
 * `credrem link-setting` finds the same setting on different hosts **whatever its value**: the same key in the same file, in a web farm or not. In another folder it only counts when the name says what it is
   (`Stripe:SecretKey`, not just `Password`) or the hosts are in one web farm. Settings with another login or server are other accounts; the same server under several names is what `link-dns` is for.
-  Paths are compared in one POSIX form, so `C:\inetpub\shop\web.config` and `/mnt/c/inetpub/shop/web.config` in WSL are the same file. What is stored and shown stays the path as the host has it.
+  Paths are compared in one POSIX form, so `C:\inetpub\shop\web.config` and `/mnt/c/inetpub/shop/web.config` in WSL are the same file. Other Linux paths are never translated, and upper and lower case count there: `/srv/App.json` and `/srv/app.json` are two files. What is stored and shown stays the path as the host has it.
   Those with different secrets are proposed with a warning, and only linked when you check them or give `--different-secrets`.
 * Ingest follows the same rule: findings with no login or server are one credential only when the value and setting name match (and the file, for common names). A database from an older version is split up this way as machines are gathered again; links already made stay until you unlink them.
 * `credrem link 3 14 --note "same service account"` / `credrem unlink 3` / `credrem groups`.
