@@ -1,0 +1,111 @@
+#!/bin/sh
+# The part of unlock.sh that needs root; docker-up.sh and docker-reset.sh run it with sudo. Keeps the unlock key sealed to this computer with systemd-creds, and makes a service
+# that unseals it into memory when the computer starts, and opens the encrypted disk, all before Docker.
+# In WSL, Windows encrypts the key first (DPAPI, for the Windows account that runs WSL): a copy of the WSL disk, as 'wsl --export' makes, then doesn't open on another computer.
+# Usage, with the unlock key on the input:  seal.sh key  <unit> <user id> <powershell>          only the key. <powershell> is the path of powershell.exe in WSL, or - elsewhere
+#                                           seal.sh open <unit> <user id> <powershell>          and the disk that is there. Nothing changes when the key doesn't open it
+#                                           seal.sh new  <unit> <user id> <powershell> <size>   and a new, empty disk. Deletes the one that is there
+#        seal.sh forget <unit>    deletes all of it
+set -eu; umask 077
+what="$1"; unit="$2"
+case "$unit" in credrem-unlock-*[!a-z0-9_-]* | credrem-unlock-) echo "error: bad name $unit" >&2; exit 1 ;; credrem-unlock-*) ;; *) echo "error: bad name $unit" >&2; exit 1 ;; esac
+sealed="/etc/credrem/$unit.cred"; service="/etc/systemd/system/$unit.service"; opener="/etc/credrem/$unit.sh"
+store=/var/lib/credrem; disk="$store/$unit.img"; at="$store/$unit"
+
+close_disk() {
+  if mountpoint -q "$at" 2>/dev/null; then umount "$at"; fi
+  if [ -e "/dev/mapper/$unit" ]; then cryptsetup close "$unit"; fi
+}
+if [ "$what" = forget ]; then
+  if [ -e "$service" ]; then systemctl disable --now --quiet "$unit.service"; fi
+  close_disk
+  rm -f "$service" "$sealed" "$opener" "$disk"
+  if [ -d "$at" ]; then rmdir "$at"; fi
+  systemctl daemon-reload
+  exit 0
+fi
+
+user="$3"; windows="$4"
+tmp="$(mktemp -p /run credrem.XXXXXX)"; trap 'rm -f "$tmp" "$tmp.w"' EXIT
+cat > "$tmp"
+mkdir -p /etc/credrem
+case "$what" in
+  open) cryptsetup open --test-passphrase --key-file "$tmp" "$disk" || { echo "error: that key doesn't open the encrypted disk. Nothing was changed." >&2; exit 1; } ;;
+  new)
+    if [ -e "$service" ]; then systemctl stop "$unit.service"; fi
+    close_disk
+    rm -f "$disk"
+    mkdir -p "$store"; chmod 755 "$store"; mkdir -p "$at"
+    truncate -s "$5" "$disk" # takes up only what is used
+    # The key is 256 random bits, so guessing it needs no slowing down.
+    cryptsetup luksFormat -q --type luks2 --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --key-file "$tmp" "$disk"
+    cryptsetup open --key-file "$tmp" "$disk" "$unit"
+    mkfs.ext4 -q -m 0 "/dev/mapper/$unit"
+    mount "/dev/mapper/$unit" "$at"
+    mkdir -m 755 "$at/config" "$at/pgdata" "$at/seqdata"
+    close_disk ;;
+esac
+dpapi() { # Protect or Unprotect, input to output
+  case "$1" in
+    Protect) c='[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($i),$null,"CurrentUser"))' ;;
+    *) c='[Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($i),$null,"CurrentUser"))' ;;
+  esac
+  (cd /mnt/c 2>/dev/null || cd /; "$windows" -NoProfile -NonInteractive -Command "Add-Type -AssemblyName System.Security; \$i=[Console]::In.ReadToEnd().Trim(); $c" | tr -d '\r\n')
+}
+plain="$(cat "$tmp")"
+if [ "$windows" != - ]; then
+  dpapi Protect < "$tmp" > "$tmp.w"; mv "$tmp.w" "$tmp"
+  [ "$(dpapi Unprotect < "$tmp")" = "$plain" ] || { echo "error: Windows could not protect the unlock key." >&2; exit 1; }
+fi
+systemd-creds encrypt --name=unlock "$tmp" "$sealed.new"
+mv "$sealed.new" "$sealed"
+
+{
+  echo '#!/bin/sh'
+  echo "# Written by scripts/seal.sh. The service $unit runs this."
+  echo 'set -eu; umask 077'
+  echo "key=/run/$unit/key; rm -f \$key"
+  if [ "$windows" = - ]; then echo "systemd-creds decrypt --name=unlock $sealed \$key.new"
+  else
+    cat <<WINDOWS
+cd /mnt/c 2>/dev/null || cd /
+for try in \$(seq 15); do # Windows may not be ready when WSL has just started
+  systemd-creds decrypt --name=unlock $sealed - | "$windows" -NoProfile -NonInteractive -Command 'Add-Type -AssemblyName System.Security; [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()),\$null,"CurrentUser"))' | tr -d '\r\n' > \$key.new || true
+  if [ -s \$key.new ]; then break; fi
+  sleep 2
+done
+[ -s \$key.new ] || { echo "Windows didn't open the unlock key. It only does for the Windows account and computer that this was set up on." >&2; exit 1; }
+WINDOWS
+  fi
+  echo "chown $user \$key.new; mv \$key.new \$key"
+  if [ "$what" != key ]; then
+    echo "if ! mountpoint -q $at; then"
+    echo "  [ -e /dev/mapper/$unit ] || cryptsetup open --allow-discards --key-file \$key $disk $unit"
+    echo "  mount -o noatime,discard /dev/mapper/$unit $at"
+    echo 'fi'
+  fi
+} > "$opener"
+stop=""; if [ "$what" != key ]; then stop="ExecStop=+/bin/sh -c \"umount $at && cryptsetup close $unit\""; fi
+cat > "$service" <<UNIT
+[Unit]
+Description=Unlocks the credrem deployment for Docker
+Before=docker.service
+RequiresMountsFor=$store
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=$user
+RuntimeDirectory=$unit
+RuntimeDirectoryMode=0700
+ExecStart=+/bin/sh $opener
+$stop
+
+[Install]
+WantedBy=multi-user.target docker.service
+UNIT
+chmod 644 "$service"
+systemctl daemon-reload
+systemctl enable --quiet "$unit.service"
+systemctl restart "$unit.service"
+[ "$(cat "/run/$unit/key")" = "$plain" ] || { echo "error: the unlock key could not be read back." >&2; exit 1; }

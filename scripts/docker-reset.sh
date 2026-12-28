@@ -12,6 +12,7 @@ for a in "$@"; do case "$a" in --yes | -y) yes=true ;; *) die "unknown option $a
 source="$(realpath "$(dirname "$0")/..")"
 . "$source/scripts/volume.sh"
 . "$source/scripts/unlock.sh"
+sealer="$source/scripts/seal.sh"
 dir="${CREDREM_DIR:-}"
 case "$dir" in "" | /*) ;; *) die "CREDREM_DIR must be a full path" ;; esac
 cd / # away from any compose file or .env, and out of the folder that goes
@@ -51,7 +52,7 @@ done
 viewer="${XDG_DATA_HOME:-$HOME/.local/share}/credrem" # the desktop viewer's log, or an earlier version of it
 settings=""; if [ -z "$dir" ] && grep -qs '^# Settings of the deployment' "$source/.env"; then settings="$source/.env"; fi
 
-sealed=""; if [ -z "$dir" ] && [ -e "/etc/systemd/system/$unlock_unit.service" ]; then sealed="$unlock_unit"; fi
+sealed=""; if [ -z "$dir" ] && { [ -e "/etc/systemd/system/$unlock_unit.service" ] || [ -e "$unlock_disk" ]; }; then sealed="$unlock_unit"; fi
 
 if [ -z "$containers$networks$volumes$images$settings$sealed" ] && [ ! -e "$dir" ] && [ ! -e "$viewer" ]; then echo "Nothing to delete: scripts/docker-up.sh already starts from scratch."; exit 0; fi
 echo "This deletes, for good:"
@@ -59,7 +60,7 @@ if [ -e "$dir" ]; then echo "  Folder:         $dir  (keys, secrets, findings, r
 if [ -n "$containers" ]; then echo "  Containers:     $(docker inspect --format '{{slice .Name 1}}' $containers | paste -sd' ')"; fi
 if [ -n "$volumes" ]; then echo "  Docker volumes: "$volumes"  (${dir:+findings, logs}$([ -n "$dir" ] || echo "keys, secrets, findings, received bundles, gatherers, logs"))"; fi
 if [ -n "$settings" ]; then echo "  Settings:       $settings"; fi
-if [ -n "$sealed" ]; then echo "  Unlock key:     service $sealed  (needs sudo)"; fi
+if [ -n "$sealed" ]; then echo "  Encryption:     service $sealed, its key and encrypted disk  (needs sudo)"; fi
 if [ -n "$images" ]; then echo "  Images:         "$images; fi
 if [ -e "$viewer" ]; then echo "  Desktop viewer: $viewer"; fi
 echo "Bundles made for this deployment can never be opened again, and gatherers made by it stop working."

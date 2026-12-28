@@ -18,6 +18,7 @@ One command builds everything, sets up a deployment and starts it. Nothing else 
 * [Choosing a database](#choosing-a-database)
 * [Everyday commands](#everyday-commands)
 * [Updating](#updating)
+* [Encrypted volumes](#encrypted-volumes)
 * [Backup and restore](#backup-and-restore)
 * [Starting over](#starting-over)
 * [How the containers are locked down](#how-the-containers-are-locked-down)
@@ -159,7 +160,8 @@ Settings are variables. For the first run, put them in front of the command; aft
 | `INTAKE_GUI` | `web` | `none` turns the web viewer off. |
 | `SEQ_REPLICAS`, `DB_REPLICAS` | `1` | Set by setup when Seq or PostgreSQL isn't wanted; don't change them by hand. |
 | `CREDREM_MEMORY`, `CREDREM_DB_MEMORY`, `CREDREM_SEQ_MEMORY` | `3g`, `2g`, `2g` | The most memory the intake and the API (each), PostgreSQL and Seq may use. Building a gatherer needs most of the 3 GB. |
-| `CREDREM_LOCK` | (empty) | `off`: don't [lock the keys](#locked-keys) to this computer. |
+| `CREDREM_LOCK` | (empty) | `off`: don't [encrypt the volumes](#encrypted-volumes) or lock the keys. |
+| `CREDREM_DISK_SIZE` | `64G` | The most the encrypted disk may hold. First run only. |
 | `CREDREM_UNLOCK` | set by `scripts/docker-up.sh` | Where the unlock key is in memory. |
 | `CREDREM_LOG_LEVEL` | (empty) | `Debug` or `Verbose` shows more in `docker compose logs`. A deployment made before this setting needs setup run again once. |
 
@@ -556,31 +558,35 @@ Check that `credrem.sql` ends with `PostgreSQL database dump complete`. Only the
 
 Behind a proxy that opens HTTPS, give the build its certificate: `docker build --secret id=extra_ca,src=proxy-ca.crt --target intake -t credrem/intake:latest .`
 
-## Locked keys
+## Encrypted volumes
 
-The volume with the keys holds two files that open everything: the database key (`db_key.txt`) and the password of the key that opens bundles (`key_password.txt`). `scripts/docker-up.sh` locks both to this computer:
+`scripts/docker-up.sh` puts the three volumes of a new deployment (keys and config, PostgreSQL, Seq) on an encrypted disk: a LUKS image, `/var/lib/credrem/credrem-unlock-credrem.img`. Docker, `docker compose` and tools that browse volumes see ordinary volumes while it is open.
 
-1. It makes a random unlock key, and `systemd-creds` seals that to the computer: with its TPM chip if it has one, otherwise with a key file that only root can read. WSL has no TPM.
-2. A small service, `credrem-unlock-credrem`, puts the unlock key in memory (`/run`) when Linux starts, before Docker. The containers read it from there.
-3. The two files are encrypted with it.
+* **The unlock key** is random. `systemd-creds` seals it to the computer: with its TPM chip if it has one, otherwise with a key file that only root can read.
+* **In WSL only**, which has no TPM, Windows encrypts it first (DPAPI). Only your Windows account on this computer can undo that.
+* **A service**, `credrem-unlock-credrem`, unseals it into memory and opens the disk whenever Linux starts, before Docker. There is nothing to type after `wsl --shutdown` or a restart of Windows.
+* **Two files are locked once more** with the same key: the database key (`db_key.txt`) and the password of the key that opens bundles (`key_password.txt`). So a backup of the volumes is of no use without it either.
 
-This asks for `sudo` once. After a restart there is nothing to type. It needs systemd; without it, or without `sudo`, the script says that the keys are not locked and goes on. `CREDREM_LOCK=off` in `.env` turns it off for a deployment that isn't locked yet.
+It needs systemd and `cryptsetup` (`sudo apt install cryptsetup-bin`), and asks for `sudo` once. The image grows with what is in it, up to 64 GB; `CREDREM_DISK_SIZE=200G` before the first run allows more. `CREDREM_LOCK=off` goes on without encryption.
 
-**Save the unlock key with your backup, not on this computer.** Without it nobody can open the findings after a new installation of Linux, a lost disk, or (with a TPM) some firmware changes:
+**Save the unlock key with your backup, not on this computer.** Without it nobody can open the findings after a new installation of Linux or Windows, a lost disk, a Windows password that an administrator reset, or (with a TPM) some firmware changes:
 
 ```sh
 cat /run/credrem-unlock-credrem/key
 ```
 
-| Someone has | Can they read the secrets that were found? |
+| Someone has | Can they read the deployment? |
 | --- | --- |
-| a copy of the Docker volumes, or a backup | no |
-| the whole disk, with a TPM in the computer | no, only on that computer |
-| the whole disk without a TPM, such as a copy of the WSL disk | yes: the key file is on it. Encrypt the disk (BitLocker) |
-| root or Docker access on the running computer | yes |
+| a backup of the volumes, made as below | Not the secrets that were found, or the bundles. Host names, logins, paths and tokens, yes |
+| a copy of the WSL disk, such as from `wsl --export`, on another computer or Windows account | no |
+| the disk of a Linux computer with a TPM | no, only in that computer |
+| the disk of a Linux computer without a TPM | yes: the key file is on it. Encrypt that disk |
+| your Windows account, root, or Docker access on the running computer | yes |
 
-Not locked: host names, logins and paths in PostgreSQL, the logs in Seq, viewer configs and upload tokens, and the keys that sign gatherer configs. Files that were there before the lock can leave traces on the disk. A deployment in a folder (`CREDREM_DIR`) and one with plain
-`docker run` are not locked.
+Volumes from before, and those that `docker compose up` makes without the script, are not encrypted, and can't be where they are; the script then locks only the two files. To change that, start over with `scripts/docker-reset.sh`, or [move them](#backup-and-restore). A deployment in a
+folder (`CREDREM_DIR`) and one with plain `docker run` are not encrypted.
+
+After `docker compose down -v`, the disk with the deleted deployment is still there, encrypted. The next `scripts/docker-up.sh` asks whether to delete it or use it again; `scripts/docker-reset.sh` deletes it at once.
 
 ## Backup and restore
 
@@ -594,23 +600,24 @@ docker run --rm --user 0 --entrypoint tar -v credrem_config:/deploy:ro credrem/i
 docker compose start intake api
 ```
 
-When the keys are [locked](#locked-keys), save the unlock key as well, in another place than these files. If they aren't locked, these two files open everything. Either way, store them encrypted, off this computer, and delete them here. With SQLite, the findings are already in the second one. For a deployment in a folder, save that folder instead of the volume.
+Save the [unlock key](#encrypted-volumes) as well, in another place than these files. Without encrypted volumes, these two files open everything. Either way, store them encrypted, off this computer, and delete them here. With SQLite, the findings are already in the second one. For a deployment in a folder, save that folder instead of the volume.
 
 To restore, on a computer without a deployment (see [Starting over](#starting-over)), after `docker compose build intake`:
 
 ```sh
+scripts/docker-up.sh --prepare           # makes encrypted volumes. Give it the unlock key from the backup
 docker compose run --rm -T --no-deps --entrypoint tar setup xzpf - -C /deploy < credrem-config.tgz
 docker compose up -d --wait db
 docker compose exec -T db psql -q -v ON_ERROR_STOP=1 -U credrem credrem < credrem.sql
 ```
 
-Then run `scripts/docker-up.sh`. If the keys were locked, it asks for the unlock key and seals it to the new computer. Do that before the second command above when the database container doesn't start.
+Then run `scripts/docker-up.sh`.
 
 With `docker run`, stop the container and save its one volume the same way: `-v credrem:/deploy`.
 
 ## Starting over
 
-`docker compose down -v` deletes the containers and all their volumes: keys, secrets, config, findings and logs. The next `scripts/docker-up.sh` makes a new deployment, with the ports still in `.env`.
+`docker compose down -v` deletes the containers and all their volumes: keys, secrets, config, findings and logs ([encrypted ones](#encrypted-volumes) stay on their disk until you say so). The next `scripts/docker-up.sh` makes a new deployment, with the ports still in `.env`.
 
 To delete the images, the settings in `.env` and leftovers too, as if it had never run:
 
@@ -647,7 +654,7 @@ Start with `docker compose ps -a` and `docker compose logs setup intake api web`
 | `belongs to user X, not Y` | Use `scripts/docker-up.sh`, which writes the right user to `.env`, or set `CREDREM_UID` and `CREDREM_GID`. |
 | `was set up for port X, not Y` | `.env` has other settings than the deployment. Delete it and run `scripts/docker-up.sh`, which writes it again. For a folder, run compose in that folder. |
 | `is on a Windows drive` | Leave `CREDREM_DIR` out, or choose a folder inside WSL. File permissions don't protect the keys on `/mnt/c`. |
-| `The keys of this deployment are locked` or `bind source path does not exist: /run/credrem-unlock-...` | The unlock key isn't in memory. Run `scripts/docker-up.sh`. `systemctl status credrem-unlock-credrem` says why its service didn't run. |
+| `The keys of this deployment are locked`, or `no such file` or `does not exist` for `/run/credrem-unlock-...` or `/var/lib/credrem/...` | The encrypted disk isn't open. Run `scripts/docker-up.sh`. `systemctl status credrem-unlock-credrem` says why its service didn't run. |
 | `port is already allocated` | Another program has it. Choose another port with `scripts/setup.sh`, see above. |
 | The viewer says 401 | The link was used already, is older than 15 minutes, or the viewer was started again. Get a new one with `docker compose exec intake get-viewer`. |
 | `The web viewer has not started` | It is still starting or has stopped: `docker compose logs web`. |

@@ -109,7 +109,7 @@ At the intake:
 ## Operator checklist
 
 - [ ] Run `credrem setup` on a clean analyst machine, never on a system under investigation.
-- [ ] Copy `secrets/` and `keys/` to encrypted offline storage. With Docker, also save the [unlock key](docker.md#locked-keys), apart from them. Losing `db_key.txt`, `key_password.txt` or `credrem.key.pem` makes everything unreadable.
+- [ ] Copy `secrets/` and `keys/` to encrypted offline storage. With Docker, also save the [unlock key](docker.md#encrypted-volumes), apart from them. Losing `db_key.txt`, `key_password.txt` or `credrem.key.pem` makes everything unreadable.
 - [ ] Keep a firewall in front of the intake, and never publish its port to the internet.
 - [ ] Decide whether scanned computers may contact public time servers. If not, use `credrem setup --no-timestamp`.
 - [ ] Make one gatherer config per batch or site, and revoke its token when that batch is done.
@@ -132,7 +132,7 @@ At the intake:
 * **Behind NAT, a reverse proxy or Docker Desktop** the intake sees the forwarder's address, not the sender's. The address check then warns, or in Docker leaves the sender out.
 * **Not code-signed.** The built-in config is signed, but Windows can't tell who made the program. Compare the SHA-256 shown when it was built.
 * **Secrets in memory.** They are held until the bundle is encrypted, and .NET can't guarantee they are wiped.
-* **Docker's volumes.** `scripts/docker-up.sh` locks the database key and the password of the bundle key to the computer (`systemd-creds`), so a copy of the volumes doesn't open the findings. Root on the running computer still can, and so can a copy of the whole disk when there is no TPM, as in WSL. See [Locked keys](docker.md#locked-keys).
+* **Docker's volumes** are on an encrypted disk whose key is sealed to the computer (`systemd-creds`, and in WSL also Windows DPAPI). Root, Docker access, or your Windows account on the running computer still open them, and so does the disk of a Linux computer without a TPM. See [Encrypted volumes](docker.md#encrypted-volumes).
 * **Metadata in clear on server databases**, and so by default with Docker. Use SQLite (`--provider Sqlite`) or server-side encryption if host names and logins matter.
 * **SQLCipher** comes from a community build; Zetetic's supported package is the safer choice for production.
 * **Names in gatherers.** The config inside the gatherer names who made it and on which computer (user, machine, FQDN), so anyone who can read that file on a target sees them. These names are for tracing, not proof.

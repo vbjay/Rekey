@@ -4,14 +4,16 @@
 # Extra options go to 'docker compose up'. Once a day it looks for newer versions of Seq, PostgreSQL and the .NET images.
 # Usage: scripts/docker-up.sh            start and show the links
 #        scripts/docker-up.sh --open     open them all: web viewer and log viewer in the browser, and the desktop viewer. Then show the links, with a new one for the web viewer
+#        scripts/docker-up.sh --prepare  only make the encrypted volumes, to put a backup in them ('Backup and restore' in docs/docker.md)
 #        scripts/docker-up.sh -i         (--interactive) then stay in this terminal, like 'credrem serve': shows what happens and takes commands; ? lists them
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source="$PWD"
-open=false; interactive=false; args=()
+open=false; interactive=false; prepare=""; args=()
 for a in "$@"; do
   case "$a" in
     --open) open=true ;;
+    --prepare) prepare=prepare ;;
     -i | --interactive) interactive=true ;;
     *) args+=("$a") ;;
   esac
@@ -72,7 +74,9 @@ else
   fi
   if [ ! -f .env ] && has_volume "$configvol"; then save_env; fi # another copy of the source set it up
   use_my_ids
-  prepare_unlock
+  if [ -n "$prepare" ] && has_volume "$configvol"; then echo "error: there is a deployment already (volume $configvol)." >&2; exit 1; fi
+  prepare_unlock $prepare
+  if [ -n "$prepare" ]; then keep_unlock; echo "The volumes are ready."; exit 0; fi
 fi
 started="$(date +%s)"
 # Compose looks for a newer Seq and PostgreSQL once a day. It stops when that fails, though nothing is lost without them.
