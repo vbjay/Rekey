@@ -73,9 +73,14 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         Assert.All(alone, c => Assert.Equal(1, c.HostCount));
         Assert.Empty(alone.Select(c => c.GroupId).OfType<long>().Intersect(store.ListCredentials(new() { Host = Demo.FarmHosts[0] }).Select(c => c.GroupId).OfType<long>()));
 
-        var plan = store.PlanRemediation([.. store.ListCredentials().Select(c => c.Id)], false);
+        // Someone got into the first. What only the others have stays as it is.
+        Demo.Judge(store);
+        Assert.All(store.ListCredentials(new() { Host = Demo.Compromised }), c => Assert.Equal(CredentialStatus.NeedsRotation, c.Status));
+        Assert.All(store.ListCredentials(new() { Host = Demo.Alone }), c => Assert.Equal(CredentialStatus.NotExposed, c.Status));
+        Assert.Equal(Demo.FarmHosts[1], Assert.Single(store.WithinReach()).Host);
+        var plan = store.PlanRemediation(Demo.ToRotate(store), false);
         var scripts = store.MakeRemediation(Demo.Entries(plan));
-        Assert.Equal(Demo.Hosts, scripts.Select(s => s.Host).Order(StringComparer.Ordinal));
+        Assert.Equal(Demo.FarmHosts, scripts.Select(s => s.Host).Order(StringComparer.Ordinal));
         foreach (var s in scripts)
         {
             Directory.Delete(dir.File("srv"));
@@ -93,9 +98,11 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         var before = plan.Items.SelectMany(i => i.CredentialIds).ToHashSet();
         Assert.All(store.ListCredentials().Where(c => before.Contains(c.Id)), c => Assert.Equal((c.DisplayName, CredentialStatus.Rotated), (c.DisplayName, c.Status)));
         Assert.Empty(Assert.Single(store.FarmViews()).Differences);
-        Assert.Equal(2, Trust(CredentialStatus.Rotated).Count);
-        Assert.All(Trust(CredentialStatus.Rotated), t => Assert.Empty(t.Use.Trusted));
-        Assert.Equal(2, Trust(CredentialStatus.Current).Count(t => t.Use.Trusted.Count == 1));
+        Assert.Empty(Assert.Single(Trust(CredentialStatus.Rotated)).Use.Trusted);
+        Assert.Equal(Demo.FarmHosts[1], Assert.Single(Assert.Single(Trust(CredentialStatus.Current)).Use.Trusted).Host);
+        Assert.Equal(Demo.FarmHosts[1], Assert.Single(Trust(CredentialStatus.NotExposed)).Host);
+        Assert.Empty(store.WithinReach());
+        Assert.All(store.ListCredentials(new() { Host = Demo.Alone }), c => Assert.Equal(CredentialStatus.NotExposed, c.Status));
     }
 
     [Fact]

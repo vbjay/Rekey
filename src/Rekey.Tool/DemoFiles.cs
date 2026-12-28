@@ -62,7 +62,7 @@ internal static partial class DemoFiles
         var samples = Path.Combine(folders[Demo.FarmHosts[0]], "samples");
         WriteArchive(samples, newValue());
         File.Copy(Path.Combine(samples, Archive), Path.Combine(folders[Demo.FarmHosts[1]], "samples", Archive), overwrite: true);
-        foreach (var host in Demo.FarmHosts) MakeKey(Path.Combine(folders[host], "samples"), host);
+        MakeKey(samples, Demo.Compromised); // the key of the other host was never on it
         TrustEachOther(folders[Demo.FarmHosts[0]], folders[Demo.FarmHosts[1]]);
         return [KeyFile, Archive];
     }

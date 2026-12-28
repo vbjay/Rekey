@@ -17,7 +17,7 @@ internal static class Demo
 
     /// <summary>The first two are the web farm.</summary>
     internal static readonly IReadOnlyList<string> Hosts = ["demo-1", "demo-2", "demo-3"], FarmHosts = ["demo-1", "demo-2"];
-    internal const string Farm = "demo-farm", Alone = "demo-3";
+    internal const string Farm = "demo-farm", Alone = "demo-3", Compromised = "demo-1";
 
     public static async Task<int> RunAsync(string dir, string? url, bool mix, bool approve, bool yes, CancellationToken ct)
     {
@@ -92,21 +92,22 @@ internal static class Demo
             Console.WriteLine("\nWhere the SSH keys that were found get in:\n");
             foreach (var c in Rows(store))
                 if (store.SshKeyUseOf(c.Id) is { } key) Console.WriteLine($"   #{c.Id} on {string.Join(", ", store.FindingsFor(c.Id).Select(f => f.Host).Distinct())}: {key.Text}");
+            Judge(store);
         }
         Console.WriteLine($"""
 
             The findings are in the viewers now. Take your time to look around: 'Group by what a machine key is for' shows the farm's keys linked
             across its two hosts, and those of {Alone} on their own.
             """);
-        if (!await AskAsync("Make up a new value for each credential, and a remediation script for each host that puts them in the files?", yes, ct)) return false;
+        if (!await AskAsync("Make up a new value for each credential that needs rotation, and a remediation script for each host that has them?", yes, ct)) return false;
 
         Dictionary<long, string> before;
         List<(DemoHost Host, string File)> scripts = [];
         using (var store = Setup.OpenStore(d))
         {
             before = Rows(store).ToDictionary(c => c.Id, c => c.Status);
-            var plan = store.PlanRemediation(before.Keys, wholeGroup: false);
-            Console.WriteLine($"\n5. A script for each host. {plan.Manual.Count} places are left for a person: no script can change a private key or an archive. The scripts say what to do there.");
+            var plan = store.PlanRemediation(ToRotate(store), wholeGroup: false);
+            Console.WriteLine($"\n6. A script for each host that needs one. {plan.Manual.Count} places are left for a person: no script can change a private key or an archive. The scripts say what to do there.");
             foreach (var script in store.MakeRemediation(Entries(plan)))
             {
                 var host = hosts.Single(h => h.Name.Equals(script.Host, StringComparison.OrdinalIgnoreCase));
@@ -119,11 +120,11 @@ internal static class Demo
         if (await RunScriptsAsync(scripts, "", ct) is { } bad) throw new InvalidOperationException($"The dry run on {bad}, so nothing was changed; what it says above is why.");
         if (!await AskAsync("Run the scripts for real? The demo then also does what is left by hand, as you would.", yes, ct)) return false;
 
-        Console.WriteLine("\n6. The change.");
+        Console.WriteLine("\n7. The change.");
         if (await RunScriptsAsync(scripts, " --apply", ct) is { } failed) throw new InvalidOperationException($"The script on {failed}; what it says above is why.");
-        Console.WriteLine($"\nBy hand on {string.Join(" and ", FarmHosts)}: {string.Join(", ", DemoFiles.ChangeByHand(hosts.ToDictionary(h => h.Name, h => h.Folder), NewValue))}\nEach has a new SSH key, and lets in the other's new one instead of the old.");
+        Console.WriteLine($"\nBy hand on {string.Join(" and ", FarmHosts)}: {string.Join(", ", DemoFiles.ChangeByHand(hosts.ToDictionary(h => h.Name, h => h.Folder), NewValue))}\n{Compromised} has a new SSH key, and {FarmHosts[1]} lets that one in instead of the old.");
 
-        Console.WriteLine("\n7. The gatherers scan again, and the intake compares.\n");
+        Console.WriteLine("\n8. The gatherers scan again, and the intake compares.\n");
         await ScanAsync(hosts, ct);
         Console.WriteLine();
         using (var store = Setup.OpenStore(d))
@@ -131,11 +132,26 @@ internal static class Demo
             var after = Rows(store).Where(c => before.ContainsKey(c.Id)).ToList();
             Output.Table(["ID", "CREDENTIAL", "HOSTS", "BEFORE", "NOW"], after.Select(c => (IReadOnlyList<string?>)[c.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), c.DisplayName,
                 c.HostCount.ToString(System.Globalization.CultureInfo.InvariantCulture), before[c.Id], c.Status]));
-            Console.WriteLine($"{after.Count(c => c.Status == CredentialStatus.Rotated)} of {after.Count} are rotated.\n\nWhat still differs in the web farm:\n");
+            Console.WriteLine($"{after.Count(c => c.Status == CredentialStatus.Rotated)} of the {before.Values.Count(s => s == CredentialStatus.NeedsRotation)} that needed it are rotated. {after.Count(c => c.Status == CredentialStatus.NotExposed)} were never on {Compromised}, and stay as they are.\n\nWhat still differs in the web farm:\n");
             ShowDifferences(store);
         }
         return true;
     }
+
+    /// <summary>The story of the demo: someone got into one of the servers, and not into the others.</summary>
+    internal static void Judge(CredentialStore store)
+    {
+        store.JudgeHosts([Compromised], HostVerdict.Compromised);
+        store.JudgeHosts([.. Hosts.Where(h => h != Compromised)], HostVerdict.NotCompromised);
+        var rows = Rows(store);
+        Console.WriteLine($"\n5. Say someone got into {Compromised}, and not into the others. It is marked as compromised now, and that decides what needs rotation:\n");
+        Output.Table(["HOST", "COMPROMISED", "TO ROTATE", "NOT EXPOSED"], store.ListHosts().Where(h => Hosts.Contains(h.MachineName)).Select(h => (h, On: store.ListCredentials(new() { Host = h.MachineName }))).Select(x => (IReadOnlyList<string?>)[
+            x.h.MachineName, x.h.VerdictText, $"{x.On.Count(c => c.Status == CredentialStatus.NeedsRotation)}", $"{x.On.Count(c => c.Status == CredentialStatus.NotExposed)}"]));
+        Console.WriteLine($"\n{rows.Count(c => c.Status == CredentialStatus.NeedsRotation)} of {rows.Count} credentials need rotation. {FarmHosts[1]} uses many of the same, so it gets new ones too.");
+        foreach (var w in store.WithinReach()) Console.WriteLine($"⚠ {w.Host} is within reach: {string.Join("; ", w.Ways)}.");
+    }
+
+    internal static List<long> ToRotate(CredentialStore store) => [.. Rows(store).Where(c => c.Status == CredentialStatus.NeedsRotation).Select(c => c.Id)];
 
     private static List<CredentialRow> Rows(CredentialStore store) => [.. Hosts.SelectMany(h => store.ListCredentials(new() { Host = h })).DistinctBy(c => c.Id).OrderBy(c => c.Id)];
 

@@ -76,9 +76,10 @@ This starts everything, opens the desktop viewer, and shows the links of the web
 2. It builds the Linux gatherer once and copies it to the three servers.
 3. It allows the three servers to send, and runs the gatherer on all of them at the same time.
 4. It links `demo-1` and `demo-2` as the web farm `demo-farm`, and shows the warning about their machine keys, and where their SSH keys get in. Then it waits, so you can look around in the viewers.
-5. When you say so, it makes up a new value for each credential and a remediation script for each server, and does a dry run on each.
-6. When you say so, it runs the scripts for real. A script can't change the private key and the zip file, so the demo does those as you would by hand.
-7. It scans all three again, shows each credential's status before and now, and what still differs in the web farm: nothing.
+5. It marks `demo-1` as compromised and the other two as not. That decides what needs rotation: all that was on `demo-1`, also where `demo-2` uses it, and nothing on `demo-3`. `demo-2` gets a warning, because an SSH key from `demo-1` gets in there.
+6. When you say so, it makes up a new value for each credential that needs rotation and a remediation script for `demo-1` and `demo-2`, and does a dry run on each.
+7. When you say so, it runs the scripts for real. A script can't change the private key and the zip file, so the demo does those as you would by hand.
+8. It scans all three again, shows each credential's status before and now, and what still differs in the web farm: nothing.
 
 | Option | What it does |
 |---|---|
