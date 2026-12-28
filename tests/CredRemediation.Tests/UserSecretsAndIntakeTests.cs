@@ -115,6 +115,7 @@ public class IntakeEndToEndTests
         await WaitForPort(port, cts.Token);
 
         var bundle = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false });
+        Setup.AllowHosts(dir.Path, [bundle.Host.MachineName, Environment.MachineName], []);
         using var pub = BundleKeys.LoadPublic(config.PublicKeyPem);
         var bytes = BundleSerializer.Write(bundle, pub, config.UploadToken);
 
@@ -159,6 +160,15 @@ public class IntakeEndToEndTests
         Assert.Contains("a different computer", answer.Reason);
         Assert.Equal(0, Setup.Accept(dir.Path, impostor.BundleId.ToString()));
         Assert.False(File.Exists(held) || File.Exists(held + ".error.txt"));
+
+        // 'credgather --resend': what was loaded isn't sent again, the rest is, and the copies here go once the intake has them.
+        var left = Directory.CreateDirectory(Path.Combine(dir.Path, "left")).FullName;
+        var unsent = Forged(Environment.MachineName, now) with { Findings = [], Host = impostor.Host };
+        File.WriteAllBytes(Path.Combine(left, "loaded.credbundle"), bytes);
+        File.WriteAllBytes(Path.Combine(left, "unsent.credbundle"), BundleSerializer.Write(unsent, pub, config.UploadToken));
+        Assert.Equal(0, await Gatherer.BundleSender.ResendAsync(config, left, keep: false, Serilog.Core.Logger.None, cts.Token));
+        Assert.Empty(Directory.GetFiles(left));
+        Assert.True(File.Exists(Path.Combine(deploy.Inbox, "processed", $"{unsent.BundleId}.credbundle")));
 
         // An upload must be signed with the token that sends it.
         Assert.Equal(422, await Send(BundleSerializer.Write(Forged(Environment.MachineName, now), pub)));
@@ -244,6 +254,8 @@ public class IntakeEndToEndTests
             Assert.True(run.Exit == exit, run.Output);
             Assert.Equal(left, run.Left);
         }
+        Check(await Gather("WEB01"), 9, both); // nobody is allowed yet
+        Setup.AllowHosts(dir.Path, ["WEB01", "WEB02"], []);
         Check(await Gather("WEB01"), 0, []);
         Check(await Gather("WEB01", "--no-delete-after-upload"), 0, both);
         Check(await Gather("WEB01", "--no-upload"), 0, both);

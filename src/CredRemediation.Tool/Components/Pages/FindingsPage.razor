@@ -25,8 +25,8 @@
                 <button @onclick="@(() => ArrangeAsync("all", "side"))">All panels beside the list</button>
                 <button @onclick="@(() => ArrangeAsync("all", "hide"))">Hide all panels at the edges</button>
                 <hr />
-                <button @onclick="@(() => LayoutAsync("both", "tab", "left"))">Project and DNS and linking as tabs</button>
-                <button @onclick="@(() => LayoutAsync("both", "tab", "right"))">Details and Remediation as tabs</button>
+                <button @onclick="@(() => LayoutAsync("both", "tab", "left"))">Left panels as tabs</button>
+                <button @onclick="@(() => LayoutAsync("both", "tab", "right"))">Right panels as tabs</button>
                 <hr />
                 <button disabled="@(_link.Away.Count == 0)" @onclick="@(() => ArrangeAsync("home"))">Close all popped-out tabs</button>
                 <button @onclick="@(() => ArrangeAsync("reset"))">Reset layout</button>
@@ -122,7 +122,7 @@
             <button @onclick="UndoAsync" disabled="@(Viewer.NextUndo is null)">@UndoText</button>
             @foreach (var away in _link.Away)
             {
-                <span class="popped" @key="away">@(away == PanelKind.Linking ? "DNS and linking" : away) is in its own tab. <button data-pop-out="@away">Go to it</button> <button @onclick="() => _link.AskPutBack(away)">Put back</button></span>
+                <span class="popped" @key="away">@away.Title() is in its own tab. <button data-pop-out="@away">Go to it</button> <button @onclick="() => _link.AskPutBack(away)">Put back</button></span>
             }
             <span class="muted" role="status">@_notice</span>
         </div>
@@ -207,6 +207,7 @@
     <div class="part" data-part="Hosts">
     @if (Shows("Hosts"))
     {
+            @if (_allowed != AllowedHosts.None) { <p class="@(_allowed.NotListed.Count > 0 || _allowed.Hosts.Count == 0 ? "allowed-hosts attention" : "allowed-hosts")" role="status">@_allowed.Text</p> }
             <div class="list">
                 <table>
                     <thead><tr><th>Machine</th><th>FQDN</th><th>Credentials</th><th>Bundles</th><th>Last gathered</th></tr></thead>
@@ -217,12 +218,14 @@
                                 <td>@h.MachineName</td><td>@h.Fqdn</td><td>@h.Credentials</td><td>@h.Bundles</td><td>@h.LastSeen</td>
                             </tr>
                         }
+                        @foreach (var name in _allowed.Waiting) { <tr class="waiting"><td>@name</td><td colspan="3"></td><td>waiting for its first bundle</td></tr> }
                     </tbody>
                 </table>
             </div>
     }
     </div>
     <div class="part" data-part="Project">@if (Shows("Project")) { <ProjectPanel Link="_link" /> }</div>
+    <div class="part" data-part="Allowed" data-title="Allowed hosts">@if (Shows("Allowed")) { <AllowedPanel Link="_link" /> }</div>
     <div class="part" data-part="Linking" data-title="DNS and linking">@if (Shows("Linking")) { <LinkingPanel Link="_link" /> }</div>
     <div class="part" data-part="Details"><div class="detail">@if (Shows("Details") && _link.ShowsHost) { <HostDetails Link="_link" /> } else if (Shows("Details")) { <CredentialDetails Link="_link" ShowRemediation="@(() => ShowPartAsync("Remediation"))" /> }</div></div>
     <div class="part" data-part="Remediation"><div class="detail">@if (Shows("Remediation")) { <RemediationPanel Link="_link" /> }</div></div>
@@ -241,6 +244,7 @@
     private SummaryView? _summary;
     private IReadOnlyList<CredentialView> _credentials = [];
     private IReadOnlyList<HostRow> _hosts = [];
+    private AllowedHosts _allowed = AllowedHosts.None;
     private IReadOnlyList<GroupView> _groups = [];
     private readonly HashSet<long> _checked = [];
     private readonly HashSet<string> _collapsed = [];
@@ -297,6 +301,7 @@
         _summary = await Viewer.SummaryAsync();
         if (_generation != Viewer.Generation) { _generation = Viewer.Generation; DropSelections(); }
         _hosts = await Viewer.HostsAsync();
+        _allowed = await Viewer.AllowedHostsAsync();
         _queue = await Viewer.QueueAsync();
         _warnings = await Viewer.WarningsAsync();
         await LoadTabAsync();
@@ -321,7 +326,8 @@
     protected override void OnInitialized()
     {
         _link = Links.Alone();
-        _warningLinks = new(EventCallback.Factory.Create<long>(this, OpenCredentialAsync), EventCallback.Factory.Create<string>(this, OpenHostAsync));
+        _warningLinks = new(EventCallback.Factory.Create<long>(this, OpenCredentialAsync), EventCallback.Factory.Create<string>(this, OpenHostAsync),
+            EventCallback.Factory.Create<string>(this, host => Guard(async () => { await Viewer.AddAllowedHostsAsync([host]); await RefreshAsync(); })));
     }
 
     private async Task OpenHostAsync(string machine)

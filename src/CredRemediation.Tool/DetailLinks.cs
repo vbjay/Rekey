@@ -40,6 +40,7 @@ public sealed class ListLink(IFindings viewer)
 
     internal ProjectInput Project { get; } = new();
     internal LinkingInput Linking { get; } = new();
+    internal AllowedInput Allowed { get; } = new();
 
     /// <summary>Something above changed, or the data did.</summary>
     public event Action? Changed;
@@ -80,8 +81,13 @@ public sealed class ListLink(IFindings viewer)
     internal bool Unused { get { lock (_gate) return Lists == 0 && _tabs.Values.All(n => n == 0); } }
 }
 
+internal static class PanelKinds
+{
+    public static string Title(this PanelKind panel) => panel switch { PanelKind.Linking => "DNS and linking", PanelKind.Allowed => "Allowed hosts", _ => panel.ToString() };
+}
+
 /// <summary>The panels that can be in a browser tab of their own.</summary>
-public enum PanelKind { Details, Remediation, Project, Linking }
+public enum PanelKind { Details, Remediation, Project, Allowed, Linking }
 
 /// <summary>What is typed, built or announced on the Project panel.</summary>
 internal sealed class ProjectInput
@@ -108,6 +114,14 @@ internal sealed class ProjectInput
     public string BuiltName { get; set; } = "";
     public string BuiltRuntime { get; set; } = "";
     public GathererMade? Built { get; set; }
+}
+
+/// <summary>What is typed or announced on the Allowed hosts panel.</summary>
+internal sealed class AllowedInput
+{
+    public bool Busy { get; set; }
+    public string? Notice { get; set; }
+    public string Names { get; set; } = "";
 }
 
 /// <summary>What is typed, previewed or announced on the DNS and linking panel.</summary>

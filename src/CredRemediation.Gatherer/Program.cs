@@ -18,6 +18,7 @@ var noUploadOpt = new Option<bool>("--no-upload") { Description = "With --config
 var timeOpt = new Option<bool>("--timestamp") { Description = "Have a time server confirm when this bundle was made, also when the config doesn't ask for it: the config's time server, otherwise the public ones on the internet (DigiCert, GlobalSign, Sectigo). They get hashes only." };
 var noTimeOpt = new Option<bool>("--no-timestamp") { Description = "Contact no time server in this run, whatever the config says. The intake then holds the bundle if you carry it by hand and it expects timestamps." };
 var keepOpt = new Option<bool>("--no-delete-after-upload") { Description = "Keep the local bundle after the intake has loaded it. Normally it is deleted then; it always stays when it wasn't sent, or the intake holds it or hasn't said." };
+var resendOpt = new Option<string?>("--resend") { Arity = ArgumentArity.ZeroOrOne, Description = "Scan nothing; send bundles that are still here once more, after the intake held or missed them. Give a bundle or a folder; without one, the 'bundles' folder under the current folder." };
 var keyIdOpt = new Option<string?>("--key-id") { Description = "Expected key id printed by 'credrem keygen'. The run stops if the public key file does not match (protects against a swapped key file on this machine)." };
 var noDnsOpt = new Option<bool>("--no-dns") { Description = "Do not resolve server names found in the configs." };
 var suffixOpt = new Option<string[]>("--dns-suffix")
@@ -48,7 +49,7 @@ var hostNameOpt = new Option<string?>("--host-name") { Description = "Machine na
 
 var cmd = new RootCommand("Credential Remediation Gatherer: finds the credentials in this machine's config files that need changing, and puts them in one encrypted bundle for 'credrem ingest'. --about explains more.")
 {
-    rootsOpt, outOpt, configOpt, keyOpt, keyIdOpt, noUploadOpt, keepOpt, timeOpt, noTimeOpt, noDnsOpt, suffixOpt, noLinksOpt, analyzerOpt, listOpt, aboutOpt, maxMbOpt, quietOpt, verboseOpt, hostNameOpt, cliSecretsOpt, vaultOpt, allVaultsOpt, subscriptionOpt,
+    rootsOpt, outOpt, configOpt, keyOpt, keyIdOpt, noUploadOpt, keepOpt, resendOpt, timeOpt, noTimeOpt, noDnsOpt, suffixOpt, noLinksOpt, analyzerOpt, listOpt, aboutOpt, maxMbOpt, quietOpt, verboseOpt, hostNameOpt, cliSecretsOpt, vaultOpt, allVaultsOpt, subscriptionOpt,
 };
 
 cmd.SetAction(async (parse, ct) =>
@@ -136,6 +137,17 @@ cmd.SetAction(async (parse, ct) =>
     {
         Console.Error.WriteLine("Stopping, nothing was gathered: --out must be a folder on this machine, not a network path.");
         return 7;
+    }
+
+    if (parse.GetResult(resendOpt) is not null)
+    {
+        if (config?.IntakeUrl is null || parse.GetValue(noUploadOpt))
+        {
+            Console.Error.WriteLine("--resend needs a config that names an intake, and no --no-upload.");
+            return 2;
+        }
+        using var steps = CredRemediation.Core.Logging.Logs.ForGatherer(parse.GetValue(quietOpt), parse.GetValue(verboseOpt));
+        return await BundleSender.ResendAsync(config, parse.GetValue(resendOpt) ?? "bundles", parse.GetValue(keepOpt), steps, ct);
     }
 
     var only = parse.GetValue(analyzerOpt) ?? [];
@@ -251,43 +263,9 @@ cmd.SetAction(async (parse, ct) =>
     Console.WriteLine($"SHA-256:   {hash}  (also in {Path.GetFileName(outPath)}.sha256; send it separately to verify on intake)");
 
     if (config?.IntakeUrl is null || parse.GetValue(noUploadOpt)) return done;
-    var (reached, alsoTried) = await IntakeFinder.FindAsync(config, log, ct);
-    Console.WriteLine($"Uploading to {reached.IntakeUrl} ...{(reached == config ? "" : $" (from here, that is {config.IntakeUrl})")}");
-    config = reached;
-    var result = await BundleUploader.UploadAsync(config, outPath, log, ct);
-    if (!result.Ok)
-    {
-        Console.Error.WriteLine($"Upload FAILED ({(result.StatusCode == 0 ? "no response" : result.StatusCode.ToString())}): {result.Message}");
-        if (result.StatusCode == 0 && alsoTried.Count > 0)
-            Console.Error.WriteLine($"  Also tried {string.Join(" and ", alsoTried.Select(u => u.GetLeftPart(UriPartial.Authority)))}. Is the intake running, and does the firewall of its computer let this port in?");
-        Console.Error.WriteLine($"The encrypted bundle is still at {Path.GetFullPath(outPath)}; copy it to the intake inbox by hand.");
-        return 4;
-    }
-    Console.WriteLine("Uploaded:  the intake received it and is checking it ...");
-    var (state, reason) = await BundleUploader.WaitForResultAsync(config, bundle.BundleId, TimeSpan.FromSeconds(30), ct);
-    if (state == BundleState.Held)
-    {
-        Console.Error.WriteLine($"HELD:      the intake received it but did not load it. {PlainText.OneLine((reason ?? "").Replace("NOT LOADED: ", ""))}");
-        return 9; // the local copy stays
-    }
-    Console.WriteLine(state == BundleState.Loaded ? "Loaded:    the findings are in the intake's database."
-        : $"           It hasn't said yet whether it loaded it. {(state == BundleState.Pending ? reason : null) ?? "If it doesn't, the viewer shows why."}");
-    if (parse.GetValue(keepOpt) || state != BundleState.Loaded)
-    {
-        Console.WriteLine($"Kept:      {Path.GetFullPath(outPath)}");
-        return done;
-    }
-    try
-    {
-        File.Delete(outPath);
-        File.Delete(outPath + ".sha256");
-        Console.WriteLine("Deleted:   the local copy, since the intake has it (--no-delete-after-upload keeps it)");
-    }
-    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-    {
-        Console.Error.WriteLine($"WARNING: the bundle was loaded, but its local copy couldn't be deleted: {ex.Message}");
-    }
-    return done;
+    var (reached, alsoTried) = await BundleSender.FindAsync(config, log, ct);
+    var sent = await BundleSender.SendAsync(reached, alsoTried, outPath, bundle.BundleId, parse.GetValue(keepOpt), log, ct);
+    return sent == 0 ? done : sent;
 });
 
 return await cmd.Parse(args).InvokeAsync();

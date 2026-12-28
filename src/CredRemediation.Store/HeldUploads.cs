@@ -7,7 +7,8 @@ namespace CredRemediation.Store;
 /// <summary>A bundle that arrived but was not loaded.</summary>
 /// <param name="Host">The computer the bundle says it is from; null when it can't be read. That may be the very thing in doubt.</param>
 /// <param name="AcceptCommand">Loads it anyway, when a person may decide that.</param>
-public sealed record HeldUpload(string File, DateTime ArrivedUtc, string? Host, string Reason, string? AcceptCommand);
+/// <param name="NotListed">Its computer isn't on the list of allowed hosts, so adding it there may be all it needs.</param>
+public sealed record HeldUpload(string File, DateTime ArrivedUtc, string? Host, string Reason, string? AcceptCommand, bool NotListed = false);
 
 /// <summary>What the intake put in inbox/failed, so the viewers can say why an upload isn't among the findings.</summary>
 public static class HeldUploads
@@ -45,6 +46,35 @@ public static class HeldUploads
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new InvalidOperationException($"{shown.File} can't be deleted: {ex.Message}", ex); }
     }
 
+    /// <summary>Why a bundle from a computer nobody allowed is held.</summary>
+    public const string NotAllowed = "its computer isn't on the list of allowed hosts";
+
+    /// <summary>
+    /// After the list of allowed hosts changed: puts the bundles held because of it back in the inbox, so they needn't be sent again. The intake checks them from the start.
+    /// Returns how many.
+    /// </summary>
+    public static int Retry(string inbox, IReadOnlyCollection<string> allowed)
+    {
+        var folder = Path.Combine(inbox, "failed");
+        if (!Directory.Exists(folder)) return 0;
+        var count = 0;
+        foreach (var f in new DirectoryInfo(folder).GetFiles("*.credbundle"))
+        {
+            if (!Reason(f.FullName + ".error.txt").Contains(NotAllowed, StringComparison.Ordinal) || Host(f) is not { } host) continue;
+            if (!allowed.Any(n => AllowedHosts.CanBe(n, host))) continue;
+            try
+            {
+                var to = BundleQueue.FreeName(inbox, f.Name);
+                if (File.Exists(f.FullName + ".sha256")) File.Move(f.FullName + ".sha256", to + ".sha256", overwrite: true);
+                File.Move(f.FullName, to);
+                File.Delete(f.FullName + ".error.txt");
+                count++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new InvalidOperationException($"The list was saved, but {f.Name} can't be put back in the inbox: {ex.Message}", ex); }
+        }
+        return count;
+    }
+
     private const string NotLoaded = "NOT LOADED: ", Accept = "If you know where it came from, accept it: ";
 
     private static HeldUpload Describe(FileInfo f)
@@ -53,7 +83,7 @@ public static class HeldUploads
         if (reason.StartsWith(NotLoaded, StringComparison.Ordinal)) reason = reason[NotLoaded.Length..];
         if (reason.Length > 0) reason = char.ToUpperInvariant(reason[0]) + reason[1..];
         var at = reason.IndexOf(Accept, StringComparison.Ordinal);
-        return new HeldUpload(f.Name, f.LastWriteTimeUtc, Host(f), at < 0 ? reason : reason[..at].TrimEnd(), at < 0 ? null : reason[(at + Accept.Length)..].Trim());
+        return new HeldUpload(f.Name, f.LastWriteTimeUtc, Host(f), at < 0 ? reason : reason[..at].TrimEnd(), at < 0 ? null : reason[(at + Accept.Length)..].Trim(), reason.Contains(NotAllowed, StringComparison.Ordinal));
     }
 
     // The viewers ask every few seconds, and a bundle can be large.

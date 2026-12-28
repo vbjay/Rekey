@@ -12,7 +12,7 @@ The gatherer runs on machines that may still have an attacker on them, so nothin
 | --- | --- | --- | --- |
 | Secrets in a bundle | Target machine, then in transit | An attacker on the target, or anyone on the way, reads them | Encrypted on write to the analyst's RSA-4096 public key (AES-256-GCM payload). The gatherer has no plaintext option and holds no key that can decrypt. |
 | Bundle integrity | In transit | A bundle is altered or swapped | The GCM tag covers payload and header, the upload token signs the whole file (HMAC), and a SHA-256 is compared on arrival. |
-| Bundle origin | The intake | One server reports for another, for example to mark its secrets as rotated | Each bundle carries a fingerprint of its computer. A known name with another fingerprint is held until a person accepts it. |
+| Bundle origin | The intake | One server reports for another, for example to mark its secrets as rotated | Each bundle carries a fingerprint of its computer. A known name with another fingerprint is held until a person accepts it. So is every name that isn't on the list of allowed hosts, which starts empty. |
 | Bundle date | The intake | An old or future-dated bundle outranks real ones | Uploads must be dated within 15 minutes of the intake's clock, or carry timestamps from a time server you trust. |
 | Private key | Analyst side only | Theft opens every bundle | Password-protected PKCS#8 (AES-256, PBKDF2-SHA256, 600,000 rounds), readable by its owner only, never copied to targets. |
 | Findings database | Analyst side | Disk theft, backups, shared drives | SQLite: the whole file is encrypted with SQLCipher. Every engine: secret values are encrypted by credrem under a data key that only the database key unlocks. |
@@ -71,10 +71,11 @@ At the intake:
 
 * **Upload-only tokens**, one per batch. Only their hash is stored. A stolen one can send, never read.
 * **Revoking works everywhere.** A revoked token can't upload, and bundles it signed are not loaded from the inbox either. Nobody can wave that through.
-* **Held, not dropped.** Unsigned bundles, unknown tokens, unconfirmed dates and changed computers wait in `inbox/failed/` with the reason, shown in both viewers. `credrem accept` loads one.
+* **Held, not dropped.** Unsigned bundles, unknown tokens, unconfirmed dates, changed computers and hosts that aren't allowed wait in `inbox/failed/` with the reason, shown in both viewers. `credrem accept` loads one.
 * **Limits.** 30 uploads per minute per address, 64 MB per bundle (`maxBundleMegabytes`). Uploads go straight to disk and are checked and loaded one at a time. The number of findings in a bundle isn't limited. In Docker every container has a memory limit.
 * **Read as a stream.** A bundle is encrypted in pieces of 64 KB, each checked before it is used; a missing, swapped, repeated or cut-off piece is noticed. It is unpacked and loaded one entry at a time, and one entry may be 16 MB at most, so a small file that unpacks to gigabytes doesn't fill the memory. Everything goes into one database transaction: when anything is wrong, even at the very end, nothing of the bundle stays.
 * **Checked before opened.** The first line of an upload names its key and token; when they are wrong, the rest isn't received. The intake then checks the hash, signature, dates and computer, and only then moves the bundle to `inbox/processing/` and loads it.
+* **Compared with the network.** The sender's address and the DNS answer for its name are compared with the addresses in the bundle. A difference is a warning, not a refusal. Names in bundles that are held or refused are never looked up.
 * **No crash loop.** A bundle that was being loaded both times the intake stopped is held, and the ones behind it load.
 * **Separation.** The request handler only writes files to the inbox. It uses neither the private key nor the database.
 
@@ -113,6 +114,7 @@ At the intake:
 - [ ] Make one gatherer config per batch or site, and revoke its token when that batch is done.
 - [ ] Note the config key id that setup shows, and check that the gatherer shows the same one on each server.
 - [ ] Run the gatherer as administrator or root, so every profile, site and program behind a web port is readable. The viewers warn about a host where it wasn't.
+- [ ] List the computers you will scan as allowed hosts before the first one reports, and look at who is still missing at the end.
 - [ ] Look at held bundles before accepting them: is there a reason that computer changed?
 - [ ] Review with secrets masked. Share the Markdown report, not a CSV with secrets.
 - [ ] Before ticking a credential that remediation left out, check on that host that it really uses the login.
@@ -124,9 +126,9 @@ At the intake:
 
 * **A bundle can fill the disk.** Nothing limits how much one bundle, or one token, adds to the database. Someone with a stolen upload token can use that until it is revoked. Watch the free space.
 * **A compromised target can lie about itself.** Treat findings as a floor, not a complete list. One that already held the real old secret gets the new one too: clean up the host before rotating.
-* **Fingerprints can be copied** by someone who already read those values on that computer, and a name is free until its real computer has reported once.
+* **Fingerprints can be copied** by someone who already read those values on that computer, and a name is free until its real computer has reported once. The list of allowed hosts narrows that to the names on it.
 * **The source code can be changed.** Someone who builds their own version, or carries a bundle off the machine themselves, isn't stopped by the private-network rule.
-* **Behind NAT, a reverse proxy or Docker Desktop** the intake sees the forwarder's address, not the sender's.
+* **Behind NAT, a reverse proxy or Docker Desktop** the intake sees the forwarder's address, not the sender's. The address check then warns, or in Docker leaves the sender out.
 * **Not code-signed.** The built-in config is signed, but Windows can't tell who made the program. Compare the SHA-256 shown when it was built.
 * **Secrets in memory.** They are held until the bundle is encrypted, and .NET can't guarantee they are wiped.
 * **Metadata in clear on server databases**, and so by default with Docker. Use SQLite (`--provider Sqlite`) or server-side encryption if host names and logins matter.

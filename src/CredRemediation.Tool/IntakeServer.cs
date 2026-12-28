@@ -133,7 +133,7 @@ internal static class IntakeServer
         using var store = CredentialStore.Open(cfg.Provider, dbTarget, dbKey, createIfMissing: true);
         var pem = File.ReadAllText(cfg.PrivateKey);
         BundleKeys.LoadPrivate(pem, keyPassword).Dispose();
-        var intake = new Intake(store, () => BundleKeys.LoadPrivate(pem, keyPassword), cfg.StoreSecretValues, () => UploadToken.Load(cfg.UploadTokensFile), cfg.TimestampCertificates);
+        var intake = new Intake(store, () => BundleKeys.LoadPrivate(pem, keyPassword), cfg.StoreSecretValues, () => UploadToken.Load(cfg.UploadTokensFile), cfg.TimestampCertificates, Arrival.LookUp);
 
         var secrets = new KnownSecrets().Add(dbKey, keyPassword, tlsPassword);
         if (cfg.Provider != StoreProvider.Sqlite) secrets.AddConnectionString(dbTarget);
@@ -242,8 +242,8 @@ internal static class IntakeServer
     }
 
     /// <summary>What gatherers talk to. Kept apart from the listener, so tests can call it without opening a port.</summary>
-    /// <param name="uploaded">Told the hash and name of each file accepted here, before the watcher can see the file.</param>
-    internal static void MapEndpoints(WebApplication app, IntakeConfig cfg, string inbox, string expectedKeyId, Action<string, string> uploaded, Serilog.ILogger log)
+    /// <param name="uploaded">Told the hash, name and sender of each file accepted here, before the watcher can see the file.</param>
+    internal static void MapEndpoints(WebApplication app, IntakeConfig cfg, string inbox, string expectedKeyId, Action<string, string, IPAddress?> uploaded, Serilog.ILogger log)
     {
         var refused = log.Audit("Refuse").ForContext("Outcome", "Refused");
         var oneAtATime = new SemaphoreSlim(1); // so the same bundle sent twice at once is still seen as the same
@@ -324,14 +324,16 @@ internal static class IntakeServer
 
                 // Whether it really is that machine is checked when the bundle is decrypted (Intake.IngestFile).
                 var machine = Printable(env.Host);
-                if (DateProblem(env, cfg.TimestampCertificates) is { } wrongDate)
+                var name = $"{env.BundleId}.credbundle";
+                var held = Path.Combine(inbox, "failed", name);
+                var again = IsSame(held, hash); // 'credgather --resend': it was in time when it came first
+                if (!again && DateProblem(env, cfg.TimestampCertificates) is { } wrongDate)
                 {
                     refused.Warning("upload refused from {Remote}: bundle for '{Host}' is dated {GatheredAt:u}", remote, machine, env.GatheredAtUtc);
                     return Results.Json(new { message = wrongDate }, statusCode: 422);
                 }
 
                 System.Diagnostics.Activity.Current?.With("BundleId", env.BundleId).With("Host", machine).With("TokenName", sender.Name).With("Bytes", bytes);
-                var name = $"{env.BundleId}.credbundle";
                 if (new[] { "", BundleQueue.Processing, "processed" }.Any(folder => File.Exists(Path.Combine(inbox, folder, name))))
                 {
                     log.Audit("Upload").ForContext("Outcome", "AlreadyReceived").Information("bundle {BundleId} from {Remote} (host {Host}, token '{TokenName}') was already here", env.BundleId, remote, machine, sender.Name);
@@ -340,7 +342,8 @@ internal static class IntakeServer
 
                 using var saving = Spans.Start("save upload").With("Bytes", bytes);
                 await File.WriteAllTextAsync(Path.Combine(inbox, name + ".sha256"), $"{hash}  {name}\n", http.RequestAborted);
-                uploaded(hash, name);
+                uploaded(hash, name, http.Connection.RemoteIpAddress);
+                if (again) foreach (var old in new[] { held + ".error.txt", held + ".sha256", held }) File.Delete(old); // this one takes its place
                 BundleQueue.Add(tmp, Path.Combine(inbox, name));
                 log.Audit("Upload").ForContext("Outcome", "Received").Information("received bundle {BundleId} from {Remote} (host {Host}, token '{TokenName}', {Bytes} bytes, sha256 {Sha256Start}…)",
                     env.BundleId, remote, machine, sender.Name, bytes, hash[..16]);
@@ -352,6 +355,12 @@ internal static class IntakeServer
                 File.Delete(tmp); // still there when it was refused or cut off
             }
         }).RequireRateLimiting("upload");
+    }
+
+    private static bool IsSame(string file, string hash)
+    {
+        try { return File.Exists(file) && BundleSerializer.ReadEnvelope(file).FileHash == hash; }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException) { return false; }
     }
 
     /// <summary>What was read from the start of an upload, and the first line of it.</summary>

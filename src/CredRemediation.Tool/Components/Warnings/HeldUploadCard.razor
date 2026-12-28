@@ -1,5 +1,10 @@
 @inherits WarningCard<HeldUploadWarning>
 <div class="warning-top"><strong>@(Item.Upload.Host ?? "Unknown host")</strong><span class="tag">Not loaded</span><time>@Item.AtUtc.ToString("u")</time></div>
 <p>@Item.Upload.Reason</p>
-@if (Item.Upload.AcceptCommand is { } command) { <p>If you know where it came from, accept it:</p><code>@command</code> }
+@if (Item.Upload is { NotListed: true, Host: { } host })
+{
+    <p>If bundles may come from it, add it. This bundle is then loaded, unless something else is wrong with it.</p>
+    <button @onclick="() => Links!.AllowHost.InvokeAsync(host)">Add to allowed hosts</button>
+}
+else if (Item.Upload.AcceptCommand is { } command) { <p>If you know where it came from, accept it:</p><code>@command</code> }
 <small>@Item.Upload.File</small>

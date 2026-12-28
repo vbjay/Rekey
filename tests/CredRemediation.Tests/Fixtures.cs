@@ -102,11 +102,16 @@ public sealed class MemoryIntakeFixture : IAsyncLifetime
     public Task<BundleUploader.UploadResult> SendAsync(GathererConfig config, byte[] bundle) =>
         BundleUploader.UploadAsync(config, bundle, "t", Log.Logger, attempts: 1, http: Http);
 
-    /// <summary>The sample files, scanned.</summary>
-    public Task<Core.Models.GatherBundle> ScanAsync() => new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions
+    /// <summary>The sample files, scanned, on a computer that may send them.</summary>
+    public async Task<Core.Models.GatherBundle> ScanAsync()
     {
-        Roots = [TestHelpers.SamplesDir], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off, Log = Log.Logger,
-    });
+        var bundle = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions
+        {
+            Roots = [TestHelpers.SamplesDir], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off, Log = Log.Logger,
+        });
+        Store.AddAllowedHosts([bundle.Host.MachineName]);
+        return bundle;
+    }
 
     public async Task DisposeAsync()
     {

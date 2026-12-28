@@ -116,7 +116,7 @@ public sealed class MainWindow : Window
 
         _space = new Workspace([("Credentials", CredentialsTab()), ("Groups", GroupsTab()), ("Hosts", HostsTab())], 
             [
-                new(ProjectSection, PanelOf(ProjectSection, ProjectCards(), Look.Side), Left: true), new(DnsSection, PanelOf(DnsSection, DnsCards(), Look.Side), Left: true),
+                new(ProjectSection, PanelOf(ProjectSection, ProjectCards(), Look.Side), Left: true), new(AllowedSection, PanelOf(AllowedSection, AllowedCards(), Look.Side), Left: true), new(DnsSection, PanelOf(DnsSection, DnsCards(), Look.Side), Left: true),
                 new(Details, PanelOf(Details, new Panel { Children = { _detail, _hostDetail } }), Left: false), new(Remediation, PanelOf(Remediation, _remediation), Left: false),
             ], Icon) { Margin = new Thickness(12, 8, 12, 12) };
         Avalonia.Automation.AutomationProperties.SetName(_queueBar, "Bundles done");
@@ -252,14 +252,14 @@ public sealed class MainWindow : Window
     {
         // _space is made after this menu.
         MenuItem Item(string text, Action go) { var m = new MenuItem { Header = text }; m.Click += (_, _) => go(); return m; }
-        void Tabs(string first, string second) { PlacePanel(first, PanelPlace.Tab); PlacePanel(second, PanelPlace.Tab); _space.Show(first); }
+        void Tabs(params string[] names) { foreach (var n in names) PlacePanel(n, PanelPlace.Tab); _space.Show(names[0]); }
         var close = Item("Close all popped-out windows", PutBackPanels);
         var menu = new MenuFlyout
         {
             Items =
             {
                 Item("All panels as tabs", TabPanels), Item("All panels beside the list", ShowPanels), Item("Hide all panels at the edges", HidePanels),
-                new Separator(), Item("Project and DNS and linking as tabs", () => Tabs(ProjectSection, DnsSection)), Item("Details and Remediation as tabs", () => Tabs(Details, Remediation)),
+                new Separator(), Item("Left panels as tabs", () => Tabs(ProjectSection, AllowedSection, DnsSection)), Item("Right panels as tabs", () => Tabs(Details, Remediation)),
                 new Separator(), close, Item("Reset layout", ResetLayout),
             },
         };
@@ -485,8 +485,54 @@ public sealed class MainWindow : Window
         _metadataPart.Content = new StackPanel { Spacing = 8, Children = { Row(_expandAll, _collapseAll, _metadataAsText), _metadataTree, _metadataScroll } };
         ShowMetadata();
         var list = Surface(_hostsGrid);
-        list.Margin = new Thickness(12);
-        return list;
+        return new DockPanel { Margin = new Thickness(12), VerticalSpacing = 8, Children = { Dock(_allowedLine, Avalonia.Controls.Dock.Top), list } };
+    }
+
+    private readonly TextBlock _allowedLine = new() { TextWrapping = TextWrapping.Wrap, FontSize = 13, IsVisible = false };
+    private readonly TextBlock _allowedText = Muted("");
+    private readonly TextBox _allow = new() { AcceptsReturn = true, MinHeight = 70, MaxHeight = 160, PlaceholderText = "web01\nsql02.corp.example.com" };
+    private readonly ListBox _allowedList = new() { MaxHeight = 220, Background = Brushes.Transparent };
+    private Button? _allowReported, _disallow;
+    private AllowedHosts _allowed = AllowedHosts.None;
+
+    private readonly TextBlock _allowedNotice = new() { TextWrapping = TextWrapping.Wrap, Foreground = Look.Good, Background = Look.GoodPanel, Padding = new Thickness(12, 9), FontSize = 13, IsVisible = false };
+    private void AllowedNotice(string text) => (_allowedNotice.Text, _allowedNotice.IsVisible) = (text, text.Length > 0);
+
+    private StackPanel AllowedCards()
+    {
+        _allowedList.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<AllowedHost>((h, _) => h is null ? null : TwoLines(h.Name, h.Machine is null ? "waiting" : "reported"));
+        async Task Add(IReadOnlyCollection<string> names) { var again = await _viewer.AddAllowedHostsAsync(names); await RefreshAsync(); AllowedNotice("Allowed hosts saved." + AllowedHosts.Retried(again)); }
+        _allowReported = Wide(Btn("Add those that already reported", () => Add(_allowed.NotListed)));
+        _disallow = Wide(Btn("Remove selected host", async () =>
+        {
+            if (_allowedList.SelectedItem is not AllowedHost h) return;
+            await _viewer.RemoveAllowedHostAsync(h.Name);
+            await RefreshAsync();
+            AllowedNotice($"{h.Name} removed. Its next bundle is held.");
+        }));
+        return new StackPanel
+        {
+            Margin = new Thickness(12), Spacing = 12, MaxWidth = 620,
+            Children =
+            {
+                _allowedNotice,
+                Card("Add hosts", _allow, Wide(Btn("Add hosts", async () => { await Add([_allow.Text ?? ""]); _allow.Text = ""; }, accent: true)), _allowReported,
+                    Muted("One per line. A short name fits that computer in any domain, a full name only that one. Bundles from computers that are not on the list are held.")),
+                Card("Allowed hosts", _allowedText, _allowedList, _disallow),
+            },
+        };
+    }
+
+    private void ShowAllowed(AllowedHosts e)
+    {
+        if (!e.Hosts.SequenceEqual(_allowed.Hosts)) _allowedList.ItemsSource = e.Hosts; // an unchanged list keeps its selection
+        _allowed = e;
+        _allowedLine.Text = _allowedText.Text = e.Text;
+        _allowedLine.Foreground = e.NotListed.Count > 0 || e.Hosts.Count == 0 ? Look.Status(CredentialStatus.NeedsRotation).Text : Look.Ink;
+        _allowedLine.IsVisible = true;
+        _allowedList.IsVisible = e.Hosts.Count > 0;
+        if (_allowReported is not null) _allowReported.IsVisible = e.NotListed.Count > 0;
+        if (_disallow is not null) _disallow.IsVisible = e.Hosts.Count > 0;
     }
 
     // The Details panel is about a credential or a host, whichever was picked last.
@@ -574,9 +620,9 @@ public sealed class MainWindow : Window
 
     private static TextBox Secret(string hint) => new() { PlaceholderText = hint, PasswordChar = '•' };
 
-    private const string ProjectSection = "Project", DnsSection = "DNS and linking";
+    private const string ProjectSection = "Project", AllowedSection = "Allowed hosts", DnsSection = "DNS and linking";
 
-    /// <summary>Shows a panel, "Project" or "DNS and linking"; null hides all panels at the edges (also used by the headless render test).</summary>
+    /// <summary>Shows a panel, "Project", "Allowed hosts" or "DNS and linking"; null hides all panels at the edges (also used by the headless render test).</summary>
     public async Task ShowSideAsync(string? section)
     {
         if (section is null) { _space.HidePanels(); return; }
@@ -736,6 +782,7 @@ public sealed class MainWindow : Window
         _hostsGrid.SelectedItem = hosts.FirstOrDefault(h => h.MachineName == openHost);
         ShowQueue(await _viewer.QueueAsync());
         ShowWarnings(await _viewer.WarningsAsync());
+        ShowAllowed(await _viewer.AllowedHostsAsync());
         await LoadProjectAsync(s);
         await LoadDnsAsync();
         await LoadTabAsync();
@@ -771,7 +818,7 @@ public sealed class MainWindow : Window
             {
                 try { await _viewer.CloseWarningAsync(w); }
                 finally { ShowWarnings(await _viewer.WarningsAsync()); }
-            }));
+            }), host => Guard(async () => { await _viewer.AddAllowedHostsAsync([host]); await RefreshAsync(); }));
         var cards = new WrapPanel();
         cards.Children.AddRange(list.Newest.Select(make.Card));
         var rows = new StackPanel { Children = { cards } };

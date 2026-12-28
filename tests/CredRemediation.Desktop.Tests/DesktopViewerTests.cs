@@ -108,6 +108,7 @@ public class DesktopViewerTests
         store.Ingest(Of(-1));
         store.SetStatus([store.ListCredentials().Single(c => c.Name == "Smtp:Password" && c.SecretValue == "fake-not-real-1").Id], CredentialStatus.Rotated, null);
         store.Ingest(Of(1));
+        store.AddAllowedHosts(["web02", "sql01.corp.test", "app07"]);
         Directory.CreateDirectory(Path.Combine(dir, "failed"));
         // Three bundles in the queue, one of them being loaded, after two others.
         foreach (var id in new[] { "4b0b1f0e-5a55-4a53-9d53-0c1f0f9f1a01", "b", "c" }) File.WriteAllText(Path.Combine(dir, id + ".credbundle"), "x");
@@ -137,11 +138,11 @@ public class DesktopViewerTests
         }
 
         // At the start Details is open, and the left panels are only names at the edge. A click slides it out over the list, and a window it had goes back to that.
-        var panels = new[] { "Project", "DNS and linking", "Details", "Remediation" };
+        var panels = new[] { "Project", "Allowed hosts", "DNS and linking", "Details", "Remediation" };
         async Task Wait() { for (var i = 0; i < 15; i++) { Avalonia.Threading.Dispatcher.UIThread.RunJobs(); await Task.Delay(20); } }
         void AtStart()
         {
-            Assert.Equal(["Project", "DNS and linking"], panels.Where(window.IsHidden));
+            Assert.Equal(["Project", "Allowed hosts", "DNS and linking"], panels.Where(window.IsHidden));
             var front = window.GetVisualDescendants().OfType<Dock.Avalonia.Controls.ToolChromeControl>().Single(t => t.IsEffectivelyVisible);
             Assert.Equal("Details", (front.DataContext as Dock.Model.Core.IDock)?.ActiveDockable?.Id);
         }
@@ -181,6 +182,10 @@ public class DesktopViewerTests
         await Wait();
         Assert.All(panels, p => Assert.False(window.IsHidden(p), p));
         await Shot("desktop-all-shown.png");
+        await window.ShowSideAsync("Allowed hosts");
+        await Wait();
+        await Shot("desktop-allowed.png");
+        Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), t => t.Text?.Contains("Waiting for app07, sql01.corp.test.") == true);
 
         await window.SelectCredentialAsync(linked.Id);
         await Shot("desktop-credentials.png");
@@ -618,7 +623,7 @@ public class DesktopViewerTests
         await window.ShowSideAsync(null);
         window.ResetLayout();
         await Settle();
-        Assert.All(new[] { "Project", "DNS and linking", "Details", "Remediation" }, p => Assert.Equal(PanelPlace.Side, window.PlaceOf(p)));
+        Assert.All(new[] { "Project", "Allowed hosts", "DNS and linking", "Details", "Remediation" }, p => Assert.Equal(PanelPlace.Side, window.PlaceOf(p)));
         await window.ShowTabAsync("Credentials");
         await window.ShowSideAsync("Project");
         await Settle();

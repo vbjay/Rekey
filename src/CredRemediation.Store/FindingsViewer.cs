@@ -52,7 +52,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     public static IReadOnlyList<string> Statuses => CredentialStatus.All;
 
     /// <summary>Asked again on every refresh.</summary>
-    private static readonly HashSet<string> Reads = [nameof(SummaryAsync), nameof(CredentialsAsync), nameof(DetailAsync), nameof(GroupsAsync), nameof(GroupNamesAsync), nameof(HostsAsync),
+    private static readonly HashSet<string> Reads = [nameof(SummaryAsync), nameof(CredentialsAsync), nameof(DetailAsync), nameof(GroupsAsync), nameof(GroupNamesAsync), nameof(HostsAsync), nameof(AllowedHostsAsync),
         nameof(BundlesAsync), nameof(SuffixesAsync), nameof(ResolutionsAsync), nameof(ProjectHasDataAsync), nameof(ProjectFilesAsync), nameof(WarningsAsync), nameof(QueueAsync), nameof(WatchQueueAsync)];
 
     /// <param name="call">As in the API: without Async.</param>
@@ -282,6 +282,23 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     });
 
     public Task<IReadOnlyList<HostRow>> HostsAsync() => Run(() => store.ListHosts());
+
+    public Task<AllowedHosts> AllowedHostsAsync() => Run(store.HostsAllowed);
+
+    public Task<int> AddAllowedHostsAsync(IReadOnlyCollection<string> names) => Run(() =>
+    {
+        store.AddAllowedHosts(names);
+        var again = inbox is null ? 0 : HeldUploads.Retry(inbox, store.AllowedNames());
+        Audit()?.Information("allowed hosts {Hosts} added by {Viewer}; {Bundles} held bundle(s) are tried again", names, who, again);
+        return again;
+    });
+
+    public Task RemoveAllowedHostAsync(string name) => Run(() =>
+    {
+        store.RemoveAllowedHost(name);
+        Audit()?.Information("allowed host {Host} removed by {Viewer}", name, who);
+        return true;
+    });
 
     public Task<IReadOnlyList<BundleView>> BundlesAsync(string machine) => Run<IReadOnlyList<BundleView>>(() =>
         store.BundlesFor(machine).Select(b => new BundleView(b.BundleId, b.GatheredAt, b.SourceFile, b.Metadata is null ? null : JsonNode.Parse(b.Metadata))).ToList());

@@ -239,7 +239,7 @@ ingest.SetAction(async (p, ct) =>
     var expected = p.GetValue(expectHashOpt);
     if (expected is not null && files.Count != 1) throw new ArgumentException("--sha256 checks a single bundle; give one file.");
     using var s = OpenStore(p, create: true);
-    var intake = new Intake(s, PrivateKeyLoader(p), !p.GetValue(noValuesOpt), TokensFrom(p));
+    var intake = new Intake(s, PrivateKeyLoader(p), !p.GetValue(noValuesOpt), TokensFrom(p), lookup: Arrival.LookUp);
     try
     {
         foreach (var file in files) Console.WriteLine(intake.IngestFile(file, expected, p.GetValue(acceptOpt)));
@@ -264,7 +264,7 @@ watch.SetAction(async (p, ct) =>
 {
     RequireDb(p);
     using var s = OpenStore(p, create: true);
-    var intake = new Intake(s, PrivateKeyLoader(p), !p.GetValue(noValuesOpt), TokensFrom(p));
+    var intake = new Intake(s, PrivateKeyLoader(p), !p.GetValue(noValuesOpt), TokensFrom(p), lookup: Arrival.LookUp);
     await using var log = SeqLogs.Create("credrem", new CredRemediation.Core.Logging.KnownSecrets(), null, () => null);
     using var spans = CredRemediation.Core.Logging.Spans.Listen(log);
     try
@@ -746,6 +746,18 @@ var acceptArg = new Argument<string>("bundle") { Description = "Bundle id from t
 accept.Arguments.Add(acceptArg);
 accept.SetAction(p => Setup.Accept(p.GetValue(dirOpt)!, p.GetValue(acceptArg)!));
 root.Subcommands.Add(accept);
+
+hosts.Description = "List the machines that bundles came from (needs --db), or manage the ones that may send bundles.";
+var hostNames = new Argument<string[]>("host") { Description = "Short name (web01, in any domain) or full name (web01.corp.example.com). Several at once are fine.", Arity = ArgumentArity.ZeroOrMore };
+var hostFile = new Option<string[]>("--file", "-f") { Description = "Text file with host names, one per line; # starts a comment. '-' reads them from standard input. Repeatable." };
+var hostsAdd = new Command("add", "Allow bundles from these hosts. Bundles from other computers are held, so with an empty list all of them are.") { hostNames, hostFile, dirOpt };
+hostsAdd.SetAction(p => Setup.AllowHosts(p.GetValue(dirOpt)!, p.GetValue(hostNames) ?? [], p.GetValue(hostFile) ?? []));
+var gone = new Argument<string[]>("host") { Arity = ArgumentArity.OneOrMore };
+var hostsRemove = new Command("remove", "Take hosts off the list. Their findings stay, and their next bundles are held.") { gone, dirOpt };
+hostsRemove.SetAction(p => Setup.DisallowHosts(p.GetValue(dirOpt)!, p.GetValue(gone)!));
+var hostsAllowed = new Command("allowed", "Show which allowed hosts have reported and which are still missing.") { dirOpt };
+hostsAllowed.SetAction(p => Setup.ShowAllowedHosts(p.GetValue(dirOpt)!));
+hosts.Subcommands.Add(hostsAdd); hosts.Subcommands.Add(hostsRemove); hosts.Subcommands.Add(hostsAllowed);
 
 var timestamp = new Command("timestamp", "Show or set the time server (RFC 3161) that confirms the date of bundles carried by hand. Yours must be on a private network; --public uses free ones on the internet.") { dirOpt };
 var tsUrl = new Option<string?>("--url") { Description = "Address of the time server, e.g. http://time.corp.example.com/tsa. Asks it for a timestamp and trusts the certificate it signs with." };

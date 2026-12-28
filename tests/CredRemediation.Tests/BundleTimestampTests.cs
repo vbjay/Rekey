@@ -85,6 +85,7 @@ public class BundleTimestampTests
         using var dir = new TempDir();
         using var db = new TestDb(StoreProvider.Sqlite);
         using var s = db.Open();
+        s.AddAllowedHosts(["A"]);
         var pair = BundleKeys.Generate(null);
         using var pub = BundleKeys.LoadPublic(pair.PublicKeyPem);
         Intake New(params string[] trusted) => new(s, () => BundleKeys.LoadPrivate(pair.PrivateKeyPem, null), true, () => [new UploadToken { Name = "a", Sha256 = UploadToken.Hash("t") }], trusted);

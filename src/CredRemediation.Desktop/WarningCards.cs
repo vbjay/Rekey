@@ -6,17 +6,18 @@ using CredRemediation.Store;
 namespace CredRemediation.Desktop;
 
 /// <summary>Draws the warnings. Every kind has its own card; all share the frame.</summary>
-public sealed class WarningCards(Func<long, Task> openCredential, Func<string, Task> openHost, Func<ViewerWarning, Task> close)
+public sealed class WarningCards(Func<long, Task> openCredential, Func<string, Task> openHost, Func<ViewerWarning, Task> close, Func<string, Task> allowHost)
 {
     private static readonly IBrush Amber = Look.Status(CredentialStatus.NeedsRotation).Text, Red = Brush.Parse("#b3261e");
 
     /// <summary>What draws which kind of warning, and the color of its edge.</summary>
     private static readonly Dictionary<Type, (IBrush Edge, Func<WarningCards, ViewerWarning, Control[]> Body)> Kinds = new()
     {
-        [typeof(HeldUploadWarning)] = (Amber, (_, w) => HeldUpload(((HeldUploadWarning)w).Upload)),
+        [typeof(HeldUploadWarning)] = (Amber, (c, w) => c.HeldUpload(((HeldUploadWarning)w).Upload)),
         [typeof(StillInUseWarning)] = (Red, (c, w) => c.StillInUse((StillInUseWarning)w)),
         [typeof(ScanErrorsWarning)] = (Amber, (c, w) => c.ScanErrors((ScanErrorsWarning)w)),
         [typeof(LimitedScanWarning)] = (Amber, (c, w) => c.LimitedScan((LimitedScanWarning)w)),
+        [typeof(AddressWarning)] = (Amber, (c, w) => c.Address((AddressWarning)w)),
     };
 
     public static IReadOnlyCollection<Type> Supported => Kinds.Keys;
@@ -68,10 +69,15 @@ public sealed class WarningCards(Func<long, Task> openCredential, Func<string, T
         return x;
     }
 
-    private static Control[] HeldUpload(HeldUpload h)
+    private Control[] HeldUpload(HeldUpload h)
     {
         var parts = new List<Control> { Top(h.Host ?? "Unknown host", "Not loaded", h.ArrivedUtc, Amber), Text(h.Reason) };
-        if (h.AcceptCommand is not null)
+        if (h is { NotListed: true, Host: { } host })
+        {
+            parts.Add(Text("If bundles may come from it, add it. This bundle is then loaded, unless something else is wrong with it."));
+            parts.Add(Open("Add to allowed hosts", () => allowHost(host)));
+        }
+        else if (h.AcceptCommand is not null)
         {
             var command = Text(h.AcceptCommand, size: 12);
             command.FontFamily = new FontFamily("Cascadia Mono,Consolas,DejaVu Sans Mono,monospace");
@@ -92,6 +98,8 @@ public sealed class WarningCards(Func<long, Task> openCredential, Func<string, T
         Text(string.Join("\n", w.First.Select(e => "• " + e)) + (w.Count > w.First.Count ? $"\n...and {w.Count - w.First.Count} more." : ""), size: 12),
         Open("Open host", () => openHost(w.Host)),
     ];
+
+    private Control[] Address(AddressWarning w) => [Top(w.Host, "Address doesn't fit", w.AtUtc, Amber), Text(w.Problem), Text(AddressWarning.Advice), Open("Open host", () => openHost(w.Host))];
 
     private Control[] LimitedScan(LimitedScanWarning w) => [Top(w.Host, "Limited rights", w.AtUtc, Amber), Text(w.Text), Open("Open host", () => openHost(w.Host))];
 

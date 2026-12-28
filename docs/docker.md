@@ -491,6 +491,9 @@ docker compose down                    # remove the containers; your data stays
 docker compose exec intake credrem token list
 docker compose exec intake credrem token revoke site-a
 docker compose exec intake credrem accept <bundle id>
+docker compose exec intake credrem hosts add web01 sql02                  # bundles from computers you didn't add are held
+docker compose exec intake credrem hosts allowed                          # who may send, and who is still missing
+docker compose exec -T intake credrem hosts add --file - < hosts.txt      # a list from this computer
 ```
 
 A bundle carried by hand goes in the inbox. Copy it under another name and rename it when it is complete:

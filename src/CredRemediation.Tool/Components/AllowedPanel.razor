@@ -1,0 +1,49 @@
+@inherits ListPanel
+@* Which computers may send bundles. In the docking area or in a tab of its own. *@
+<div class="side-body">
+    @if (Error is not null) { <p class="error" role="alert">@Error <button class="link" @onclick="() => Error = null">dismiss</button></p> }
+    @if (S.Notice is not null) { <p class="notice" role="status">@S.Notice</p> }
+    <section class="card">
+        <h3>Add hosts</h3>
+        <div class="stack">
+            <textarea @bind="S.Names" rows="4" placeholder="@("web01\nsql02.corp.example.com")" aria-label="Host names, one per line"></textarea>
+            <button class="primary" @onclick="() => AddAsync(S.Names)" disabled="@S.Busy">Add hosts</button>
+            @if (_allowed.NotListed.Count > 0) { <button @onclick="() => AddAsync([.. _allowed.NotListed])" disabled="@S.Busy">Add the @_allowed.NotListed.Count that already reported</button> }
+        </div>
+        <p class="muted">A short name fits that computer in any domain, a full name only that one. Bundles from computers that are not on the list are held.</p>
+    </section>
+    <section class="card">
+        <h3>Allowed hosts</h3>
+        <p class="muted">@_allowed.Text</p>
+        @if (_allowed.Hosts.Count > 0)
+        {
+            <ul class="hosts-allowed">
+                @foreach (var h in _allowed.Hosts) { <li @key="h.Name">@h.Name <span class="muted">@(h.Machine is null ? "waiting" : "reported")</span> <button class="link" aria-label="@($"Remove {h.Name}")" @onclick="() => RemoveAsync(h.Name)" disabled="@S.Busy">remove</button></li> }
+            </ul>
+        }
+    </section>
+</div>
+
+@code {
+    private AllowedInput S => Link.Allowed;
+    private AllowedHosts _allowed = AllowedHosts.None;
+
+    protected override async Task LoadAsync() => _allowed = await Viewer.AllowedHostsAsync();
+
+    private Task AddAsync(params string[] names) => Change(async () =>
+    {
+        var again = await Viewer.AddAllowedHostsAsync(names);
+        if (names is [var typed] && typed == S.Names) S.Names = "";
+        return "Allowed hosts saved." + AllowedHosts.Retried(again);
+    });
+
+    private Task RemoveAsync(string name) => Change(async () => { await Viewer.RemoveAllowedHostAsync(name); return $"{name} removed. Its next bundle is held."; });
+
+    private async Task Change(Func<Task<string>> f)
+    {
+        if (S.Busy) return;
+        (S.Busy, S.Notice, Error) = (true, null, null);
+        await Guard(async () => { var notice = await f(); await Link.EditedAsync(null); S.Notice = notice; });
+        S.Busy = false;
+    }
+}

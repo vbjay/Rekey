@@ -362,6 +362,7 @@ internal static class Setup
         }
         if (InVolume && docker) Console.WriteLine("  docker compose cp api:/gatherers/default .    (gets the gatherer that was made, to copy to a server)");
         else Console.WriteLine($"  credrem gatherer-config --dir {o.Dir} --name <batch>    (makes gatherers/<batch>.json for credgather --config)");
+        Console.WriteLine($"  {(InVolume && docker ? "docker compose exec intake credrem hosts add <name> ..." : $"credrem hosts add <name> ... --dir {o.Dir}")}    (once the intake runs: the computers you expect results from; bundles from others are held)");
         Console.WriteLine();
         Console.WriteLine($"BACK UP {(InVolume && docker ? "the volume with the keys (see 'Backup and restore' in docs/docker.md)" : $"{d.Secrets} and {d.Keys}")} somewhere off this machine. Without db_key, key_password and the private key, nothing can be decrypted.");
         return 0;
@@ -506,10 +507,9 @@ internal static class Setup
         var failed = Path.Combine(d.Inbox, "failed");
         var file = File.Exists(bundle) ? Path.GetFullPath(bundle) : HeldBundle(failed, bundle) ?? throw new FileNotFoundException($"No held bundle '{bundle}' in {failed}.");
         var cfg = IntakeConfig.Load(d.IntakeConfig);
-        var (provider, target, key) = IntakeConfigHost.Resolve(d.IntakeConfig);
         string Host(string p) => IntakeConfigHost.MapPath(d.IntakeConfig, p);
-        using var store = CredentialStore.Open(provider, target, key, createIfMissing: false);
-        var intake = new Intake(store, () => BundleKeys.LoadPrivate(File.ReadAllText(Host(cfg.PrivateKey)), File.ReadAllText(Host(cfg.PrivateKeyPasswordFile)).Trim()), cfg.StoreSecretValues, () => UploadToken.Load(d.Tokens), cfg.TimestampCertificates);
+        using var store = OpenStore(d);
+        var intake = new Intake(store, () => BundleKeys.LoadPrivate(File.ReadAllText(Host(cfg.PrivateKey)), File.ReadAllText(Host(cfg.PrivateKeyPasswordFile)).Trim()), cfg.StoreSecretValues, () => UploadToken.Load(d.Tokens), cfg.TimestampCertificates, Arrival.LookUp);
         try { Console.WriteLine(intake.IngestFile(file, accept: true)); }
         finally { intake.Dispose(); }
         if (Path.GetDirectoryName(file)!.Equals(failed, StringComparison.OrdinalIgnoreCase))
@@ -518,6 +518,50 @@ internal static class Setup
             File.Delete(file + ".error.txt");
         }
         Console.WriteLine("Later bundles with that name must come from the same computer.");
+        return 0;
+    }
+
+    private static CredentialStore OpenStore(Deployment d)
+    {
+        var (provider, target, key) = IntakeConfigHost.Resolve(d.IntakeConfig);
+        return CredentialStore.Open(provider, target, key, createIfMissing: false);
+    }
+
+    /// <summary>'credrem hosts add': the names, and those in the files ("-": what is piped in). Bundles held for want of them are loaded after all.</summary>
+    public static int AllowHosts(string dir, IReadOnlyCollection<string> names, IReadOnlyCollection<string> files)
+    {
+        var d = Existing(dir);
+        var all = names.Concat(files.Select(f => f == "-" ? Console.In.ReadToEnd() : File.ReadAllText(f))).ToList();
+        using var store = OpenStore(d);
+        var added = store.AddAllowedHosts(all);
+        Console.WriteLine($"{added} added.");
+        return Listed(d, store);
+    }
+
+    /// <summary>'credrem hosts remove'.</summary>
+    public static int DisallowHosts(string dir, IReadOnlyCollection<string> names)
+    {
+        var d = Existing(dir);
+        using var store = OpenStore(d);
+        foreach (var n in names) Console.WriteLine($"{n}: {(store.RemoveAllowedHost(n) ? "removed" : "not on the list")}");
+        return Listed(d, store);
+    }
+
+    /// <summary>'credrem hosts allowed'.</summary>
+    public static int ShowAllowedHosts(string dir)
+    {
+        using var store = OpenStore(Existing(dir));
+        var list = store.HostsAllowed();
+        if (list.Hosts.Count > 0) Output.Table(["ALLOWED", "REPORTED AS", "LAST GATHERED"], list.Hosts.Select(h => (IReadOnlyList<string?>)[h.Name, h.Machine ?? "(waiting)", h.LastSeen]));
+        Console.WriteLine(list.Text);
+        return 0;
+    }
+
+    private static int Listed(Deployment d, CredentialStore store)
+    {
+        var again = HeldUploads.Retry(d.Inbox, store.AllowedNames());
+        if (again > 0) Console.WriteLine($"{again} held bundle(s) are back in the inbox; the intake loads them if nothing else is wrong.");
+        Console.WriteLine(store.HostsAllowed().Text);
         return 0;
     }
 

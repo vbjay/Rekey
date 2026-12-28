@@ -58,12 +58,13 @@ The computer's name, the time, and the ids of the bundle, key and token stay rea
    such as a proxy or antivirus, nothing is sent.
 2. Upload: it sends the encrypted bundle with the upload token and the SHA-256. If the connection fails, it tries up to 3 times.
 3. Arrival: the intake checks the token, SHA-256, key, signature and date before it takes the bundle.
-4. Load: the intake decrypts the bundle and checks that it really is about this computer. It loads the findings into an encrypted database,
+4. Load: the intake decrypts the bundle and checks that it really is about this computer, and that this computer may send to it. It loads the findings into an encrypted database,
    or holds the bundle until a person accepts it.
 5. Result: the gatherer waits up to 30 seconds and says whether the bundle was loaded, or held and why.
 
 Once the intake has loaded the bundle, its copy on this computer is deleted, unless --no-delete-after-upload is used. If it wasn't sent, or the
-intake holds it or hasn't said what became of it, the encrypted copy stays.
+intake holds it or hasn't said what became of it, the encrypted copy stays. "credgather --resend" sends the copies in the "bundles" folder again,
+without scanning.
 
 Without an intake, or with --no-upload, nothing is sent. Someone then carries the bundle and its .sha256 file by hand to the computer that
 holds the private key, and it gets its checks when it is loaded there.

@@ -41,8 +41,9 @@ internal sealed class LoadedParts
 /// <summary>Decrypts and loads bundle files; shared by 'ingest' and the long-running 'watch' intake.</summary>
 /// <param name="timestampCertificates">Time servers trusted to confirm dates. When there are any, bundles that weren't uploaded need a timestamp.</param>
 /// <param name="tokens">The intake's upload tokens, to check signatures with. Null when there is no deployment to take them from: signatures are then not checked.</param>
+/// <param name="lookup">Asks DNS for a computer's addresses (<see cref="Arrival.LookUp"/>). Null: arrivals aren't compared with the network.</param>
 internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool storeSecretValues, Func<IReadOnlyList<UploadToken>>? tokens = null,
-    IReadOnlyCollection<string>? timestampCertificates = null)
+    IReadOnlyCollection<string>? timestampCertificates = null, Func<string, IReadOnlyList<System.Net.IPAddress>>? lookup = null)
 {
     private const int MaxAttempts = 5;
     /// <summary>Beside a bundle's place in processing/: the intake stopped while it was loading it, once.</summary>
@@ -52,10 +53,28 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
     private Serilog.ILogger? _log;
 
     /// <summary>The server checked this file's token when it arrived. Kept in memory only, so a file dropped in the inbox can't claim it.</summary>
-    public void Uploaded(string fileHash, string? name = null)
+    public void Uploaded(string fileHash, string? name = null, System.Net.IPAddress? from = null)
     {
+        if (from is not null) _from[fileHash] = from;
         _uploaded[fileHash] = System.Diagnostics.Activity.Current?.Context ?? default;
         if (name is not null) (_complete[name], _traces[name]) = (true, System.Diagnostics.Activity.Current?.Context ?? default);
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Net.IPAddress> _from = new();
+
+    private readonly Dictionary<string, (DateTime At, Func<IReadOnlyList<System.Net.IPAddress>> Answer)> _answers = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Asks once for a queue of bundles from the same computer, also when DNS doesn't answer.</summary>
+    private IReadOnlyList<System.Net.IPAddress> LookUp(string name)
+    {
+        if (!_answers.TryGetValue(name, out var a) || DateTime.UtcNow - a.At > TimeSpan.FromMinutes(5))
+        {
+            if (_answers.Count > 1000) _answers.Clear();
+            try { var found = lookup!(name); a.Answer = () => found; }
+            catch (Exception ex) when (ex is System.Net.Sockets.SocketException or OperationCanceledException) { a.Answer = () => throw ex; }
+            _answers[name] = a with { At = DateTime.UtcNow };
+        }
+        return a.Answer();
     }
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Diagnostics.ActivityContext> _traces = new(StringComparer.OrdinalIgnoreCase);
@@ -80,7 +99,7 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
 
     /// <param name="Head">The bundle without its lists, with the confirmed dates.</param>
     /// <param name="Reasons">Why it would have been held, had nobody accepted it.</param>
-    private sealed record Checked(BundleSerializer.Envelope Envelope, GatherBundle Head, bool HashKnown, string Signer, string? TokenName, DateTimeOffset? Started, DateTimeOffset? Finished, IReadOnlyList<string> Reasons, bool Accepted);
+    private sealed record Checked(BundleSerializer.Envelope Envelope, GatherBundle Head, bool HashKnown, string Signer, string? TokenName, DateTimeOffset? Started, DateTimeOffset? Finished, IReadOnlyList<string> Reasons, bool Accepted, Arrival? Arrival);
 
     /// <summary>
     /// Everything that decides whether a bundle may be loaded: its hash, signature, dates and computer. Goes through the whole file but keeps none of it,
@@ -145,6 +164,8 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
         if (held is not null) reasons.Add(held);
         // An upload without a timestamp had its date checked against this computer's clock when it arrived.
         if (needed && undated is not null && !_uploaded.ContainsKey(hash)) reasons.Add($"its date isn't confirmed: {undated}");
+        // 'credrem ingest' on a database of its own has no deployment, and so no list: whoever runs it picked the file.
+        if ((tokens is not null || store.AllowedNames().Count > 0) && !store.IsAllowed(name, bundle.Host.Fqdn)) reasons.Add(HeldUploads.NotAllowed);
         if (identity.Count == 0) reasons.Add("it doesn't say which computer it came from (made by an older credgather)");
         else if (store.MachineDifferences(name, identity, version) is { Count: > 0 } differs)
             reasons.Add($"it comes from a different computer than the {IntakeServer.Printable(name)} seen before (other {string.Join(", ", differs)})");
@@ -153,7 +174,11 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
         if (reasons.Count > 0 && !accept)
             throw new InvalidDataException($"NOT LOADED: this bundle for {IntakeServer.Printable(name)} is held because {string.Join(", and ", reasons)}. " +
                 $"If you know where it came from, accept it: credrem accept {bundle.BundleId} --dir <setup folder>");
-        return new(env, bundle, expectedSha256 is not null, signer, tokenName, startStamped, stamped, reasons, accept);
+        // Only now: a name in a bundle that isn't trusted is never looked up.
+        var arrival = lookup is null ? null : Spans.Run("compare addresses", _ => Arrival.Check(bundle.Host, _from.TryGetValue(hash, out var from) ? from : null, LookUp));
+        details.Remove(AddressWarning.Section); // only the intake writes that
+        if (arrival is not null) details[AddressWarning.Section] = arrival.ToJson();
+        return new(env, bundle, expectedSha256 is not null, signer, tokenName, startStamped, stamped, reasons, accept, arrival);
     }
 
     /// <summary>Reads a checked bundle entry by entry into the database. When the file isn't the one that was checked, or any entry is bad, nothing of it stays.</summary>
@@ -166,7 +191,14 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
         var r = store.Ingest(bundle, parts.Of(reader.Parts()), Path.GetFullPath(file), storeSecretValues, hash);
         _log?.Debug("Bundle {BundleId}: {Files} file(s), {Findings} finding(s) and {GatherErrors} gather error(s) read", bundle.BundleId, parts.FilesRead, parts.FindingsRead, r.Errors);
         store.RememberMachine(name, bundle.Host.Identity ?? [], bundle.Host.IdentityVersion, replace: ok.Accepted);
+        if (ok.Accepted && !store.IsAllowed(name, bundle.Host.Fqdn)) store.AddAllowedHosts([name]); // so its next one isn't held for that again
+        if (ok.Arrival is { } a)
+        {
+            if (!r.AlreadyIngested) store.SaveArrivalLookup(name, a.Name, a.Dns, a.DnsError);
+            if (a.Problem is not null) _log?.Audit("Address").ForContext("BundleId", bundle.BundleId).Warning("{Host}: {Problem}", IntakeServer.Printable(name), a.Problem);
+        }
         _uploaded.TryRemove(hash, out _);
+        _from.TryRemove(hash, out _);
         return new(r.AlreadyIngested
             ? $"{Path.GetFileName(file)}: already ingested (bundle {r.BundleId})"
             : $"{Path.GetFileName(file)} (sha256 {hash[..16]}…, {(ok.HashKnown ? "verified" : "not verified")}, {ok.Signer}{(stamped is null ? "" : startStamped is null ? $", timestamped {stamped:u}, start not confirmed" : $", read from {startStamped:u} to {stamped:u}")}): host {r.Host}, " +

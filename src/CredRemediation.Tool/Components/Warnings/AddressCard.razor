@@ -1,0 +1,5 @@
+@inherits WarningCard<AddressWarning>
+<div class="warning-top"><strong>@Item.Host</strong><span class="tag">Address doesn't fit</span><time>@Item.AtUtc.ToString("u")</time></div>
+<p>@Item.Problem</p>
+<p>@AddressWarning.Advice</p>
+<button class="link" @onclick="() => Links!.OpenHost.InvokeAsync(Item.Host)">Open host</button>

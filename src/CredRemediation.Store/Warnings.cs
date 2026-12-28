@@ -8,7 +8,7 @@ namespace CredRemediation.Store;
 /// a name for the API below and a card in both viewers (Components/Warnings and WarningCards.cs). A test fails for a kind without cards.
 /// </summary>
 /// <param name="Key">Stays the same between refreshes.</param>
-[JsonDerivedType(typeof(HeldUploadWarning), "held"), JsonDerivedType(typeof(StillInUseWarning), "stillInUse"), JsonDerivedType(typeof(ScanErrorsWarning), "scanErrors"), JsonDerivedType(typeof(LimitedScanWarning), "limitedScan")]
+[JsonDerivedType(typeof(HeldUploadWarning), "held"), JsonDerivedType(typeof(StillInUseWarning), "stillInUse"), JsonDerivedType(typeof(ScanErrorsWarning), "scanErrors"), JsonDerivedType(typeof(LimitedScanWarning), "limitedScan"), JsonDerivedType(typeof(AddressWarning), "address")]
 public abstract record ViewerWarning(string Key, DateTime AtUtc)
 {
     /// <summary>What to call one and several of them in the panel's heading.</summary>
@@ -54,6 +54,15 @@ public sealed record LimitedScanWarning(string Host, DateTime AtUtc) : ViewerWar
 {
     public override (string, string) Label => ("scan without admin rights", "scans without admin rights");
     public string Text => "Its latest scan did not run as administrator or root, so secrets may be missing: files of other accounts and websites found by their port can be out of reach. Run the gatherer there again with those rights.";
+}
+
+/// <summary>The latest bundle of a host came from an address, or its name leads to one, that isn't the computer's own. Gone after a bundle where it fits.</summary>
+public sealed record AddressWarning(string Host, string Problem, DateTime AtUtc) : ViewerWarning("address:" + Host, AtUtc)
+{
+    /// <summary>Where the intake notes it, under "arrival" in the bundle's metadata.</summary>
+    public const string Section = "arrival", Field = "problem";
+    public const string Advice = "The bundle was loaded. Address translation, a VPN or an old DNS entry can explain this. If none does, find out who sent it.";
+    public override (string, string) Label => ("address that doesn't fit", "addresses that don't fit");
 }
 
 /// <param name="Newest">Urgent ones first, then newest first, at most <see cref="Most"/>.</param>
@@ -123,21 +132,19 @@ public sealed partial class CredentialStore
             SELECT h.machine_name, b.gathered_at, b.roots, b.metadata FROM bundles b JOIN hosts h ON h.id = b.host_id
             WHERE NOT EXISTS (SELECT 1 FROM bundles n WHERE n.host_id = b.host_id AND n.gathered_at > b.gathered_at)
             """).ToList())
-            if (b.Roots is not (null or "" or "[]") && RanElevated(b.Metadata) == false) found.Add(new LimitedScanWarning(b.Host, Time(b.GatheredAt)));
+        {
+            if (b.Roots is not (null or "" or "[]") && Said(b.Metadata, "system", "elevated")?.GetValueKind() == System.Text.Json.JsonValueKind.False) found.Add(new LimitedScanWarning(b.Host, Time(b.GatheredAt)));
+            if (Said(b.Metadata, AddressWarning.Section, AddressWarning.Field) is { } p && p.GetValueKind() == System.Text.Json.JsonValueKind.String)
+                found.Add(new AddressWarning(b.Host, Core.PlainText.OneLine(p.GetValue<string>()), Time(b.GatheredAt)));
+        }
         return found;
     }
 
-    /// <summary>What the bundle says about its rights; null when it says nothing usable. The text comes from another computer.</summary>
-    private static bool? RanElevated(string? metadata)
+    /// <summary>One value from a section of the bundle's metadata; null when it isn't there. The text comes from another computer.</summary>
+    private static System.Text.Json.Nodes.JsonNode? Said(string? metadata, string section, string field)
     {
         if (string.IsNullOrEmpty(metadata)) return null;
-        try
-        {
-            using var doc = System.Text.Json.JsonDocument.Parse(metadata);
-            return doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object && doc.RootElement.TryGetProperty("system", out var system)
-                && system.ValueKind == System.Text.Json.JsonValueKind.Object && system.TryGetProperty("elevated", out var e)
-                ? e.ValueKind switch { System.Text.Json.JsonValueKind.True => true, System.Text.Json.JsonValueKind.False => false, _ => null } : null;
-        }
-        catch (System.Text.Json.JsonException) { return null; }
+        try { return (System.Text.Json.Nodes.JsonNode.Parse(metadata) as System.Text.Json.Nodes.JsonObject)?[section] is System.Text.Json.Nodes.JsonObject o ? o[field] : null; }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or ArgumentException) { return null; } // the latter: a name twice
     }
 }

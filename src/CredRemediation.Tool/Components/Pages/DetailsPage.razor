@@ -1,6 +1,7 @@
 @page "/details/{Id:guid}"
 @page "/remediation/{Id:guid}"
 @page "/project/{Id:guid}"
+@page "/allowed/{Id:guid}"
 @page "/linking/{Id:guid}"
 @inject NavigationManager Nav
 @implements IDisposable
@@ -19,6 +20,7 @@
         @if (_link.Lists == 0) { <p class="notice" role="status">The list this tab follows is closed, so it no longer changes with it.</p> }
         <div class="putback"><button @onclick="PutBackAsync">Put back</button></div>
         @if (Panel == PanelKind.Project) { <ProjectPanel Link="_link" /> }
+        else if (Panel == PanelKind.Allowed) { <AllowedPanel Link="_link" /> }
         else if (Panel == PanelKind.Linking) { <LinkingPanel Link="_link" /> }
         else
         {
@@ -37,7 +39,7 @@
     private bool _back;
     private string? _title;
     private PanelKind Panel => Enum.Parse<PanelKind>(Nav.ToBaseRelativePath(Nav.Uri).Split('/')[0], ignoreCase: true); // one of the routes above
-    private string DefaultTitle => Panel switch { PanelKind.Details => "Credential details", PanelKind.Linking => "DNS and linking", var p => p.ToString() };
+    private string DefaultTitle => Panel == PanelKind.Details ? "Credential details" : Panel.Title();
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {

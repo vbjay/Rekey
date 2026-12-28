@@ -133,9 +133,24 @@ it goes to `inbox/failed/` and the log says what differs. After a reinstall or n
 The `fingerprint` section of the host metadata lists the version and the parts used, without values. If a later version uses other parts, computers already remembered are compared on the parts both versions share, so updating doesn't hold their bundles.
 This stops another server from using a known name. It can't stop someone who has already read those values on that computer, or who uses a name before the real computer has reported.
 
+**Allowed hosts.** The intake loads bundles only from computers you list, on the **Allowed hosts** panel of either viewer or here. A new setup allows none, so add the computers you expect results from:
+
+```sh
+credrem hosts add web01 sql02.corp.example.com --dir .     # a short name fits that computer in any domain, a full name only that one
+credrem hosts add --file hosts.txt --dir .                 # one per line, # starts a comment; --file - reads what is piped in
+credrem hosts allowed --dir .                              # who has reported, and who is still missing
+credrem hosts remove web01 --dir .
+```
+
+A bundle from any other computer is held, also while the list is empty. Its warning card has **Add to allowed hosts**: that adds the host, and the intake loads the copy it held, so nothing has to be sent again.
+`credrem accept` adds the host too. (`credrem ingest` and `credrem watch` without `--upload-tokens` work on a database of their own; there the list only counts once it has a name on it.) The list stays when you start a new project. A name is only what the sender says it is, so the list works together with the token and the fingerprint.
+
+**Addresses.** For each bundle it may load, the intake asks DNS for the computer's name and compares the answer, and the address that sent the bundle, with the addresses the computer reported. When they don't fit, the bundle is loaded and a warning card says what differs: address translation, a VPN or an old DNS entry can be the reason.
+The answers appear under **Name lookups** (source `intake`) and count when linking by DNS; the `arrival` section of the host metadata has the details. The sender isn't known for bundles copied by hand, or when Docker hides it behind its own address.
+
 Bundles are also signed with the config's upload token, over the whole encrypted file. The header holds a token id, not the token. An upload must be signed with the token that sends it, and bundles copied into the inbox by hand are checked the same way.
 Unsigned bundles (`--offline` configs, or `--public-key` without a config) and bundles signed with a token this intake didn't issue are held in `inbox/failed/` until you run `credrem accept`; a wrong signature is never accepted.
-Both viewers have a warnings panel, urgent ones first: rotated secrets that a later scan still found, bundles that were not loaded (with the reason), hosts whose latest scan had errors, and hosts whose latest scan ran without administrator or root rights. Close a card with its ×. For a bundle that was not loaded, that **deletes the bundle** (it asks first, and it can't be undone); the others are only hidden, for everyone, until it happens again. The gatherer waits 30 seconds after uploading, or longer while bundles ahead of it are being loaded, to say whether its bundle was loaded or held, and why (exit code 9 when held; the local copy is kept).
+Both viewers have a warnings panel, urgent ones first: rotated secrets that a later scan still found, bundles that were not loaded (with the reason), hosts whose latest scan had errors, hosts whose latest scan ran without administrator or root rights, and hosts whose address doesn't fit. Close a card with its ×. For a bundle that was not loaded, that **deletes the bundle** (it asks first, and it can't be undone); the others are only hidden, for everyone, until it happens again. The gatherer waits 30 seconds after uploading, or longer while bundles ahead of it are being loaded, to say whether its bundle was loaded or held, and why (exit code 9 when held; the local copy is kept).
 WSL has the same host name as Windows, so the gatherer adds the distro there: `PC01-WSL-Ubuntu`. `--host-name` sets another name.
 Revoking a token blocks both routes: uploads with it are refused, bundles it signed are not loaded from the inbox, and `credrem accept` can't override that. Gather again with a new config. Uploads received before the token was revoked still load.
 `credrem ingest` and `credrem watch` check signatures when given `--upload-tokens <setup folder>/config/upload-tokens.json`.
@@ -160,6 +175,7 @@ The time server sees only hashes. The two times show that the bundle was made be
 
 On a target: `credgather --config site-a.json` scans, encrypts and uploads. Once the intake has loaded the bundle, the local copy is deleted; `--no-delete-after-upload` keeps it.
 It also stays when the intake hasn't said in time that it loaded it (30 seconds, or longer while bundles ahead of it are being loaded), when the intake holds it (exit code 9), and when the upload fails (exit code 4), for carrying by hand.
+`credgather --resend` scans nothing and sends the bundles still in the `bundles` folder once more; give a bundle or another folder to send that instead. One the intake has loaded in the meantime isn't sent again, only deleted here. Use it when an upload failed, or when a held bundle was deleted at the intake. Without a timestamp, the intake refuses bundles older than 15 minutes that it doesn't have a held copy of: gather again, or copy them to the inbox.
 `--offline` makes a config with only the public key; its bundles are unsigned, so each needs `credrem accept`.
 
 A Linux target can also run it in a container: see [Gatherers](docs/docker.md#gatherers).
@@ -420,7 +436,7 @@ is discovered automatically; its section appears under its `Name`.
 
 ## Viewing findings (web and desktop)
 
-Two viewers get everything from one API of `credrem serve`, so they behave the same: three tabs (Credentials, Groups, Hosts), Project and DNS and linking panels (on the left), a Details panel about the credential or host picked last (where a credential was found, linked logins and status history; or what the gatherer recorded about the host), a Remediation panel, Reveal on click (logged, hides itself after a minute), set status for one, several or a whole linked group, link and unlink, DNS suffixes and aliases, and preview or apply linking.
+Two viewers get everything from one API of `credrem serve`, so they behave the same: three tabs (Credentials, Groups, Hosts), Project, Allowed hosts, and DNS and linking panels (on the left), a Details panel about the credential or host picked last (where a credential was found, linked logins and status history; or what the gatherer recorded about the host), a Remediation panel, Reveal on click (logged, hides itself after a minute), set status for one, several or a whole linked group, link and unlink, DNS suffixes and aliases, and preview or apply linking.
 
 The credentials list can be grouped by credential type, host it was found on, server it logs in to, or status; click a heading to collapse it. By host, a credential found on several machines is listed under each one, and it still counts once when you set a status or link.
 
@@ -449,7 +465,7 @@ credrem viewer-config --dir . --name laptop                # a config for one mo
 
 ### Panels
 
-Project, DNS and linking, Details and Remediation are panels you can put where you want, in both viewers. At the start Details is open on the right with Remediation as a tab behind it, and Project and DNS and linking are hidden at the left edge: click a name to show it. In the desktop viewer it slides out over the list, and the pin in its title bar keeps it open. Drag one by its title or tab, or use its ▾ menu:
+Project, Allowed hosts, DNS and linking, Details and Remediation are panels you can put where you want, in both viewers. At the start Details is open on the right with Remediation as a tab behind it, and Project, Allowed hosts, and DNS and linking are hidden at the left edge: click a name to show it. In the desktop viewer it slides out over the list, and the pin in its title bar keeps it open. Drag one by its title or tab, or use its ▾ menu:
 
 * **Pop out** gives it a window of its own (desktop) or a browser tab of its own (web). It keeps showing what you select in the list. Double-clicking a row pops out Details. **Put back**, or closing it, returns it to where it was. The browser may ask to allow pop-ups for the viewer.
 * **Open as tab** puts it among Credentials, Groups and Hosts; **Put beside the list** undoes that.

@@ -40,6 +40,19 @@ public sealed partial class CredentialStore
             Exec("INSERT INTO dns_resolutions (name, address, source, resolved_at) VALUES (@name, @a, 'live', @t)", new { name, a, t = Now() });
     }
 
+    /// <summary>What DNS answered the intake when a bundle from this computer arrived. Takes the place of the answer before it.</summary>
+    public void SaveArrivalLookup(string machine, string name, IReadOnlyCollection<string> addresses, string? error)
+    {
+        if (name.Length == 0) return;
+        using var scope = Begin();
+        name = NormalizeName(name);
+        var hostId = Scalar<long>("SELECT id FROM hosts WHERE machine_key = @key", new { key = machine.ToLowerInvariant() });
+        Exec("DELETE FROM dns_resolutions WHERE source = 'intake' AND name = @name AND host_id = @hostId", new { name, hostId });
+        foreach (var address in addresses.Count > 0 ? addresses : [null!])
+            Exec("INSERT INTO dns_resolutions (name, address, error, source, host_id, resolved_at) VALUES (@name, @address, @error, 'intake', @hostId, @t)", new { name, address, error, hostId, t = Now() });
+        scope.Commit();
+    }
+
     /// <summary>The ids in a link group, lowest first. Throws when there is no such group.</summary>
     public IReadOnlyList<long> GroupMembers(long groupId)
     {

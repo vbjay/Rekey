@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Components;
 namespace CredRemediation.Tool.Components.Warnings;
 
 /// <summary>What a card can open in the page around it.</summary>
-public sealed record WarningLinks(EventCallback<long> OpenCredential, EventCallback<string> OpenHost);
+public sealed record WarningLinks(EventCallback<long> OpenCredential, EventCallback<string> OpenHost, EventCallback<string> AllowHost);
 
 /// <summary>Base of every card: the page puts the frame around it, the card decides what is inside.</summary>
 public abstract class WarningCard<T> : ComponentBase where T : ViewerWarning
@@ -23,5 +23,6 @@ internal static class WarningCards
         [typeof(StillInUseWarning)] = typeof(StillInUseCard),
         [typeof(ScanErrorsWarning)] = typeof(ScanErrorsCard),
         [typeof(LimitedScanWarning)] = typeof(LimitedScanCard),
+        [typeof(AddressWarning)] = typeof(AddressCard),
     };
 }
