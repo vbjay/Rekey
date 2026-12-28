@@ -36,7 +36,7 @@ public static class SettingIdentity
     public static string Key(string name, string location, string filePath)
     {
         var parts = Parts(name, location);
-        return $"setting|{string.Concat(parts)}{(IsGeneric(parts) ? "|" + filePath.ToLowerInvariant() : "")}";
+        return $"setting|{string.Concat(parts)}{(IsGeneric(parts) ? "|" + PathKey.Of(filePath) : "")}";
     }
 
     /// <summary>True when the names are equal, or one is the other with a longer prefix (Payments:Stripe:Key and Stripe:Key). Generic names never match.</summary>

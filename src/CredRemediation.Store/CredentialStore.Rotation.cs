@@ -1,3 +1,4 @@
+using CredRemediation.Core.Detection;
 using CredRemediation.Core.Gathering;
 
 namespace CredRemediation.Store;
@@ -16,7 +17,7 @@ public sealed partial class CredentialStore
         /// <summary>
         /// Where it was seen. A Key Vault secret is one place whichever machine read it. The kind isn't part of it: that is judged by the value, so a new value can be of another one.
         /// </summary>
-        public (string, string, string) Place => (KeyVaultCollector.IsVaultPath(FilePath) ? "" : Host.ToLowerInvariant(), FilePath.ToLowerInvariant(), Location);
+        public (string, string, string) Place => (KeyVaultCollector.IsVaultPath(FilePath) ? "" : Host.ToLowerInvariant(), PathKey.Of(FilePath), Location);
     }
 
     private const string Replaced = "Replaced #";
@@ -84,7 +85,7 @@ public sealed partial class CredentialStore
         {
             var current = latestOf.Where(s => s.CredentialId == id).ToList();
             // The value only moved, e.g. entries in a JSON array changed order.
-            if (current.Any(s => s.BundleId == @new.BundleId && s.Host == @new.Host && s.FilePath == @new.FilePath)) continue;
+            if (current.Any(s => s.BundleId == @new.BundleId && s.Host == @new.Host && PathKey.Of(s.FilePath) == PathKey.Of(@new.FilePath))) continue;
 
             // A vault secret is one place for every machine, so this machine may be speaking for a secret only another one has read. A person confirms that.
             var otherReader = !string.Equals(old.Host, @new.Host, StringComparison.OrdinalIgnoreCase);
@@ -136,15 +137,15 @@ public sealed partial class CredentialStore
 
         bool SameOnFarm(long id, Sighting s, Sighting to)
         {
-            if (KeyVaultCollector.IsVaultPath(s.FilePath) || s.Location != to.Location || s.Location == "file" || FileName(s.FilePath) != FileName(to.FilePath)) return false;
+            if (KeyVaultCollector.IsVaultPath(s.FilePath) || s.Location != to.Location || s.Location == "file" || PathKey.FileName(s.FilePath) != PathKey.FileName(to.FilePath)) return false;
             if (s.Host.Equals(to.Host, StringComparison.OrdinalIgnoreCase) || !farmOf.TryGetValue(s.Host.ToLowerInvariant(), out var farm) || !farmOf.TryGetValue(to.Host.ToLowerInvariant(), out var its) || farm != its) return false;
             if (state[id].Login is { } a && state[s.CredentialId].Login is { } b && a != b) return false; // another account
-            return s.FilePath.Equals(to.FilePath, StringComparison.OrdinalIgnoreCase) || OnlyOne(s) && OnlyOne(to);
+            return PathKey.Of(s.FilePath) == PathKey.Of(to.FilePath) || OnlyOne(s) && OnlyOne(to);
         }
 
         // The site can be in another folder on each host, unless a host has several files of that name.
-        bool OnlyOne(Sighting s) => latestOf.Where(o => o.Host.Equals(s.Host, StringComparison.OrdinalIgnoreCase) && o.Location == s.Location && FileName(o.FilePath) == FileName(s.FilePath))
-            .Select(o => o.FilePath.ToLowerInvariant()).Distinct().Count() == 1;
+        bool OnlyOne(Sighting s) => latestOf.Where(o => o.Host.Equals(s.Host, StringComparison.OrdinalIgnoreCase) && o.Location == s.Location && PathKey.FileName(o.FilePath) == PathKey.FileName(s.FilePath))
+            .Select(o => PathKey.Of(o.FilePath)).Distinct().Count() == 1;
     }
 
     /// <summary>How the note of a status set here starts.</summary>

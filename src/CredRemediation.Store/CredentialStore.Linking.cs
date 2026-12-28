@@ -353,7 +353,7 @@ public sealed partial class CredentialStore
         var rows = ListCredentials().Where(c => c.Kind != "ProtectedConfigSection").ToDictionary(c => c.Id); // without the new values of rotated ones
         var farmOf = Farms().SelectMany(f => f.Hosts.Select(h => (Host: h.ToLowerInvariant(), f.Name))).DistinctBy(x => x.Host).ToDictionary(x => x.Host, x => x.Name);
         var clusters = new List<(List<long> Ids, SortedSet<string> Why)>();
-        foreach (var g in CurrentSightings().Where(s => rows.ContainsKey(s.CredentialId)).GroupBy(s => (File: FileName(s.FilePath), s.Location)))
+        foreach (var g in CurrentSightings().Where(s => rows.ContainsKey(s.CredentialId)).GroupBy(s => (File: PathKey.FileName(s.FilePath), s.Location)))
         {
             var generic = SettingIdentity.IsGeneric(SettingIdentity.Parts(g.First().Name, g.Key.Location));
             var seen = g.ToList();
@@ -363,7 +363,7 @@ public sealed partial class CredentialStore
                     var (a, b) = (seen[i], seen[j]);
                     var (hostA, hostB) = (a.Host.ToLowerInvariant(), b.Host.ToLowerInvariant());
                     if (a.CredentialId == b.CredentialId || hostA == hostB) continue;
-                    var samePath = a.FilePath.Equals(b.FilePath, StringComparison.OrdinalIgnoreCase);
+                    var samePath = PathKey.Of(a.FilePath) == PathKey.Of(b.FilePath);
                     var farm = farmOf.TryGetValue(hostA, out var f) && farmOf.GetValueOrDefault(hostB) == f ? f : null;
                     if (!samePath && farm is null && generic) continue;
                     Join(a.CredentialId, b.CredentialId, $"{a.Name} in {(samePath ? a.FilePath : g.Key.File)}{(farm is null ? "" : $" on web farm {farm}")}");

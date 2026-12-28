@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CredRemediation.Core.Detection;
 using CredRemediation.Core.Gathering;
 
 namespace CredRemediation.Store;
@@ -102,7 +103,7 @@ public sealed partial class CredentialStore
     {
         // When a file was last read. A setting that wasn't there any more is gone.
         var read = Query<(string Host, string Path, string At)>("SELECT DISTINCT h.machine_name, f.path, b.gathered_at FROM files f JOIN bundles b ON b.id = f.bundle_id JOIN hosts h ON h.id = f.host_id")
-            .Where(r => hosts?.Contains(r.Host) != false).GroupBy(r => (r.Host.ToLowerInvariant(), r.Path.ToLowerInvariant())).ToDictionary(g => g.Key, g => g.Select(r => r.At).Max(StringComparer.Ordinal)!);
+            .Where(r => hosts?.Contains(r.Host) != false).GroupBy(r => (r.Host.ToLowerInvariant(), PathKey.Of(r.Path))).ToDictionary(g => g.Key, g => g.Select(r => r.At).Max(StringComparer.Ordinal)!);
         var none = ValueFingerprint(null); // found, but not readable
         return Query<(string Host, string FilePath, string Location, string Name, long CredentialId, string GatheredAt, string Fingerprint, string Masked, string Status)>("""
                 SELECT h.machine_name, f.file_path, f.location, f.name, f.credential_id, f.gathered_at, c.value_fingerprint, c.masked, c.status
@@ -111,7 +112,7 @@ public sealed partial class CredentialStore
             // A vault has one value for everyone, and a whole login file isn't a setting.
             .Where(x => hosts?.Contains(x.Host) != false && x.Location != "file" && !KeyVaultCollector.IsVaultPath(x.FilePath))
             .Select(x => new FarmSighting(x.Host, x.FilePath, x.Location, x.Name, x.CredentialId, x.GatheredAt, x.Fingerprint, x.Masked, x.Status))
-            .GroupBy(s => (Host: s.Host.ToLowerInvariant(), Path: s.FilePath.ToLowerInvariant(), s.Location))
+            .GroupBy(s => (Host: s.Host.ToLowerInvariant(), Path: PathKey.Of(s.FilePath), s.Location))
             .SelectMany(g =>
             {
                 var latest = g.Select(s => s.GatheredAt).Max(StringComparer.Ordinal)!;
@@ -130,10 +131,10 @@ public sealed partial class CredentialStore
     }
 
     private static List<FarmDifference> Differences(Farm farm, IEnumerable<FarmSighting> sightings) =>
-        sightings.GroupBy(s => (File: FileName(s.FilePath), s.Location))
+        sightings.GroupBy(s => (File: PathKey.FileName(s.FilePath), s.Location))
             // The site can be in another folder on each host. When a host has several files of that name, only the same path is the same setting.
-            .SelectMany(g => g.GroupBy(s => s.Host, StringComparer.OrdinalIgnoreCase).Any(h => h.Select(s => s.FilePath.ToLowerInvariant()).Distinct().Count() > 1)
-                ? g.GroupBy(s => s.FilePath.ToLowerInvariant()).Select(p => p.ToList()) : [g.ToList()])
+            .SelectMany(g => g.GroupBy(s => s.Host, StringComparer.OrdinalIgnoreCase).Any(h => h.Select(s => PathKey.Of(s.FilePath)).Distinct().Count() > 1)
+                ? g.GroupBy(s => PathKey.Of(s.FilePath)).Select(p => p.ToList()) : [g.ToList()])
             .Where(setting => !setting.All(s => s.Status == CredentialStatus.FalsePositive))
             .Select(setting => (Setting: setting, Values: setting.GroupBy(s => s.Host, StringComparer.OrdinalIgnoreCase)
                 .GroupBy(h => string.Join('|', h.Select(s => s.Fingerprint).Distinct().Order(StringComparer.Ordinal)))
@@ -143,7 +144,4 @@ public sealed partial class CredentialStore
                 .SelectMany((v, i) => v.SelectMany(h => h).Select(s => new FarmValue(i + 1, s.Host, s.FilePath, s.CredentialId, s.Masked, s.Status, s.GatheredAt)))
                 .OrderBy(v => v.Host, StringComparer.OrdinalIgnoreCase).ThenBy(v => v.CredentialId).ToList()))
             .OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase).ThenBy(d => d.Values[0].FilePath, StringComparer.OrdinalIgnoreCase).ThenBy(d => d.Location, StringComparer.Ordinal).ToList();
-
-    /// <summary>Of a Windows or Linux path, whichever system this runs on.</summary>
-    private static string FileName(string path) => path[(path.LastIndexOfAny(['/', '\\']) + 1)..].ToLowerInvariant();
 }

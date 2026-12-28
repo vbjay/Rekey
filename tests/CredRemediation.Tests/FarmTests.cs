@@ -1,3 +1,4 @@
+using CredRemediation.Core.Detection;
 using CredRemediation.Core.Models;
 using CredRemediation.Store;
 using CredRemediation.Tool;
@@ -214,6 +215,36 @@ public class FarmTests
         s.Ingest(B("WEB01", 1, F("fake-value-1", "/srv/a/app.json", "Password")));
         s.Ingest(B("WEB02", 1, F("fake-value-1", "/srv/b/app.json", "Password")));
         Assert.Equal((1, 0), s.Ingest(B("WEB01", 2, F("fake-value-2", "/srv/a/app.json", "Password"))) is var r ? (r.Rotated, r.PartlyRotated) : default);
+    }
+
+    [Theory]
+    [InlineData(@"C:\Inetpub\shop\web.config", "/mnt/c/inetpub/shop/web.config")]
+    [InlineData("c:/inetpub//shop/web.config", "/mnt/c/inetpub/shop/web.config")]
+    [InlineData(@"\\?\C:\a.json", "/mnt/c/a.json")]
+    [InlineData("/mnt/c/Inetpub/shop/web.config", "/mnt/c/inetpub/shop/web.config")]
+    [InlineData(@"\\wsl.localhost\Ubuntu\srv\app.json", "/srv/app.json")]
+    [InlineData(@"\\wsl$\Ubuntu\srv\app.json", "/srv/app.json")]
+    [InlineData(@"\\files01\web\app.json", "//files01/web/app.json")]
+    [InlineData(@"\\?\UNC\files01\web\app.json", "//files01/web/app.json")]
+    [InlineData(@"/srv/odd\name.json", @"/srv/odd\name.json")]
+    [InlineData(@"bin\app.json", "bin/app.json")]
+    [InlineData("https://shop.vault.azure.net/secrets/x", "https://shop.vault.azure.net/secrets/x")]
+    public void Windows_and_WSL_paths_to_one_file_are_the_same(string path, string key) => Assert.Equal(key, PathKey.Of(path));
+
+    [Fact]
+    public void A_file_scanned_from_Windows_and_from_WSL_is_one_place()
+    {
+        using var db = new TestDb(StoreProvider.Sqlite);
+        using var s = db.Open();
+        s.Ingest(B("PC1", 1, F("fake-value-1", @"C:\site\app.json", "Password")));
+        s.Ingest(B("PC1", 2, F("fake-value-1", "/mnt/c/site/app.json", "Password")));
+        Assert.Single(s.ListCredentials());
+        Assert.Equal(1, s.Ingest(B("PC1", 3, F("fake-value-2", "/mnt/c/site/app.json", "Password"))).Rotated);
+
+        s.Ingest(B("PC2", 1, F("fake-value-3", @"C:\site\app.json", "Password")));
+        s.Ingest(B("PC3", 1, F("fake-value-4", "/mnt/c/site/app.json", "Password")));
+        Assert.Contains(s.LinkBySetting(dryRun: true), p => p.CredentialIds.Count >= 2 && p.SecretsDiffer);
+        Assert.Contains(s.FindingsFor(s.ListCredentials()[0].Id).Select(f => f.FilePath), p => p is @"C:\site\app.json" or "/mnt/c/site/app.json"); // kept as it was found
     }
 
     [Fact]

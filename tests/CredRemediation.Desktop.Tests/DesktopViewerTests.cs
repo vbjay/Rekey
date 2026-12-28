@@ -627,20 +627,26 @@ public class DesktopViewerTests
         // Two hosts of a web farm that don't agree about a password.
         store.Ingest(new GatherBundle { GatheredAtUtc = DateTimeOffset.UtcNow, Host = new HostInfo { MachineName = "WEB03" }, Findings = [key with { Value = "fake-not-real-2" }] });
         await viewer.LinkHostsAsync(["WEB02", "WEB03"], null);
+        // A refresh asks the viewer several things, so this waits for what it shows.
+        async Task Until(Func<bool> shown) { for (var n = 0; n < 50 && !shown(); n++) await Settle(); }
+        bool HasText(string text) => window.GetVisualDescendants().OfType<SelectableTextBlock>().Any(t => t.IsEffectivelyVisible && t.Text?.StartsWith(text) == true);
         await window.SelectHostAsync("WEB02");
         await Settle();
         await PressIn(On(window, "Refresh"));
         await Settle();
+        await Until(() => window.GetVisualDescendants().OfType<TextBox>().Any(t => t.Text == "Web farm 1"));
         var farmName = window.GetVisualDescendants().OfType<TextBox>().Single(t => t.Text == "Web farm 1");
         farmName.Text = "Shop";
         await PressIn(On(window, "Save farm name"));
         await Settle();
+        await Until(() => HasText("Web farm Shop: WEB02, WEB03"));
         Assert.Equal("Shop", Assert.Single(store.Farms()).Name);
         await Shot("desktop-farm-host.png");
         InDetails("Web farm Shop: WEB02, WEB03");
         InDetails("Value 2 on WEB03");
         await window.SelectCredentialAsync(store.ListCredentials().Single(c => c.SecretValue == "fake-not-real-2").Id);
         await Settle();
+        await Until(() => HasText("Value 2 on WEB03") && HasText("#20 "));
         InDetails("Value 2 on WEB03");
         await Shot("desktop-farm-credential.png");
         await viewer.UnlinkHostsAsync(["WEB02", "WEB03"]);

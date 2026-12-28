@@ -221,7 +221,7 @@ public sealed partial class CredentialStore : IDisposable
         {
             var value = f.Value;
             var fingerprint = value is null
-                ? Fingerprint($"novalue|{bundle.Host.MachineName}|{f.FilePath}|{f.Location}", null)
+                ? Fingerprint($"novalue|{bundle.Host.MachineName}|{PathKey.Of(f.FilePath)}|{f.Location}", null)
                 : Fingerprint(f.Scope.Length > 0 ? f.Scope : SettingIdentity.Key(f.Name, f.Location, f.FilePath), value);
             var credId = Scalar<long?>("SELECT id FROM credentials WHERE fingerprint = @fingerprint", new { fingerprint });
             long? splitFrom = null;

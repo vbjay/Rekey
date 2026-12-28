@@ -233,6 +233,7 @@ Each credential is identified by service + host + port/instance + login + secret
   An equal value alone is never enough: it is reported as possible reuse, here and in the viewers' details panel, for you to judge. Different logins are never linked. Common names such as `ApiKey` or `Password` don't count as a match.
 * `credrem link-setting` finds the same setting on different hosts **whatever its value**: the same key in the same file, in a web farm or not. In another folder it only counts when the name says what it is
   (`Stripe:SecretKey`, not just `Password`) or the hosts are in one web farm. Settings with another login or server are other accounts; the same server under several names is what `link-dns` is for.
+  Paths are compared in one POSIX form, so `C:\inetpub\shop\web.config` and `/mnt/c/inetpub/shop/web.config` in WSL are the same file. What is stored and shown stays the path as the host has it.
   Those with different secrets are proposed with a warning, and only linked when you check them or give `--different-secrets`.
 * Ingest follows the same rule: findings with no login or server are one credential only when the value and setting name match (and the file, for common names). A database from an older version is split up this way as machines are gathered again; links already made stay until you unlink them.
 * `credrem link 3 14 --note "same service account"` / `credrem unlink 3` / `credrem groups`.
@@ -281,6 +282,7 @@ Run the gatherer again and ingest the new bundle. Each place (file and setting, 
 |---|---|
 | New value, and the old one is found nowhere else | `rotated` |
 | New value, but another place was last seen with the old one | `in_progress`, naming the hosts |
+| New value, but a linked credential, or the same setting on another host of the [web farm](#web-farms-hosts-that-should-have-the-same-settings), has not changed to it yet | `in_progress`, naming the hosts. `rotated` once new bundles show that all of them have |
 | A value already marked `rotated` is found again | `needs_rotation` |
 
 * The new value gets no entry in the list and isn't counted. It is stored, encrypted, so that the next change is noticed; the credential's **Value changes** lead to it, and the status filter `current` lists such values.
