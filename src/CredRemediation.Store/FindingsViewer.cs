@@ -52,7 +52,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     public static IReadOnlyList<string> Statuses => CredentialStatus.All;
 
     /// <summary>Asked again on every refresh.</summary>
-    private static readonly HashSet<string> Reads = [nameof(SummaryAsync), nameof(CredentialsAsync), nameof(DetailAsync), nameof(GroupsAsync), nameof(GroupNamesAsync), nameof(HostsAsync), nameof(FarmsAsync), nameof(AllowedHostsAsync),
+    private static readonly HashSet<string> Reads = [nameof(SummaryAsync), nameof(CredentialsAsync), nameof(DetailAsync), nameof(GroupsAsync), nameof(GroupNamesAsync), nameof(HostsAsync), nameof(FarmsAsync), nameof(AllowedHostsAsync), nameof(GathererFoldersAsync),
         nameof(BundlesAsync), nameof(SuffixesAsync), nameof(ResolutionsAsync), nameof(ProjectHasDataAsync), nameof(ProjectFilesAsync), nameof(WarningsAsync), nameof(HostWarningsAsync), nameof(QueueAsync), nameof(WatchQueueAsync)];
 
     /// <param name="call">As in the API: without Async.</param>
@@ -496,6 +496,22 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
 
     public Task<GathererInfo> GathererAsync() => Task.FromResult(gatherers?.Info ?? new GathererInfo("The API wasn't started from a credrem setup folder.", ""));
 
+    public Task<IReadOnlyList<string>> GathererFoldersAsync() => Run(store.GathererFolders);
+
+    public Task<int> AddGathererFoldersAsync(IReadOnlyCollection<string> folders) => Run(() =>
+    {
+        var added = store.AddGathererFolders(folders);
+        Audit()?.Information("folders {Folders} added by {Viewer} for new gatherers to scan", folders, who);
+        return added;
+    });
+
+    public Task<bool> RemoveGathererFolderAsync(string folder) => Run(() =>
+    {
+        var listed = store.RemoveGathererFolder(folder);
+        Audit()?.Information("folder {Folder} removed by {Viewer} from what new gatherers scan", folder, who);
+        return listed;
+    });
+
     public async Task<GathererMade> MakeGathererAsync(string name, string? runtime, string? host)
     {
         if (gatherers is null) return new(null, (await GathererAsync()).Unavailable!);
@@ -503,7 +519,8 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         await Building.WaitAsync();
         try
         {
-            var made = await Task.Run(() => gatherers.Make(name, runtime, host));
+            var folders = await GathererFoldersAsync();
+            var made = await Task.Run(() => gatherers.Make(name, runtime, host, folders));
             Audit()?.Information("gatherer {Gatherer} asked for by {Viewer}: {Result}", name, who, made.Message);
             return made;
         }

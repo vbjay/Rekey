@@ -90,7 +90,8 @@ internal sealed class TestApi : IAsyncDisposable
 internal sealed class FakeGatherers : IGatherers
 {
     public GathererInfo Info => new(null, "https://intake.example.test:8443");
-    public GathererMade Make(string name, string? runtime, string? host) => new("credgather.exe", $"Built {name} for {runtime} at {host}.", "/gatherers/x");
+    public IReadOnlyList<string> Folders { get; private set; } = [];
+    public GathererMade Make(string name, string? runtime, string? host, IReadOnlyList<string> folders) { Folders = folders; return new("credgather.exe", $"Built {name} for {runtime} at {host}.", "/gatherers/x"); }
     public string? File { get; set; }
     public string? FileFor(string name, string? runtime) => name == "x" ? File : null;
 }

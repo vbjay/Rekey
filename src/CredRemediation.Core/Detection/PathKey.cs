@@ -6,16 +6,19 @@ namespace CredRemediation.Core.Detection;
 /// </summary>
 public static class PathKey
 {
-    public static string Of(string path)
+    public static string Of(string path) => Posix(path).ToLowerInvariant();
+
+    /// <summary>The same with upper and lower case kept, for a path that is used again later.</summary>
+    public static string Posix(string path)
     {
-        var p = path.Trim().ToLowerInvariant();
+        var p = path.Trim();
         if (p.Contains("://", StringComparison.Ordinal)) return p; // a Key Vault secret
-        if (p.StartsWith(@"\\?\", StringComparison.Ordinal)) p = p.StartsWith(@"\\?\unc\", StringComparison.Ordinal) ? @"\\" + p[8..] : p[4..];
+        if (p.StartsWith(@"\\?\", StringComparison.Ordinal)) p = p.StartsWith(@"\\?\unc\", StringComparison.OrdinalIgnoreCase) ? @"\\" + p[8..] : p[4..];
         if (!p.StartsWith('/')) p = p.Replace('\\', '/'); // in a Linux path it is part of a name
         var share = p.StartsWith("//", StringComparison.Ordinal);
         var parts = p.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (share && parts is ["wsl$" or "wsl.localhost", _, .. var inside]) return "/" + string.Join('/', inside);
-        if (parts is [[>= 'a' and <= 'z', ':'] drive, .. var rest]) return $"/mnt/{drive[0]}" + string.Concat(rest.Select(r => "/" + r));
+        if (share && parts is [var server, _, .. var inside] && server.ToLowerInvariant() is ("wsl$" or "wsl.localhost")) return "/" + string.Join('/', inside);
+        if (parts is [[(>= 'a' and <= 'z') or (>= 'A' and <= 'Z'), ':'] drive, .. var rest]) return $"/mnt/{char.ToLowerInvariant(drive[0])}" + string.Concat(rest.Select(r => "/" + r));
         return (share ? "//" : p.StartsWith('/') ? "/" : "") + string.Join('/', parts);
     }
 

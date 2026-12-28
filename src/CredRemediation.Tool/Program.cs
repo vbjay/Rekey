@@ -748,11 +748,12 @@ build.SetAction(p =>
     {
         if (p.GetValue(buildOut) is not null) throw new ArgumentException("--out can't be used with --current or --host.");
         var known = File.Exists(d.Info);
-        var made = new GathererMaker(known ? d : null, known ? IntakeConfig.Load(d.IntakeConfig) : null, known ? File.ReadAllText(d.CertificateHash).Trim() : null).Make(name, p.GetValue(sourceOpt), p.GetValue(buildRuntime), p.GetValue(buildHost));
+        var made = new GathererMaker(known ? d : null, known ? IntakeConfig.Load(d.IntakeConfig) : null, known ? File.ReadAllText(d.CertificateHash).Trim() : null).Make(name, p.GetValue(sourceOpt), p.GetValue(buildRuntime), p.GetValue(buildHost), known ? Setup.SavedFolders(d) : null);
         if (made.File is null) throw new InvalidOperationException(made.Message);
         Console.WriteLine(made.Message);
         return 0;
     }
+    if (File.Exists(d.Info)) Setup.UpdateFolders(d, name);
     return GathererBuilder.Build(d, name, p.GetValue(sourceOpt), p.GetValue(buildRuntime), p.GetValue(buildOut)) is { } problem ? throw new InvalidOperationException($"No gatherer was built: {problem}") : 0;
 });
 root.Subcommands.Add(build);
@@ -822,6 +823,19 @@ hostsRemove.SetAction(p => Setup.DisallowHosts(p.GetValue(dirOpt)!, p.GetValue(g
 var hostsAllowed = new Command("allowed", "Show which allowed hosts have reported and which are still missing.") { dirOpt };
 hostsAllowed.SetAction(p => Setup.ShowAllowedHosts(p.GetValue(dirOpt)!));
 hosts.Subcommands.Add(hostsAdd); hosts.Subcommands.Add(hostsRemove); hosts.Subcommands.Add(hostsAllowed);
+
+var folders = new Command("folders", "Folders of your own that gatherers scan besides the usual places. They go into every gatherer built afterwards.");
+var folderNames = new Argument<string[]>("folder") { Description = @"Full path, such as 'C:\Windows\SomeCompanyConfig' or /srv/config, in quotes if it has spaces or backslashes. Several at once are fine.", Arity = ArgumentArity.ZeroOrMore };
+var folderFile = new Option<string[]>("--file", "-f") { Description = "Text file with folders, one per line; a line that starts with # is a comment. '-' reads them from standard input. Repeatable." };
+var foldersAdd = new Command("add", "Add folders. Kept as POSIX paths, so one list serves Windows, WSL and Linux. A computer that doesn't have a folder skips it.") { folderNames, folderFile, dirOpt };
+foldersAdd.SetAction(p => Setup.AddFolders(p.GetValue(dirOpt)!, p.GetValue(folderNames) ?? [], p.GetValue(folderFile) ?? []));
+var folderGone = new Argument<string[]>("folder") { Arity = ArgumentArity.OneOrMore };
+var foldersRemove = new Command("remove", "Take folders off the list. Gatherers built before keep theirs.") { folderGone, dirOpt };
+foldersRemove.SetAction(p => Setup.RemoveFolders(p.GetValue(dirOpt)!, p.GetValue(folderGone)!));
+var foldersList = new Command("list", "Show the list.") { dirOpt };
+foldersList.SetAction(p => Setup.ShowFolders(p.GetValue(dirOpt)!));
+folders.Subcommands.Add(foldersAdd); folders.Subcommands.Add(foldersRemove); folders.Subcommands.Add(foldersList);
+root.Subcommands.Add(folders);
 
 var timestamp = new Command("timestamp", "Show or set the time server (RFC 3161) that confirms the date of bundles carried by hand. Yours must be on a private network; --public uses free ones on the internet.") { dirOpt };
 var tsUrl = new Option<string?>("--url") { Description = "Address of the time server, e.g. http://time.corp.example.com/tsa. Asks it for a timestamp and trusts the certificate it signs with." };

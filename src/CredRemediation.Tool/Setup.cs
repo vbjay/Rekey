@@ -380,7 +380,7 @@ internal static class Setup
         return System.Text.RegularExpressions.Regex.Replace(compose, @"(?m)^(  config: \{\}.*|      CREDREM_IN_VOLUME: .*)\n", "");
     }
 
-    public static int GathererConfigCommand(string dir, string name, string? url, string? outPath, bool offline)
+    public static int GathererConfigCommand(string dir, string name, string? url, string? outPath, bool offline, IReadOnlyList<string>? folders = null)
     {
         var d = Existing(dir);
         var info = JsonSerializer.Deserialize<DeploymentInfo>(File.ReadAllText(d.Info), IntakeConfig.Json)!;
@@ -406,7 +406,7 @@ internal static class Setup
         {
             Name = name, CreatedBy = CredRemediation.Core.Metadata.RunBy.Current, IntakeUrl = intakeUrl, UploadToken = token, ServerCertificateSha256 = certHash,
             PublicKeyPem = pem, KeyId = BundleKeys.KeyId(pub), DnsSuffixes = info.DnsSuffixes,
-            TimestampUrl = IntakeConfig.Load(d.IntakeConfig).TimestampUrl,
+            TimestampUrl = IntakeConfig.Load(d.IntakeConfig).TimestampUrl, Folders = [.. folders ?? SavedFolders(d) ?? []],
         };
         outPath ??= Path.Combine(d.Gatherers, $"{name}.json");
         File.WriteAllText(outPath, cfg.ToJson());
@@ -557,6 +557,65 @@ internal static class Setup
         if (list.Hosts.Count > 0) Output.Table(["ALLOWED", "REPORTED AS", "LAST GATHERED"], list.Hosts.Select(h => (IReadOnlyList<string?>)[h.Name, h.Machine ?? "(waiting)", h.LastSeen]));
         Console.WriteLine(list.Text);
         return 0;
+    }
+
+    /// <summary>'credrem folders add'.</summary>
+    public static int AddFolders(string dir, IReadOnlyCollection<string> folders, IReadOnlyCollection<string> files)
+    {
+        var d = Existing(dir);
+        var all = folders.Concat(files.Select(f => f == "-" ? Console.In.ReadToEnd() : File.ReadAllText(f))).ToList();
+        using var store = OpenStore(d);
+        Console.WriteLine($"{store.AddGathererFolders(all)} added.");
+        return ListFolders(store);
+    }
+
+    /// <summary>'credrem folders remove'.</summary>
+    public static int RemoveFolders(string dir, IReadOnlyCollection<string> folders)
+    {
+        using var store = OpenStore(Existing(dir));
+        foreach (var f in folders) Console.WriteLine($"{f}: {(store.RemoveGathererFolder(f) ? "removed" : "not on the list")}");
+        return ListFolders(store);
+    }
+
+    /// <summary>'credrem folders list'.</summary>
+    public static int ShowFolders(string dir)
+    {
+        using var store = OpenStore(Existing(dir));
+        return ListFolders(store);
+    }
+
+    private static int ListFolders(CredentialStore store)
+    {
+        var folders = store.GathererFolders();
+        if (folders.Count == 0) Console.WriteLine("No folders of your own: gatherers scan the usual places only.");
+        else Output.Table(["FOLDER", "ON WINDOWS"], folders.Select(f => (IReadOnlyList<string?>)[f, ExtraFolders.On(f, windows: true) ?? "(not scanned)"]));
+        Console.WriteLine("Goes into gatherers when they are built: credrem build-gatherer");
+        return 0;
+    }
+
+    /// <summary>The folders for a new gatherer. Null when the database can't be read: the config then keeps those it has.</summary>
+    internal static IReadOnlyList<string>? SavedFolders(Deployment d)
+    {
+        try
+        {
+            using var store = OpenStore(d);
+            return store.GathererFolders();
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or InvalidDataException) { return null; } // 'credrem serve' hasn't made it yet
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.Data.Common.DbException or UnauthorizedAccessException or TimeoutException or System.Security.Cryptography.CryptographicException)
+        {
+            Console.Error.WriteLine($"WARNING: the list of extra folders couldn't be read from the database, so the gatherer's config keeps the ones it has: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>Puts the present list in a config that is about to be built in.</summary>
+    internal static void UpdateFolders(Deployment d, string name)
+    {
+        var file = Path.Combine(d.Gatherers, name + ".json");
+        if (!File.Exists(file) || SavedFolders(d) is not { } folders) return;
+        var old = GathererConfig.Load(file);
+        if (!old.Folders.SequenceEqual(folders)) File.WriteAllText(file, (old with { Folders = [.. folders] }).ToJson());
     }
 
     private static int Listed(Deployment d, CredentialStore store)

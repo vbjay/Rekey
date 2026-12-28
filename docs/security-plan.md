@@ -144,6 +144,7 @@ At the intake:
 - [ ] Note the config key id that setup shows, and check that the gatherer shows the same one on each server.
 - [ ] Run the gatherer as administrator or root, so every profile, site and program behind a web port is readable. The viewers warn about a host where it wasn't.
 - [ ] List the computers you will scan as allowed hosts before the first one reports, and look at who is still missing at the end.
+- [ ] Add the folders where your own programs keep settings to the gatherer's list, before building it.
 - [ ] Look at held bundles before accepting them: is there a reason that computer changed?
 - [ ] Share the Markdown report. It still names hosts, files and logins.
 - [ ] Before ticking a credential that remediation left out, check on that host that it really uses the login.

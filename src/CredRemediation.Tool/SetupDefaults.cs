@@ -76,7 +76,7 @@ internal static class SetupDefaults
         if (InContainer && !hostGiven && before is null) problem = "setup ran in a container and doesn't know this computer's name (add --public-host)";
         else
         {
-            try { problem = MakeConfig(d, before) ?? GathererBuilder.Build(d, GathererName, source, null, null); }
+            try { problem = MakeConfig(d, before, before is null ? null : Setup.SavedFolders(d)) ?? GathererBuilder.Build(d, GathererName, source, null, null); }
             catch (InternetAddressException ex) { problem = ex.Message; }
         }
         if (problem is null) return 0;
@@ -89,17 +89,17 @@ internal static class SetupDefaults
     private static string ConfigFile(Deployment d) => Path.Combine(d.Gatherers, GathererName + ".json");
 
     /// <summary>The default gatherer's config. An address given to 'gatherer-config --url' stays; the one setup chose follows setup.</summary>
-    internal static string? MakeConfig(Deployment d, DeploymentInfo? before)
+    internal static string? MakeConfig(Deployment d, DeploymentInfo? before, IReadOnlyList<string>? folders = null)
     {
         var (info, cfg) = (Before(d)!, IntakeConfig.Load(d.IntakeConfig));
-        return MakeConfig(d, GathererName, old => old is null || before is not null && old == Url(before) ? Url(info) : FollowPort(old, info), File.ReadAllText(d.CertificateHash).Trim(), cfg.TimestampUrl);
+        return MakeConfig(d, GathererName, old => old is null || before is not null && old == Url(before) ? Url(info) : FollowPort(old, info), File.ReadAllText(d.CertificateHash).Trim(), cfg.TimestampUrl, folders);
     }
 
     /// <summary>
     /// Makes gatherers/&lt;name&gt;.json with a new token, or brings it up to date and keeps its token. <paramref name="address"/> gets the config's
-    /// current address (null for a new one). A config made offline stays offline. Returns why it can't, or null.
+    /// current address (null for a new one). Without <paramref name="folders"/> it keeps those it has. A config made offline stays offline. Returns why it can't, or null.
     /// </summary>
-    internal static string? MakeConfig(Deployment d, string name, Func<string?, string> address, string certificateSha256, string? timestampUrl)
+    internal static string? MakeConfig(Deployment d, string name, Func<string?, string> address, string certificateSha256, string? timestampUrl, IReadOnlyList<string>? folders = null)
     {
         var file = Path.Combine(d.Gatherers, name + ".json");
         var live = UploadToken.Load(d.Tokens).Where(t => t.RevokedAtUtc is null).ToList();
@@ -108,7 +108,7 @@ internal static class SetupDefaults
         {
             if (live.Any(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
                 return $"there is an upload token named '{name}' but not its config; use another name, or run 'credrem token revoke {name} --dir {d.Dir}' and try again";
-            Setup.GathererConfigCommand(d.Dir, name, address(null), null, offline: false);
+            Setup.GathererConfigCommand(d.Dir, name, address(null), null, offline: false, folders ?? []);
             old = GathererConfig.Load(file);
         }
         using var pub = BundleKeys.LoadPublic(File.ReadAllText(d.PublicKey));
@@ -116,6 +116,7 @@ internal static class SetupDefaults
         {
             IntakeUrl = old.IntakeUrl is null ? null : address(old.IntakeUrl), ServerCertificateSha256 = old.IntakeUrl is null ? null : certificateSha256,
             PublicKeyPem = File.ReadAllText(d.PublicKey), KeyId = BundleKeys.KeyId(pub), DnsSuffixes = Before(d)!.DnsSuffixes, TimestampUrl = timestampUrl,
+            Folders = folders?.ToList() ?? old.Folders,
         };
         if (fresh.ToJson() != old.ToJson()) File.WriteAllText(file, fresh.ToJson());
         Console.WriteLine($"Using the gatherer config {file}{(fresh.IntakeUrl is null ? "" : $" (uploads to {fresh.IntakeUrl})")}");

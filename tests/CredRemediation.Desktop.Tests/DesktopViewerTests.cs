@@ -33,7 +33,7 @@ public class DesktopViewerTests
         public System.Collections.Concurrent.ConcurrentQueue<string> Asked { get; } = new();
         public TaskCompletionSource<GathererMade> Answer { get; } = new();
         public GathererInfo Info => new(null, "https://intake.example.test:8443");
-        public GathererMade Make(string name, string? runtime, string? host) { Asked.Enqueue(name); return Answer.Task.GetAwaiter().GetResult(); }
+        public GathererMade Make(string name, string? runtime, string? host, IReadOnlyList<string> folders) { Asked.Enqueue(name); return Answer.Task.GetAwaiter().GetResult(); }
         public string? FileFor(string name, string? runtime) => null;
     }
 
@@ -689,6 +689,23 @@ public class DesktopViewerTests
             await Task.Delay(50);
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         }
+        // Folders of your own: added in the menu, and what is wrong with one is said there too.
+        var ownFolders = gathererForm.GetVisualDescendants().OfType<Expander>().Single();
+        Assert.Equal("Folders of your own (0)", ownFolders.Header);
+        ownFolders.IsExpanded = true;
+        await Settle();
+        var folderBox = ownFolders.GetVisualDescendants().OfType<TextBox>().Single();
+        folderBox.Text = "config";
+        await Press("Add folders");
+        Assert.Contains(ownFolders.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text?.Contains("isn't a full path") == true);
+        folderBox.Text = "C:\\Windows\\SomeCompanyConfig\n/srv/config";
+        await Press("Add folders");
+        Assert.Equal(("Folders of your own (2)", ""), (ownFolders.Header, folderBox.Text));
+        Assert.Equal(["/mnt/c/Windows/SomeCompanyConfig", "/srv/config"], await viewer.GathererFoldersAsync());
+        await Shot("desktop-gatherer-folders.png");
+        ownFolders.GetVisualDescendants().OfType<ListBox>().Single().SelectedItem = "/srv/config";
+        await Press("Remove selected folder");
+        Assert.Equal(["/mnt/c/Windows/SomeCompanyConfig"], await viewer.GathererFoldersAsync());
         await Press("Build gatherer");
         Assert.False(Named("Build gatherer").IsEnabled);
         await Press("Build gatherer");

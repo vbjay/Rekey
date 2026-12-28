@@ -80,6 +80,7 @@ internal static class GathererBuilder
             Setup.SignConfig(d.Dir, name);
             packs.WriteBuildFile(packsFile);
             if (added.Count > 0) Console.WriteLine($"Analyzer packs: {string.Join(", ", added.Select(a => (a.LeftOut ? "without " : "with ") + a.Name + (a.Version is null ? "" : " " + a.Version)))}");
+            if (GathererConfig.Load(Path.Combine(d.Gatherers, name + ".json")).Folders is { Count: > 0 } own) Console.WriteLine($"Also scans: {string.Join(", ", own.Select(ExtraFolders.Shown))}");
             Console.WriteLine($"Building credgather with the config '{name}' inside. This can take a minute...");
             using var p = System.Diagnostics.Process.Start(psi)!;
             var (output, errors) = (p.StandardOutput.ReadToEndAsync(), p.StandardError.ReadToEndAsync());
@@ -191,9 +192,10 @@ internal sealed class GathererMaker(Deployment? deployment, IntakeConfig? runnin
 
     /// <summary>Makes the config or brings it up to date with the running intake, then builds. Takes a minute or so.</summary>
     /// <param name="host">The name or address gatherers use for this computer. Blank keeps the config's, or the setup's for a new one.</param>
-    public GathererMade Make(string name, string? runtime, string? host) => Make(name, null, runtime, host);
+    public GathererMade Make(string name, string? runtime, string? host, IReadOnlyList<string> folders) => Make(name, null, runtime, host, folders);
 
-    public GathererMade Make(string name, string? source, string? runtime = null, string? host = null)
+    /// <param name="folders">Null keeps those the config has.</param>
+    public GathererMade Make(string name, string? source, string? runtime = null, string? host = null, IReadOnlyList<string>? folders = null)
     {
         name = name.Trim();
         if (Unavailable is { } why) return new(null, why);
@@ -206,7 +208,7 @@ internal sealed class GathererMaker(Deployment? deployment, IntakeConfig? runnin
                 PrivateNetwork.CheckHostAsync(new Uri(chosen).IdnHost).GetAwaiter().GetResult();
                 Remember(chosen);
             }
-            var problem = SetupDefaults.MakeConfig(deployment!, name, old => chosen is not null ? chosen : old is not null && ReachesThisIntake(old) ? old : Address, certificateSha256!, running!.TimestampUrl) ?? GathererBuilder.Build(deployment!, name, source, runtime, null);
+            var problem = SetupDefaults.MakeConfig(deployment!, name, old => chosen is not null ? chosen : old is not null && ReachesThisIntake(old) ? old : Address, certificateSha256!, running!.TimestampUrl, folders) ?? GathererBuilder.Build(deployment!, name, source, runtime, null);
             if (problem is not null) return new(null, $"No gatherer was built: {problem.TrimEnd('.')}.");
             var to = GathererConfig.Load(Path.Combine(deployment!.Gatherers, name + ".json")).IntakeUrl;
             var file = FileFor(name, runtime);

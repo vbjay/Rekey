@@ -124,6 +124,12 @@ public interface IFindings
 
     [Category("Gatherers"), Description("Where a new gatherer would send to, or why none can be built.")]
     Task<GathererInfo> GathererAsync();
+    [Category("Gatherers"), Description("The folders every new gatherer scans besides the usual places, as POSIX paths.")]
+    Task<IReadOnlyList<string>> GathererFoldersAsync();
+    [Category("Gatherers"), Description("Adds folders to that list, such as C:\\Windows\\SomeCompanyConfig or /srv/config, and returns how many are new. Gatherers built before don't have them.")]
+    Task<int> AddGathererFoldersAsync(IReadOnlyCollection<string> folders);
+    [Category("Gatherers"), Description("Takes a folder off that list, and returns whether it was on it.")]
+    Task<bool> RemoveGathererFolderAsync(string folder);
     [Category("Gatherers"), Description("Builds a gatherer that sends to this intake. Takes a minute or so.")]
     Task<GathererMade> MakeGathererAsync(string name, string? runtime, string? host);
     [Category("Gatherers"), Description("Downloads a gatherer that was built. It holds an upload token.")]
@@ -142,6 +148,7 @@ public sealed record GathererMade(string? File, string Message, string? Path = n
 public interface IGatherers
 {
     GathererInfo Info { get; }
-    GathererMade Make(string name, string? runtime, string? host);
+    /// <param name="folders">Folders of your own it scans too.</param>
+    GathererMade Make(string name, string? runtime, string? host, IReadOnlyList<string> folders);
     string? FileFor(string name, string? runtime);
 }

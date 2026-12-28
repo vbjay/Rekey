@@ -10,6 +10,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using CredRemediation.Core.Gathering;
 using CredRemediation.Core.Logging;
 using CredRemediation.Core.Models;
 using CredRemediation.Store;
@@ -285,9 +286,36 @@ public sealed class MainWindow : Window
         _showGatherer = Wide(Btn("Open its folder", async () => { if (_gathererFolder is { } f && await Folders.OpenAsync(this, f) is { } problem) _gathererResult.Text = problem; }));
         _showGatherer.IsVisible = false;
         var form = new StackPanel { Spacing = 8, Width = 340, Margin = new Thickness(6) };
-        form.Children.AddRange([_gathererName, _gathererHost, _gathererRuntime, _buildGatherer, _gathererResult, _openGatherer, _showGatherer,
+        _folderList.ItemTemplate = new FuncDataTemplate<string>((f, _) => f is null ? null : new TextBlock { Text = ExtraFolders.Shown(f), TextWrapping = TextWrapping.Wrap });
+        _removeFolder = Wide(Btn("Remove selected folder", () => ChangeFoldersAsync(async () => { if (_folderList.SelectedItem is string f) await _viewer.RemoveGathererFolderAsync(f); })));
+        _removeFolder.IsVisible = false;
+        _folderPart.Content = new StackPanel { Spacing = 8, Children = { _folderList, _removeFolder, _newFolders,
+            Wide(Btn("Add folders", () => ChangeFoldersAsync(async () => { await _viewer.AddGathererFoldersAsync([_newFolders.Text ?? ""]); _newFolders.Text = ""; }))), _folderProblem,
+            Muted("One per line. Every gatherer built from now on scans these besides the usual places. A computer that doesn't have one skips it.") } };
+        form.Children.AddRange([_gathererName, _gathererHost, _gathererRuntime, _folderPart, _buildGatherer, _gathererResult, _openGatherer, _showGatherer,
             new TextBlock { Text = "Builds a credgather that sends to this setup's intake. Enter a host name if the scanned computers reach it under another one than now; it is then kept. An existing name keeps its upload token; a new name gets its own. The file holds that token, so keep it private.", Foreground = Look.Muted, TextWrapping = TextWrapping.Wrap }]);
-        return new Button { Content = "Get gatherer ▾", Flyout = new Flyout { Content = form, Placement = PlacementMode.BottomEdgeAlignedLeft } };
+        return new Button { Content = "Get gatherer ▾", Flyout = new Flyout { Content = new ScrollViewer { Content = form, MaxHeight = 560 }, Placement = PlacementMode.BottomEdgeAlignedLeft } };
+    }
+
+    private readonly ListBox _folderList = new() { MaxHeight = 160, Background = Brushes.Transparent, IsVisible = false };
+    private readonly TextBox _newFolders = new() { AcceptsReturn = true, MinHeight = 52, MaxHeight = 120, PlaceholderText = "C:\\Windows\\SomeCompanyConfig\n/srv/config" };
+    private readonly TextBlock _folderProblem = new() { TextWrapping = TextWrapping.Wrap, Foreground = Look.Status(CredentialStatus.NeedsRotation).Text, IsVisible = false };
+    private readonly Expander _folderPart = new() { Header = "Folders of your own (0)", HorizontalAlignment = HorizontalAlignment.Stretch };
+    private Button? _removeFolder;
+
+    /// <summary>Says what is wrong here, in the menu: a message in the window would be behind it.</summary>
+    private async Task ChangeFoldersAsync(Func<Task> change)
+    {
+        _folderProblem.IsVisible = false;
+        try { await change(); ShowFolders(await _viewer.GathererFoldersAsync()); }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException) { (_folderProblem.Text, _folderProblem.IsVisible) = (ex.Message, true); }
+    }
+
+    private void ShowFolders(IReadOnlyList<string> folders)
+    {
+        if (_folderList.ItemsSource is not IEnumerable<string> shown || !shown.SequenceEqual(folders)) _folderList.ItemsSource = folders; // an unchanged list keeps its selection
+        _folderPart.Header = $"Folders of your own ({folders.Count})";
+        _folderList.IsVisible = _removeFolder!.IsVisible = folders.Count > 0;
     }
 
     /// <summary>It was built where the API runs, which can be a container.</summary>
@@ -929,6 +957,7 @@ public sealed class MainWindow : Window
         ShowQueue(await _viewer.QueueAsync());
         ShowWarnings(await _viewer.WarningsAsync());
         ShowAllowed(await _viewer.AllowedHostsAsync());
+        ShowFolders(await _viewer.GathererFoldersAsync());
         await LoadProjectAsync(s);
         await LoadDnsAsync();
         await LoadTabAsync();

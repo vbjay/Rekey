@@ -228,6 +228,18 @@ credrem build-gatherer --dir C:\credrem --name site-a      # needs the .NET SDK 
 `gatherers/<name>/credgather.exe` (or `credgather` for Linux). An existing name keeps its token. The same from the command line: `credrem build-gatherer --current --dir C:\credrem --name site-a`.
 Enter a host name there (or `credrem build-gatherer --host intake.corp.example.com`) when the scanned computers reach the intake under another name than the present one, such as `localhost`. The name is kept for later gatherers; it must be on a private network, and the port stays the same.
 
+**Folders of your own.** If your settings are somewhere the gatherer wouldn't look by itself, such as `C:\Windows\SomeCompanyConfig`, add the folder under **Get gatherer ▾** > **Folders of your own**, or here:
+
+```powershell
+credrem folders add "C:\Windows\SomeCompanyConfig" /srv/config --dir C:\credrem     # or --file folders.txt, one per line
+credrem folders list --dir C:\credrem
+credrem folders remove /srv/config --dir C:\credrem
+```
+
+Every gatherer built afterwards scans them besides the [usual places](#where-it-looks); build older ones again. The list is kept in the database as POSIX paths, the way WSL sees them (`/mnt/c/Windows/SomeCompanyConfig`),
+so one list serves all computers: on Windows `/mnt/c/...` becomes `C:\...` again, and a folder without a drive, such as `/srv/config`, is for Linux only. A computer that doesn't have a folder skips it.
+One it isn't allowed to read is listed in the bundle. Network folders aren't accepted. A new project keeps the list.
+
 That copy needs no `gatherer.json` and ignores `--config`, `--public-key`, `--key-id` and `CREDGATHER_CONFIG`. The config is signed with the deployment's own key
 (`keys/config-signing.key.pem`), and the gatherer stops before reading anything if the config was changed, such as where bundles are sent.
 `credrem setup` shows the signing key's id ("Config key id"), and each copy shows the id of the key that signed its config when it starts. Compare the two: the id stays the same
@@ -470,7 +482,7 @@ Without `--root`, the gatherer scans what this computer has:
 * **Run it as administrator or root.** Without that, other accounts' files and programs can be out of reach. The gatherer says so, and the viewers show a warning for that host.
 * A folder such as `/`, `/etc`, `/opt` or someone's whole home folder is never scanned because a configuration names it.
 * On Linux, the current folder is scanned when no website or service is found.
-* For scripts and SQL files elsewhere, name the folder with `--root`. That replaces everything above.
+* For scripts and SQL files elsewhere, add [folders of your own](#a-gatherer-with-its-config-built-in): they are scanned besides everything above. Or name a folder with `--root` for one run, which replaces everything above.
 
 Remediation scripts change what `web.config` and `appsettings.json` find; the rest is listed with what to do by hand.
 

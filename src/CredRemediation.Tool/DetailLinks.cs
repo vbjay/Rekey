@@ -111,6 +111,7 @@ internal sealed class ProjectInput
     public string GathererName { get; set; } = SetupDefaults.GathererName;
     public string GathererRuntime { get; set; } = GathererBuilder.DefaultRuntime;
     public string GathererHost { get; set; } = "";
+    public string GathererFolders { get; set; } = "";
     public string BuiltName { get; set; } = "";
     public string BuiltRuntime { get; set; } = "";
     public GathererMade? Built { get; set; }

@@ -1,3 +1,4 @@
+@using CredRemediation.Core.Gathering
 @inherits ListPanel
 @* Builds a gatherer, in a panel that drops down from the button. It stays open until something outside it is clicked. *@
 <details class="menu form"><summary class="button">Get gatherer ▾</summary><div>
@@ -12,6 +13,19 @@
             <select @bind="S.GathererRuntime" aria-label="System to scan" disabled="@S.Building">
                 @foreach (var r in GathererBuilder.Runtimes) { <option value="@r">@SystemName(r)</option> }
             </select>
+            <details class="folders" open="@(_folders.Count > 0)"><summary>Folders of your own (@_folders.Count)</summary>
+                @if (_folders.Count > 0)
+                {
+                    <ul class="hosts-allowed">
+                        @foreach (var f in _folders) { <li @key="f"><span title="@f">@ExtraFolders.Shown(f)</span> <button class="link" aria-label="@($"Remove {ExtraFolders.Shown(f)}")" @onclick="() => Guard(() => RemoveAsync(f))" disabled="@S.Building">remove</button></li> }
+                    </ul>
+                }
+                <div class="stack">
+                    <textarea @bind="S.GathererFolders" rows="2" placeholder="@("C:\\Windows\\SomeCompanyConfig\n/srv/config")" aria-label="Folders, one per line" disabled="@S.Building"></textarea>
+                    <button @onclick="() => Guard(AddAsync)" disabled="@S.Building">Add folders</button>
+                    <p class="muted">Every gatherer built from now on scans these besides the usual places. A computer that doesn't have one skips it.</p>
+                </div>
+            </details>
             <button class="primary" @onclick="BuildGathererAsync" disabled="@S.Building">@(S.Building ? "Building..." : "Build gatherer")</button>
             @if (S.Building) { <p class="muted" role="status">This can take a minute.</p> }
             @if (S.Built is not null) { <p class="@(S.Built.File is null ? "error" : "notice")" role="status">@S.Built.Message</p> }
@@ -30,7 +44,28 @@
     private ProjectInput S => Link.Project;
     private GathererInfo? _gatherer;
 
-    protected override async Task LoadAsync() => _gatherer ??= await Viewer.GathererAsync();
+    private IReadOnlyList<string> _folders = [];
+
+    protected override async Task LoadAsync()
+    {
+        _gatherer ??= await Viewer.GathererAsync();
+        _folders = await Viewer.GathererFoldersAsync();
+    }
+
+    private async Task AddAsync()
+    {
+        Error = null;
+        await Viewer.AddGathererFoldersAsync([S.GathererFolders]);
+        S.GathererFolders = "";
+        Link.DataChanged();
+    }
+
+    private async Task RemoveAsync(string folder)
+    {
+        Error = null;
+        await Viewer.RemoveGathererFolderAsync(folder);
+        Link.DataChanged();
+    }
 
     private static string SystemName(string runtime) => runtime switch { "win-x64" => "For Windows", "linux-x64" => "For Linux", _ => $"For {runtime}" };
 
