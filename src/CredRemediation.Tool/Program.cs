@@ -408,13 +408,13 @@ unlink.SetAction(p =>
     return 0;
 });
 
-void PrintProposals(CredentialStore s, IReadOnlyList<LinkProposal> proposals, bool dryRun)
+void PrintProposals(CredentialStore s, IReadOnlyList<LinkProposal> proposals, bool dryRun, bool different = false)
 {
     var names = s.ListCredentials().ToDictionary(c => c.Id, c => c.DisplayName);
     if (proposals.Count == 0) { Console.WriteLine("No matches found."); return; }
     foreach (var pr in proposals)
     {
-        var state = pr.Method == "reuse" ? "REUSE" : pr.AlreadyLinked ? "already linked" : dryRun ? "would link" : "linked";
+        var state = pr.Method == "reuse" ? "REUSE" : pr.AlreadyLinked ? "already linked" : pr.SecretsDiffer && !different ? "not linked, their secrets differ" : dryRun ? "would link" : "linked";
         Console.WriteLine($"[{state}] {pr.Reason}");
         foreach (var id in pr.CredentialIds) Console.WriteLine($"    #{id} {names.GetValueOrDefault(id)}");
     }
@@ -425,6 +425,8 @@ var liveOpt = new Option<bool>("--live") { Description = "Also resolve names fro
 var suffixOpt = new Option<string[]>("--dns-suffix") { Description = "Extra DNS suffix for this run (e.g. corp.example.com). Repeatable. Use 'credrem dns-suffix add' to save one.", AllowMultipleArgumentsPerToken = true };
 var dryOpt = new Option<bool>("--dry-run") { Description = "Show what would be linked without changing anything." };
 linkDns.Options.Add(liveOpt); linkDns.Options.Add(suffixOpt); linkDns.Options.Add(dryOpt);
+var differentOpt = new Option<bool>("--different-secrets") { Description = "Also link those whose secrets differ. Look at them with --dry-run first: a computer that lies about its settings could get a new secret this way." };
+linkDns.Options.Add(differentOpt);
 linkDns.SetAction(async (p, ct) =>
 {
     RequireDb(p);
@@ -432,6 +434,7 @@ linkDns.SetAction(async (p, ct) =>
     var opts = new DnsLinkOptions
     {
         DryRun = p.GetValue(dryOpt),
+        LinkDifferentSecrets = p.GetValue(differentOpt),
         ExtraSuffixes = p.GetValue(suffixOpt) ?? [],
         LiveResolver = p.GetValue(liveOpt)
             ? async (name, token) =>
@@ -442,7 +445,7 @@ linkDns.SetAction(async (p, ct) =>
             }
             : null,
     };
-    PrintProposals(s, await s.LinkByDnsAsync(opts, ct), opts.DryRun);
+    PrintProposals(s, await s.LinkByDnsAsync(opts, ct), opts.DryRun, opts.LinkDifferentSecrets);
     return 0;
 });
 

@@ -509,7 +509,8 @@ public class DesktopViewerTests
         await window.ShowSideAsync("DNS and linking");
         await viewer.AddAliasAsync("somesql.corp.example.test", "10.20.30.40"); // orders_app is on both
         await window.PreviewDnsLinkingAsync();
-        Assert.True(window.CheckProposals(true) > 0);
+        Assert.Equal(0, window.CheckProposals(true)); // their secrets differ, so each has to be checked by itself
+        Assert.True(window.CheckProposals(true, warned: true) > 0);
         await Shot("desktop-dns.png");
         // In a low window both sections scroll to their end, and stay inside the window.
         window.Height = 560;

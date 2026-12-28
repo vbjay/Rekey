@@ -8,9 +8,13 @@ using CredRemediation.Core.Models;
 
 namespace CredRemediation.Store;
 
-/// <summary>One new value to enter: a credential, or linked ones, which are the same login and so share it.</summary>
+/// <summary>One new value to enter: a credential, or linked ones that hold the same old secret. Linked ones with another old secret are items of their own, so a new secret never goes to a host that didn't have the old one.</summary>
 /// <param name="Key">Names the item when passing its new value: its lowest credential id.</param>
-public sealed record RemediationItem(long Key, IReadOnlyList<long> CredentialIds, string Label, int Places);
+/// <param name="Warning">Set when it is linked with another item here: which hosts would get what is entered for it.</param>
+public sealed record RemediationItem(long Key, IReadOnlyList<long> CredentialIds, string Label, int Places, string? Warning = null);
+
+/// <summary>Linked with a chosen credential, but holding another secret, so left out until a person asks for it.</summary>
+public sealed record RemediationLeftOut(long CredentialId, string Label, string Hosts);
 
 /// <summary>A setting a script can change, in a file, or in a vault when <paramref name="Vault"/> is set. <paramref name="File"/> is only text when <paramref name="UserSecretsId"/> is set; the script finds the file itself.</summary>
 public sealed record RemediationEdit(string Host, bool Windows, string File, string Location, string? Component, string Kind, string? UserSecretsId, long CredentialId, long Item, string? Vault = null)
@@ -22,9 +26,9 @@ public sealed record RemediationEdit(string Host, bool Windows, string File, str
 /// <summary>A place that a person has to change.</summary>
 public sealed record RemediationManual(string Host, long CredentialId, string Place, string Step);
 
-public sealed record RemediationPlan(IReadOnlyList<RemediationItem> Items, IReadOnlyList<RemediationEdit> Edits, IReadOnlyList<RemediationManual> Manual)
+public sealed record RemediationPlan(IReadOnlyList<RemediationItem> Items, IReadOnlyList<RemediationEdit> Edits, IReadOnlyList<RemediationManual> Manual, IReadOnlyList<RemediationLeftOut> LeftOut)
 {
-    public static readonly RemediationPlan None = new([], [], []);
+    public static readonly RemediationPlan None = new([], [], [], []);
 
     /// <summary>Every host that gets a script, and how many settings it changes there.</summary>
     public IReadOnlyList<(string Host, int Places)> Hosts => Edits.GroupBy(e => (e.Host, e.Windows)).Select(g => (g.Key.Host, g.Count())).ToList();
@@ -91,6 +95,7 @@ public static class RemediationAdvice
         "Read the difference. Only when it is right, run it again with -Apply (Windows) or --apply (Linux).",
         "Change the secret where it is issued too (database login, mail account, key page), then test the application.",
     ];
+    public const string LeftOut = "Linked, but with a different secret, so left out: the new secret would reach a host that never had the old one. A server can lie about its settings to get it. Include one only if you know that host uses this login; it then gets a value of its own.";
     public const string Bound = "Each script runs only on the host it was made for, and stops anywhere else, even for a dry run.";
     public const string Holds = "A generated script holds the new secrets. Keep it private, and delete it when you are done.";
 }
@@ -100,7 +105,7 @@ public sealed partial class CredentialStore
     /// <summary>
     /// Where the given credentials are now, and which of those places a script can change.
     /// </summary>
-    /// <param name="wholeGroup">Also the credentials linked with them, except false positives and accepted risks.</param>
+    /// <param name="wholeGroup">Also the credentials linked with them, except false positives and accepted risks. Those with another secret are not included, but listed in <see cref="RemediationPlan.LeftOut"/>.</param>
     public RemediationPlan PlanRemediation(IReadOnlyCollection<long> ids, bool wholeGroup) => Remediation(ids, wholeGroup).Plan;
 
     private (RemediationPlan Plan, Dictionary<long, string?> Old) Remediation(IReadOnlyCollection<long> ids, bool wholeGroup)
@@ -108,12 +113,18 @@ public sealed partial class CredentialStore
         var all = ListCredentials(new() { Replacements = true });
         var picked = all.Where(c => ids.Contains(c.Id)).ToList();
         if (picked.Count == 0) return (RemediationPlan.None, []);
+        List<RemediationLeftOut> leftOut = [];
         if (wholeGroup)
         {
-            var groups = picked.Select(c => c.GroupId).OfType<long>().ToHashSet();
-            picked = all.Where(c => ids.Contains(c.Id) || c.GroupId is { } g && groups.Contains(g) && c.Status is not (CredentialStatus.FalsePositive or CredentialStatus.AcceptedRisk)).ToList();
+            var secrets = picked.Where(c => c.GroupId is not null).Select(c => (c.GroupId, c.ValueFingerprint)).ToHashSet();
+            var groups = secrets.Select(s => s.GroupId).ToHashSet();
+            var linked = all.Where(c => c.GroupId is not null && groups.Contains(c.GroupId) && !ids.Contains(c.Id) && c.Status is not (CredentialStatus.FalsePositive or CredentialStatus.AcceptedRisk)).ToList();
+            picked.AddRange(linked.Where(c => secrets.Contains((c.GroupId, c.ValueFingerprint))));
+            var found = ListCredentials().Select(c => c.Id).ToHashSet(); // the new value of a rotated one isn't another login
+            leftOut = linked.Where(c => !secrets.Contains((c.GroupId, c.ValueFingerprint)) && found.Contains(c.Id)).Select(c => new RemediationLeftOut(c.Id, $"#{c.Id} {c.DisplayName}", c.Hosts)).ToList();
         }
-        return Build(picked.GroupBy(c => c.GroupId is { } g ? "g" + g : "c" + c.Id).Select(g => g.OrderBy(c => c.Id).ToList()).OrderBy(g => g[0].Id).ToList());
+        var (plan, old) = Build(picked.GroupBy(c => c.GroupId is { } g ? $"g{g} {c.ValueFingerprint}" : "c" + c.Id).Select(g => g.OrderBy(c => c.Id).ToList()).OrderBy(g => g[0].Id).ToList());
+        return (plan with { LeftOut = leftOut }, old);
     }
 
     private (RemediationPlan Plan, Dictionary<long, string?> Old) Build(List<List<CredentialRow>> items)
@@ -151,9 +162,11 @@ public sealed partial class CredentialStore
         // One script for all vaults, for the kind of computer that could read them.
         var vaultWindows = edits.Any(e => e.Vault is not null && e.Windows);
         edits = edits.Select(e => e.Vault is null ? e : e with { Windows = vaultWindows }).Distinct().OrderBy(e => e.Host, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.File, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Location, StringComparer.Ordinal).ToList();
+        string? Warning(List<CredentialRow> g) => g[0].GroupId is { } id && items.Any(o => o != g && o[0].GroupId == id)
+            ? $"Linked with another one here, but its old secret is different. What you enter for it goes to: {string.Join(", ", edits.Where(e => e.Item == g[0].Id).Select(e => e.Host).Distinct())}." : null;
         return (new RemediationPlan(
-            items.Select(g => new RemediationItem(g[0].Id, g.Select(c => c.Id).ToList(), string.Join(", ", g.Select(c => $"#{c.Id} {c.DisplayName}")), edits.Count(e => e.Item == g[0].Id))).ToList(),
-            edits, manual.Distinct().ToList()), picked.ToDictionary(c => c.Id, c => c.SecretValue));
+            items.Select(g => new RemediationItem(g[0].Id, g.Select(c => c.Id).ToList(), string.Join(", ", g.Select(c => $"#{c.Id} {c.DisplayName}")), edits.Count(e => e.Item == g[0].Id), edits.Any(e => e.Item == g[0].Id) ? Warning(g) : null)).ToList(),
+            edits, manual.Distinct().ToList(), []), picked.ToDictionary(c => c.Id, c => c.SecretValue));
     }
 
     /// <summary>What a person has to do at a place no script can change; null when one can.</summary>
@@ -199,6 +212,8 @@ public sealed partial class CredentialStore
         if (entries.Count == 0) throw new ArgumentException("Enter at least one new value.");
         var all = ListCredentials(new() { Replacements = true }).ToDictionary(c => c.Id);
         var rows = entries.Select(e => (Entry: e, Rows: e.CredentialIds.Where(all.ContainsKey).Order().Select(id => all[id]).ToList())).Where(x => x.Rows.Count > 0).OrderBy(x => x.Rows[0].Id).ToList();
+        if (rows.FirstOrDefault(x => x.Rows.Select(c => c.ValueFingerprint).Distinct().Count() > 1) is { Entry: { } mixed })
+            throw new ArgumentException($"{mixed.Label}: these don't hold the same old secret, so they can't share a new one. Enter a value for each.");
         var (plan, old) = Build(rows.Select(x => x.Rows).ToList());
         var values = rows.ToDictionary(x => x.Rows[0].Id, x => x.Entry.Value);
         if (plan.Edits.Count == 0) throw new InvalidOperationException("There is no place here that a script can change.");

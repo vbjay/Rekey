@@ -205,6 +205,7 @@ Each credential is identified by service + host + port/instance + login + secret
 Ports: a missing port means the service default (1433 for SQL Server). Named instances match by instance name, not port.
 
 ## Azure Key Vault
+* **Same login, different secrets:** one side is out of date, or a computer lies about its settings to be sent the next password. Such a match has a warning that names the hosts. It is never linked automatically, *Check all* skips it, and `link-dns` only links it with `--different-secrets`.
 
 The gatherer can read Key Vault secrets through the Azure CLI, using the sign-in `az` already has (`az login`, a service principal or a managed identity). It never handles Azure credentials itself.
 
@@ -253,7 +254,8 @@ sudo sh ./remediate-lin01-5.sh --apply
 ```
 
 * **Which rows:** with several rows checked (web) or selected (desktop), pick those rows or only the open one. The section lists what the
-  scripts are for. Each item has its own new value; an empty one is skipped. Linked credentials are one login, so they share a value.
+  scripts are for. Each item has its own new value; an empty one is skipped. Linked credentials with the
+  same old secret share a value. **Linked ones with another secret are left out** and listed with their hosts: tick one to include it, and it gets a value of its own. So a new secret only reaches hosts that had the old one, unless you enter it for another.
 * **Collecting:** *Add to collection* keeps what you entered while you select other rows and add more. *Generate* then makes one script per
   host for everything collected. Entering a credential again replaces its value. The collection is in memory only.
 * **The dry run** makes the changes to a copy in memory, checks that the new value reads back, shows the lines that differ with the secrets

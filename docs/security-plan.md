@@ -97,6 +97,7 @@ At the intake:
 * **Web viewer.** On 127.0.0.1 only, with a new access link at every start. Other sites' requests are refused, a Content-Security-Policy allows only its own scripts, and it can't be framed.
 * **Host text stays text** in both viewers, and is escaped in Markdown reports. Those are always masked.
 * **Remediation scripts hold the new secrets**, encoded but not encrypted, and their backups hold the old ones. Both are readable to anyone who gets the file. Delete them after use.
+* **A new secret goes only where the old one was.** A computer can claim any server and login, but not know the password. Credentials that match by name with different secrets are never linked automatically, and even when linked, remediation leaves them out, names their hosts, and refuses one new value for both. This is checked where the scripts are made, not only in the viewers.
 * **The Linux script runs Python isolated** (`-I`), so files in the current folder or `PYTHON*` variables can't change what it does.
 * **Logs and traces** go to the console and, if set, to Seq on the private network. They hold names, counts, times and outcomes. The intake's own keys and tokens are masked even inside error messages. A sender's trace id is ignored, so nobody can write into a trace of yours.
 
@@ -112,12 +113,13 @@ At the intake:
 - [ ] Look at held bundles before accepting them: is there a reason that computer changed?
 - [ ] Review with secrets masked. Share the Markdown report, not a CSV with secrets.
 - [ ] Run remediation scripts as a dry run first, then delete them and their backups when the change works.
+- [ ] Before ticking a credential that remediation left out, check on that host that it really uses the login.
 - [ ] After rotating, gather again: anything still present goes back to "needs rotation" by itself.
 - [ ] At the end, revoke all tokens, stop the intake, and archive or destroy the database and keys.
 
 ## Known limits
 
-* **A compromised target can lie about itself.** Treat findings as a floor, not a complete list.
+* **A compromised target can lie about itself.** Treat findings as a floor, not a complete list. One that already held the real old secret gets the new one too: clean up the host before rotating.
 * **Fingerprints can be copied** by someone who already read those values on that computer, and a name is free until its real computer has reported once.
 * **The source code can be changed.** Someone who builds their own version, or carries a bundle off the machine themselves, isn't stopped by the private-network rule.
 * **Behind NAT, a reverse proxy or Docker Desktop** the intake sees the forwarder's address, not the sender's.

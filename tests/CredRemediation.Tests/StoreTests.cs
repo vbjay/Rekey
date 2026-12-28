@@ -149,11 +149,38 @@ public class LinkingTests
         var ip = Id(s, "orders_app", "10.20.30.40");
         var name = Id(s, "orders_app", "somesql.corp.example.test");
 
-        var proposals = await s.LinkByDnsAsync(new DnsLinkOptions());
+        var proposals = await s.LinkByDnsAsync(new DnsLinkOptions { LinkDifferentSecrets = true });
         var p = proposals.Single(x => x.CredentialIds.Contains(ip));
         Assert.Contains(name, p.CredentialIds);
         Assert.Contains("10.20.30.40", p.Reason);
+        Assert.NotNull(s.GetCredential(ip).GroupId);
         Assert.Equal(s.GetCredential(ip).GroupId, s.GetCredential(name).GroupId);
+    }
+
+    [Fact]
+    public async Task The_same_login_with_different_secrets_is_only_linked_when_a_person_says_so()
+    {
+        using var db = new TestDb(StoreProvider.Sqlite);
+        using var s = db.Open();
+        void Host(string name, string password) => s.Ingest(new GatherBundle
+        {
+            Host = new HostInfo { MachineName = name },
+            Findings = [new Finding { Analyzer = "appsettings.json", FilePath = $"/{name}/appsettings.json", Location = "ConnectionStrings:Main", Name = "Main", Kind = CredentialKind.ConnectionStringPassword, Value = password,
+                Endpoint = new CredentialEndpoint { Service = "sqlserver", Host = "sql01.corp.example.test", Port = 1433, Login = "orders" } }],
+        });
+        Host("REAL", "the-real-one");
+        Host("OTHER", "something-else");
+        var proposal = Assert.Single(await s.LinkByDnsAsync(new DnsLinkOptions()));
+        Assert.True(proposal.SecretsDiffer);
+        Assert.Empty(s.ListGroups());
+
+        using var viewer = new FindingsViewer(s);
+        var shown = Assert.Single(await viewer.LinkByDnsAsync(apply: false, live: false));
+        Assert.True(shown.CanApply);
+        Assert.False(shown.CanCheckAll);
+        Assert.Contains("OTHER", shown.Warning);
+        await viewer.ApplyProposalsAsync([shown]);
+        Assert.Single(s.ListGroups());
     }
 
     [Theory]
@@ -172,7 +199,8 @@ public class LinkingTests
         Assert.Null(s.GetCredential(shortId).GroupId); // dry run changed nothing
 
         s.AddDnsSuffix("corp.example.test");
-        await s.LinkByDnsAsync(new DnsLinkOptions());
+        await s.LinkByDnsAsync(new DnsLinkOptions { LinkDifferentSecrets = true });
+        Assert.NotNull(s.GetCredential(shortId).GroupId);
         Assert.NotNull(s.GetCredential(shortId).GroupId);
         Assert.Equal(s.GetCredential(shortId).GroupId, s.GetCredential(fqdnId).GroupId);
     }
@@ -183,7 +211,8 @@ public class LinkingTests
     {
         using var db = new TestDb(provider);
         using var s = await Seed(db, suffixes: ["corp.example.test"]);
-        await s.LinkByDnsAsync(new DnsLinkOptions());
+        await s.LinkByDnsAsync(new DnsLinkOptions { LinkDifferentSecrets = true });
+        Assert.NotNull(s.GetCredential(Id(s, "crm_user", "somesql")).GroupId);
         Assert.Equal(s.GetCredential(Id(s, "crm_user", "somesql")).GroupId, s.GetCredential(Id(s, "crm_user", "somesql.corp.example.test")).GroupId);
     }
 
@@ -195,7 +224,8 @@ public class LinkingTests
         using var s = await Seed(db);
         // 10.20.30.41 (production config) is the same server as somesql per a manual alias.
         s.AddAlias("somesql.corp.example.test", "10.20.30.41");
-        await s.LinkByDnsAsync(new DnsLinkOptions());
+        await s.LinkByDnsAsync(new DnsLinkOptions { LinkDifferentSecrets = true });
+        Assert.NotNull(s.GetCredential(Id(s, "crm_user", "10.20.30.41")).GroupId);
         Assert.Equal(s.GetCredential(Id(s, "crm_user", "10.20.30.41")).GroupId, s.GetCredential(Id(s, "crm_user", "somesql.corp.example.test")).GroupId);
 
         using var db2 = new TestDb(provider);
@@ -206,6 +236,7 @@ public class LinkingTests
             LiveResolver = (n, _) => { asked.Add(n); return Task.FromResult<IReadOnlyList<string>>(n == "somesql.corp.example.test" ? ["10.20.30.40"] : []); },
         });
         Assert.Contains("somesql.corp.example.test", asked);
+        Assert.NotNull(s2.GetCredential(Id(s2, "orders_app", "10.20.30.40")).GroupId);
         Assert.Equal(s2.GetCredential(Id(s2, "orders_app", "10.20.30.40")).GroupId, s2.GetCredential(Id(s2, "orders_app", "somesql.corp.example.test")).GroupId);
     }
 
@@ -215,7 +246,7 @@ public class LinkingTests
     {
         using var db = new TestDb(provider);
         using var s = await Seed(db, dns: [new DnsResolution { Name = "somesql.corp.example.test", Addresses = ["10.20.30.40"] }]);
-        await s.LinkByDnsAsync(new DnsLinkOptions());
+        await s.LinkByDnsAsync(new DnsLinkOptions { LinkDifferentSecrets = true });
         var orders = s.GetCredential(Id(s, "orders_app", "somesql.corp.example.test")).GroupId;
         var crm = s.GetCredential(Id(s, "crm_user", "somesql.corp.example.test")).GroupId;
         Assert.True(crm is null || crm != orders);
@@ -227,7 +258,7 @@ public class LinkingTests
     {
         using var db = new TestDb(provider);
         using var s = await Seed(db, dns: [new DnsResolution { Name = "somesql.corp.example.test", Addresses = ["10.20.30.40"] }]);
-        await s.LinkByDnsAsync(new DnsLinkOptions());
+        await s.LinkByDnsAsync(new DnsLinkOptions { LinkDifferentSecrets = true });
         var a = Id(s, "orders_app", "10.20.30.40");
         var b = Id(s, "orders_app", "somesql.corp.example.test");
 
@@ -249,6 +280,7 @@ public class LinkingTests
         var proposals = s.LinkBySecret(dryRun: false);
         // crm_user's password appears with "somesql" and "somesql.corp.example.test": same secret, same login -> linked.
         Assert.Contains(proposals, p => p.Method == "same-secret" && p.CredentialIds.Contains(Id(s, "crm_user", "somesql")));
+        Assert.NotNull(s.GetCredential(Id(s, "crm_user", "somesql")).GroupId);
         Assert.Equal(s.GetCredential(Id(s, "crm_user", "somesql")).GroupId, s.GetCredential(Id(s, "crm_user", "somesql.corp.example.test")).GroupId);
         // mailer's password in web.config (smtp network element) and appsettings.json (Smtp section) has the same
         // host, port and login, so it is already one credential with two occurrences.

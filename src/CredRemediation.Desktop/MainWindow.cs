@@ -174,10 +174,10 @@ public sealed class MainWindow : Window
 
     public Task PreviewDnsLinkingAsync() => Guard(() => PreviewAsync(_viewer.LinkByDnsAsync(false, false)));
 
-    /// <summary>Checks the given rows of the DNS and linking preview, or every row that can be linked (also used by the headless render test).</summary>
-    public int CheckProposals(bool on)
+    /// <summary>Checks every row of the DNS and linking preview that can be linked and has no warning, or clears them all. <paramref name="warned"/>: also those with one (also used by the headless render test).</summary>
+    public int CheckProposals(bool on, bool warned = false)
     {
-        foreach (var p in _proposals) p.Checked = on && p.Proposal.CanApply;
+        foreach (var p in _proposals) p.Checked = on && (p.Proposal.CanCheckAll || warned && p.Proposal.CanApply);
         ShowProposals(_proposals);
         return _proposals.Count(p => p.Checked);
     }
@@ -216,7 +216,7 @@ public sealed class MainWindow : Window
 
     private Control ProposalItem(ProposalRow row)
     {
-        var text = TwoLines(row.Proposal.Credentials, $"{row.Proposal.Result} · {row.Proposal.Method}: {row.Proposal.Reason}");
+        var text = TwoLines(row.Proposal.Credentials, $"{row.Proposal.Result} · {row.Proposal.Method}: {row.Proposal.Reason}" + (row.Proposal.Warning is { } w ? $"\n⚠ {w}" : ""));
         if (!row.Proposal.CanApply) return text;
         var box = new CheckBox { IsChecked = row.Checked, MinWidth = 0, Content = text, HorizontalAlignment = HorizontalAlignment.Stretch };
         box.IsCheckedChanged += (_, _) => { row.Checked = box.IsChecked == true; UpdateApply(); };

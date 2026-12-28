@@ -321,16 +321,31 @@ public class RemediationTests
         Assert.Equal($"remediate-WEB01-{one}.ps1", Assert.Single(s.MakeRemediation([one, two], false, new Dictionary<long, string> { [one] = "x", [two] = "" })).FileName);
         Assert.Contains("$newText = ''", s.MakeRemediation([one], false, null)[0].Content);
 
-        // Linked ones are one item, with or without asking for the whole group.
+        // Linked, but with another old secret: left out and named, and never given the same new one.
         s.Link([one, two], "manual", null);
-        Assert.Equal([one, two], Assert.Single(s.PlanRemediation([one], true).Items).CredentialIds);
-        Assert.Equal([one], Assert.Single(s.PlanRemediation([one], false).Items).CredentialIds);
-        Assert.Single(s.PlanRemediation([one, two], false).Items);
+        var linked = s.PlanRemediation([one], true);
+        Assert.Equal([one], Assert.Single(linked.Items).CredentialIds);
+        var left = Assert.Single(linked.LeftOut);
+        Assert.Equal(two, left.CredentialId);
+        Assert.Contains("lin", left.Hosts);
+        Assert.Empty(s.PlanRemediation([one], false).LeftOut);
+        var asked = s.PlanRemediation([one, two], true); // ticked: it gets a value of its own
+        Assert.Empty(asked.LeftOut);
+        Assert.Equal([one, two], asked.Items.Select(i => i.Key));
+        Assert.All(asked.Items, i => Assert.Contains("old secret is different", i.Warning));
+        Assert.Contains("can't share", Assert.Throws<ArgumentException>(() => s.MakeRemediation([new([one, two], "both", "shared-new")])).Message);
         s.SetStatus([two], CredentialStatus.FalsePositive, null, applyToLinkedGroup: false);
-        Assert.Equal([one], Assert.Single(s.PlanRemediation([one], true).Items).CredentialIds);
+        Assert.Empty(s.PlanRemediation([one], true).LeftOut);
+
+        // With the same old secret they are one item.
+        Host("WEB02", "Windows", F(@"C:ppsettings.json", "Other:Password", "one-old"));
+        var same = s.ListCredentials().Single(c => c.SecretValue == "one-old" && c.Id != one).Id;
+        s.Link([one, same], "manual", null);
+        Assert.Equal([one, same], Assert.Single(s.PlanRemediation([one], true).Items).CredentialIds);
+        Assert.Equal([one], Assert.Single(s.PlanRemediation([one], false).Items).CredentialIds);
 
         // What a script can't do is said.
-        var rest = s.ListCredentials().Where(c => c.Id != one && c.Id != two).Select(c => c.Id).ToList();
+        var rest = s.ListCredentials().Where(c => c.Id != one && c.Id != two && c.Id != same).Select(c => c.Id).ToList();
         var plan = s.PlanRemediation(rest, false);
         Assert.Equal((1, 2), (plan.Edits.Count, plan.Manual.Count));
         Assert.Equal((CredentialStore.VaultHost, "v01", "x"), (plan.Edits[0].Host, plan.Edits[0].Vault, plan.Edits[0].Location));

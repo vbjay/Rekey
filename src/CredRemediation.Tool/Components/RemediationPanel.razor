@@ -26,6 +26,13 @@
             }
             @if (_error is not null) { <p class="error" role="alert">@_error</p> }
             <p><label><input type="checkbox" checked="@_wholeGroup" @onchange="e => SetWholeGroupAsync(e.Value is true)" /> Also the credentials linked with them</label></p>
+            @if (_plan.LeftOut.Count + _included.Count > 0)
+            {
+                <div class="danger-box">
+                    <p>@RemediationAdvice.LeftOut</p>
+                    <ul>@foreach (var o in _plan.LeftOut.Concat(_included).OrderBy(o => o.CredentialId)) { <li @key="o.CredentialId"><label><input type="checkbox" checked="@_included.Contains(o)" @onchange="e => IncludeAsync(o, e.Value is true)" /> @o.Label <strong>on @o.Hosts</strong></label></li> }</ul>
+                </div>
+            }
             @if (_plan.Edits.Count > 0)
             {
                 <p><label><input type="checkbox" checked="@_ask" @onchange="e => { _ask = e.Value is true; Forget(); }" /> Keep the new values out of the scripts; they ask when they run</label></p>
@@ -36,6 +43,7 @@
                     {
                         <fieldset @key="i.Key">
                             <legend>@i.Label <span class="muted">(@i.Places place(s))</span></legend>
+                            @if (i.Warning is not null) { <p class="danger-line">⚠ @i.Warning</p> }
                             <input type="@(_show ? "text" : "password")" autocomplete="new-password" spellcheck="false" placeholder="New value" aria-label="@($"New value for #{i.Key}")" value="@_new.GetValueOrDefault(i.Key)" @oninput="e => Enter(_new, i.Key, e)" />
                             <input type="@(_show ? "text" : "password")" autocomplete="new-password" spellcheck="false" placeholder="Again" aria-label="@($"New value for #{i.Key} again")" value="@_again.GetValueOrDefault(i.Key)" @oninput="e => Enter(_again, i.Key, e)" />
                         </fieldset>
@@ -94,6 +102,7 @@
     private ListLink? _joined;
     private bool _loaded, _ask, _show, _wholeGroup = true;
     private bool _holds;
+    private readonly List<RemediationLeftOut> _included = []; // with another secret, but asked for
     private string? _error, _saved, _added;
     private int _generation;
 
@@ -133,6 +142,7 @@
             // What was typed was for other credentials, unless this panel only moved here.
             if (Link.Typed.Generation != Viewer.Generation || !ids.ToHashSet().SetEquals(Link.Typed.For)) { _new.Clear(); _again.Clear(); }
             (Link.Typed.For, Link.Typed.Generation) = (ids, Viewer.Generation);
+            _included.Clear();
             (_ids, _generation, _show, _loaded, _plan) = (ids, Viewer.Generation, false, false, RemediationPlan.None);
             Forget();
         }
@@ -144,13 +154,15 @@
         var ids = _ids;
         try
         {
-            var plan = await Viewer.PlanRemediationAsync(ids, _wholeGroup);
+            var plan = await Viewer.PlanRemediationAsync([.. ids, .. _included.Select(o => o.CredentialId)], _wholeGroup);
             if (ReferenceEquals(ids, _ids) || ids.ToHashSet().SetEquals(_ids)) (_plan, _loaded) = (plan, true);
         }
         catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or System.Data.Common.DbException) { _error = ex.Message; }
     }
 
-    private async Task SetWholeGroupAsync(bool on) { _wholeGroup = on; Forget(); await LoadAsync(); }
+    private async Task SetWholeGroupAsync(bool on) { _wholeGroup = on; if (!on) _included.Clear(); Forget(); await LoadAsync(); }
+
+    private async Task IncludeAsync(RemediationLeftOut o, bool on) { if (on) _included.Add(o); else _included.Remove(o); Forget(); await LoadAsync(); }
 
     private void Enter(Dictionary<long, string> into, long key, ChangeEventArgs e) { into[key] = e.Value as string ?? ""; Forget(); }
 

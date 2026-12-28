@@ -18,7 +18,8 @@ public sealed class RemediationCard : Decorator
     private readonly TextBlock _about = new() { FontSize = 16, FontWeight = FontWeight.SemiBold, Foreground = Look.Title, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _error = new() { Foreground = Bad, TextWrapping = TextWrapping.Wrap, IsVisible = false };
     private readonly RadioButton _all = new() { GroupName = "remedy-scope", IsChecked = true }, _one = new() { GroupName = "remedy-scope" };
-    private readonly StackPanel _pick = new() { Spacing = 2, IsVisible = false }, _covers = new() { Spacing = 2 };
+    private readonly StackPanel _pick = new() { Spacing = 2, IsVisible = false }, _covers = new() { Spacing = 2 }, _others = new() { Spacing = 4 };
+    private readonly List<RemediationLeftOut> _included = []; // with another secret, but asked for
     private readonly StackPanel _body = new() { Spacing = 8, Margin = new Thickness(14) }, _inputs = new() { Spacing = 8 }, _places = new() { Spacing = 4 }, _results = new() { Spacing = 6 };
     private readonly CheckBox _group = new() { Content = "Also the credentials linked with them", IsChecked = true }, _ask = new() { Content = "Keep the new values out of the scripts; they ask when they run" }, _show = new() { Content = "Show what I type" };
     private readonly Button _generate = new(), _add = new() { Content = "Add to collection" };
@@ -41,7 +42,7 @@ public sealed class RemediationCard : Decorator
         _generate.Classes.Add("accent");
         _add.Click += async (_, _) => await AddAsync();
         _generate.Click += async (_, _) => await GenerateAsync();
-        _group.IsCheckedChanged += async (_, _) => { Forget(); await LoadAsync(); };
+        _group.IsCheckedChanged += async (_, _) => { if (_group.IsChecked != true) _included.Clear(); Forget(); await LoadAsync(); };
         _ask.IsCheckedChanged += (_, _) => { Forget(); _inputs.IsVisible = _show.IsVisible = _ask.IsChecked != true; };
         _pick.Children.AddRange([Text("Remediate", bold: true), _all, _one]);
         _one.IsCheckedChanged += async (_, _) => await UseAsync();
@@ -49,7 +50,7 @@ public sealed class RemediationCard : Decorator
         _body.Children.AddRange([
             _about,
             new Border { Background = Brush.Parse("#fdecea"), BorderBrush = Bad, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 12), Child = steps },
-            _pick, _covers, _error, _group, _ask, _inputs, _show, _places, _add, _collection, _generate, _results,
+            _pick, _covers, _error, _group, _others, _ask, _inputs, _show, _places, _add, _collection, _generate, _results,
         ]);
         Child = _body;
         AttachedToVisualTree += async (_, _) => await LoadAsync();
@@ -89,7 +90,7 @@ public sealed class RemediationCard : Decorator
         await Try(async () =>
         {
             var ids = _ids;
-            var plan = await _viewer.PlanRemediationAsync(ids, _group.IsChecked == true);
+            var plan = await _viewer.PlanRemediationAsync([.. ids, .. _included.Select(o => o.CredentialId)], _group.IsChecked == true);
             if (!ReferenceEquals(ids, _ids)) return; // other rows were selected meanwhile
             _plan = plan;
             var shown = System.Text.Json.JsonSerializer.Serialize(plan);
@@ -102,6 +103,8 @@ public sealed class RemediationCard : Decorator
     private void Clear()
     {
         _boxes.Clear();
+        _included.Clear();
+        _others.Children.Clear();
         _inputs.Children.Clear();
         _places.Children.Clear();
         _covers.Children.Clear();
@@ -123,6 +126,15 @@ public sealed class RemediationCard : Decorator
         _covers.Children.Clear();
         if (_ids.Count > 0) _covers.Children.Add(Text("To enter now:", bold: true));
         _covers.Children.AddRange(_plan.Items.Select(i => Text($"• {i.Label}  " + (i.Places == 0 ? "(no script, see below)" : $"({i.Places} place(s))"))));
+        _others.Children.Clear();
+        if (_plan.LeftOut.Count + _included.Count > 0) _others.Children.Add(Text("⚠ " + RemediationAdvice.LeftOut, color: Bad));
+        foreach (var o in _plan.LeftOut.Concat(_included).OrderBy(o => o.CredentialId))
+        {
+            var box = new CheckBox { Content = Text($"{o.Label} on {o.Hosts}"), IsChecked = _included.Contains(o) };
+            Avalonia.Automation.AutomationProperties.SetName(box, $"Include {o.Label}");
+            box.IsCheckedChanged += async (_, _) => { if (box.IsChecked == true) _included.Add(o); else _included.Remove(o); Forget(); await LoadAsync(); };
+            _others.Children.Add(box);
+        }
         foreach (var gone in _boxes.Keys.Except(items.Select(i => i.Key)).ToList()) _boxes.Remove(gone);
         foreach (var p in _inputs.Children.OfType<Grid>()) p.Children.Clear(); // the boxes that stay move to the new rows
         _inputs.Children.Clear();
@@ -131,6 +143,7 @@ public sealed class RemediationCard : Decorator
         {
             if (!_boxes.TryGetValue(i.Key, out var box)) _boxes[i.Key] = box = (Box("New value", i.Key), Box("Again", i.Key));
             _inputs.Children.Add(Text($"{i.Label}  ({i.Places} place(s))", bold: true));
+            if (i.Warning is not null) _inputs.Children.Add(Text("⚠ " + i.Warning, color: Bad));
             var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,8,*"), Children = { box.New, box.Again } };
             Grid.SetColumn(box.Again, 2);
             _inputs.Children.Add(row);

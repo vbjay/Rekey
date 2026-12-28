@@ -76,7 +76,8 @@ public sealed record CredentialFilter
 }
 
 /// <summary>A proposed or applied link between credentials that are the same account.</summary>
-public sealed record LinkProposal(IReadOnlyList<long> CredentialIds, string Method, string Reason, bool AlreadyLinked);
+/// <param name="SecretsDiffer">They reach the same login by name, but don't hold the same secret. One of the computers may be out of date, or lying: a person has to decide.</param>
+public sealed record LinkProposal(IReadOnlyList<long> CredentialIds, string Method, string Reason, bool AlreadyLinked, bool SecretsDiffer = false);
 
 public sealed class DnsLinkOptions
 {
@@ -85,4 +86,6 @@ public sealed class DnsLinkOptions
     /// <summary>Extra suffixes for this run only (saved suffixes and each host's own suffixes are always used).</summary>
     public IReadOnlyList<string> ExtraSuffixes { get; init; } = [];
     public bool DryRun { get; init; }
+    /// <summary>Also link those that don't hold the same secret. Otherwise they are only proposed.</summary>
+    public bool LinkDifferentSecrets { get; init; }
 }

@@ -139,7 +139,7 @@ public sealed partial class CredentialStore
 
     // ---------------------------------------------------------------- link by DNS
 
-    private sealed record EndpointCred(long Id, string Host, int? Port, string? Instance, string Login, bool IsLocal, IReadOnlyList<long> SeenOnHosts, long? GroupId);
+    private sealed record EndpointCred(long Id, string Host, int? Port, string? Instance, string Login, bool IsLocal, IReadOnlyList<long> SeenOnHosts, long? GroupId, string ValueFingerprint);
 
     /// <summary>
     /// Links credentials that reach the same login on the same server, however the server was written:
@@ -262,13 +262,13 @@ public sealed partial class CredentialStore
             var groups = ids.Select(id => byId[id].GroupId).Distinct().ToList();
             var already = groups.Count == 1 && groups[0] is not null;
             var why = string.Join("; ", reasons.Where(r => ids.Contains(r.Key.Item1) && ids.Contains(r.Key.Item2)).Select(r => r.Value).Distinct().Take(4));
-            proposals.Add(new LinkProposal(ids, "dns", why, already));
+            proposals.Add(new LinkProposal(ids, "dns", why, already, ids.Select(id => byId[id].ValueFingerprint).Distinct().Count() > 1));
         }
 
         if (!options.DryRun)
         {
             using var scope = Begin();
-            foreach (var p in proposals.Where(p => !p.AlreadyLinked)) LinkCore(p.CredentialIds.ToList(), p.Method, p.Reason);
+            foreach (var p in proposals.Where(p => !p.AlreadyLinked && (options.LinkDifferentSecrets || !p.SecretsDiffer))) LinkCore(p.CredentialIds.ToList(), p.Method, p.Reason);
             scope.Commit();
         }
         return proposals;
@@ -345,13 +345,13 @@ public sealed partial class CredentialStore
     {
         var hostsByCred = Query<(long CredentialId, long HostId)>("SELECT credential_id, host_id FROM findings")
             .GroupBy(x => x.CredentialId).ToDictionary(g => g.Key, g => (IReadOnlyList<long>)g.Select(x => x.HostId).Distinct().ToList());
-        return Query<(long Id, string Host, long? Port, string? Instance, string Login, long IsLocal, long? GroupId)>($"""
-                SELECT id, endpoint_host, endpoint_port, endpoint_instance, endpoint_login, endpoint_is_local, group_id
+        return Query<(long Id, string Host, long? Port, string? Instance, string Login, long IsLocal, long? GroupId, string ValueFingerprint)>($"""
+                SELECT id, endpoint_host, endpoint_port, endpoint_instance, endpoint_login, endpoint_is_local, group_id, value_fingerprint
                 FROM credentials c
                 WHERE endpoint_host IS NOT NULL AND endpoint_host <> '(unspecified)' AND endpoint_login IS NOT NULL AND NOT {IsReplacement}
                 """)
             .Select(r => new EndpointCred(r.Id, NormalizeName(r.Host), (int?)r.Port, r.Instance, r.Login, r.IsLocal != 0,
-                hostsByCred.GetValueOrDefault(r.Id) ?? [], r.GroupId))
+                hostsByCred.GetValueOrDefault(r.Id) ?? [], r.GroupId, r.ValueFingerprint))
             .ToList();
     }
 

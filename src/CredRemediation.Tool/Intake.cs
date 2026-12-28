@@ -139,8 +139,10 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
         var dns = (await store.LinkByDnsAsync(new DnsLinkOptions { DryRun = !apply }, ct)).Where(x => !x.AlreadyLinked).ToList();
         var secret = store.LinkBySecret(dryRun: !apply).Where(x => !x.AlreadyLinked && x.Method == "same-secret").ToList();
         if (dns.Count + secret.Count == 0) return null;
+        var waiting = dns.Count(x => x.SecretsDiffer);
         return apply
-            ? $"Linked {dns.Count + secret.Count} new group(s) of matching credentials. See 'credrem groups'."
+            ? $"Linked {dns.Count + secret.Count - waiting} new group(s) of matching credentials. See 'credrem groups'."
+                + (waiting > 0 ? $" {waiting} match(es) by DNS were not linked, because their secrets differ. Look at them in the viewer's DNS and linking panel." : "")
             : $"Possible links to review: {dns.Count} by DNS, {secret.Count} by same secret. Nothing was linked. Approve them in the viewer's DNS and linking panel.";
     }
 

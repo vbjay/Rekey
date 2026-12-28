@@ -13,7 +13,7 @@
             @if (S.Proposals is { Count: > 0 })
             {
                 <div class="pair">
-                    <button @onclick="() => S.Picks.UnionWith(S.Proposals.Where(p => p.CanApply))" disabled="@(!S.Proposals.Any(p => p.CanApply))">Check all</button>
+                    <button @onclick="() => S.Picks.UnionWith(S.Proposals.Where(p => p.CanCheckAll))" disabled="@(!S.Proposals.Any(p => p.CanCheckAll))">Check all</button>
                     <button @onclick="() => S.Picks.Clear()" disabled="@(S.Picks.Count == 0)">Clear</button>
                 </div>
                 <ul class="rows">
@@ -21,7 +21,7 @@
                     {
                         <li @key="p"><label>
                             @if (p.CanApply) { <input type="checkbox" aria-label="@($"Link {p.Credentials}")" checked="@S.Picks.Contains(p)" @onchange="e => { if (e.Value is true) S.Picks.Add(p); else S.Picks.Remove(p); }" /> }
-                            <span>@p.Credentials<small>@p.Result · @p.Method: @p.Reason</small></span>
+                            <span>@p.Credentials<small>@p.Result · @p.Method: @p.Reason</small>@if (p.Warning is not null) { <small class="error">⚠ @p.Warning</small> }</span>
                         </label></li>
                     }
                 </ul>

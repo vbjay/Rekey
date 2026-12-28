@@ -28,8 +28,11 @@ public sealed record BundleView(string BundleId, string GatheredAt, string? Sour
 
 public sealed record ResolutionView(string Name, string? Address, string? Error, string Source, string? Host);
 
-public sealed record ProposalView(string Result, string Method, string Reason, IReadOnlyList<long> CredentialIds, string Credentials)
+public sealed record ProposalView(string Result, string Method, string Reason, IReadOnlyList<long> CredentialIds, string Credentials, string? Warning = null)
 {
+    /// <summary>What "Check all" may check. One with a warning has to be checked by itself.</summary>
+    public bool CanCheckAll => CanApply && Warning is null;
+
     /// <summary>Reuse reports and existing links can't be applied.</summary>
     public bool CanApply => Result == "would link";
 }
@@ -322,7 +325,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
                 }
                 : null,
         });
-        if (apply) Audit(proposals.Where(p => !p.AlreadyLinked).SelectMany(p => p.CredentialIds))?.Information("link by DNS applied: {LinkCount} new", proposals.Count(p => !p.AlreadyLinked && p.Method != "reuse"));
+        if (apply) Audit(proposals.Where(p => !p.AlreadyLinked && !p.SecretsDiffer).SelectMany(p => p.CredentialIds))?.Information("link by DNS applied: {LinkCount} new", proposals.Count(p => !p.AlreadyLinked && !p.SecretsDiffer));
         return Describe(proposals, apply);
     }, _ => "link by DNS"));
 
@@ -335,11 +338,12 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
 
     private IReadOnlyList<ProposalView> Describe(IReadOnlyList<LinkProposal> proposals, bool applied)
     {
-        var names = store.ListCredentials().ToDictionary(c => c.Id, c => c.DisplayName);
+        var rows = store.ListCredentials().ToDictionary(c => c.Id);
         return proposals.Select(p => new ProposalView(
-            p.Method == "reuse" ? "reuse" : p.AlreadyLinked ? "already linked" : applied ? "linked" : "would link",
+            p.Method == "reuse" ? "reuse" : p.AlreadyLinked ? "already linked" : applied && !p.SecretsDiffer ? "linked" : "would link",
             p.Method, p.Reason, p.CredentialIds,
-            string.Join("; ", p.CredentialIds.Select(id => $"#{id} {names.GetValueOrDefault(id)}")))).ToList();
+            string.Join("; ", p.CredentialIds.Select(id => $"#{id} {rows.GetValueOrDefault(id)?.DisplayName}")),
+            p.SecretsDiffer ? "Their secrets differ: " + string.Join("; ", p.CredentialIds.Where(rows.ContainsKey).GroupBy(id => rows[id].ValueFingerprint).Select(g => $"{string.Join(", ", g.Select(id => "#" + id))} on {string.Join(", ", g.Select(id => rows[id].Hosts).Distinct())}")) + ". One may be out of date, or not what it says. Link them only if you know they are the same login." : null)).ToList();
     }
 
     // ---------------------------------------------------------------- projects
