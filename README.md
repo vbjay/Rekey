@@ -389,6 +389,7 @@ sudo sh ./remediate-lin01-5.sh --apply
   Content type and tags are kept; an expiry date is not, and the script says so. The old version stays in the vault until you disable it.
 * **By hand:** encrypted config sections, private keys, archives, certificates in a vault, and secrets that couldn't be read. The script lists those on its host with
   what to do, a `cd` to the folder, and commands for the editors it finds there, such as `code`, Notepad++, `nano` or `vim`. It opens nothing itself.
+  For an SSH key it shows each step with the commands: make a new pair, find where the old one is trusted, let the new one in, try it, swap the files, and take the old one out. A server's own host key has its own steps.
 
 A script knows the old secret only by its hash. It holds the new secrets (base64 hides nothing), so keep it private and delete it afterwards, or tick *Keep the new values out of
 the scripts* and it asks when it runs. Its backup folder, beside the script, holds the old files with the old secrets. Scripts don't change the secret where

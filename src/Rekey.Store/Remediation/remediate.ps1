@@ -319,7 +319,7 @@ function Edit-Line([string]$text, $edit) {
 }
 
 $hand = New-Object Collections.ArrayList
-function Add-ByHand([string]$path, [int]$line, [string]$step) { [void]$hand.Add(@{ Path = $path; Line = $line; Step = $step }) }
+function Add-ByHand([string]$path, [int]$line, [string]$step, $how) { [void]$hand.Add(@{ Path = $path; Line = $line; Step = $step; How = @($how | Where-Object { $_ }) }) }
 
 # What is left for a person, with commands to copy. Nothing is opened: this may be a server without a screen.
 function Show-ByHand {
@@ -347,6 +347,10 @@ function Show-ByHand {
         if ($real -ne $h.Path) { continue }
         $leaf = $real.Substring($cut + 1).Replace("'", "''")
         if ($leaf.StartsWith('-')) { $leaf = '.\' + $leaf }
+        if ($h.How.Count) { # nothing to edit in a key
+            foreach ($line in $h.How) { Write-Host "  $([regex]::Replace($line, '\{key([.\w]*)\}', [Text.RegularExpressions.MatchEvaluator]{ param($m) "'$leaf$($m.Groups[1].Value)'" }))" }
+            continue
+        }
         foreach ($e in @($editors | Select-Object -First 4)) { Write-Host "    $($e[0]) $($e[1] -f $leaf, [Math]::Max(1, $h.Line))" }
     }
 }
@@ -538,7 +542,7 @@ $values = @(for ($i = 0; $i -lt @($plan.items).Count; $i++) {
     $typed[0]
 })
 
-foreach ($m in @($plan.manual)) { Add-ByHand $m.file $m.line $m.step }
+foreach ($m in @($plan.manual)) { Add-ByHand $m.file $m.line $m.step $m.how }
 $problems = 0; $changes = 0; $backup = $null; $count = 0
 $az = $null; $dotnet = $null; $temp = $null
 $vault = @($plan.edits | Where-Object { $_.kind -eq 'text' })

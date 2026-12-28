@@ -458,8 +458,8 @@ def change_all(text, edits):
 hand = {}
 
 
-def by_hand(path, line, step):
-    hand.setdefault((path, line), []).append(step)
+def by_hand(path, line, step, how=()):
+    hand.setdefault((path, line), []).append((step, tuple(how)))
 
 
 def show_hand():
@@ -477,17 +477,31 @@ def show_hand():
     for (path, line), steps in hand.items():
         print()
         show('%s%s' % (path, ', line %d' % line if line else ''))
-        for s in dict.fromkeys(steps):
+        for s in dict.fromkeys(s for s, _ in steps):
             show('  ' + s)
+        how = next((h for _, h in steps if h), ())
         if re.search('[\x00-\x1f\x7f]', path):
             continue
         real = path.split('!/')[0]
         folder, leaf = os.path.split(real)
         # A leading dash would be an option.
-        quoted = "'" + ('./' + leaf if leaf.startswith('-') else leaf).replace("'", "'\\''") + "'"
+        def quote(name):
+            return "'" + ('./' + name if name.startswith('-') else name).replace("'", "'\\''") + "'"
+        quoted = quote(leaf)
+        if how:
+            try:
+                owner = os.stat(real).st_uid
+                if owner != os.geteuid():
+                    show('  It belongs to another account, which should own the new one too. First: sudo -H -u \'#%d\' -s' % owner)
+            except OSError:
+                pass
         show("    cd '%s'" % folder.replace("'", "'\\''"))
         if real != path:
             continue
+        for h in how:
+            show('  ' + re.sub(r'\{key([.\w]*)\}', lambda m: quote(leaf + m.group(1)), h))
+        if how:
+            continue # nothing to edit in a key
         for e, options in editors[:4]:
             show('    %s %s' % (e, options % ((line or 1, quoted) if options.startswith('+') else (quoted, line or 1))))
 
@@ -601,7 +615,7 @@ backup = None
 ENV = dict(os.environ, DOTNET_CLI_TELEMETRY_OPTOUT='1', DOTNET_NOLOGO='1')
 ENV.pop('APPDATA', None)  # dotnet would save user secrets there instead of in the home folder
 for m in plan['manual']:
-    by_hand(m['file'], m['line'], m['step'])
+    by_hand(m['file'], m['line'], m['step'], m['how'])
 files, vaults = {}, {}
 for edit in plan['edits']:
     (vaults if edit['kind'] == 'text' else files).setdefault(edit['file'], []).append(edit)

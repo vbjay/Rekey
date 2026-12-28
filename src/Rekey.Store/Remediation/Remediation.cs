@@ -217,7 +217,7 @@ public sealed partial class CredentialStore
         if (inside?.StartsWith("archive", StringComparison.Ordinal) == true) return "It is in an archive. Delete the archive if nobody needs it. Otherwise unpack it, change the secret, and pack it again. The new value alone doesn't help here: changing the login or key itself does.";
         var structured = f.Analyzer is "web.config" or "appsettings.json";
         if (inside is not null && (structured || inside != "base64")) return $"It is inside another text ({inside}) in this setting. Decode that, change the secret in it, and put it back.";
-        if (f.Kind == nameof(CredentialKind.PrivateKey)) return "It is a private key. Make a new pair, put the new public key where the old one is trusted, and then replace this file.";
+        if (f.Kind == nameof(CredentialKind.PrivateKey)) return SshKeys.StepFor(f.FilePath) ?? "It is a private key. Make a new pair, put the new public key where the old one is trusted, and then replace this file.";
         if (!structured && (line == 0 || LengthOf(c) == 0)) return "The scan didn't record where in the file it is. Change it by hand.";
         if (PrivateNetworkPath(f.FilePath)) return "It is on another computer's share. Change it there.";
         return null;
@@ -323,7 +323,7 @@ public sealed partial class CredentialStore
             var at = here.Select((i, n) => (i.Key, n)).ToDictionary(x => x.Key, x => x.n);
             var json = JsonSerializer.Serialize(new
             {
-                host = hostKey.Host == VaultHost ? "" : hostKey.Host, machine = Remembered(hostKey.Host)?.Values.FirstOrDefault(v => v.StartsWith("os:", StringComparison.Ordinal))?[3..], items = here.Select(i => i.Label), manual = left.Where(_ => hostKey.Host != VaultHost).Select(m => new { file = m.File, line = m.Line, step = m.Step }),
+                host = hostKey.Host == VaultHost ? "" : hostKey.Host, machine = Remembered(hostKey.Host)?.Values.FirstOrDefault(v => v.StartsWith("os:", StringComparison.Ordinal))?[3..], items = here.Select(i => i.Label), manual = left.Where(_ => hostKey.Host != VaultHost).Select(m => new { file = m.File, line = m.Line, step = m.Step, how = SshKeys.Commands(m.Step, hostKey.Windows) }),
                 edits = host.Select(e => new { file = e.File, location = e.Location, label = e.Label, vault = e.Vault, component = e.Component, kind = e.Kind, line = e.At?.Number, name = e.At?.Name, length = e.At?.Length, syntax = e.At?.Syntax, set = attributes.GetValueOrDefault(e.Item) is { Count: > 0 } a && IsMachineKey(e.Location) ? a : null, userSecrets = e.UserSecretsId, item = at[e.Item], rounds = hashes[e.CredentialId].Rounds, salt = hashes[e.CredentialId].Salt, old = hashes[e.CredentialId].Hash }),
             });
             var name = FileName(hostKey.Host, here.Count > 0 ? here : plan.Items.Where(i => i.CredentialIds.Any(id => left.Any(m => m.CredentialId == id))).ToList(), hostKey.Windows);

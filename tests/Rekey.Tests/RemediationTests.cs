@@ -340,7 +340,7 @@ public class RemediationTests
     {
         using var dir = new TempDir();
         var site = Directory.CreateDirectory(dir.File("it's here")).FullName;
-        File.WriteAllText(Path.Combine(site, "id_rsa"), "-----BEGIN RSA " + "PRIVATE KEY-----\nabc\n-----END RSA " + "PRIVATE KEY-----\n");
+        File.WriteAllText(Path.Combine(site, "site.pem"), "-----BEGIN RSA " + "PRIVATE KEY-----\nabc\n-----END RSA " + "PRIVATE KEY-----\n");
         using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
         store.WindowsScriptForTest = !shell;
         store.Ingest(await Scan(site));
@@ -358,8 +358,43 @@ public class RemediationTests
         Assert.Contains("BY HAND: 1 place", output);
         Assert.Contains("Make a new pair", output);
         Assert.Contains(shell ? $"cd '{site.Replace("'", "'\\''")}'" : $"cd -LiteralPath '{site.Replace("'", "''")}", output);
-        if (!OperatingSystem.IsWindows()) Assert.Contains("nano +1 'id_rsa'", output);
+        if (!OperatingSystem.IsWindows()) Assert.Contains("nano +1 'site.pem'", output);
     }
+
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    public async Task An_SSH_key_comes_with_the_commands_to_replace_it(bool shell)
+    {
+        using var dir = new TempDir();
+        var ssh = Directory.CreateDirectory(dir.File(".ssh")).FullName;
+        var key = "-----BEGIN RSA " + "PRIVATE KEY-----\n{0}\n-----END RSA " + "PRIVATE KEY-----\n";
+        File.WriteAllText(Path.Combine(ssh, "bob's"), string.Format(System.Globalization.CultureInfo.InvariantCulture, key, "abc"));
+        File.WriteAllText(Path.Combine(ssh, "ssh_host_rsa_key"), string.Format(System.Globalization.CultureInfo.InvariantCulture, key, "def"));
+        using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
+        store.WindowsScriptForTest = !shell;
+        store.Ingest(await Scan(ssh));
+        var plan = store.PlanRemediation([.. store.ListCredentials().Select(c => c.Id)], false);
+        var script = Assert.Single(store.MakeRemediation([.. plan.Items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, null))]));
+        var (code, output) = Run(script, dir.File("run"), apply: false, shell);
+        Assert.True(code == 0, output);
+        var (name, newName) = shell ? ("'bob'\\''s'", "'bob'\\''s.new'") : ("'bob''s'", "'bob''s.new'");
+        Assert.Contains($"    ssh-keygen -t ed25519 -f {newName}", output);
+        Assert.Contains($"    ssh-keygen -y -f {name}", output);
+        Assert.Contains(shell ? "ssh-copy-id -f -i" : ">> .ssh/authorized_keys", output);
+        Assert.Contains(shell ? "mv 'ssh_host_rsa_key' 'ssh_host_rsa_key.old' && ssh-keygen -A" : "Move-Item -LiteralPath 'ssh_host_rsa_key' 'ssh_host_rsa_key.old'; ssh-keygen -A", output);
+        Assert.DoesNotContain("{key", output);
+        Assert.DoesNotContain("nano ", output);
+    }
+
+    [Theory]
+    [InlineData("/home/a/.ssh/work", true)]
+    [InlineData(@"C:\Users\a\.ssh\id_ed25519", true)]
+    [InlineData("/opt/app/id_rsa", true)]
+    [InlineData("/opt/app/deploy_rsa", true)]
+    [InlineData("/home/a/.ssh/putty.ppk", false)]
+    [InlineData("/etc/ssl/private/site.key", false)]
+    [InlineData("/etc/ssl/universa", false)]
+    public void An_SSH_key_is_told_by_its_name_or_folder(string path, bool isOne) => Assert.Equal(isOne ? SshKeys.UserStep : null, SshKeys.StepFor(path));
 
     [Theory]
     [MemberData(nameof(Kinds))]
