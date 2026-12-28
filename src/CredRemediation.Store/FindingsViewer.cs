@@ -53,7 +53,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
 
     /// <summary>Asked again on every refresh.</summary>
     private static readonly HashSet<string> Reads = [nameof(SummaryAsync), nameof(CredentialsAsync), nameof(DetailAsync), nameof(GroupsAsync), nameof(GroupNamesAsync), nameof(HostsAsync),
-        nameof(BundlesAsync), nameof(SuffixesAsync), nameof(ResolutionsAsync), nameof(ProjectHasDataAsync), nameof(ProjectFilesAsync), nameof(WarningsAsync)];
+        nameof(BundlesAsync), nameof(SuffixesAsync), nameof(ResolutionsAsync), nameof(ProjectHasDataAsync), nameof(ProjectFilesAsync), nameof(WarningsAsync), nameof(QueueAsync), nameof(WatchQueueAsync)];
 
     /// <param name="call">As in the API: without Async.</param>
     public static bool IsRead(string call) => Reads.Contains(call + "Async");
@@ -94,6 +94,10 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         var stored = await Run(() => store.Warnings());
         return WarningList.From([.. held.Select(h => new HeldUploadWarning(h)), .. stored], total - held.Count);
     }
+
+    /// <summary>Only reads the inbox, so it doesn't wait for the database.</summary>
+    public Task<QueueStatus> QueueAsync() => Task.Run(() => QueueStatus.Read(inbox));
+    public IAsyncEnumerable<QueueStatus> WatchQueueAsync(CancellationToken ct) => QueueStatus.WatchAsync(inbox, ct);
 
     /// <summary>Closes a warning. For an upload that wasn't loaded this deletes the bundle; ask <see cref="ViewerWarning.AskBeforeClosing"/> first.</summary>
     public async Task<bool> CloseWarningAsync(ViewerWarning warning)

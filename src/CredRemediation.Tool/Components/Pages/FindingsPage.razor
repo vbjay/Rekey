@@ -43,6 +43,19 @@
         <div class="error" role="alert">@_error <button class="link" @onclick="() => _error = null">dismiss</button></div>
     }
 
+    @if (_queue.Known)
+    {
+        <section class="@(_queue.Stalled ? "queue stalled" : "queue")" aria-label="Bundles arriving at the intake">
+            <strong>Bundle queue</strong>
+            @if (_queue.Busy)
+            {
+                <progress max="@Math.Max(1, _queue.Total)" value="@_queue.Finished" aria-label="Bundles done">@_queue.Finished / @_queue.Total</progress>
+            }
+            <span>@_queue.Text</span>
+            @if (_queue.Current is { } loading) { <span>Loading <span class="mono">@loading</span></span> }
+        </section>
+    }
+
     @if (_warnings.Total > 0)
     {
         <details class="warnings">
@@ -249,12 +262,15 @@
     private bool _auto = true;
     private int _generation;
     private Timer? _timer;
+    private readonly CancellationTokenSource _closed = new();
+    private QueueStatus _queue = QueueStatus.Unknown;
 
     protected override async Task OnInitializedAsync()
     {
         _generation = Viewer.Generation;
         await RefreshAsync();
         _timer = new Timer(_ => InvokeAsync(async () => { if (_auto) { await RefreshAsync(); StateHasChanged(); } }), null, 10_000, 10_000);
+        if (RendererInfo.IsInteractive) _ = QueueStatus.FollowAsync(Viewer, ShowQueueAsync, _closed.Token);
     }
 
     private async Task Guard(Func<Task> f)
@@ -266,11 +282,21 @@
         }
     }
 
+    /// <summary>The API says when the queue changes. When the last bundle is done, its findings are shown.</summary>
+    private Task ShowQueueAsync(QueueStatus q) => InvokeAsync(async () =>
+    {
+        var done = _queue.Busy && !q.Busy;
+        _queue = q;
+        if (done && _auto) await RefreshAsync();
+        StateHasChanged();
+    });
+
     private Task RefreshAsync() => Guard(async () =>
     {
         _summary = await Viewer.SummaryAsync();
         if (_generation != Viewer.Generation) { _generation = Viewer.Generation; DropSelections(); }
         _hosts = await Viewer.HostsAsync();
+        _queue = await Viewer.QueueAsync();
         _warnings = await Viewer.WarningsAsync();
         await LoadTabAsync();
         if (_apiError) (_error, _apiError) = (null, false);
@@ -515,7 +541,7 @@
 
     public void Dispose()
     {
-        _timer?.Dispose();
+        _timer?.Dispose(); _closed.Cancel();
         _self?.Dispose();
         _link.Changed -= OnLinkChanged;
         _link.Edited -= OnEditedAsync;

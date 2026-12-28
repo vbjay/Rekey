@@ -90,6 +90,7 @@ td.wide { min-width:240px; } .mono, code, pre { font-family:ui-monospace,Consola
 dl { display:grid; grid-template-columns:110px 1fr; gap:5px 10px; margin:8px 0 0; } dt { color:var(--muted); } dd { margin:0; word-break:break-word; }
 code.secret { background:#fff8e1; border:1px solid #f0d58c; padding:2px 6px; border-radius:4px; }
 .muted { color:var(--muted); } .error { background:#fdecea; color:var(--bad); padding:8px 12px; } p.error { border-radius:8px; padding:8px 12px; }
+.queue { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; padding:7px 16px; background:var(--soft-bg, #eaf5ff); border-bottom:1px solid #cfe2f3; font-size:13px; } .queue progress { width:220px; height:12px; accent-color:#1a69c0; } .queue.stalled { background:#fff6e5; color:#7a4a00; }
 .warnings { background:#fff6e5; color:#7a4a00; padding:8px 12px; } .warnings summary { cursor:pointer; font-weight:600; }
 .warning-cards { list-style:none; margin:10px 0 2px; padding:2px; max-height:min(300px,33vh); overflow:auto; display:grid; grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr)); gap:10px; }
 .warning-cards > li { background:var(--panel); color:var(--ink,#16324a); border:1px solid #f0d9a8; border-left:4px solid #e0a030; border-radius:10px; padding:10px 14px; box-shadow:var(--shadow); overflow-wrap:anywhere; }

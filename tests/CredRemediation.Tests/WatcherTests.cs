@@ -85,7 +85,50 @@ public class WatcherTests(KeyPairFixture keys) : IClassFixture<KeyPairFixture>
         await intake.WatchAsync(inbox.Path, TimeSpan.Zero, once: true, autoLink: false, new TestLog().Logger, default);
         intake.Dispose();
         Assert.Equal(hosts, s.ListHosts().OrderBy(h => h.Id).Select(h => h.MachineName));
-        Assert.Equal("still-uploading.pending", Path.GetFileName(Assert.Single(Directory.GetFiles(inbox.Path))));
+        Assert.Equal(["queue.json", "still-uploading.pending"], Directory.GetFiles(inbox.Path).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_viewers_see_how_far_the_queue_is()
+    {
+        using var inbox = new TempDir();
+        using var db = new TestDb(StoreProvider.Sqlite);
+        using var s = db.Open();
+        using var viewer = new FindingsViewer(s, inbox: inbox.Path);
+        Assert.False((await new FindingsViewer(s).QueueAsync()).Known);
+        Assert.Equal("No bundles waiting", (await viewer.QueueAsync()).Text);
+
+        File.WriteAllText(inbox.File("1-bad.credbundle"), "x");
+        File.WriteAllBytes(inbox.File("2-good.credbundle"), BundleSerializer.Write(From("A"), keys.Public));
+        File.WriteAllBytes(inbox.File("3-good.credbundle"), BundleSerializer.Write(From("B"), keys.Public));
+        File.WriteAllText(inbox.File("4.pending"), "");
+        var before = await viewer.QueueAsync();
+        Assert.Equal((3, 1, 0, 3), (before.Waiting, before.Uploading, before.Finished, before.Total));
+
+        List<QueueStatus> during = [];
+        var intake = keys.OpenIntake(s);
+        await intake.WatchAsync(inbox.Path, TimeSpan.Zero, once: true, autoLink: false, new TestLog(_ => during.Add(QueueStatus.Read(inbox.Path))).Logger, default);
+        intake.Dispose();
+        var last = during.Last(q => q.Current is not null);
+        Assert.Equal(("3-good", 1, 1, 3), (last.Current, last.Loaded, last.Held, last.Total));
+        Assert.All(during.Where(q => q.Finished > 0), q => Assert.Equal(3, q.Total)); // also while a file is being moved
+
+        File.Delete(inbox.File("4.pending"));
+        var after = await viewer.QueueAsync();
+        Assert.False(after.Busy);
+        Assert.StartsWith("No bundles waiting, the latest finished", after.Text);
+
+        // The next ones don't start with the count of these.
+        File.WriteAllText(inbox.File("5.credbundle"), "x");
+        Assert.Equal((0, 1), ((await viewer.QueueAsync()).Finished, (await viewer.QueueAsync()).Total));
+
+        // Nothing takes it: the intake isn't running.
+        File.WriteAllText(inbox.File("5.credbundle"), "x");
+        new QueueStatus.Progress(null, 0, 0, DateTime.UtcNow.AddHours(-1)).Save(inbox.Path);
+        Assert.False((await viewer.QueueAsync()).Stalled);
+        File.SetCreationTimeUtc(inbox.File("5.credbundle"), DateTime.UtcNow.AddMinutes(-5));
+        File.SetLastWriteTimeUtc(inbox.File("5.credbundle"), DateTime.UtcNow.AddMinutes(-5));
+        if (OperatingSystem.IsWindows()) Assert.True((await viewer.QueueAsync()).Stalled); // elsewhere the creation time can't be set back
     }
 
     [Fact]
@@ -142,7 +185,7 @@ public class WatcherTests(KeyPairFixture keys) : IClassFixture<KeyPairFixture>
         intake.Dispose();
         Assert.Equal(loads, s.ListHosts().Any(h => h.MachineName == "WEB01"));
         Assert.Contains(s.ListHosts(), h => h.MachineName == "WEB02"); // the ones behind it still load
-        Assert.Empty(Directory.GetFiles(inbox.Path));
+        Assert.Equal("queue.json", Path.GetFileName(Assert.Single(Directory.GetFiles(inbox.Path))));
         if (loads) return;
         var held = Assert.Single(HeldUploads.Read(inbox.Path).Newest);
         Assert.Contains("stopped 2 times", held.Reason);

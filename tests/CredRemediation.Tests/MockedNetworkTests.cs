@@ -28,8 +28,10 @@ public class MockedUploadTests(MemoryIntakeFixture intake) : IClassFixture<Memor
     [Fact]
     public async Task Many_uploads_at_once_are_all_queued_and_loaded()
     {
+        Setup.GathererConfigCommand(intake.Dir, "busy", "https://localhost:8443", null, offline: false); // its own token: another test revokes the usual one
+        var config = GathererConfig.Load(Path.Combine(intake.Dir, "gatherers", "busy.json"));
         var bundles = Enumerable.Range(0, 8).Select(_ => new GatherBundle { Host = new() { MachineName = "BUSY", Identity = MachineIdentity.Collect() }, GatheredAtUtc = DateTimeOffset.UtcNow }).ToList();
-        var sent = bundles.Append(bundles[0]).Select(b => BundleSerializer.Write(b, intake.PublicKey, intake.Config.UploadToken)).Select(b => Task.Run(() => intake.SendAsync(intake.Config, b)));
+        var sent = bundles.Append(bundles[0]).Select(b => BundleSerializer.Write(b, intake.PublicKey, config.UploadToken)).Select(b => Task.Run(() => intake.SendAsync(config, b)));
         Assert.All(await Task.WhenAll(sent), r => Assert.True(r.Ok, r.Message));
         Assert.Empty(Directory.GetFiles(intake.Inbox, "*" + BundleQueue.Pending));
         Assert.Equal(bundles.Select(b => $"{b.BundleId}.credbundle").Order(StringComparer.Ordinal), BundleQueue.InOrder(intake.Inbox).Select(f => f.Name).Order(StringComparer.Ordinal));

@@ -47,6 +47,8 @@ internal static class WebUiHost
         var formCookie = $"credrem_form_{port}"; // browsers share cookies between the ports of a computer
         builder.Services.AddAntiforgery(o => o.Cookie.Name = formCookie);
         builder.Services.AddRazorComponents().AddInteractiveServerComponents();
+        // ASP.NET still starts the usual key store, which nothing uses: it would write a key to the home folder and warn about it.
+        foreach (var d in builder.Services.Where(d => d.ServiceType == typeof(IHostedService) && d.ImplementationType?.Name == "DataProtectionHostedService").ToList()) builder.Services.Remove(d);
 
         var app = builder.Build();
         var audit = log?.ForContext(LogContext.Part, Parts.WebViewer);

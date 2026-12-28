@@ -21,6 +21,10 @@ public interface IFindings
     Task<SummaryView> SummaryAsync();
     [Category("Findings"), Description("What needs attention, urgent ones first.")]
     Task<WarningList> WarningsAsync();
+    [Category("Findings"), Description("How many bundles wait to be loaded, which one is being loaded, and how far the intake is.")]
+    Task<QueueStatus> QueueAsync();
+    [Category("Findings"), Description("The same as events: one JSON line now, and another whenever something changes. It doesn't end by itself.")]
+    IAsyncEnumerable<QueueStatus> WatchQueueAsync(CancellationToken ct);
     [Category("Findings"), Description("Closes a warning. For a held upload this deletes the bundle.")]
     Task<bool> CloseWarningAsync(ViewerWarning warning);
     [Category("Findings"), Description("All credentials, or those that match the filter. Secrets are masked.")]

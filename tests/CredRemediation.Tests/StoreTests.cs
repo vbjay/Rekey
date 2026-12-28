@@ -233,6 +233,7 @@ public class LinkingTests
         var asked = new List<string>();
         await s2.LinkByDnsAsync(new DnsLinkOptions
         {
+            LinkDifferentSecrets = true,
             LiveResolver = (n, _) => { asked.Add(n); return Task.FromResult<IReadOnlyList<string>>(n == "somesql.corp.example.test" ? ["10.20.30.40"] : []); },
         });
         Assert.Contains("somesql.corp.example.test", asked);

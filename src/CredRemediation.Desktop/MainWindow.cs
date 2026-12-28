@@ -83,6 +83,11 @@ public sealed class MainWindow : Window
     private string? _exported;
     private Button? _saveExport;
     private readonly Expander _warnings = new() { IsVisible = false, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(12, 8, 12, 0) };
+    private readonly TextBlock _queueText = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+    private readonly ProgressBar _queueBar = new() { Width = 220, MinWidth = 0, Height = 10, VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
+    private readonly Border _queueStrip = new() { IsVisible = false, BorderBrush = Look.Line, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(16, 6) };
+    private readonly CancellationTokenSource _closed = new();
+    private QueueStatus _queue = QueueStatus.Unknown;
     private WarningList _warningsShown = WarningList.None;
 
     public MainWindow(IFindings viewer)
@@ -113,11 +118,14 @@ public sealed class MainWindow : Window
                 new(ProjectSection, PanelOf(ProjectSection, ProjectCards(), Look.Side), Left: true), new(DnsSection, PanelOf(DnsSection, DnsCards(), Look.Side), Left: true),
                 new(Details, PanelOf(Details, new Panel { Children = { _detail, _hostDetail } }), Left: false), new(Remediation, PanelOf(Remediation, _remediation), Left: false),
             ], Icon) { Margin = new Thickness(12, 8, 12, 12) };
+        Avalonia.Automation.AutomationProperties.SetName(_queueBar, "Bundles done");
+        _queueStrip.Child = new WrapPanel { ItemSpacing = 14, LineSpacing = 4, Children = { new TextBlock { Text = "Bundle queue", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center }, _queueBar, _queueText } };
         Content = new DockPanel
         {
             Children =
             {
                 Dock(Header(), Avalonia.Controls.Dock.Top),
+                Dock(_queueStrip, Avalonia.Controls.Dock.Top),
                 Dock(_error, Avalonia.Controls.Dock.Top),
                 Dock(_warnings, Avalonia.Controls.Dock.Top),
                 _space,
@@ -134,8 +142,8 @@ public sealed class MainWindow : Window
         _refreshTimer.Tick += async (_, _) => { if (_auto.IsChecked == true && _secret is null) await RefreshAsync(); };
         _hideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
         _hideTimer.Tick += (_, _) => HideSecret();
-        Opened += async (_, _) => { await RefreshAsync(); _refreshTimer.Start(); };
-        Closed += (_, _) => { _refreshTimer.Stop(); _hideTimer.Stop(); _space.CloseWindows(); };
+        Opened += async (_, _) => { await RefreshAsync(); _refreshTimer.Start(); _ = Task.Run(() => QueueStatus.FollowAsync(_viewer, QueueChangedAsync, _closed.Token)); };
+        Closed += (_, _) => { _refreshTimer.Stop(); _closed.Cancel(); _hideTimer.Stop(); _space.CloseWindows(); };
     }
 
     /// <summary>Selects a tab by header and waits for it to load (also used by the headless render test).</summary>
@@ -725,12 +733,30 @@ public sealed class MainWindow : Window
         var openHost = (_hostsGrid.SelectedItem as HostRow)?.MachineName;
         _hostsGrid.ItemsSource = hosts;
         _hostsGrid.SelectedItem = hosts.FirstOrDefault(h => h.MachineName == openHost);
+        ShowQueue(await _viewer.QueueAsync());
         ShowWarnings(await _viewer.WarningsAsync());
         await LoadProjectAsync(s);
         await LoadDnsAsync();
         await LoadTabAsync();
         _refreshed.Text = $"refreshed {DateTime.Now:T}";
     });
+
+    /// <summary>The API says when the queue changes. When the last bundle is done, its findings are shown.</summary>
+    private Task QueueChangedAsync(QueueStatus q) => Dispatcher.UIThread.InvokeAsync(async () =>
+    {
+        var done = _queue.Busy && !q.Busy;
+        ShowQueue(q);
+        if (done && _auto.IsChecked == true && _secret is null) await RefreshAsync();
+    });
+
+    private void ShowQueue(QueueStatus q)
+    {
+        _queue = q;
+        (_queueStrip.IsVisible, _queueBar.IsVisible) = (q.Known, q.Busy);
+        (_queueBar.Maximum, _queueBar.Value) = (Math.Max(1, q.Total), q.Finished);
+        _queueText.Text = q.Text + (q.Current is { } id ? $"   Loading {id}" : "");
+        (_queueStrip.Background, _queueText.Foreground) = q.Stalled ? Look.Status(CredentialStatus.NeedsRotation) : (Look.Soft, Look.Ink);
+    }
 
     private void ShowWarnings(WarningList list)
     {

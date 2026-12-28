@@ -169,6 +169,8 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
         var failed = Directory.CreateDirectory(Path.Combine(inbox, "failed")).FullName;
         foreach (var left in new DirectoryInfo(inbox).GetFiles("*" + BundleQueue.Pending).Where(f => f.LastWriteTimeUtc < DateTime.UtcNow.AddHours(-1))) left.Delete(); // cut off long ago
         var seen = new Dictionary<string, (long Length, DateTime Written, DateTime Looked, DateTime Came)>(StringComparer.OrdinalIgnoreCase);
+        var progress = QueueStatus.Progress.Read(inbox) with { Current = null, Loaded = 0, Held = 0 };
+        progress.Save(inbox);
         var attempts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         log.Information("Watching {Inbox} every {Seconds:0}s for *.credbundle", Path.GetFullPath(inbox), interval.TotalSeconds);
         while (!ct.IsCancellationRequested)
@@ -179,9 +181,16 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, bool s
                 var ingested = 0;
                 while (!ct.IsCancellationRequested && Next() is { } next)
                 {
-                    if (Process(next) is not { } loaded) break; // it keeps its place, and the others wait for it
-                    if (loaded) ingested++;
+                    (progress = progress with { Current = Path.GetFileName(next) }).Save(inbox);
+                    var loaded = Process(next);
+                    progress = progress with { Current = null };
+                    if (loaded is { } ok) progress = progress with { Loaded = progress.Loaded + (ok ? 1 : 0), Held = progress.Held + (ok ? 0 : 1), LatestUtc = DateTime.UtcNow };
+                    progress.Save(inbox);
+                    if (loaded is null) break; // it keeps its place, and the others wait for it
+                    if (loaded == true) ingested++;
                 }
+                // The next ones are counted from zero.
+                if (progress.Loaded + progress.Held > 0 && BundleQueue.InOrder(inbox).Count == 0) (progress = progress with { Loaded = 0, Held = 0 }).Save(inbox);
                 using var matching = ingested > 0 ? Spans.Start("look for matching credentials") : null;
                 if (ingested > 0 && await MatchAsync(autoLink, ct) is { } matches) log.Information("{Matches}", matches);
                 if (ingested > 0)

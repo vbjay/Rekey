@@ -109,6 +109,9 @@ public class DesktopViewerTests
         store.SetStatus([store.ListCredentials().Single(c => c.Name == "Smtp:Password" && c.SecretValue == "fake-not-real-1").Id], CredentialStatus.Rotated, null);
         store.Ingest(Of(1));
         Directory.CreateDirectory(Path.Combine(dir, "failed"));
+        // Three bundles in the queue, one of them being loaded, after two others.
+        foreach (var id in new[] { "4b0b1f0e-5a55-4a53-9d53-0c1f0f9f1a01", "b", "c" }) File.WriteAllText(Path.Combine(dir, id + ".credbundle"), "x");
+        new QueueStatus.Progress("4b0b1f0e-5a55-4a53-9d53-0c1f0f9f1a01.credbundle", 2, 0, DateTime.UtcNow).Save(dir);
         for (var i = 0; i < 9; i++)
         {
             File.WriteAllText(Path.Combine(dir, "failed", $"late{i}.credbundle"), "x");

@@ -112,6 +112,23 @@ internal static class ApiHost
                 System.Diagnostics.ActivityContext.TryParse(request.Headers[ApiContract.TraceHeader], null, out var asked);
                 using var step = asked == default || FindingsViewer.IsRead(ApiContract.Name(call)) ? null : Spans.Start("API: " + ApiContract.Name(call), System.Diagnostics.ActivityKind.Server, asked).With("Viewer", client.Name);
                 w = windows.Enter(client, window, known);
+                if (call.Name == nameof(IFindings.WatchQueueAsync))
+                {
+                    using var stop = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted, app.Lifetime.ApplicationStopping); // or stopping would wait for the viewers
+                    State(ctx, w);
+                    ctx.Response.ContentType = "application/x-ndjson";
+                    try
+                    {
+                        await foreach (var q in w.Viewer.WatchQueueAsync(stop.Token))
+                        {
+                            await JsonSerializer.SerializeAsync(ctx.Response.Body, q, ApiContract.Json, stop.Token);
+                            await ctx.Response.Body.WriteAsync("\n"u8.ToArray(), stop.Token);
+                            await ctx.Response.Body.FlushAsync(stop.Token);
+                        }
+                    }
+                    catch (Exception ex) when (ex is OperationCanceledException or IOException) { } // the viewer closed, or the API stops
+                    return;
+                }
                 var args = await ArgumentsAsync(call, ctx);
                 var task = (Task)call.Invoke(w.Viewer, BindingFlags.DoNotWrapExceptions, null, args, null)!;
                 await task;

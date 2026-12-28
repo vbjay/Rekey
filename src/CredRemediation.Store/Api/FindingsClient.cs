@@ -36,6 +36,7 @@ public class FindingsClient : DispatchProxy
         "get_" + nameof(IFindings.NextUndo) => _state?.NextUndo,
         "get_" + nameof(IFindings.CanExport) => _state?.CanExport ?? false,
         "get_" + nameof(IFindings.ProjectsFolder) => _state?.ProjectsFolder,
+        nameof(IFindings.WatchQueueAsync) => EventsAsync<QueueStatus>(method, (CancellationToken)args![0]!),
         _ => CallOf.MakeGenericMethod(method.ReturnType.GetGenericArguments()[0]).Invoke(this, BindingFlags.DoNotWrapExceptions, null, [method, args ?? []], null),
     };
 
@@ -45,6 +46,13 @@ public class FindingsClient : DispatchProxy
         using var span = FindingsViewer.IsRead(call) ? Spans.Read("ask API: " + call) : Spans.Start("ask API: " + call);
         try { return await SendAsync<T>(method, args, span?.Id); }
         catch (Exception ex) { span.Fail(ex); throw; }
+    }
+
+    /// <summary>One JSON line for each event.</summary>
+    private async IAsyncEnumerable<T> EventsAsync<T>(MethodInfo method, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        await using var lines = await SendAsync<Stream>(method, [], null);
+        await foreach (var e in JsonSerializer.DeserializeAsyncEnumerable<T>(lines, topLevelValues: true, ApiContract.Json, ct)) if (e is not null) yield return e;
     }
 
     private async Task<T> SendAsync<T>(MethodInfo method, object?[] args, string? step)

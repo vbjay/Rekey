@@ -68,7 +68,7 @@ The intake (`credrem serve`) is an HTTPS upload endpoint plus the inbox watcher.
 decrypted and ingested; files move to `inbox/processed` or `inbox/failed`. The HTTP side never opens the
 database or the private key. Bundles copied into `./inbox` by hand are ingested the same way.
 
-**Many at once is fine.** The inbox is a queue: bundles are loaded one at a time, in order of arrival, also after a restart. An upload is written under a name ending in `.pending` and renamed when it is complete; pending files are never picked up.
+**Many at once is fine.** Both viewers show the queue: a progress bar, how many bundles wait or are still uploading, and the id of the one being loaded. The inbox is a queue: bundles are loaded one at a time, in order of arrival, also after a restart. An upload is written under a name ending in `.pending` and renamed when it is complete; pending files are never picked up.
 Several computers can upload together, a script can run `credgather` several times with a different `--root` each, and several people can copy files in. A run says nothing about folders it didn't read, and the bundles' own dates decide which value is newer, not the order they are loaded in.
 Bundle names end in the bundle's GUID, so two runs never use the same one. Keep those names when copying: a file with the same name would overwrite one that is still waiting. When one address uploads more than 30 bundles in a minute, its gatherers wait for their turn.
 

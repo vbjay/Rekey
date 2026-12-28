@@ -99,6 +99,25 @@ public class ApiTests
     private static string Text(object? o) => JsonSerializer.Serialize(o, ApiContract.Json);
 
     [Fact]
+    public async Task The_queue_is_pushed_to_the_viewer_when_it_changes()
+    {
+        await using var api = await TestApi.StartAsync();
+        using var enough = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var events = api.Viewer().WatchQueueAsync(enough.Token).GetAsyncEnumerator(enough.Token);
+        Assert.True(await events.MoveNextAsync());
+        Assert.Equal((true, 0), (events.Current.Known, events.Current.Waiting));
+
+        var next = events.MoveNextAsync().AsTask();
+        await Task.Delay(500);
+        Assert.False(next.IsCompleted); // nothing changed, so nothing is sent
+        var began = System.Diagnostics.Stopwatch.StartNew();
+        await File.WriteAllTextAsync(api.Dir.File("one.credbundle"), "x");
+        Assert.True(await next);
+        Assert.Equal(1, events.Current.Waiting);
+        Assert.True(began.Elapsed < TimeSpan.FromSeconds(8), "it came with the next look, not with the change");
+    }
+
+    [Fact]
     public async Task Every_read_gives_a_viewer_the_same_as_the_database()
     {
         await using var api = await TestApi.StartAsync();
@@ -117,6 +136,7 @@ public class ApiTests
             Assert.True(Text(a).Length > 2, "nothing to compare");
         }
         await Same(v => v.SummaryAsync());
+        await Same(v => v.QueueAsync());
         await Same(v => v.CredentialsAsync());
         await Same(v => v.CredentialsAsync(new CredentialFilter { Status = CredentialStatus.All[0] }));
         await Same(v => v.DetailAsync(linked));

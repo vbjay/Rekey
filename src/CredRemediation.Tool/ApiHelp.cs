@@ -124,7 +124,7 @@ internal static class ApiHelp
             var stream = m.GetParameters().Any(p => p.ParameterType == typeof(Stream));
             var (parameters, properties, required) = (new JsonArray(Header(ApiContract.SessionHeader, "Any name: calls with the same one share an undo history."),
                 Header(ApiContract.ProjectHeader, "'=' and the project a change is meant for (\"project\" in the X-Credrem-State of an earlier answer, which is base64). With another project open, the call is refused.")), new JsonObject(), new JsonArray());
-            foreach (var p in m.GetParameters().Where(p => p.ParameterType != typeof(Stream)))
+            foreach (var p in m.GetParameters().Where(p => p.ParameterType != typeof(Stream) && p.ParameterType != typeof(CancellationToken)))
             {
                 var needed = !p.HasDefaultValue && nullable.Create(p).WriteState != NullabilityState.Nullable;
                 if (stream) parameters.Add(new JsonObject { ["name"] = p.Name, ["in"] = "query", ["required"] = needed, ["schema"] = Schema(p.ParameterType) });
