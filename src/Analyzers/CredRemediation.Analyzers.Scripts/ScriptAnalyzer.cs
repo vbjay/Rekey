@@ -25,6 +25,11 @@ public sealed partial class ScriptAnalyzer : IFileAnalyzer
     [GeneratedRegex(@"ConvertTo-SecureString\s+(?:-String\s+)?" + Quoted + @"[^\r\n]{0,100}-(?:AsPlainText|a\w*)|ConvertTo-SecureString\s+-AsPlainText\s+(?:-Force\s+)?(?:-String\s+)?" + Quoted, RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, 20_000)]
     private static partial Regex SecureString();
 
+    public bool Recognizes(string start) => Content().IsMatch(start);
+
+    [GeneratedRegex(@"^#!\s*\S*/(?:env\s+)?(?:ba|z|k|da|a|pw)?sh\b|^\s*@echo off\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, 5_000)]
+    private static partial Regex Content();
+
     public IEnumerable<Finding> Analyze(FileAnalysisContext ctx)
     {
         var found = new TextSecrets(Name, ctx);

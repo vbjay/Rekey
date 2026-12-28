@@ -4,7 +4,7 @@ using CredRemediation.Core.Models;
 namespace CredRemediation.Analyzers;
 
 /// <summary>
-/// Source code, web pages, notes and logs that no other analyzer takes. Only what is recognizable by itself counts here: keys and tokens with a known format,
+/// Any text that no other analyzer takes: source code, web pages, notes, logs, and files with a name that says nothing. Only what is recognizable by itself counts here: keys and tokens with a known format,
 /// connection strings, addresses with a password, passwords on command lines, and any of those in base64.
 /// </summary>
 public sealed class PlainTextAnalyzer : IFileAnalyzer
@@ -13,15 +13,8 @@ public sealed class PlainTextAnalyzer : IFileAnalyzer
     public bool IsFallback => true;
     public bool ReadsPieces => true;
 
-    private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".cs", ".vb", ".fs", ".cshtml", ".razor", ".aspx", ".ascx", ".asax", ".ashx", ".asp", ".inc", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".py", ".php", ".rb", ".pl", ".java", ".kt",
-        ".groovy", ".scala", ".go", ".rs", ".c", ".cpp", ".h", ".swift", ".r", ".lua", ".html", ".htm", ".txt", ".md", ".log", ".csv", ".json", ".xml", ".config", ".ipynb", ".http", ".rest", ".tf", ".bicep",
-        ".bak", ".old", ".orig", ".save", ".reg", ".rdg", ".ovpn", ".eml",
-    };
-
-    public bool CanAnalyze(string filePath) =>
-        Extensions.Contains(Path.GetExtension(filePath)) && !filePath.EndsWith(".min.js", StringComparison.OrdinalIgnoreCase) && Path.GetFileName(filePath).ToLowerInvariant() is not ("package-lock.json" or "packages.config");
+    /// <summary>Any name will do: the gatherer only gives it text. Lists of packages hold long checksums and never a password.</summary>
+    public bool CanAnalyze(string filePath) => Path.GetFileName(filePath).ToLowerInvariant() is not ("package-lock.json" or "yarn.lock" or "pnpm-lock.yaml" or "packages.lock.json" or "packages.config");
 
     public IEnumerable<Finding> Analyze(FileAnalysisContext context) => new TextSecrets(Name, context).AddTheRest();
 }

@@ -331,7 +331,7 @@ public class NewAnalyzerTests
         Assert.IsType<InvalidDataException>(results[1].Error);
 
         // Binary: only the analyzers that insist on the file go on, and without one its end isn't read.
-        using var binary = new Counted([0, 1, .. bytes]);
+        using var binary = new Counted([.. new byte[1000], 1, .. bytes]);
         var skipped = await LargeFileReader.ReadAsync(binary, [new PlainTextAnalyzer()], about, default, 3000, 1000);
         Assert.True(Assert.Single(skipped).Binary);
         Assert.True(binary.BytesRead < bytes.Length + 70_000);

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using CredRemediation.Core.Analyzers;
 using CredRemediation.Core.Detection;
 using CredRemediation.Core.Models;
@@ -10,11 +11,16 @@ namespace CredRemediation.Analyzers;
 /// YAML: compose files, Kubernetes manifests (the values of a Secret are base64), pipelines, Ansible, application.yml. A real parser reads them. Files it
 /// refuses, such as Helm templates, are read by names, values and indentation instead. Both name a place the same way.
 /// </summary>
-public sealed class YamlAnalyzer : IFileAnalyzer
+public sealed partial class YamlAnalyzer : IFileAnalyzer
 {
     public string Name => "yaml";
 
     public bool CanAnalyze(string filePath) => Path.GetExtension(filePath).ToLowerInvariant() is ".yml" or ".yaml";
+
+    public bool Recognizes(string start) => Content().IsMatch(start);
+
+    [GeneratedRegex(@"^(?:#[^\n]*\n|---\s*\n|\s*\n)*(?:apiVersion|kind|services|version):(?:\s|$)", RegexOptions.CultureInvariant, 5_000)]
+    private static partial Regex Content();
 
     public IEnumerable<Finding> Analyze(FileAnalysisContext ctx) => SettingList.Findings(Name, ctx, Parsed(ctx.Content) ?? ByIndentation(ctx.Content));
 

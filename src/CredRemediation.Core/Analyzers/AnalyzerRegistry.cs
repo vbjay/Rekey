@@ -1,11 +1,12 @@
 using System.Composition.Convention;
 using System.Composition.Hosting;
 using System.Reflection;
+using System.Text.RegularExpressions;
 
 namespace CredRemediation.Core.Analyzers;
 
 /// <summary>Holds the analyzers a gatherer run uses and picks the ones that apply to a file.</summary>
-public sealed class AnalyzerRegistry
+public sealed partial class AnalyzerRegistry
 {
     /// <summary>The key of the assembly attributes that name the packs built into a program. The gatherer's project file writes them.</summary>
     public const string PackAttribute = "AnalyzerPack";
@@ -50,6 +51,24 @@ public sealed class AnalyzerRegistry
         var all = _analyzers.Where(a => a.CanAnalyze(filePath)).ToList();
         return all.Any(a => !a.IsFallback) ? all.Where(a => !a.IsFallback) : all;
     }
+
+    /// <summary>
+    /// The analyzers for a text that none knows by its name: by the name it had before somebody made a copy (web.config.bak), then by how it starts.
+    /// Empty when only the analyzer for any text is left.
+    /// </summary>
+    public IReadOnlyList<IFileAnalyzer> Recognize(string filePath, string start)
+    {
+        var name = Path.GetFileName(filePath);
+        var before = CopyMark().Replace(name, "");
+        if (before.Length > 0 && before != name && _analyzers.Where(a => !a.IsFallback && a.CanAnalyze(Path.Combine(Path.GetDirectoryName(filePath) ?? "", before))).ToList() is { Count: > 0 } byName) return byName;
+        return _analyzers.FirstOrDefault(a => a.Recognizes(start)) is { } one ? [one] : [];
+    }
+
+    /// <summary>What people and programs add to the name of a copy: .bak, .old, .20240131, ~, " - Copy".</summary>
+    [GeneratedRegex(@"(?:\.(?:bak|backup|old|orig|original|save|saved|copy|tmp|disabled|\d{1,14})|~)+$|(?:[ _-]+(?:copy|backup|old)(?:[ _]?\(?\d+\)?)?)(?=\.[A-Za-z]+$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CopyMark();
+
+    public IFileAnalyzer? ForAnyText(string filePath) => _analyzers.FirstOrDefault(a => a.IsFallback && a.CanAnalyze(filePath));
 
     /// <summary>Keeps only the named analyzers (case-insensitive).</summary>
     public AnalyzerRegistry Only(IEnumerable<string> names)

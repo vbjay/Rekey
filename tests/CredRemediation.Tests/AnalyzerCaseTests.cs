@@ -25,11 +25,9 @@ public class AnalyzerCaseTests
         Assert.All(files, f => Assert.Contains(analyzer, TestHelpers.Analyzers().For(Path.Combine("x", f)).Select(a => a.Name)));
 
     [Theory]
-    [InlineData("a.min.js")]
     [InlineData("package-lock.json")]
     [InlineData("packages.config")]
-    [InlineData("a.dll")]
-    [InlineData("credentials")]
+    [InlineData("yarn.lock")]
     public void Other_files_are_left_alone(string file) => Assert.Empty(TestHelpers.Analyzers().For(Path.Combine("x", file)));
 
     // Tool, file, command, login, server. The password is always FakePw1.

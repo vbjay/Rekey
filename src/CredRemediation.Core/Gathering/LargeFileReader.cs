@@ -62,7 +62,7 @@ public static class LargeFileReader
         await foreach (var piece in PiecesAsync(reader, pieceChars, overlapChars, ct))
         {
             // A database backup or another binary file: nothing in it is text, whatever its name says.
-            if (piece.First && piece.Text.Contains('\0')) foreach (var r in readings.Where(r => r.Analyzer.IsFallback)) r.Binary = true;
+            if (piece.First && !FileContent.IsText(piece.Text)) foreach (var r in readings.Where(r => r.Analyzer.IsFallback)) r.Binary = true;
             var going = readings.Where(r => r.Goes).ToList();
             if (going.Count == 0) { await Task.WhenAll(running); return [.. readings.Select(r => r.Result)]; }
             running.Enqueue(Task.Run(() => going.Select(r => Analyze(r, piece, about)).ToArray(), CancellationToken.None));

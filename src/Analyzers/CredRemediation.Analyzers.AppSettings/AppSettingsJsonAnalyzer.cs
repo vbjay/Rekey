@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using CredRemediation.Core.Analyzers;
 using System.Text.Json;
 using CredRemediation.Core.Detection;
@@ -9,7 +10,7 @@ namespace CredRemediation.Analyzers;
 /// ASP.NET Core JSON configuration: appsettings.json, appsettings.{Environment}.json, user-secrets secrets.json, launchSettings.json and Azure Functions' local.settings.json.
 /// Every finding is named by its full key in configuration form (Section:Sub:Key), as "dotnet user-secrets" writes it.
 /// </summary>
-public sealed class AppSettingsJsonAnalyzer : IFileAnalyzer
+public sealed partial class AppSettingsJsonAnalyzer : IFileAnalyzer
 {
     public string Name => "appsettings.json";
 
@@ -26,6 +27,11 @@ public sealed class AppSettingsJsonAnalyzer : IFileAnalyzer
         return (f.StartsWith("appsettings", StringComparison.Ordinal) && f.EndsWith(".json", StringComparison.Ordinal))
                || f is "secrets.json" or "launchsettings.json" or "local.settings.json" or "connectionstrings.json";
     }
+
+    public bool Recognizes(string start) => Content().IsMatch(start);
+
+    [GeneratedRegex(@"^\s*\{\s*""", RegexOptions.CultureInvariant, 5_000)]
+    private static partial Regex Content();
 
     public IEnumerable<Finding> Analyze(FileAnalysisContext ctx)
     {

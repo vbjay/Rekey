@@ -21,10 +21,11 @@ The aim is to make stolen credentials worthless. It isn't to collect credentials
 
 ## What this program does
 
-- Reads configuration files, scripts and similar files, and picks out passwords, keys and connection strings.
+- Opens the files in the folders it scans, reads those that are text, whatever their names, and picks out passwords, keys and connection strings.
 - Looks in the usual places, such as websites and their servers, and in folders that whoever built it added.
 - Turns each secret it finds into a hash right away. The secret itself is never written down or sent, only the hash, its length and where it was.
 - Lists the files and folders it wasn't allowed to read, so nobody takes "nothing found" for "nothing there".
+- Counts what it left out, such as programs and pictures. --skipped writes a list of every one to a file on this computer.
 - Records facts about the computer that help the cleanup, such as its name, its open ports, and who ran this program.
 - Looks up the server names it found in DNS, unless told not to (--no-dns).
 - Reads Azure Key Vaults only when asked to, with the login of the person running it.

@@ -460,7 +460,7 @@ Built in:
 * `xml`: SSIS packages and `.dtsConfig`, report data sources, publish profiles, Windows answer files, group policy preferences, Tomcat, Maven, Hibernate.
 * `login-file`: `.pgpass`, `.netrc`, `.git-credentials`, `.docker/config.json`, `.htpasswd`, private keys (PEM, SSH, PuTTY). A `.pfx` is reported, not opened.
 * `web-code`: settings in the code of websites: PHP (WordPress, phpMyAdmin, Laravel and others), and Python, Ruby and JavaScript files named for settings, such as `settings.py`. Packages of others (`vendor`, `site-packages`) are left out.
-* `text`: source code, web pages, notes and logs that no other analyzer takes. Only keys with a known format, connection strings, addresses with a password, and passwords on command lines.
+* `text`: any text that no other analyzer takes, whatever its name: source code, web pages, notes, logs. Only keys with a known format, connection strings, addresses with a password, and passwords on command lines.
 * `user-secrets`: `.csproj`/`.vbproj`/`.fsproj`/`Directory.Build.props` with `<UserSecretsId>`. Reads that id's `secrets.json`
   in every user profile. Before analyzing, the gatherer runs `dotnet --list-sdks`; when an SDK is present it also uses
   `dotnet user-secrets list --id <id> --json` for the current user (by id, so no project code is evaluated).
@@ -468,6 +468,10 @@ Built in:
 
 How they decide:
 
+* **By content, not only by name.** A file with a name an analyzer knows goes to that analyzer. Every other file is opened, and its first 4 KB tell whether it is text. Text goes to the analyzer
+  that recognizes it, by the name it had before somebody copied it (`web.config.bak`) or by how it starts (JSON, a `<configuration>`, `#!/bin/sh`, `name = value` lines), and otherwise to `text`.
+* **What is left out is said.** Programs, pictures and other files that aren't text, formats it can't open (7z, RAR, PDF, older Office files), files in use, files that are only in the cloud (OneDrive; reading would download them),
+  links, and folders such as `node_modules`. The host's metadata has their number per kind under `skipped`, with examples; `--skipped <file>` lists every one on the scanned computer.
 * **By name and by format.** A name such as `DB_PASS` or `ClientSecret`, or one of about 50 key formats (AWS, GitHub, Slack, Stripe, Azure SAS...). Some formats count only beside a keyword, such as `datadog`,
   and only when the value looks random. Placeholders, variables (`$pw`, `%PW%`, `${TOKEN}`) and samples from manuals are left out.
 * **Any depth.** Folders have no limit, settings can be nested 1000 deep, and JSON or base64 inside a setting is opened, up to 8 layers.

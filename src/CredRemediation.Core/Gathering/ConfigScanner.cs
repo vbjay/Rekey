@@ -23,6 +23,8 @@ public sealed class ScanOptions
     {
         ".git", ".svn", ".hg", "node_modules", "$Recycle.Bin", "System Volume Information", "WinSxS", ".vs", "packages",
     };
+    /// <summary>Gets a line for every file and folder that is left out: the reason, a tab and the path. The bundle only gets their number per kind.</summary>
+    public TextWriter? SkippedList { get; set; }
     /// <summary>Follow web.config configSource / appSettings file links.</summary>
     public bool FollowLinkedFiles { get; init; } = true;
     /// <summary>Resolve the server names found in findings using this machine's DNS.</summary>
@@ -57,6 +59,18 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
 {
     private bool _useCli;
 
+    /// <summary>What one scan has so far.</summary>
+    private sealed record Scan(ScanOptions Options, HostInfo Host, SkippedFiles Skipped)
+    {
+        public List<ScannedFile> Files { get; } = [];
+        public List<Finding> Findings { get; } = [];
+        public List<GatherError> Errors { get; } = [];
+        /// <summary>Files read for an analyzer that knows their name, and those they link to.</summary>
+        public HashSet<string> SeenFiles { get; } = new(SamePath);
+        public List<string> Roots { get; } = [];
+        public int Seen { get; set; }
+    }
+
     public Task<GatherBundle> ScanAsync(ScanOptions options, CancellationToken ct = default) => Spans.RunAsync("scan", async span =>
     {
         var bundle = await ScanCoreAsync(options, ct);
@@ -80,45 +94,37 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
         _useCli = options.UserSecretsCli == UserSecretsCliMode.On || options.UserSecretsCli == UserSecretsCliMode.Auto && sdks.Count > 0;
         if (sdks.Count > 0) options.Log?.Information(".NET SDK found ({SdkCount}); dotnet user-secrets CLI {UserSecretsCli}", sdks.Count, _useCli ? "on" : "off");
         else options.Log?.Information("No .NET SDK found; user-secrets read from files{Note}", options.UserSecretsCli == UserSecretsCliMode.On ? " (CLI forced on, will fail quietly)" : "");
-        var files = new List<ScannedFile>();
-        var findings = new List<Finding>();
-        var errors = new List<GatherError>();
-        var seenFiles = new HashSet<string>(SamePath);
+        var scan = new Scan(options, host, new SkippedFiles(options.SkippedList));
+        var (files, findings, errors) = (scan.Files, scan.Findings, scan.Errors);
 
         options.Log?.Debug("Host {Host}, full name {Fqdn}, {Addresses} address(es), DNS suffixes {DnsSuffixes}, fingerprint of {Parts} part(s)",
             host.MachineName, host.Fqdn, host.IpAddresses.Count, host.DnsSuffixes, host.Identity?.Count ?? 0);
         Took("identifyComputerMs");
-        var seen = 0;
         foreach (var root in options.Roots.Select(Path.GetFullPath).Distinct(SamePath))
-        {
-            if (File.Exists(root))
+            if (File.Exists(root) || Directory.Exists(root)) scan.Roots.Add(root);
+            else errors.Add(new GatherError(root, "Root does not exist, or this account can't see it."));
+
+        // First the files that an analyzer knows by name: a web.config may link to another file and read it better, and then that isn't read or listed twice.
+        // Then all others, by what is in them. The folders are gone through again for those: a list of a million names would take more memory than the scan.
+        foreach (var known in new[] { true, false })
+            foreach (var root in scan.Roots)
             {
-                seen++;
-                await ScanFileAsync(root, options, host, files, findings, errors, seenFiles, ct);
-                continue;
+                if (known) options.Log?.Information("Scanning {Root}", root);
+                using var span = Spans.Start(known ? "scan folder" : "scan other files").With("Root", root);
+                var (seenBefore, filesBefore, findingsBefore) = (scan.Seen, files.Count, findings.Count);
+                foreach (var file in File.Exists(root) ? [root] : EnumerateFiles(root, scan, report: known, ct))
+                {
+                    if (known) scan.Seen++;
+                    var analyzers = registry.For(file).Where(a => !a.IsFallback).ToList();
+                    if (known != analyzers.Count > 0) continue;
+                    if (known) await ScanFileAsync(file, analyzers, scan, ct);
+                    else await ScanByContentAsync(file, scan, ct);
+                }
+                span.With("FilesSeen", scan.Seen - seenBefore).With("FilesAnalyzed", files.Count - filesBefore).With("Findings", findings.Count - findingsBefore);
             }
-            if (!Directory.Exists(root))
-            {
-                errors.Add(new GatherError(root, "Root does not exist, or this account can't see it."));
-                continue;
-            }
-            options.Log?.Information("Scanning {Root}", root);
-            using var span = Spans.Start("scan folder").With("Root", root);
-            var (seenBefore, filesBefore, findingsBefore) = (seen, files.Count, findings.Count);
-            // Files that only the plain text analyzer takes come last: a web.config may link to one and read it better, and then it isn't read or listed twice.
-            var later = new List<string>();
-            foreach (var file in EnumerateFiles(root, options, errors, ct))
-            {
-                seen++;
-                if (registry.For(file).All(a => a.IsFallback)) later.Add(file);
-                else await ScanFileAsync(file, options, host, files, findings, errors, seenFiles, ct);
-            }
-            foreach (var file in later) await ScanFileAsync(file, options, host, files, findings, errors, seenFiles, ct);
-            span.With("FilesSeen", seen - seenBefore).With("FilesAnalyzed", files.Count - filesBefore).With("Findings", findings.Count - findingsBefore);
-        }
         errors.AddRange(options.EarlierErrors.Where(e => errors.All(x => !SamePath.Equals(x.Path, e.Path))).ToList());
         Took("readFilesMs");
-        timings["filesSeen"] = seen;
+        timings["filesSeen"] = scan.Seen;
 
         if (options.KeyVaults.Count > 0 || options.AllKeyVaults)
         {
@@ -147,6 +153,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
         Took("collectMetadataMs");
         timings["totalMs"] = clock.ElapsedMilliseconds;
         metadata["timings"] = timings;
+        metadata["skipped"] = scan.Skipped.ToJson();
         foreach (var e in errors) options.Log?.Debug("Not read: {Path}: {Error}", e.Path, e.Message);
 
         return new GatherBundle
@@ -167,38 +174,109 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
     /// <summary>On Linux App.env and app.env are two files.</summary>
     private static readonly StringComparer SamePath = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
-    private async Task ScanFileAsync(string path, ScanOptions options, HostInfo host, List<ScannedFile> files, List<Finding> findings,
-        List<GatherError> errors, HashSet<string> seenFiles, CancellationToken ct)
+    private async Task ScanFileAsync(string path, List<IFileAnalyzer> analyzers, Scan scan, CancellationToken ct)
     {
-        var analyzers = registry.For(path).ToList();
-        if (analyzers.Count == 0 || !seenFiles.Add(path)) return;
+        if (!scan.SeenFiles.Add(path)) return;
 
         using var span = Spans.Start("read file").With("Path", path);
-        if (Length(path) is > LargeFileReader.WholeFileBytes and var size && size <= options.MaxFileBytes)
+        if (Length(path) is > LargeFileReader.WholeFileBytes and var size && size <= scan.Options.MaxFileBytes)
         {
-            await ScanLargeFileAsync(path, analyzers, options, host, files, findings, errors, span.With("Bytes", size), ct);
+            try
+            {
+                await using var file = OpenFile(path, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                await ScanLargeAsync(path, file, size, File.GetLastWriteTimeUtc(path), analyzers, guessed: false, scan, ct);
+                span.With("Bytes", size);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                scan.Errors.Add(new GatherError(path, ex.Message));
+                span.Fail("not readable");
+            }
             return;
         }
-        var content = ReadText(path, options, errors, out var info);
+        var content = ReadText(path, scan.Options, scan.Errors, out var info);
         if (content is null) span.Fail("not readable");
         span.With("Bytes", info is { Exists: true } ? info.Length : null).With("Analyzers", string.Join(", ", analyzers.Select(a => a.Name)));
-        if (content is null) return;
+        if (content is not null) Analyze(path, content, info!.Length, info.LastWriteTimeUtc, analyzers, guessed: false, scan);
+    }
 
+    /// <summary>A file with a name that says nothing. Its first bytes tell whether it is text, and which kind.</summary>
+    private async Task ScanByContentAsync(string path, Scan scan, CancellationToken ct)
+    {
+        if (scan.SeenFiles.Contains(path)) return; // another file linked to it
+        long size = 0;
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists) return; // gone since
+            size = info.Length;
+            if (size == 0) return; // nothing to find, and on Linux it can be a pipe: opening one waits forever
+            if (OperatingSystem.IsWindows() && ((int)info.Attributes & (RecallOnOpen | RecallOnRead)) != 0) { scan.Skipped.Add(path, SkippedFiles.CloudOnly, size); return; }
+
+            await using var file = OpenFile(path, FileOptions.Asynchronous);
+            var head = new byte[FileContent.HeadBytes];
+            head = head[..await file.ReadAtLeastAsync(head, head.Length, throwOnEndOfStream: false, ct)];
+            file.Position = 0;
+            await ScanStreamAsync(path, file, head, size, info.LastWriteTimeUtc, scan, ct);
+        }
+        catch (UnauthorizedAccessException ex) { scan.Errors.Add(new GatherError(path, ex.Message)); } // someone has to know that something may be missing
+        catch (IOException) { scan.Skipped.Add(path, SkippedFiles.InUse, size); }
+    }
+
+    // Windows' marks for a file that is downloaded when it is read, such as OneDrive's.
+    private const int RecallOnOpen = 0x40000, RecallOnRead = 0x400000;
+
+    /// <param name="content">At its start.</param>
+    /// <param name="head">Its first bytes.</param>
+    private async Task ScanStreamAsync(string path, Stream content, byte[] head, long size, DateTimeOffset lastWrite, Scan scan, CancellationToken ct)
+    {
+        if (FileContent.Unopened(head) is { } format) { scan.Skipped.Add(path, SkippedFiles.CantOpen, size, format); return; }
+        if (!FileContent.IsText(head)) { scan.Skipped.Add(path, SkippedFiles.NotText, size); return; }
+        if (size > scan.Options.MaxFileBytes) { scan.Errors.Add(TooLarge(path, size, scan.Options.MaxFileBytes)); return; }
+
+        var guess = registry.Recognize(path, FileContent.Start(head)).ToList();
+        var any = registry.ForAnyText(path);
+        if (guess.Count == 0 && any is null) { scan.Skipped.Add(path, SkippedFiles.NoAnalyzer, size); return; }
+
+        using var span = Spans.Start("read file").With("Path", path).With("Bytes", size);
+        if (size > LargeFileReader.WholeFileBytes)
+        {
+            // In pieces there is no structure to go by, so the others are of no use here.
+            guess.RemoveAll(a => !a.ReadsPieces);
+            if (guess.Count == 0 && any is null) { scan.Skipped.Add(path, SkippedFiles.NoAnalyzer, size); return; }
+            await ScanLargeAsync(path, content, size, lastWrite, guess.Count > 0 ? guess : [any!], guessed: true, scan, ct);
+            return;
+        }
+        using var reader = TextEncoding.Open(content);
+        var text = await reader.ReadToEndAsync(ct);
+        if (!FileContent.IsText(text)) { scan.Skipped.Add(path, SkippedFiles.NotText, size); return; }
+        if (guess.Count > 0 && Analyze(path, text, size, lastWrite, guess, guessed: true, scan)) return;
+        if (any is not null) Analyze(path, text, size, lastWrite, [any], guessed: true, scan);
+    }
+
+    private static GatherError TooLarge(string path, long size, long limit) => new(path, $"Skipped: {size} bytes is over the {limit} byte limit.");
+
+    private static FileStream OpenFile(string path, FileOptions options) => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 128 * 1024, options);
+
+    /// <param name="guessed">The analyzers were chosen by content.</param>
+    /// <returns>False when the text wasn't what it looked like.</returns>
+    private bool Analyze(string path, string content, long size, DateTimeOffset lastWrite, IReadOnlyList<IFileAnalyzer> analyzers, bool guessed, Scan scan)
+    {
+        var (options, understood) = (scan.Options, true);
         foreach (var analyzer in analyzers)
         {
-            if (analyzer.IsFallback && content.Contains('\0')) continue; // not text, whatever its name says
             var ctx = new FileAnalysisContext
             {
                 FilePath = path,
                 Content = content,
-                MachineName = host.MachineName,
+                MachineName = scan.Host.MachineName,
                 ReadUserSecretsViaCli = _useCli ? id => UserSecretsLocator.ReadViaCli(id, TimeSpan.FromSeconds(30)) : null,
                 ReadLinkedFile = options.FollowLinkedFiles
                     ? linked =>
                     {
-                        var text = ReadText(linked, options, errors, out var li);
-                        if (text is not null && seenFiles.Add(linked) && li is not null)
-                            files.Add(new ScannedFile { Path = linked, Analyzer = analyzer.Name + " (linked)", Size = li.Length, LastWriteUtc = li.LastWriteTimeUtc });
+                        var text = ReadText(linked, options, scan.Errors, out var li);
+                        if (text is not null && scan.SeenFiles.Add(linked) && li is not null)
+                            scan.Files.Add(new ScannedFile { Path = linked, Analyzer = analyzer.Name + " (linked)", Size = li.Length, LastWriteUtc = li.LastWriteTimeUtc });
                         return text;
                     }
                     : null,
@@ -209,28 +287,36 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
             {
                 var found = analyzer.Analyze(ctx).ToList();
                 step.With("Findings", found.Count);
-                findings.AddRange(found);
-                if (found.Count > 0 || !analyzer.IsFallback) files.Add(new ScannedFile
-                {
-                    Path = path, Analyzer = analyzer.Name, Size = info!.Length, LastWriteUtc = info.LastWriteTimeUtc,
-                    FindingCount = found.Count(f => SamePath.Equals(f.FilePath, path)),
-                });
-                if (found.Count == 0) options.Log?.Debug("{Analyzer}: nothing in {Path}", analyzer.Name, path);
-                foreach (var f in found) options.Log?.Debug("{Analyzer}: found {Name} at {Location} in {Path}", analyzer.Name, f.Name, f.Location, f.FilePath);
-                if (found.Count > 0) options.Log?.Information("  {Findings,3} finding(s)  {Path}", found.Count, path);
+                Add(path, size, lastWrite, analyzer, found, guessed, scan);
+            }
+            catch (FormatException) when (guessed)
+            {
+                understood = false;
             }
             catch (Exception ex) when (ex is FormatException or InvalidOperationException or ArgumentException)
             {
-                errors.Add(new GatherError(path, $"{analyzer.Name}: {ex.Message}") { Analyzer = analyzer.Name });
+                scan.Errors.Add(new GatherError(path, $"{analyzer.Name}: {ex.Message}") { Analyzer = analyzer.Name });
                 Failed(options, analyzer, path, ex, step);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // One analyzer's bug doesn't stop the others. Its message may quote the file, so only the kind of error is kept.
-                errors.Add(new GatherError(path, $"{analyzer.Name}: failed with {ex.GetType().Name}") { Analyzer = analyzer.Name });
+                scan.Errors.Add(new GatherError(path, $"{analyzer.Name}: failed with {ex.GetType().Name}") { Analyzer = analyzer.Name });
                 Failed(options, analyzer, path, ex, step);
             }
         }
+        return understood;
+    }
+
+    private static void Add(string path, long size, DateTimeOffset lastWrite, IFileAnalyzer analyzer, List<Finding> found, bool guessed, Scan scan)
+    {
+        var log = scan.Options.Log;
+        scan.Findings.AddRange(found);
+        // There can be very many files without anything in them, so of those only the ones known by name are listed.
+        if (found.Count > 0 || !guessed) scan.Files.Add(new ScannedFile { Path = path, Analyzer = analyzer.Name, Size = size, LastWriteUtc = lastWrite, FindingCount = found.Count(f => SamePath.Equals(f.FilePath, path)) });
+        if (found.Count == 0) log?.Debug("{Analyzer}: nothing in {Path}", analyzer.Name, path);
+        foreach (var f in found) log?.Debug("{Analyzer}: found {Name} at {Location} in {Path}", analyzer.Name, f.Name, f.Location, f.FilePath);
+        if (found.Count > 0) log?.Information("  {Findings,3} finding(s)  {Path}", found.Count, path);
     }
 
     private static void Failed(ScanOptions options, IFileAnalyzer analyzer, string path, Exception ex, System.Diagnostics.Activity? step)
@@ -244,35 +330,21 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
         try { return new FileInfo(path).Length; } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    private static async Task ScanLargeFileAsync(string path, List<IFileAnalyzer> analyzers, ScanOptions options, HostInfo host, List<ScannedFile> files, List<Finding> findings,
-        List<GatherError> errors, System.Diagnostics.Activity? span, CancellationToken ct)
+    private static async Task ScanLargeAsync(string path, Stream file, long size, DateTimeOffset lastWrite, List<IFileAnalyzer> analyzers, bool guessed, Scan scan, CancellationToken ct)
     {
-        try
+        scan.Options.Log?.Information("  reading {Path} in pieces ({Megabytes} MB)", path, size / (1024 * 1024));
+        var results = await LargeFileReader.ReadAsync(file, analyzers, new FileAnalysisContext { FilePath = path, Content = "", MachineName = scan.Host.MachineName }, ct);
+        foreach (var (analyzer, found, binary, error) in results)
         {
-            var info = new FileInfo(path);
-            options.Log?.Information("  reading {Path} in pieces ({Megabytes} MB)", path, info.Length / (1024 * 1024));
-            await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            var results = await LargeFileReader.ReadAsync(file, analyzers, new FileAnalysisContext { FilePath = path, Content = "", MachineName = host.MachineName }, ct);
-            foreach (var (analyzer, found, binary, error) in results)
+            if (binary) { scan.Skipped.Add(path, SkippedFiles.NotText, size); continue; }
+            using var named = LogContext.InAnalyzer(analyzer.Name);
+            if (error is not null)
             {
-                if (binary) continue;
-                using var named = LogContext.InAnalyzer(analyzer.Name);
-                if (error is not null)
-                {
-                    errors.Add(new GatherError(path, $"{analyzer.Name}: failed with {error.GetType().Name}") { Analyzer = analyzer.Name }); // its message may quote the file
-                    Failed(options, analyzer, path, error, null);
-                }
-                foreach (var f in found) options.Log?.Debug("{Analyzer}: found {Name} at {Location} in {Path}", analyzer.Name, f.Name, f.Location, f.FilePath);
-                findings.AddRange(found);
-                if (found.Count > 0 || !analyzer.IsFallback) files.Add(new ScannedFile { Path = path, Analyzer = analyzer.Name, Size = info.Length, LastWriteUtc = info.LastWriteTimeUtc, FindingCount = found.Count });
-                if (!analyzer.ReadsPieces) errors.Add(new GatherError(path, $"{analyzer.Name}: too large to read as a whole, so it was only searched for what can be recognized in any text. Check its other settings by hand.") { Analyzer = analyzer.Name });
-                if (found.Count > 0) options.Log?.Information("  {Findings,3} finding(s)  {Path}", found.Count, path);
+                scan.Errors.Add(new GatherError(path, $"{analyzer.Name}: failed with {error.GetType().Name}") { Analyzer = analyzer.Name }); // its message may quote the file
+                Failed(scan.Options, analyzer, path, error, null);
             }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            errors.Add(new GatherError(path, ex.Message));
-            span.Fail("not readable");
+            Add(path, size, lastWrite, analyzer, found, guessed, scan);
+            if (!analyzer.ReadsPieces) scan.Errors.Add(new GatherError(path, $"{analyzer.Name}: too large to read as a whole, so it was only searched for what can be recognized in any text. Check its other settings by hand.") { Analyzer = analyzer.Name });
         }
     }
 
@@ -290,7 +362,7 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
             var limit = Math.Min(options.MaxFileBytes, LargeFileReader.WholeFileBytes); // over the second only a linked file, which needs its structure
             if (info.Length > limit)
             {
-                errors.Add(new GatherError(path, $"Skipped: {info.Length} bytes is over the {limit} byte limit."));
+                errors.Add(TooLarge(path, info.Length, limit));
                 return null;
             }
             if (info.Length == 0) // nothing to find, and on Linux it can be a pipe: opening one waits forever
@@ -308,8 +380,11 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
         }
     }
 
-    private static IEnumerable<string> EnumerateFiles(string root, ScanOptions options, List<GatherError> errors, CancellationToken ct)
+    private static IEnumerable<string> EnumerateFiles(string root, Scan scan, bool report, CancellationToken ct)
     {
+        var others = scan.Roots.Where(r => !SamePath.Equals(r, root)).Select(Path.TrimEndingDirectorySeparator).ToHashSet(SamePath);
+        void Error(string dir, Exception ex) { if (report) scan.Errors.Add(new GatherError(dir, ex.Message)); }
+        void Skip(string dir, string reason) { if (report) scan.Skipped.Add(dir, reason, type: reason == SkippedFiles.LeftOut ? Path.GetFileName(dir) : "folder"); }
         var pending = new Stack<string>();
         pending.Push(root);
         while (pending.Count > 0)
@@ -324,22 +399,22 @@ public sealed class ConfigScanner(AnalyzerRegistry registry)
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                errors.Add(new GatherError(dir, ex.Message));
+                Error(dir, ex);
                 continue;
             }
             foreach (var f in files) yield return f;
             foreach (var d in subdirs)
             {
-                if (options.ExcludedDirectoryNames.Contains(Path.GetFileName(d))) continue;
-                if (!OperatingSystem.IsWindows() && d is "/proc" or "/sys" or "/dev" or "/run") continue; // the running system, not files
+                if (others.Contains(d)) continue; // scanned as a root of its own
+                if (scan.Options.ExcludedDirectoryNames.Contains(Path.GetFileName(d)) || !OperatingSystem.IsWindows() && d is "/proc" or "/sys" or "/dev" or "/run") { Skip(d, SkippedFiles.LeftOut); continue; } // the last are the running system, not files
                 try
                 {
                     // Don't follow junctions/symlinks: avoids loops and scanning the same tree twice.
-                    if (new DirectoryInfo(d).LinkTarget is not null) continue;
+                    if (new DirectoryInfo(d).LinkTarget is not null) { Skip(d, SkippedFiles.Link); continue; }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    errors.Add(new GatherError(d, ex.Message));
+                    Error(d, ex);
                     continue;
                 }
                 pending.Push(d);

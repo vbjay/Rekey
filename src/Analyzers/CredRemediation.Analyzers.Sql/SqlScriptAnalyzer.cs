@@ -58,6 +58,11 @@ public sealed partial class SqlScriptAnalyzer : IFileAnalyzer
     [GeneratedRegex(@"(?:@|\bDEFINE\s+|\\set\s+|:setvar\s+)(?<name>\w{2,128})\s*(?:(?:AS\s+)?n?(?:var)?char\s*(?:\(\s*\w+\s*\))?|(?:AS\s+)?sysname)?\s*(?:(?::?=\s*)" + Text + @"|(?<=(?:DEFINE|\\set|:setvar)\s+\w+\s+)=?\s*(?:" + Text + @"|""(?<pw>[^""\r\n]{1,300})""|(?<pw>[^\s'"";]{1,300})))", Options, Limit)]
     private static partial Regex Variable();
 
+    public bool Recognizes(string start) => Content().IsMatch(start);
+
+    [GeneratedRegex(@"\b(?:(?:CREATE|ALTER)\s+LOGIN|IDENTIFIED\s+BY|sp_addlogin|sp_addlinkedsrvlogin)\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, 5_000)]
+    private static partial Regex Content();
+
     public IEnumerable<Finding> Analyze(FileAnalysisContext ctx)
     {
         var t = ctx.Content;

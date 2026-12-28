@@ -62,7 +62,13 @@ public interface IFileAnalyzer
     bool CanAnalyze(string filePath);
 
     /// <summary>
-    /// True for one that looks through any text for what the others don't know. It only gets files that no other analyzer takes, and those without a
+    /// Whether a text that no analyzer knows by its name is this analyzer's kind, going by its first few thousand characters. Findings then count as less certain,
+    /// and a <see cref="FormatException"/> only means that it was something else after all.
+    /// </summary>
+    bool Recognizes(string start) => false;
+
+    /// <summary>
+    /// True for one that looks through any text for what the others don't know. It only gets text that no other analyzer takes, whatever its name, and files without a
     /// finding aren't listed in the bundle: there can be very many.
     /// </summary>
     bool IsFallback => false;

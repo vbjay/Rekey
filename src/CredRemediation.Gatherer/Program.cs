@@ -32,6 +32,7 @@ var analyzerOpt = new Option<string[]>("--analyzer", "-a") { Description = "Only
 var listOpt = new Option<bool>("--list-analyzers") { Description = "List the available analyzers and exit." };
 var aboutOpt = new Option<bool>("--about") { Description = "Explain what this program is for and what it does and doesn't do, and exit. Nothing is scanned." };
 var maxMbOpt = new Option<int>("--max-file-mb") { Description = "Skip files larger than this many MB. Files over 10 MB are read in pieces, so memory use stays low.", DefaultValueFactory = _ => 2048 };
+var skippedOpt = new Option<string?>("--skipped") { Description = "Write every file and folder that is left out to this file, with the reason. Without it, the bundle has their number per kind and a few examples." };
 var verboseOpt = new Option<bool>("--verbose", "-v") { Description = "Show every step with how long it took. Never shows secret values." };
 var quietOpt = new Option<bool>("--quiet", "-q") { Description = "Only print the summary." };
 var cliSecretsOpt = new Option<UserSecretsCliMode>("--dotnet-user-secrets")
@@ -50,7 +51,7 @@ var hostNameOpt = new Option<string?>("--host-name") { Description = "Machine na
 
 var cmd = new RootCommand("Credential Remediation Gatherer: finds the credentials in this machine's config files that need changing, and puts them in one encrypted bundle for 'credrem ingest'. --about explains more.")
 {
-    rootsOpt, outOpt, configOpt, keyOpt, keyIdOpt, noUploadOpt, keepOpt, resendOpt, waitOpt, timeOpt, noTimeOpt, noDnsOpt, suffixOpt, noLinksOpt, analyzerOpt, listOpt, aboutOpt, maxMbOpt, quietOpt, verboseOpt, hostNameOpt, cliSecretsOpt, vaultOpt, allVaultsOpt, subscriptionOpt,
+    rootsOpt, outOpt, configOpt, keyOpt, keyIdOpt, noUploadOpt, keepOpt, resendOpt, waitOpt, timeOpt, noTimeOpt, noDnsOpt, suffixOpt, noLinksOpt, analyzerOpt, listOpt, aboutOpt, maxMbOpt, skippedOpt, quietOpt, verboseOpt, hostNameOpt, cliSecretsOpt, vaultOpt, allVaultsOpt, subscriptionOpt,
 };
 
 cmd.SetAction(async (parse, ct) =>
@@ -223,6 +224,8 @@ cmd.SetAction(async (parse, ct) =>
         }
     }
 
+    await using var skippedList = parse.GetValue(skippedOpt) is { } skippedPath ? new StreamWriter(skippedPath) : null;
+    options.SkippedList = skippedList;
     var bundle = await new ConfigScanner(registry).ScanAsync(options, ct) with { BundleId = bundleId, StartedAtUtc = started, StartTimestamp = startTimestamp };
 
     var outPath = parse.GetValue(outOpt)
@@ -259,6 +262,7 @@ cmd.SetAction(async (parse, ct) =>
     Console.WriteLine($"Run by:    {CredRemediation.Core.Metadata.RunBy.Current}");
     if (config?.CreatedBy is { } maker) Console.WriteLine($"Made by:   {PlainText.OneLine(maker.ToString())}");
     Console.WriteLine($"Files:     {bundle.Files.Count} analyzed, {bundle.Errors.Count} error(s)");
+    if (bundle.Metadata?["skipped"]?["total"]?.GetValue<long>() is > 0 and var skipped) Console.WriteLine($"Left out:  {skipped} files and folders, by kind in the bundle{(parse.GetValue(skippedOpt) is { } l ? $"; each one in {l}" : "; --skipped <file> lists each one")}");
     Console.WriteLine($"Findings:  {bundle.Findings.Count}");
     if (limited) Console.WriteLine($"Rights:    not {(OperatingSystem.IsWindows() ? "administrator" : "root")}, so findings can be missing; the viewers show this as a warning");
     if (readVaults) Console.WriteLine($"Key Vault: {bundle.Findings.Count(f => f.Analyzer == KeyVaultCollector.AnalyzerName)} finding(s)");

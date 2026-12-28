@@ -25,6 +25,11 @@ public sealed partial class XmlFileAnalyzer : IFileAnalyzer
                    or "groups.xml" or "scheduledtasks.xml" or "datasources.xml" or "drives.xml" or "services.xml" or "printers.xml" or "filezilla.xml" or "sitemanager.xml" or "recentservers.xml" or "credentials.xml" or "beans.xml" or "applicationcontext.xml";
     }
 
+    public bool Recognizes(string start) => Content().IsMatch(start);
+
+    [GeneratedRegex(@"^\s*(?:<\?xml[^>]{0,200}>\s*)?(?:<!--(?:[^-]|-(?!->)){0,2000}-->\s*){0,5}<(?:DTS:Executable|DTSConfiguration|unattend|tomcat-users|publishData|hibernate-configuration|Context|Server|settings|FileZilla3|Groups|ScheduledTasks|DataSources|Drives|NTServices)[\s>]", RegexOptions.CultureInvariant, 5_000)]
+    private static partial Regex Content();
+
     public IEnumerable<Finding> Analyze(FileAnalysisContext ctx)
     {
         var settings = new List<Setting>();

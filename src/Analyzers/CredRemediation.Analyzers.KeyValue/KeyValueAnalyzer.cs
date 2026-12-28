@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using CredRemediation.Core.Analyzers;
 using CredRemediation.Core.Detection;
 using CredRemediation.Core.Models;
@@ -8,7 +9,7 @@ namespace CredRemediation.Analyzers;
 /// Files with a name and a value on each line, with or without [sections]: .env, .ini, .properties, .cnf, .tfvars, .toml, systemd units, AWS credentials, .npmrc,
 /// .pypirc, ODBC .dsn and OLE DB .udl.
 /// </summary>
-public sealed class KeyValueAnalyzer : IFileAnalyzer
+public sealed partial class KeyValueAnalyzer : IFileAnalyzer
 {
     public string Name => "key-value";
     public bool ReadsPieces => true; // a later piece only lacks the [section] it starts in
@@ -21,6 +22,24 @@ public sealed class KeyValueAnalyzer : IFileAnalyzer
                || f is "env" or "environment" || Path.GetExtension(f).Length == 0 && Path.GetFileName(Path.GetDirectoryName(filePath)) is "default" or "sysconfig" // what systemd services read
                || f is "credentials" or "config" && Path.GetFileName(Path.GetDirectoryName(filePath)) is ".aws";
     }
+
+    /// <summary>Its first lines are all "name = value", a [section] or a comment, and at least two are the first.</summary>
+    public bool Recognizes(string start)
+    {
+        var (settings, lines) = (0, 0);
+        // The last line may be cut off.
+        foreach (var line in (start.LastIndexOf('\n') is > 0 and var end ? start[..end] : start).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Take(40))
+        {
+            if (line[0] is '#' or ';') continue;
+            lines++;
+            if (NameAndValue().IsMatch(line)) settings++;
+            else if (line[0] != '[' || line[^1] != ']') return false;
+        }
+        return settings >= 2 && lines > 0;
+    }
+
+    [GeneratedRegex(@"^(?:export )?[\w.:/-]{1,100}\s?=\s?[^=>;{][^;{]*$|^(?:export )?[\w.:/-]{1,100}\s?=\s*$", RegexOptions.CultureInvariant, 5_000)]
+    private static partial Regex NameAndValue();
 
     public IEnumerable<Finding> Analyze(FileAnalysisContext ctx)
     {

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using CredRemediation.Core.Analyzers;
 using System.Xml.Linq;
 using CredRemediation.Core.Detection;
@@ -10,7 +11,7 @@ namespace CredRemediation.Analyzers;
 /// *.exe.config, *.dll.config and IIS applicationHost.config.
 /// Reads connectionStrings, appSettings, machineKey, encrypted (protected) sections and password-like attributes.
 /// </summary>
-public sealed class XmlConfigAnalyzer : IFileAnalyzer
+public sealed partial class XmlConfigAnalyzer : IFileAnalyzer
 {
     public string Name => "web.config";
 
@@ -24,6 +25,11 @@ public sealed class XmlConfigAnalyzer : IFileAnalyzer
                || f is "machine.config" or "app.config" or "nuget.config" or "nlog.config" or "log4net.config" or "applicationhost.config" or "administration.config"
                || f.EndsWith(".exe.config", StringComparison.Ordinal) || f.EndsWith(".dll.config", StringComparison.Ordinal);
     }
+
+    public bool Recognizes(string start) => Content().IsMatch(start);
+
+    [GeneratedRegex(@"^\s*(?:<\?xml[^>]{0,200}>\s*)?(?:<!--(?:[^-]|-(?!->)){0,2000}-->\s*){0,5}<(?:configuration|connectionStrings|appSettings)[\s>]", RegexOptions.CultureInvariant, 5_000)]
+    private static partial Regex Content();
 
     public IEnumerable<Finding> Analyze(FileAnalysisContext ctx)
     {
