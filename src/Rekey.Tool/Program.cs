@@ -98,7 +98,7 @@ init.SetAction(p =>
     if (Provider(p) == StoreProvider.Sqlite && File.Exists(path) && p.GetValue(initIfMissing)) return 0;
     if (Provider(p) == StoreProvider.Sqlite && File.Exists(path)) { Console.Error.WriteLine($"{path} already exists."); return 1; }
     using var s = OpenStore(p, create: true);
-    Console.WriteLine($"Ready: {s.DatabasePath} ({(s.Provider == StoreProvider.Sqlite ? "SQLCipher-encrypted file" : s.Provider + "; secret values encrypted by rekey")})");
+    Console.WriteLine($"Ready: {s.DatabasePath} ({(s.Provider == StoreProvider.Sqlite ? "SQLCipher-encrypted file" : s.Provider + "; hashes of secrets encrypted by rekey")})");
     return 0;
 });
 
@@ -177,7 +177,7 @@ prNew.SetAction(p =>
 });
 
 var prOut = new Option<string?>("--out", "-o") { Description = "File to write. Default: the projects folder (beside a SQLite file, otherwise in the current folder), with the project name and time." };
-var prExport = new Command("export", "Save the current project, secrets included, to one encrypted file. Without a password, it can only be opened from this database.") { prOut, prPassword, prPasswordFile };
+var prExport = new Command("export", "Save the current project to one encrypted file, with the hashes of the secrets, not the secrets. Without a password, it can only be opened from this database.") { prOut, prPassword, prPasswordFile };
 prExport.SetAction(p =>
 {
     RequireDb(p);

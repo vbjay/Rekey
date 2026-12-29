@@ -13,7 +13,7 @@ namespace Rekey.Store;
 
 /// <summary>
 /// The findings database, reached through Dapper so the same code runs on SQLite (SQLCipher), SQL Server and PostgreSQL.
-/// Credentials are de-duplicated by an HMAC fingerprint; secret values are encrypted in the app (see <see cref="KeyVault"/>).
+/// Credentials are de-duplicated by an HMAC fingerprint; the hashes of secrets are encrypted in the app (see <see cref="KeyVault"/>).
 /// </summary>
 public sealed partial class CredentialStore : IDisposable
 {

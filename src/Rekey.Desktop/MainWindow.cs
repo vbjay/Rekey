@@ -933,7 +933,7 @@ public sealed class MainWindow : Window
                 Card("Name", _projectName, Wide(Btn("Save name", async () => { await _viewer.RenameProjectAsync(_projectName.Text); await RefreshAsync(); ProjectNotice("Project name saved."); }))),
                 Card("Switch project", [.. replace]),
                 Card("Export", _exportPassword, _exportRepeat, Wide(Btn("Export project", () => ExportProjectAsync(_exportPassword.Text, _exportRepeat.Text))), _saveExport, _showExport,
-                        Muted("Saves the whole project, secrets included, as one encrypted file. Add a password if you'll open it on another computer or send it to someone. Without one, it can only be opened from this database."),
+                        Muted("Saves the whole project as one encrypted file, with the hashes of the secrets, not the secrets. Add a password if you'll open it on another computer or send it to someone. Without one, it can only be opened from this database."),
                         new SelectableTextBlock { Text = _viewer.ProjectsFolder, FontSize = 11, Foreground = Look.Muted, TextWrapping = TextWrapping.Wrap }),
                 ScriptCard(),
             },

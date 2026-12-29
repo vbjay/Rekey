@@ -329,7 +329,7 @@ internal static class Setup
 
 
         Console.WriteLine($"Deployment ready in {(InVolume && docker ? "the Docker volume" : d.Dir)}");
-        Console.WriteLine($"  Database:        {provider}{(provider == StoreProvider.Sqlite ? " (SQLCipher file)" : "")}; secret values also encrypted by rekey");
+        Console.WriteLine($"  Database:        {provider}{(provider == StoreProvider.Sqlite ? " (SQLCipher file)" : "")}; hashes of secrets also encrypted by rekey");
         if (ownPostgres) Console.WriteLine("                   PostgreSQL runs in Docker; nothing outside Docker can reach it");
         Console.WriteLine($"  Bundle key id:   {keyId}");
         Console.WriteLine($"  Config key id:   {signingId}  (a rekey-scan with its config built in must show this id when it starts)");

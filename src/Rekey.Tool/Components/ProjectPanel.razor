@@ -52,7 +52,7 @@
             <button @onclick="ExportProjectAsync" disabled="@S.Busy">Export project</button>
             @if (S.Exported is { } made) { <a class="button" href="@($"projects/{Uri.EscapeDataString(made)}")" download="@made">Download @made</a> }
         </div>
-        <p class="muted">Saves the whole project, secrets included, as one encrypted file. Add a password if you'll open it on another computer or send it to someone. Without one, it can only be opened from this database.</p>
+        <p class="muted">Saves the whole project as one encrypted file, with the hashes of the secrets, not the secrets. Add a password if you'll open it on another computer or send it to someone. Without one, it can only be opened from this database.</p>
         <p class="muted path">@Viewer.ProjectsFolder</p>
     </section>
     <section class="card">

@@ -76,7 +76,7 @@ public sealed partial class CredentialStore
     public string ExportProject(string? path = null, string? password = null)
     {
         if (password is not null && password.Length < MinProjectPassword)
-            throw new ArgumentException($"Use at least {MinProjectPassword} characters for the export password: the file holds live secrets.");
+            throw new ArgumentException($"Use at least {MinProjectPassword} characters for the export password: the file holds the hashes of secrets, and which login is where.");
         if (path is null)
         {
             Directory.CreateDirectory(ProjectsFolder);

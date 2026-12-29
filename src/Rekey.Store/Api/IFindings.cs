@@ -159,7 +159,7 @@ public interface IFindings
     [Category("Projects"), Description("Names the open project.")]
     [Call(Verb.Put, "project/name")]
     Task<bool> RenameProjectAsync(string? name);
-    [Category("Projects"), Description("Saves the project, secrets included, as one encrypted file, and returns where.")]
+    [Category("Projects"), Description("Saves the project as one encrypted file, with the hashes of the secrets, and returns where.")]
     [Call(Verb.Post, "project/export")]
     Task<string> ExportProjectAsync(string? password, string? repeat);
     [Category("Projects"), Description("Replaces the open project with an empty one.")]
