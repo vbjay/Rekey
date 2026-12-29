@@ -176,7 +176,7 @@ Not drawn: `seq-key`, which gives Seq its API key once per start, and that `db`,
 | `api` | always | Gives the viewers the findings, over HTTPS, and builds gatherers for them. Answers only a viewer with a valid config. |
 | `web` | always | The web viewer. It idles with `INTAKE_GUI=none`. |
 | `seq` | always, unless turned off | [Seq](https://datalust.co/seq), to search logs and traces. |
-| `seq-key` | once per start | Gives Seq the API key that setup made. That key can only add logs. Also makes sure that Seq refuses logs without a key, and that its login can only read. |
+| `seq-key` | once per start | Gives Seq the API key that setup made. That key can only add logs. Also makes sure that Seq refuses logs without a key, and that its login can only read. The intake, and after it the API and the web viewer, wait for this. With Seq turned off it does nothing. If it fails they start anyway, and logs are then only on the console. |
 | `db` | always, unless another database was chosen | PostgreSQL, for the findings. It can't reach the internet. |
 | `desktop` | when you ask for it | The desktop viewer, in a window: see [Viewers](#viewers). |
 | `gatherer` | when you ask for it | Scans a folder of this computer: see [Gatherers](#gatherers). |

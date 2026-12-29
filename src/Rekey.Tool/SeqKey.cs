@@ -31,7 +31,7 @@ internal static class SeqKey
         };
         async Task<string> Read(string file) => (await File.ReadAllTextAsync(file, ct)).Trim();
         var keys = new Keys(await Read(passwordFile), await Read(IntakeConfigHost.MapPath(configPath, cfg.SeqApiKeyFile)), await Read(managementFile));
-        Console.WriteLine(await RegisterAsync(http, keys, admin, TimeSpan.FromMinutes(3), ct));
+        Console.WriteLine(await RegisterAsync(http, keys, admin, TimeSpan.FromSeconds(90), ct) /* the intake waits for this */);
         return 0;
     }
 
