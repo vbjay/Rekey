@@ -578,7 +578,7 @@ Newer versions of all the images are looked for once a day, when you start somet
 
 Containers that keep running aren't changed until the next start.
 
-`up` looks for the newest Seq and the newest PostgreSQL 19 once a day (`pull_policy: daily`), and restarts them when there is one. To look right now, use `docker compose up -d --pull always`. When that look is due and you are offline, plain `up` stops with an error: add `--pull missing`. `scripts/docker-up.sh` does that by itself.
+`up` looks for the newest Seq and the newest PostgreSQL 19 once a day (`pull_policy: daily`), and restarts them when there is one. To look right now, use `docker compose up -d --pull always`. When that look is due and you are offline, plain `up` stops with an error: add `--pull never`. `scripts/docker-up.sh` does that by itself.
 
 Build gatherers again when you want them to have the new version too.
 

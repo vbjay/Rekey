@@ -2,7 +2,7 @@
 #
 #   docker compose up -d                              # the first time it sets everything up: PostgreSQL in Docker, for this computer only
 #   docker compose exec intake get-viewer             # the web viewer's link, and where to read the logs
-# 'up' looks for a newer Seq and PostgreSQL 19 once a day. Offline when that is due: docker compose up -d --pull missing
+# 'up' looks for a newer Seq and PostgreSQL 19 once a day. Offline when that is due: docker compose up -d --pull never
 # With the source code, scripts/docker-up.sh does all of this; scripts/setup.sh changes settings, such as --public-host intake.example.com
 #
 # Gather on a Linux host with Docker:

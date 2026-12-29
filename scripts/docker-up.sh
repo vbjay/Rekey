@@ -85,7 +85,7 @@ started="$(date +%s)"
 # Compose looks for a newer Seq and PostgreSQL once a day. It stops when that fails, though nothing is lost without them.
 docker compose up -d ${args[@]+"${args[@]}"} || {
   echo "That didn't work. Trying again with the images that are here, in case only the look for newer ones failed (offline?)." >&2
-  docker compose up -d --pull missing ${args[@]+"${args[@]}"}
+  docker compose up -d --pull never ${args[@]+"${args[@]}"}
 }
 if [ -z "$folder" ] && ! grep -qs '^REKEY_UID=' .env; then save_env; fi
 keep_unlock
