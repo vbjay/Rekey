@@ -28,7 +28,7 @@ internal sealed record AnalyzerBuild(IReadOnlyList<byte[]> Dlls, string? Sha256)
 
 /// <summary>
 /// Makes DLLs of analyzers of your own: tests and compiles a project in src/Analyzers/3rdParty, or downloads a NuGet package. In Docker the 'analyzers' container does it
-/// ('rekey analyzer-builder'), which reaches only the NuGet servers that <see cref="NugetGate"/> allows, and none of the deployment's keys and data. Without Docker rekey does it here.
+/// ('rekey analyzer-builder'), which reaches only the NuGet servers that the firewall allows, and none of the deployment's keys and data. Without Docker rekey does it here.
 /// </summary>
 internal static class AnalyzerBuilder
 {
@@ -183,7 +183,7 @@ internal static class AnalyzerBuilder
             return BuildProject(project ?? throw new ArgumentException(folder is null ? "The folder src/Analyzers/3rdParty is not here. REKEY_ANALYZERS can say where it is." : $"There is no project named '{request.Name}' in src/Analyzers/3rdParty."));
         }
         CheckPackage(request.Name, request.Version);
-        if (NugetGate.Parse(Environment.GetEnvironmentVariable(NugetGate.Setting)).Count == 0) throw new InvalidOperationException($"Packages can't be downloaded here: {NugetGate.Setting} is 'none'.");
+        if (NugetHosts.None) throw new InvalidOperationException($"Packages can't be downloaded here: {NugetHosts.Setting} is 'none'.");
         return InTemp(work =>
         {
             var core = Environment.GetEnvironmentVariable("REKEY_SOURCE") is { Length: > 0 } s && GathererBuilder.IsSource(s) ? s : GathererBuilder.FindSource(AppContext.BaseDirectory);

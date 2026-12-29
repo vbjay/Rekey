@@ -14,7 +14,7 @@ using Rekey.Store;
 namespace Rekey.Tool;
 
 /// <summary>
-/// Vaults are looked into by two containers only: 'azure' and 'aws' ('rekey vault-lookup'). Each has its cloud's own command line tool and sign-in, a firewall that lets it reach
+/// Vaults are looked into by two containers only: 'azure' and 'aws' ('rekey vault-lookup'). Each has its cloud's own command line tool and sign-in, a list of its own in the firewall (docker/firewall), so it reaches
 /// that cloud and nothing else, and none of the deployment's keys and data. The API asks them over a Docker network without a way out, and never contacts a cloud itself.
 /// </summary>
 internal static class VaultService

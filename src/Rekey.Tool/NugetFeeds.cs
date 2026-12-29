@@ -4,9 +4,9 @@ using System.Xml.Linq;
 
 namespace Rekey.Tool;
 
-/// <summary>Takes the feeds from a NuGet.Config, and nothing else: no logins, keys or proxies. For scripts/nuget-feeds.sh.</summary>
+/// <summary>Takes the feeds from a NuGet.Config, and nothing else: no logins, keys or proxies. For scripts/nuget-feeds.sh and scripts/docker-up.sh.</summary>
 /// <param name="Config">The nuget.config for src/Analyzers/3rdParty.</param>
-/// <param name="Hosts">For REKEY_NUGET_HOSTS.</param>
+/// <param name="Hosts">Their servers, for the firewall.</param>
 /// <param name="Notes">What was left out, and which feeds need a login. Never with the login.</param>
 internal sealed record NugetFeeds(string Config, string Hosts, IReadOnlyList<string> Notes)
 {
@@ -35,7 +35,7 @@ internal sealed record NugetFeeds(string Config, string Hosts, IReadOnlyList<str
             if (off.Contains(key, StringComparer.OrdinalIgnoreCase)) { notes.Add($"{key}: left out, it is turned off"); continue; }
             if (!Uri.TryCreate(value, UriKind.Absolute, out var url) || url.IsFile) { notes.Add($"{key}: left out, it is a folder on this computer"); continue; }
             if (url.Scheme != Uri.UriSchemeHttps) { notes.Add($"{key}: left out, only https:// feeds can be used"); continue; }
-            if (NugetGate.Split($"{url.IdnHost}:{url.Port}") is not { } at) { notes.Add($"{key}: left out, its server has no name"); continue; }
+            if (NugetHosts.Split($"{url.IdnHost}:{url.Port}") is not { } at) { notes.Add($"{key}: left out, its server has no name"); continue; }
             if (url.UserInfo.Length > 0 || url.Query.Length > 0) notes.Add($"{key}: the login or key in its address was left out");
             // The name is part of an environment variable's name when the feed needs a login.
             var name = string.Concat(key.Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_'));

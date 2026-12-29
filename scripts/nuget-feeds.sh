@@ -2,7 +2,7 @@
 # Lets the container that builds analyzers use your NuGet feeds. Reads your user's NuGet.Config (in WSL the one in Windows) and takes the feeds from it: names, addresses and which
 # packages come from which feed. No logins: those that need one are listed, with the variable to give it in.
 #   writes src/Analyzers/3rdParty/nuget.config (or in the folder REKEY_ANALYZERS), which Git ignores
-#   adds the servers to REKEY_NUGET_HOSTS in .env, which the firewall 'nuget-gate' lets through
+# The firewall lets the servers in that file through. docker-up.sh reads it at every start, so you can also change it by hand.
 # Usage: scripts/nuget-feeds.sh [NuGet.Config]
 #        scripts/nuget-feeds.sh --force [NuGet.Config]   also replace a nuget.config there that this script didn't make
 set -euo pipefail
@@ -35,11 +35,6 @@ made="$(feeds)"; hosts="$(feeds --hosts)"
 rm -f -- "${to:?}"/[Nn]u[Gg]et.[Cc]onfig
 printf '%s\n' "$made" > "$to/nuget.config"
 
-# Servers that are allowed already stay.
-old="${REKEY_NUGET_HOSTS:-$(value REKEY_NUGET_HOSTS)}"; if [ "$old" = none ]; then old=""; fi
-all="$(printf '%s,%s' "$old" "$hosts" | tr ',' '\n' | awk 'NF && !seen[$0]++' | paste -sd, -)"
-{ if [ -f "$env" ]; then grep -v '^REKEY_NUGET_HOSTS=' "$env" || true; fi; echo "REKEY_NUGET_HOSTS=$all"; } > "$env.new"
-mv "$env.new" "$env"
 echo "Wrote $to/nuget.config"
-echo "Servers that can be reached now (REKEY_NUGET_HOSTS in $env): $all"
+echo "At its next start, the firewall lets the analyzers container reach: $hosts"
 echo "To use them: scripts/docker-up.sh --analyzers"

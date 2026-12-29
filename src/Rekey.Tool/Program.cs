@@ -801,13 +801,6 @@ var vaultLookup = new Command("vault-lookup", "Used by docker-compose.yml: looks
 vaultLookup.Arguments.Add(cloudArg);
 vaultLookup.SetAction((p, ct) => VaultService.RunAsync(p.GetValue(cloudArg)!, ct));
 root.Subcommands.Add(vaultLookup);
-var vaultGate = new Command("vault-gate", "Used by docker-compose.yml: lets the 'azure' or 'aws' container reach that cloud, and nothing else.") { Hidden = true };
-vaultGate.Arguments.Add(cloudArg);
-vaultGate.SetAction((p, ct) => NugetGate.RunAsync(p.GetValue(cloudArg)!, ct));
-root.Subcommands.Add(vaultGate);
-var nugetGate = new Command("nuget-gate", "Used by docker-compose.yml: lets the 'analyzers' container reach NuGet servers, and nothing else.") { Hidden = true };
-nugetGate.SetAction((_, ct) => NugetGate.RunAsync(ct));
-root.Subcommands.Add(nugetGate);
 var feedHosts = new Option<bool>("--hosts") { Description = "Show only the servers." };
 var nugetFeeds = new Command("nuget-feeds", "Used by scripts/nuget-feeds.sh: reads a NuGet.Config from the input and shows one with only its feeds.") { Hidden = true };
 nugetFeeds.Options.Add(feedHosts);

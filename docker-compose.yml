@@ -49,16 +49,16 @@ networks:
   analyzers:
     internal: true          # API and demo -> analyzers; no route out
   packages:
-    internal: true          # analyzers -> nuget-gate; no route out
+    internal: true          # analyzers -> firewall; no route out
   azure:
     internal: true          # API -> azure; no route out
   azure-out:
-    internal: true          # azure -> azure-gate; no route out
+    internal: true          # azure -> firewall; no route out
   aws:
     internal: true          # API -> aws; no route out
   aws-out:
-    internal: true          # aws -> aws-gate; no route out
-  internet: {}              # only for the gates: nuget-gate connects to the NuGet servers you allow, azure-gate and aws-gate to that cloud, and to nothing else
+    internal: true          # aws -> firewall; no route out
+  internet: {}              # only for the firewall
   logs:                     # intake, API and builder -> Seq; Seq can't reach the database, and there is no way out
     driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
 
@@ -262,21 +262,54 @@ services:
     cap_drop: [ALL]
     tmpfs: [/tmp]                   # gatherers are compiled here, and deleted when they are sent
 
+  # The firewall between Docker and the internet, for 'analyzers', 'azure' and 'aws': Squid, with the rules in docker/firewall. Each of them has a list of its own and reaches nothing
+  # else. What containers say to each other doesn't pass through here. 'docker compose logs firewall' shows what was let through (TCP_TUNNEL) and refused (TCP_DENIED).
+  # It runs only with one of those three. The tag 'latest' of this image is an old version; this one gets updates.
+  firewall:
+    scale: ${REKEY_FIREWALL_ON:-0}
+    image: ubuntu/squid:7.2-26.04
+    pull_policy: ${REKEY_FIREWALL_PULL:-never}         # docker-up.sh makes it daily when the firewall is needed, so nobody else downloads it
+    entrypoint: ["/bin/sh", "/firewall/start.sh"]
+    environment:
+      REKEY_NUGET_HOSTS: "${REKEY_NUGET_HOSTS:-}"     # names with commas between; empty is api.nuget.org, 'none' is nothing. docker-up.sh adds the feeds in nuget.config
+      REKEY_AZURE_VAULTS: "${REKEY_AZURE_VAULTS:-}"   # only these Key Vaults; empty is any
+      REKEY_AWS_REGIONS: "${REKEY_AWS_REGIONS:-}"     # only these regions; empty is any
+    volumes:
+      - "${REKEY_FIREWALL:-./docker/firewall}:/firewall:ro"
+    networks:
+      packages: { aliases: [nuget-firewall] }         # each list answers on its own network only
+      azure-out: { aliases: [azure-firewall] }
+      aws-out: { aliases: [aws-firewall] }
+      internet: {}
+    healthcheck:
+      test: ["CMD", "squid-gnutls", "-f", "/firewall/squid.conf", "-k", "check"]
+      interval: 60s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 1s
+    restart: unless-stopped
+    mem_limit: 256m
+    user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    tmpfs: [/tmp]
+
   # Builds analyzers of your own when the API asks for it: tests and compiles a project in src/Analyzers/3rdParty, or downloads a NuGet package, and sends the DLLs back.
   # Nothing waits for it. It runs only when you start it with scripts/docker-up.sh --analyzers, which builds its image too.
-  # Its only way out is nuget-gate. It has nothing of the deployment: no key, no volume, no database. Nothing outside reaches it.
+  # Its only way out is the firewall. It has nothing of the deployment: no key, no volume, no database. Nothing outside reaches it.
   analyzers:
     scale: ${REKEY_ANALYZERS_ON:-0}
     image: ${REKEY_ANALYZERS_IMAGE:-rekey/analyzers:latest}
     pull_policy: ${REKEY_PULL_POLICY:-never}
     command: ["analyzer-builder"]
     depends_on:
-      nuget-gate: { condition: service_healthy }
+      firewall: { condition: service_healthy }
     environment:
-      REKEY_NUGET_HOSTS: "${REKEY_NUGET_HOSTS:-}"     # only to say so at once when it is 'none'; nuget-gate decides
+      REKEY_NUGET_HOSTS: "${REKEY_NUGET_HOSTS:-}"     # only to say so at once when it is 'none'; the firewall decides
       REKEY_NUGET_LOGINS: "${REKEY_NUGET_LOGINS:-}"   # for feeds that need one; docker-up.sh fills it from NuGetPackageSourceCredentials_<feed>
-      http_proxy: "http://nuget-gate:8449"
-      https_proxy: "http://nuget-gate:8449"
+      http_proxy: "http://nuget-firewall:3128"
+      https_proxy: "http://nuget-firewall:3128"
       no_proxy: "127.0.0.1,localhost"
       DOTNET_EnableDiagnostics: "0"                   # the code it tests can't look into the program that has the logins
     volumes:
@@ -296,33 +329,10 @@ services:
     cap_drop: [ALL]
     tmpfs: [/tmp]                   # code is compiled here, and deleted when the DLLs are sent
 
-  # The firewall of 'analyzers': passes on encrypted connections to the NuGet servers in REKEY_NUGET_HOSTS and refuses the rest. 'docker compose logs nuget-gate' shows both.
-  nuget-gate:
-    scale: ${REKEY_ANALYZERS_ON:-0}
-    image: ${REKEY_ANALYZERS_IMAGE:-rekey/analyzers:latest}
-    pull_policy: ${REKEY_PULL_POLICY:-never}
-    command: ["nuget-gate"]
-    environment:
-      REKEY_NUGET_HOSTS: "${REKEY_NUGET_HOSTS:-}"     # names with commas between; empty is api.nuget.org, 'none' is nothing
-    networks: [packages, internet]
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8449/"]
-      interval: 60s
-      timeout: 5s
-      start_period: 60s
-      start_interval: 1s
-    restart: unless-stopped
-    mem_limit: 256m
-    user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
-    read_only: true
-    security_opt: ["no-new-privileges:true"]
-    cap_drop: [ALL]
-    tmpfs: [/tmp]
-
   # Looks into Azure Key Vault when the API asks for it: names, versions and dates, never a value. The only container that has your Azure sign-in, in memory only:
   #   docker compose exec azure sign-in      docker compose exec azure sign-out
   # Nothing waits for it. It runs only when you start it with scripts/docker-up.sh --azure, which builds its image too.
-  # Its only way out is azure-gate. It has nothing of the deployment: no key, no volume, no database. Only the API reaches it.
+  # Its only way out is the firewall. It has nothing of the deployment: no key, no volume, no database. Only the API reaches it.
   azure:
     scale: ${REKEY_AZURE_ON:-0}
     image: ${REKEY_AZURE_IMAGE:-rekey/azure:latest}
@@ -330,9 +340,9 @@ services:
     command: ["vault-lookup", "azure"]
     init: true
     depends_on:
-      azure-gate: { condition: service_healthy }
+      firewall: { condition: service_healthy }
     environment:
-      HTTPS_PROXY: "http://azure-gate:8449"
+      HTTPS_PROXY: "http://azure-firewall:3128"
       NO_PROXY: "127.0.0.1,localhost"
     networks: [azure, azure-out]
     healthcheck:
@@ -349,31 +359,10 @@ services:
     cap_drop: [ALL]
     tmpfs: ["/tmp:mode=1777,size=256m"]      # the sign-in, too
 
-  # The firewall of 'azure': passes on encrypted connections to Azure's own addresses for signing in and for vaults, and refuses the rest.
-  azure-gate:
-    scale: ${REKEY_AZURE_ON:-0}
-    image: ${REKEY_AZURE_IMAGE:-rekey/azure:latest}
-    pull_policy: ${REKEY_PULL_POLICY:-never}
-    command: ["vault-gate", "azure"]
-    networks: [azure-out, internet]
-    healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8449"]
-      interval: 60s
-      timeout: 5s
-      start_period: 60s
-      start_interval: 1s
-    restart: unless-stopped
-    mem_limit: 256m
-    user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
-    read_only: true
-    security_opt: ["no-new-privileges:true"]
-    cap_drop: [ALL]
-    tmpfs: [/tmp]
-
   # Looks into AWS Secrets Manager and Parameter Store when the API asks for it: names, versions and dates, never a value. The only container that has your AWS sign-in, in memory only:
   #   docker compose exec aws sign-in      docker compose exec aws sign-out
   # Nothing waits for it. It runs only when you start it with scripts/docker-up.sh --aws, which builds its image too.
-  # Its only way out is aws-gate. It has nothing of the deployment: no key, no volume, no database. Only the API reaches it.
+  # Its only way out is the firewall. It has nothing of the deployment: no key, no volume, no database. Only the API reaches it.
   aws:
     scale: ${REKEY_AWS_ON:-0}
     image: ${REKEY_AWS_IMAGE:-rekey/aws:latest}
@@ -381,9 +370,9 @@ services:
     command: ["vault-lookup", "aws"]
     init: true
     depends_on:
-      aws-gate: { condition: service_healthy }
+      firewall: { condition: service_healthy }
     environment:
-      HTTPS_PROXY: "http://aws-gate:8449"
+      HTTPS_PROXY: "http://aws-firewall:3128"
       NO_PROXY: "127.0.0.1,localhost"
     networks: [aws, aws-out]
     healthcheck:
@@ -399,27 +388,6 @@ services:
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     tmpfs: ["/tmp:mode=1777,size=256m"]      # the sign-in, too
-
-  # The firewall of 'aws': passes on encrypted connections to AWS's own addresses for signing in and for vaults, and refuses the rest.
-  aws-gate:
-    scale: ${REKEY_AWS_ON:-0}
-    image: ${REKEY_AWS_IMAGE:-rekey/aws:latest}
-    pull_policy: ${REKEY_PULL_POLICY:-never}
-    command: ["vault-gate", "aws"]
-    networks: [aws-out, internet]
-    healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8449"]
-      interval: 60s
-      timeout: 5s
-      start_period: 60s
-      start_interval: 1s
-    restart: unless-stopped
-    mem_limit: 256m
-    user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
-    read_only: true
-    security_opt: ["no-new-privileges:true"]
-    cap_drop: [ALL]
-    tmpfs: [/tmp]
 
   # The last step of setup, once the builder runs: has it make the default gatherer when there is none. Nothing waits for this. Then it stops.
   setup-gatherer:

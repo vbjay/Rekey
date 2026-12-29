@@ -85,6 +85,7 @@ else
   if [ -n "$prepare" ]; then keep_unlock; echo "The volumes are ready."; exit 0; fi
 fi
 REKEY_ANALYZERS="${REKEY_ANALYZERS:-$(env_value REKEY_ANALYZERS)}"; export REKEY_ANALYZERS="${REKEY_ANALYZERS:-$source/src/Analyzers/3rdParty}"
+export REKEY_FIREWALL="$source/docker/firewall"
 if [ -n "$(docker ps -q --filter "name=^$project-demo-1$")" ]; then export DEMO_SERVERS=1; fi # a demo is running: 'up' would stop its servers
 started="$(date +%s)"
 # Compose looks for a newer Seq and PostgreSQL once a day. It stops when that fails, though nothing is lost without them.
@@ -98,10 +99,28 @@ stop_all_with_down
 nuget_logins() { # 'feed=login' for each variable that NuGet would read. They are not saved anywhere
   local n; for n in $(compgen -e NuGetPackageSourceCredentials_ || true); do printf '%s=%s\n' "${n#NuGetPackageSourceCredentials_}" "${!n}"; done
 }
+nuget_hosts() { # the servers of the feeds in nuget.config, and those in REKEY_NUGET_HOSTS. 'none' there stays none
+  local f feeds="" more="${REKEY_NUGET_HOSTS:-$(env_value REKEY_NUGET_HOSTS)}"
+  if [ "$more" = none ]; then echo none; return; fi
+  for f in "$REKEY_ANALYZERS"/[Nn]u[Gg]et.[Cc]onfig; do
+    if [ ! -f "$f" ]; then continue; fi
+    feeds="$(docker run --rm -i --network none --read-only --tmpfs /tmp rekey/intake:latest nuget-feeds --hosts < "$f")" || echo "The feeds in $f can't be used, so the firewall doesn't let them through." >&2
+    break
+  done
+  printf '%s,%s' "$feeds" "$more" | tr ',' '\n' | awk 'NF && !seen[$0]++' | paste -sd, -
+}
+start_optional() ( # its variable, then its name. Starts the firewall with it. Offline, when it is time to look for a newer one, it uses the one that is here
+  export REKEY_FIREWALL_ON=1 REKEY_FIREWALL_PULL=daily "$1=1"; shift
+  REKEY_NUGET_HOSTS="$(nuget_hosts)"; export REKEY_NUGET_HOSTS # always, or the firewall would start again with other rules
+  docker compose up -d --no-deps --wait firewall "$1" || docker compose up -d --no-deps --wait --pull never firewall "$1" || exit 1
+  # shellcheck disable=SC2046
+  bash "$source/scripts/sbom.sh" $(docker compose config --images firewall "$1" | sort -u) || true
+)
 start_analyzers() { # nothing waits for it. It runs until the next 'docker compose up' without --analyzers
   echo "Starting the container that builds analyzers, for the projects in $REKEY_ANALYZERS..."
   REKEY_NUGET_LOGINS="${REKEY_NUGET_LOGINS:-$(nuget_logins)}"; export REKEY_NUGET_LOGINS
-  if docker build -q --target analyzers -t rekey/analyzers:latest "$source" >/dev/null && REKEY_ANALYZERS_ON=1 docker compose up -d --no-deps --wait nuget-gate analyzers; then
+  local hosts; hosts="$(nuget_hosts)"; echo "NuGet servers that the firewall lets it reach: ${hosts:-api.nuget.org}"
+  if docker build -q --target analyzers -t rekey/analyzers:latest "$source" >/dev/null && start_optional REKEY_ANALYZERS_ON analyzers; then
     echo "It is ready. Add analyzers in a viewer: 'Get gatherer' > 'Extra analyzers'. Or add every project here:"
     echo "  docker compose exec api rekey analyzers add --all --dir /"
     return
@@ -113,7 +132,7 @@ start_cloud() { # azure or aws. Like the analyzers, nothing waits for it
   echo "Starting the container that looks into vaults in $1..."
   newest_cloud "$1" "$source"
   if docker build -q --target "$1" -t "rekey/$1:latest" "$source" >/dev/null \
-    && env "$on=1" docker compose up -d --no-deps --wait "$1-gate" "$1"; then
+    && start_optional "$on" "$1"; then
     echo "It is ready. Sign in there; you approve it in your own browser, and only that container has the login, until it stops:"
     echo "  docker compose exec $1 sign-in"
     return

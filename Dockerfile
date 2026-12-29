@@ -90,7 +90,7 @@ COPY --from=analyzer-kit /kit/analyzer-packages/ /kit/analyzer-packages/
 ENV REKEY_ANALYZERS=/analyzers REKEY_CORE=/app/Rekey.Core.dll NUGET_FALLBACK_PACKAGES="/kit/analyzer-packages;/kit/packages"
 CMD ["analyzer-builder"]
 
-# The only two that look into vaults: names, versions and dates, never values. Each also runs as its own firewall, in another container ('rekey vault-gate').
+# The only two that look into vaults: names, versions and dates, never values. They reach their cloud only through the firewall (docker/firewall).
 FROM mcr.microsoft.com/azure-cli:latest AS azure
 LABEL org.opencontainers.image.title="rekey Azure vaults" \
       org.opencontainers.image.description="Lists names, versions and dates in Azure Key Vault for rekey"

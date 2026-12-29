@@ -96,23 +96,6 @@ public class VaultTests
     private static int TestPort() { using var l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0); l.Start(); return ((System.Net.IPEndPoint)l.LocalEndpoint).Port; }
 
     [Theory]
-    [InlineData("login.microsoftonline.com", true, false)]
-    [InlineData("shop-prod.vault.azure.net", true, false)]
-    [InlineData("vault.azure.net.evil.example", false, false)]
-    [InlineData("secretsmanager.eu-west-1.amazonaws.com", false, true)]
-    [InlineData("portal.sso.eu-west-1.amazonaws.com", false, true)]
-    [InlineData("secretsmanager.evil.example.amazonaws.com", false, false)]
-    [InlineData("secretsmanager..amazonaws.com", false, false)]
-    [InlineData("my-bucket.s3.eu-west-1.amazonaws.com", false, false)]
-    [InlineData("secretsmanager.eu-west-1.amazonaws.com.evil.example", false, false)]
-    [InlineData("example.com", false, false)]
-    public void Each_cloud_container_reaches_its_own_cloud_only(string host, bool azure, bool aws)
-    {
-        Assert.Equal((azure, aws), (NugetGate.IsAllowed(NugetGate.Azure, host, 443), NugetGate.IsAllowed(NugetGate.Aws, host, 443)));
-        Assert.False(NugetGate.IsAllowed(NugetGate.Azure, host, 80) || NugetGate.IsAllowed(NugetGate.Aws, host, 80));
-    }
-
-    [Theory]
     [InlineData(Key, "Stripe--ApiKey", "Stripe:ApiKey", true)]
     [InlineData(Key, "Stripe--ApiKey", "Shop:Stripe:ApiKey", true)]
     [InlineData(Parameters, "/shop/Stripe/ApiKey", "Stripe:ApiKey", true)]

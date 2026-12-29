@@ -152,20 +152,14 @@ flowchart LR
     subgraph XC["analyzers container<br/>image: rekey/analyzers"]
       X["Analyzer builder (optional)<br/>tests and builds your own<br/>no keys, no volume<br/>not reachable from outside"]
     end
-    subgraph NC["nuget-gate container<br/>image: rekey/analyzers"]
-      NG["Firewall (optional)<br/>NuGet servers only"]
+    subgraph FC["firewall container<br/>image: ubuntu/squid"]
+      FW["Firewall (optional)<br/>one list of allowed servers<br/>for each of the three;<br/>refuses everything else"]
     end
     subgraph ZC["azure container<br/>image: rekey/azure"]
       Z["Azure lookup (optional)<br/>names, versions, dates<br/>has your sign-in,<br/>no keys, no volume"]
     end
-    subgraph ZG["azure-gate container<br/>image: rekey/azure"]
-      Z2["Firewall (optional)<br/>Azure only"]
-    end
     subgraph MC["aws container<br/>image: rekey/aws"]
       M["AWS lookup (optional)<br/>names, versions, dates<br/>has your sign-in,<br/>no keys, no volume"]
-    end
-    subgraph MG["aws-gate container<br/>image: rekey/aws"]
-      M2["Firewall (optional)<br/>AWS only"]
     end
     subgraph SG["setup-gatherer container<br/>image: rekey/intake"]
       S2["last step of setup:<br/>the default gatherer,<br/>then stops"]
@@ -208,20 +202,20 @@ flowchart LR
   A ==>|"config, signing key,<br/>finished gatherers"| CV
   S2 ==>|"the default gatherer"| CV
   A <-.->|"a name in,<br/>finished DLLs back"| X
-  X -.->|"asks for packages"| NG
-  NG -.->|"HTTPS"| NU
+  X -.->|"list for NuGet"| FW
+  FW -.->|"HTTPS"| NU
   A <-.->|"a name in,<br/>version and date back"| Z
-  Z -.-> Z2
-  Z2 -.->|"HTTPS"| AZ
+  Z -.->|"list for Azure"| FW
+  FW -.->|"HTTPS"| AZ
   A <-.->|"a name in,<br/>version and date back"| M
-  M -.-> M2
-  M2 -.->|"HTTPS"| AM
+  M -.->|"list for AWS"| FW
+  FW -.->|"HTTPS"| AM
 
   classDef program fill:#1d4ed8,stroke:#93c5fd,color:#ffffff
   classDef viewer fill:#047857,stroke:#6ee7b7,color:#ffffff
   classDef storage fill:#b45309,stroke:#fcd34d,color:#ffffff
   classDef outside fill:#4b5563,stroke:#d1d5db,color:#ffffff
-  class S,S2,I,A,GB,NG,P,Q,X,Z,Z2,M,M2 program
+  class S,S2,I,A,GB,FW,P,Q,X,Z,M program
   class W,DV,DW viewer
   class CV,PV,SV storage
   class G,B,AF,NU,AZ,AM outside
@@ -254,7 +248,7 @@ flowchart LR
   class db,seq,builder,intake,api,web program
 ```
 
-Purple runs once and stops, blue keeps running. The dotted arrow isn't a dependency: `seq-key` itself waits up to 90 seconds for Seq. Not drawn: what follows from other arrows, and `analyzers`, `azure` and `aws`, each with its firewall, which no other container waits for. The builder comes after setup because it logs to Seq with the key that setup makes. That is why the default gatherer is setup's last step, in a container of its own. Nothing waits for that build, which takes a minute or two.
+Purple runs once and stops, blue keeps running. The dotted arrow isn't a dependency: `seq-key` itself waits up to 90 seconds for Seq. Not drawn: what follows from other arrows, and `analyzers`, `azure` and `aws`, which wait for `firewall` and which no other container waits for. The builder comes after setup because it logs to Seq with the key that setup makes. That is why the default gatherer is setup's last step, in a container of its own. Nothing waits for that build, which takes a minute or two.
 These are plain `depends_on` lines in `docker-compose.yml`: when a part fails, what depends on it doesn't start, and `docker compose ps -a` shows which part it was.
 
 **How a gatherer is built:** the API signs the config and sends it to the builder, with the DLLs of the analyzers you added. The builder compiles a program with that inside, sends it back and deletes its copy. The API saves it in the volume. The builder does one build at a time; the next one waits.
@@ -267,10 +261,9 @@ Not drawn: `seq-key`, which keys and settings each part reads, and that `db`, `s
 | `intake` | always | Receives bundles over HTTPS, watches the inbox, decrypts and stores. Nobody can read findings through it. |
 | `api` | always | Gives the viewers the findings, over HTTPS, and has the builder make gatherers for them. Answers only a viewer with a valid config. |
 | `builder` | always | Compiles gatherers: of the containers that keep running, the only one with the .NET SDK. It has no port on this computer and no way out. |
-| `analyzers` | when you ask for it | Tests and builds [analyzers of your own](#your-own-analyzers) when the API asks. Nothing waits for it. It has nothing of the deployment: no key, no volume, no database. Its only way out is `nuget-gate`. |
-| `nuget-gate` | with `analyzers` | The firewall of `analyzers`: connects only to the NuGet servers in `REKEY_NUGET_HOSTS`, and refuses everything else. |
+| `analyzers` | when you ask for it | Tests and builds [analyzers of your own](#your-own-analyzers) when the API asks. Nothing waits for it. It has nothing of the deployment: no key, no volume, no database. Its only way out is `firewall`. |
+| `firewall` | with `analyzers`, `azure` or `aws` | [The only way out](#the-firewall) for those three: [Squid](https://www.squid-cache.org), with a list of allowed servers for each. It refuses everything else. |
 | `azure`, `aws` | when you ask for it | Look up names, versions and dates in [cloud vaults](#secrets-in-cloud-vaults) when the API asks, never a value. The only containers with your sign-in there. They have nothing of the deployment. |
-| `azure-gate`, `aws-gate` | with `azure`, `aws` | The firewall of each: connects only to that cloud's addresses for signing in and for vaults, and refuses everything else. |
 | `setup-gatherer` | once per start | The last step of setup: has the builder make the default gatherer when there is none. |
 | `web` | always | The web viewer. It idles with `INTAKE_GUI=none`. |
 | `seq` | always, unless turned off | [Seq](https://datalust.co/seq), to search logs and traces. |
@@ -304,7 +297,9 @@ Settings are variables. For the first run, put them in front of the command; aft
 | `INTAKE_PORT`, `GUI_PORT`, `SEQ_PORT`, `API_PORT` | 8543, 8544, 8545, 8546 | Ports on this computer. |
 | `REKEY_IMAGE`, `REKEY_BUILDER_IMAGE`, `REKEY_PULL_POLICY` | `rekey/intake:latest`, `rekey/builder:latest`, `never` | Use [published images](#publishing-the-image) instead of building them: their names, and `missing`. |
 | `REKEY_ANALYZERS` | `./src/Analyzers/3rdParty` | The folder with [analyzers of your own](#your-own-analyzers). |
-| `REKEY_NUGET_HOSTS` | `api.nuget.org` | The only servers that the container that builds them can reach, with commas between: `api.nuget.org,nuget.corp.example:8443`. `*.example.com` is every name below example.com. `none` is no server at all. [scripts/nuget-feeds.sh](#nuget-feeds-of-your-own) fills it from your NuGet settings. |
+| `REKEY_NUGET_HOSTS` | `api.nuget.org` | More servers that the container that builds them can reach, besides the [feeds in its `nuget.config`](#nuget-feeds-of-your-own), with commas between: `api.nuget.org,nuget.corp.example:8443`. `*.example.com` is every name below example.com. `none` is no server at all. The default counts only when neither names a server. |
+| `REKEY_AZURE_VAULTS` | (any) | The only Key Vaults that [the firewall](#the-firewall) lets through, by name with commas between: `shop-prod,shop-test`. |
+| `REKEY_AWS_REGIONS` | (any) | The only AWS regions it lets through: `eu-west-1,us-east-1`. Include the one you sign in to. |
 | `INTAKE_GUI` | `web` | `none` turns the web viewer off. |
 | `SEQ_REPLICAS`, `DB_REPLICAS` | `1` | Set by setup when Seq or PostgreSQL isn't wanted; don't change them by hand. |
 | `REKEY_MEMORY`, `REKEY_DB_MEMORY`, `REKEY_SEQ_MEMORY` | `3g`, `2g`, `2g` | The most memory the intake, the API and the builder (each), PostgreSQL and Seq may use. |
@@ -573,7 +568,7 @@ flowchart LR
 * The container runs until the next `scripts/docker-up.sh` or `docker compose up` without `--analyzers`. What you added stays.
 * In the window of `docker-up.sh -i`, `analyzers` starts the container and `analyzers add` adds every project.
 * Your own code is never copied into an image, and a new gatherer gets only the finished DLLs.
-* The container reaches only the NuGet servers you allow, by default `api.nuget.org`. `docker compose logs nuget-gate` shows what it connected to and what was refused. `REKEY_NUGET_HOSTS=none` allows none; projects then build with the packages the image has.
+* The container reaches only the NuGet servers you allow, by default `api.nuget.org`. `docker compose logs firewall` shows what it connected to and what was refused. `REKEY_NUGET_HOSTS=none` allows none; projects then build with the packages the image has.
 
 #### NuGet feeds of your own
 
@@ -583,7 +578,9 @@ scripts/nuget-feeds.sh /path/NuGet.Config   # or another one
 scripts/docker-up.sh --analyzers
 ```
 
-This takes only the names and addresses of your feeds, and which packages come from which feed. It writes them to `src/Analyzers/3rdParty/nuget.config`, which Git ignores, and adds the servers to `REKEY_NUGET_HOSTS` in `.env`. It shows what it left out: feeds that are turned off, folders, and feeds without `https`.
+This takes only the names and addresses of your feeds, and which packages come from which feed. It writes them to `src/Analyzers/3rdParty/nuget.config`, which Git ignores. It shows what it left out: feeds that are turned off, folders, and feeds without `https`.
+
+You can also write or change that `nuget.config` yourself. Every `scripts/docker-up.sh --analyzers` reads it and has [the firewall](#the-firewall) let through the servers of its feeds. They may be on your own network, with a private address. A feed you take out is refused from the next start on.
 
 **Logins are never copied.** The script lists the feeds that need one. Give it in the variable that NuGet uses for it, in the same terminal:
 
@@ -595,7 +592,7 @@ scripts/docker-up.sh --analyzers
 
 * Use a token that can only read packages. It is in the container's settings until that is removed, so whoever can use Docker on this computer can see it.
 * Only the step that downloads packages gets the login. The tests and the build of a project don't, and can't read it from the program that has it. For that, Rekey reads the packages and versions from the project file as text: with a login, give the versions there, not in a variable.
-* Some servers send downloads on to another name, such as Azure DevOps and GitHub Packages. `docker compose logs nuget-gate` shows it as refused; add it to `REKEY_NUGET_HOSTS` in `.env`.
+* Some servers send downloads on to another name, such as Azure DevOps and GitHub Packages. `docker compose logs firewall` shows it as `TCP_DENIED`; add it to `REKEY_NUGET_HOSTS` in `.env`.
 * **What an analyzer logs** is shown by the gatherer, goes along in the bundle and ends up in [Seq](#logs-and-traces): search for `Analyzer = 'acme-login'`.
 
 ### Secrets in cloud vaults
@@ -610,7 +607,7 @@ flowchart LR
   R --> V["you press Look it up<br/>in a viewer"]
   V --> A["API"]
   A -->|"name"| C["azure or aws container<br/>has your sign-in"]
-  C -->|"through its firewall"| K["cloud vault"]
+  C -->|"through the firewall"| K["cloud vault"]
   C -->|"version and date"| A
 
   classDef step fill:#1d4ed8,stroke:#93c5fd,color:#ffffff
@@ -646,8 +643,25 @@ flowchart LR
 * **A new version isn't proof of a new value.** Someone can save the same value again. Rekey can't see that, because it doesn't read values.
 * **Use an account that may only list.** In Azure that is the role *Key Vault Reader*, which can't read values. In AWS allow only `secretsmanager:ListSecrets`, `secretsmanager:ListSecretVersionIds` and `ssm:DescribeParameters`. Then a stolen sign-in can't read a secret either.
 * **The sign-in is only in that container's memory.** The API and the viewers never see it. It is gone when the container stops, also at the next `scripts/docker-up.sh` without `--azure` or `--aws`: sign in again then. `docker compose exec azure sign-out` ends it earlier, and `signed-in` shows who it is.
-* `docker compose logs azure-gate` and `aws-gate` show what was connected to and what was refused.
+* `docker compose logs firewall` shows what was connected to and what was refused. To allow only your own vaults or regions, set `REKEY_AZURE_VAULTS` and `REKEY_AWS_REGIONS` in [`.env`](#ports-and-settings).
 * Azure's and AWS's separate clouds for governments and China aren't supported.
+
+## The firewall
+
+Only three containers may reach anything outside Docker: `analyzers`, `azure` and `aws`. None of them can do it directly. They have to ask the container `firewall`, which runs [Squid](https://www.squid-cache.org), a widely used proxy, with the rules in [docker/firewall/squid.conf](../docker/firewall/squid.conf).
+
+| Asked by | Let through, on port 443 only |
+|---|---|
+| `analyzers` | The servers of the feeds in its `nuget.config` and those in `REKEY_NUGET_HOSTS`, on another port if you give one. Without any: `api.nuget.org`. |
+| `azure` | `login.microsoftonline.com`, `management.azure.com` and `<vault>.vault.azure.net` |
+| `aws` | `oidc`, `portal.sso`, `sts`, `secretsmanager` and `ssm`, each followed by `.<region>.amazonaws.com`. Only the region can differ, and it must look like one: `eu-west-1`. |
+
+* **Everything else is refused**, also a bare IP address and any other service of the same cloud, such as `s3.eu-west-1.amazonaws.com`.
+* **Each container has a list and a network of its own**, so it can't use another's.
+* **Traffic inside Docker doesn't pass through it**, and neither does what gatherers send: they connect straight to the intake.
+* **It goes by name.** It doesn't open the encryption, so it can't see what is sent to a server you allow, and can't tell your vault from someone else's unless you name yours in `REKEY_AZURE_VAULTS`.
+* `docker compose logs firewall` shows each connection when it ends, with who asked: `TCP_TUNNEL` was let through, `TCP_DENIED` was refused.
+* To allow another address, add it to `squid.conf`. Then `docker/firewall/test.sh` tries what must be let through and what must be refused, and `docker compose restart firewall` uses it.
 
 ## Viewers
 
@@ -800,13 +814,14 @@ Newer versions of all the images are looked for once a day, when you start somet
 | Image | Looked for by |
 |---|---|
 | Seq (`datalust/seq:latest`) and PostgreSQL (`postgres:19-alpine`) | `scripts/docker-up.sh`; plain `docker compose up` too |
+| Squid (`ubuntu/squid:7.2-26.04`), [the firewall](#the-firewall). Its `latest` is older | `scripts/docker-up.sh --analyzers`, `--azure` and `--aws` only |
 | .NET 10 SDK and runtime, which the images here are built on | `scripts/docker-up.sh` and `scripts/desktop-wsl.sh` only |
 | The tools of Azure (`mcr.microsoft.com/azure-cli:latest`) and AWS (`amazon/aws-cli:latest`), which `rekey/azure` and `rekey/aws` are built on | `scripts/docker-up.sh --azure` and `--aws` only |
 | [Syft](#whats-inside-the-images-sbom) (`anchore/syft:latest`), which lists what is in the images | the same two scripts |
 
 Containers that keep running aren't changed until the next start.
 
-Seq and PostgreSQL run as they are, so Compose looks for newer ones itself (`pull_policy: daily`). The others are what Rekey's own images are built on. Compose doesn't look at those: with plain `docker compose up`, Rekey goes on with the .NET it was built with. To look for a newer Seq and PostgreSQL right now, use `scripts/docker-up.sh --pull always`.
+Seq, PostgreSQL and Squid run as they are, so Compose looks for newer ones itself (`pull_policy: daily`), for Squid only when you use it. The others are what Rekey's own images are built on. Compose doesn't look at those: with plain `docker compose up`, Rekey goes on with the .NET it was built with. To look for a newer Seq and PostgreSQL right now, use `scripts/docker-up.sh --pull always`.
 
 Build gatherers again when you want them to have the new version too.
 
@@ -1017,10 +1032,9 @@ With `docker run`: `docker rm -f rekey && docker volume rm rekey`.
 * The viewers' containers have their own viewer config and nothing else: no database password, no keys. The API has the database, but not the key that opens bundles, nor the intake's certificate.
 * Seq and PostgreSQL get only their own password from the volume with the keys, read-only.
 * The builder has no port on this computer, no way out, and nothing of the deployment but its config and Seq's secrets. It gets configs that are already signed: the key that signs them stays with the API. A config holds an upload token, which can send bundles and never read any; the builder deletes it after each build. The network between them is Docker's own and plain HTTP, like the one to Seq: it doesn't leave this computer.
-* The analyzers container runs only after `scripts/docker-up.sh --analyzers`. It has no port on this computer. It shares a network only with the API, the demo and `nuget-gate`, and mounts nothing but the folder with your analyzers, read-only.
-* The `azure` and `aws` containers run only after `scripts/docker-up.sh --azure` or `--aws`. They have no port on this computer, no volume and no key. Each shares one network with the API and one with its own firewall, and can't reach the other cloud's. They accept a few fixed questions, all for names, versions and dates.
-* `azure-gate` and `aws-gate` let through only that cloud's addresses for signing in and for vaults: `login.microsoftonline.com`, `management.azure.com` and `*.vault.azure.net`; and for each AWS region `oidc`, `portal.sso`, `sts`, `secretsmanager` and `ssm`. The API has no way out, so it can't contact a vault itself.
-* `nuget-gate` goes by the server's name and port. It doesn't open the encryption, so it can't see what is sent to a server you allow. The two for the clouds work the same way.
+* The analyzers container runs only after `scripts/docker-up.sh --analyzers`. It has no port on this computer. It shares a network only with the API, the demo and `firewall`, and mounts nothing but the folder with your analyzers, read-only.
+* The `azure` and `aws` containers run only after `scripts/docker-up.sh --azure` or `--aws`. They have no port on this computer, no volume and no key. Each shares one network with the API and one with `firewall`, and can't reach the other cloud. They accept a few fixed questions, all for names, versions and dates.
+* `firewall` is the only container with a normal way out. [It lets through](#the-firewall) a few named servers for each of those three, and refuses the rest. It has no port on this computer, no volume and no key, and mounts only its rules, read-only. The API has no way out, so it can't contact a vault itself.
 * The intake answers computers on your network, and has no route out itself. Nor have the API, the viewers, the builder, Seq and the database. To use a database or Seq on another computer, the intake (network `front`) and the API (network `viewers`) need one: set `com.docker.network.bridge.enable_ip_masquerade: "true"` under `driver_opts` of both networks in a `docker-compose.override.yml`. That opens the internet to them too, so limit it in your firewall.
 * The .NET SDK is only in the builder and the analyzers container, so someone who gets into the intake or the API finds no compiler there.
 * The database has no way out to other computers, and Seq can't reach the database.
