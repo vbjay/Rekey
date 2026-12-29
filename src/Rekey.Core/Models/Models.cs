@@ -18,6 +18,8 @@ public enum CredentialKind
     GenericSecret,
     /// <summary>A database login or user with its password (or password hash), as in CREATE LOGIN or sqlcmd -U -P.</summary>
     SqlLogin,
+    /// <summary>No secret: a config file names a secret in a vault (Azure Key Vault, AWS Secrets Manager or Parameter Store), or the vault. See <see cref="Vaults.VaultPlace"/>.</summary>
+    VaultReference,
 }
 
 /// <summary>The keys of <see cref="Finding.Metadata"/> that more than one part of the program uses.</summary>
@@ -42,6 +44,12 @@ public static class FindingKeys
     public const string Line = "line";
     /// <summary>The fingerprint of a private key's public half.</summary>
     public const string SshKey = "sshKey";
+    /// <summary>One of <see cref="Vaults.VaultServices"/>.</summary>
+    public const string VaultService = "vaultService";
+    /// <summary>The vault's name, or the AWS region.</summary>
+    public const string Vault = "vault";
+    public const string VaultItem = "vaultItem";
+    public const string VaultAccount = "vaultAccount";
 }
 
 /// <summary>Values of <see cref="CredentialEndpoint.Service"/>.</summary>

@@ -136,13 +136,13 @@ public sealed partial class ConfigScanner
         var length = complete ? start.Length : LargeFileReader.WholeFileBytes + 1; // how large it says it is proves nothing
         var known = registry.For(path).Where(a => !a.IsFallback).ToList();
         if (known.Count == 0) await ScanStreamAsync(path, text, head, length, lastWrite, scan, ct);
-        else if (!complete) await ScanLargeAsync(path, text, length, lastWrite, known, guessed: false, scan, ct);
+        else if (!complete) await ScanLargeAsync(path, text, length, lastWrite, [.. known, .. registry.Alongside(path, pieces: true)], guessed: false, scan, ct);
         else
         {
             using var reader = TextEncoding.Open(text);
             var all = await reader.ReadToEndAsync(ct);
             // Packages hold templates of settings files, which aren't valid yet. That is no error on this computer, and they are still text.
-            if (!Analyze(path, all, length, lastWrite, known, guessed: true, scan) && registry.ForAnyText(path) is { } any) Analyze(path, all, length, lastWrite, [any], guessed: true, scan);
+            if (!Analyze(path, all, length, lastWrite, [.. known, .. registry.Alongside(path, pieces: false)], guessed: true, scan) && registry.ForAnyText(path) is { } any) Analyze(path, all, length, lastWrite, [any], guessed: true, scan);
         }
     }
 

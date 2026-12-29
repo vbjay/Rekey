@@ -81,6 +81,12 @@ public interface IFileAnalyzer
     bool IsFallback => false;
 
     /// <summary>
+    /// True for one that looks for something the others don't, in files that they read as well, such as the names of vaults. It is asked about every text file and runs beside
+    /// whichever analyzers are chosen for it, without changing that choice. A file is listed for it only when it finds something.
+    /// </summary>
+    bool RunsAlongside => false;
+
+    /// <summary>
     /// True when a piece of a file makes sense without the rest, as in a script. Files over <see cref="Gathering.LargeFileReader.WholeFileBytes"/> are then
     /// given in pieces that overlap, several at the same time, so <see cref="Analyze"/> must not keep anything in fields; findings should have a <see cref="Finding.Position"/>. Without this, such a file is only searched for what can be recognized in any text.
     /// </summary>

@@ -210,7 +210,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
             try
             {
                 await using var file = OpenFile(path, FileOptions.Asynchronous | FileOptions.SequentialScan);
-                await ScanLargeAsync(path, file, size, File.GetLastWriteTimeUtc(path), analyzers, guessed: false, scan, ct);
+                await ScanLargeAsync(path, file, size, File.GetLastWriteTimeUtc(path), [.. analyzers, .. registry.Alongside(path, pieces: true)], guessed: false, scan, ct);
                 span.With("Bytes", size);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -223,7 +223,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         var content = ReadText(path, scan.Options, scan.Errors, out var info);
         if (content is null) span.Fail("not readable");
         span.With("Bytes", info is { Exists: true } ? info.Length : null).With("Analyzers", string.Join(", ", analyzers.Select(a => a.Name)));
-        if (content is not null) Analyze(path, content, info!.Length, info.LastWriteTimeUtc, analyzers, guessed: false, scan);
+        if (content is not null) Analyze(path, content, info!.Length, info.LastWriteTimeUtc, [.. analyzers, .. registry.Alongside(path, pieces: false)], guessed: false, scan);
     }
 
     /// <summary>A file with a name that says nothing. Its first bytes tell whether it is text, and which kind.</summary>
@@ -271,20 +271,22 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         var (known, copy) = registry.Recognize(path, FileContent.Start(head));
         var guess = known.ToList();
         var any = registry.ForAnyText(path);
-        if (guess.Count == 0 && any is null) { scan.Skipped.Add(path, SkippedFiles.NoAnalyzer, size); return; }
+        var beside = registry.Alongside(path, pieces: size > LargeFileReader.WholeFileBytes).ToList();
+        if (guess.Count + beside.Count == 0 && any is null) { scan.Skipped.Add(path, SkippedFiles.NoAnalyzer, size); return; }
 
         using var span = Spans.Start("read file").With("Path", path).With("Bytes", size);
         if (size > LargeFileReader.WholeFileBytes)
         {
             // In pieces there is no structure to go by, so the others are of no use here.
             guess.RemoveAll(a => !a.ReadsPieces);
-            if (guess.Count == 0 && any is null) { scan.Skipped.Add(path, SkippedFiles.NoAnalyzer, size); return; }
-            await ScanLargeAsync(path, content, size, lastWrite, guess.Count > 0 ? guess : [any!], guessed: true, scan, ct);
+            if (guess.Count + beside.Count == 0 && any is null) { scan.Skipped.Add(path, SkippedFiles.NoAnalyzer, size); return; }
+            await ScanLargeAsync(path, content, size, lastWrite, [.. guess.Count > 0 ? guess : any is null ? [] : [any], .. beside], guessed: true, scan, ct);
             return;
         }
         using var reader = TextEncoding.Open(content);
         var text = await reader.ReadToEndAsync(ct);
         if (!FileContent.IsText(text)) { scan.Skipped.Add(path, SkippedFiles.NotText, size); return; }
+        if (beside.Count > 0) Analyze(path, text, size, lastWrite, beside, guessed: true, scan);
         if (guess.Count > 0 && Analyze(path, text, size, lastWrite, guess, guessed: true, scan, weigh: !copy)) return;
         if (any is not null) Analyze(path, text, size, lastWrite, [any], guessed: true, scan);
     }
@@ -358,7 +360,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         var log = scan.Options.Log;
         scan.Findings.AddRange(found);
         // There can be very many files without anything in them, so of those only the ones known by name are listed.
-        if (found.Count > 0 || !guessed) scan.Files.Add(new ScannedFile { Path = path, Analyzer = analyzer.Name, Size = size, LastWriteUtc = lastWrite, FindingCount = found.Count(f => SamePath.Equals(f.FilePath, path)) });
+        if (found.Count > 0 || !guessed && !analyzer.RunsAlongside) scan.Files.Add(new ScannedFile { Path = path, Analyzer = analyzer.Name, Size = size, LastWriteUtc = lastWrite, FindingCount = found.Count(f => SamePath.Equals(f.FilePath, path)) });
         if (found.Count == 0) log?.Debug("{Analyzer}: nothing in {Path}", analyzer.Name, path);
         foreach (var f in found) log?.Debug("{Analyzer}: found {Name} at {Location} in {Path}", analyzer.Name, f.Name, f.Location, f.FilePath);
         if (found.Count > 0) log?.Information("  {Findings,3} finding(s)  {Path}", found.Count, path);
@@ -383,7 +385,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         log.Release(path, results.SelectMany(r => r.Findings), scan.Options.Log, scan.AnalyzerLog);
         foreach (var (analyzer, found, binary, error) in results)
         {
-            if (binary) { scan.Skipped.Add(path, SkippedFiles.NotText, size); continue; }
+            if (binary) { if (!analyzer.RunsAlongside) scan.Skipped.Add(path, SkippedFiles.NotText, size); continue; }
             using var named = LogContext.InAnalyzer(analyzer.Name);
             if (error is not null)
             {
