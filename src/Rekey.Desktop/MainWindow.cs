@@ -1569,7 +1569,7 @@ public sealed class MainWindow : Window
             _ports.Children.Add(Note(ports is not null ? "None were open." : PickedBundle is null ? "Select a host to see its open ports." : "This bundle doesn't have them. Gather again with a newer gatherer."));
             return;
         }
-        _ports.Children.Add(Note("TCP ports that were open when the bundle was gathered. The name is what a port is usually for; the program is what was really there. A firewall can still block them."));
+        _ports.Children.Add(Note("TCP ports that were open when the bundle was gathered. The name is what a port is usually for, and pointing at it shows more; the program is what was really there. A firewall can still block them."));
         var table = new Grid { ColumnDefinitions = new("Auto,Auto,*") };
         void Cell(int row, int column, string text, string? tip, bool head = false)
         {
@@ -1583,7 +1583,7 @@ public sealed class MainWindow : Window
         foreach (var (i, title) in new[] { "Port", "Reached from", "Program" }.Index()) Cell(0, i, title, null, head: true);
         foreach (var (i, p) in ports.Index())
         {
-            Cell(i + 1, 0, p.Label, p.Description);
+            Cell(i + 1, 0, p.Label, p.Services);
             Cell(i + 1, 1, p.From, p.Addresses);
             Cell(i + 1, 2, p.By, p.Program);
         }

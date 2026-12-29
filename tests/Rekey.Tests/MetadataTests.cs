@@ -84,21 +84,21 @@ public class MetadataTests
     }
 
     [Fact]
-    public void Open_ports_get_their_usual_names()
+    public void Open_ports_say_what_they_are_registered_for()
     {
-        foreach (var (port, name) in new[] { (22, "ssh"), (80, "http"), (443, "https"), (3306, "mysql"), (5432, "postgresql"), (27017, "mongodb"), (3389, "rdp"), (1433, "sql server"), (9200, "elasticsearch") })
-            Assert.Equal(name, HostPorts.NameOf(port)!.Value.Name);
-        Assert.Null(HostPorts.NameOf(65000));
+        foreach (var (port, text) in new[] { (22, "ssh: The Secure Shell (SSH) Protocol"), (3389, "rdp: Remote Desktop"), (1433, "sql server: Microsoft SQL Server"), (6010, "x11: X Window System"),
+            (465, "urd: URL Rendezvous Directory for SSM\nsubmissions: Message Submission over TLS protocol"), (999, "garcon\npuprouter"), (65000, null) })
+            Assert.Equal(text, HostPorts.ServicesOf(port));
 
         var metadata = JsonNode.Parse("""
             { "system": { "a": 1 }, "openPorts": [ { "port": 443, "address": "::", "process": "nginx", "program": "/usr/sbin/nginx" }, { "port": 80, "address": "0.0.0.0", "process": "nginx" },
               { "port": 443, "address": "0.0.0.0", "process": "nginx", "program": "/usr/sbin/nginx" }, { "port": 5432, "address": "127.0.0.1", "process": null }, { "port": 5432, "address": "::1" },
-              { "port": 65000, "address": "10.0.0.5" }, { "port": "x" }, { "port": -1 }, { "port": 99999 }, { "port": 81, "address": 5, "process": {} }, 7, null ] }
+              { "port": 65000, "address": "10.0.0.5" }, { "port": 465, "address": "10.0.0.5" }, { "port": "x" }, { "port": -1 }, { "port": 99999 }, { "port": 81, "address": 5, "process": {} }, 7, null ] }
             """);
         var ports = HostPorts.From(metadata)!;
-        Assert.Equal(["80 (http)", "81", "443 (https)", "5432 (postgresql)", "65000"], ports.Select(p => p.Port == 81 ? "81" : p.Label));
+        Assert.Equal(["80 (http, www, www-http)", "81", "443 (https)", "465 (urd, submissions)", "5432 (postgresql)", "65000"], ports.Select(p => p.Port == 81 ? "81" : p.Label));
         Assert.Equal(("Network", "::, 0.0.0.0", "nginx"), (ports[2].From, ports[2].Addresses, ports[2].By));
-        Assert.Equal(("This computer only", "127.0.0.1, ::1", "unknown"), (ports[3].From, ports[3].Addresses, ports[3].By));
+        Assert.Equal(("This computer only", "127.0.0.1, ::1", "unknown"), (ports[4].From, ports[4].Addresses, ports[4].By));
         Assert.Equal("Network", ports[1].From); // an unreadable address isn't called safe
         Assert.Equal(["system"], HostPorts.Rest(metadata)!.AsObject().Select(p => p.Key));
         Assert.NotNull(metadata!["openPorts"]); // the bundle's own stays as it is

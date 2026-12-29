@@ -566,10 +566,10 @@ and exact arguments. The `gatherer` section also says who ran it on which comput
 The intake adds its own `intake` section when it stores the bundle: its user, machine and FQDN, and when. `config/intake.json` holds who set it up (`setUpBy`). Environment variables are not collected (they often hold secrets).
 
 The open TCP ports are recorded too, each with its address and the program behind it, from the system's own list (nothing is connected to). A program's command line isn't, since it can hold a password.
-Host details in both viewers have them in a section of their own, beside the metadata: `80 (http)`, `443 (https)`, whether the network can reach it, and the program. The names say what a port is usually for.
-They come from [IANA's registry](https://www.iana.org/assignments/service-names-port-numbers), kept in `src/Rekey.Store/ports.tsv`, with corrections in `HostPorts.cs` where another program is what people
+Host details in both viewers have them in a section of their own, beside the metadata: `443 (https)`, `465 (urd, submissions)`, whether the network can reach it, and the program. The names say what a port is usually for, and pointing at them shows the descriptions.
+They come from [IANA's registry](https://www.iana.org/assignments/service-names-port-numbers), kept word for word in `src/Rekey.Store/ports.tsv`, with corrections in `HostPorts.cs` where another program is what people
 really meet there (1521 is Oracle's, though registered to nCube). Without administrator or root rights, the programs of other accounts can show as unknown.
-To get the registry's newest names, run `dotnet run scripts/ports.cs` in the source folder. It shows what changed, and publishing puts the new file in the programs.
+To get the registry's newest version, run `dotnet run scripts/ports.cs` in the source folder. It shows what changed, and publishing puts the new file in the programs.
 
 ```sh
 rekey host-info --db findings.db WEB01          # newest bundle; --all for every bundle from that machine

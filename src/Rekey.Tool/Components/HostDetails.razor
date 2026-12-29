@@ -51,13 +51,13 @@ else
         else if (_ports.Count == 0) { <p class="muted">None were open.</p> }
         else
         {
-            <p class="muted">TCP ports that were open when the bundle was gathered. The name is what a port is usually for; the program is what was really there. A firewall can still block them.</p>
+            <p class="muted">TCP ports that were open when the bundle was gathered. The name is what a port is usually for, and pointing at it shows more; the program is what was really there. A firewall can still block them.</p>
             <table class="small ports">
                 <thead><tr><th>Port</th><th>Reached from</th><th>Program</th></tr></thead>
                 <tbody>
                     @foreach (var p in _ports)
                     {
-                        <tr><td title="@p.Description">@p.Label</td><td title="@p.Addresses">@p.From</td><td title="@p.Program">@p.By</td></tr>
+                        <tr><td title="@p.Services">@p.Label</td><td title="@p.Addresses">@p.From</td><td title="@p.Program">@p.By</td></tr>
                     }
                 </tbody>
             </table>
