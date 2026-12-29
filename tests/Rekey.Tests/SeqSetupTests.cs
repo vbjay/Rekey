@@ -29,10 +29,16 @@ public class SeqSetupTests
             Assert.DoesNotContain(password, File.ReadAllText(f));
         }
         Assert.Equal(["admin_password.txt", "api_key.txt"], Directory.GetFiles(Path.Combine(d.Secrets, "seq")).Select(Path.GetFileName).Order()!); // Seq's container sees this folder
+        Assert.Equal("management_key.txt", Path.GetFileName(Assert.Single(Directory.GetFiles(Path.Combine(d.Secrets, "seq-admin"))))); // and this one only the container that sets it up
+        var management = File.ReadAllText(Path.Combine(d.Secrets, "seq-admin", "management_key.txt"));
+        Assert.Equal(40, management.Length);
+        Assert.NotEqual(key, management);
         var shown = ViewerLink.LogViewer(cfg, Path.Combine(d.Secrets, "seq", "admin_password.txt"))!;
         Assert.Contains("http://localhost:8545", shown);
         Assert.Contains("Password: " + password, shown);
         Assert.DoesNotContain(key, shown);
+        Assert.DoesNotContain(management, shown);
+        Assert.Contains("can only read", shown);
         Assert.Contains("admin_password.txt", ViewerLink.LogViewer(cfg, dir.File("missing"))); // says where to look instead
 
         Setup.Run(Docker(dir, SetupDefaults.Before(d), seqPort: 9545, force: true));
@@ -94,8 +100,8 @@ public class SeqSetupTests
     /// <summary>Answers like Seq does, as seen on the real one.</summary>
     private sealed class Seq(string password)
     {
-        public string? Key { get; private set; }
-        public string? Permissions { get; private set; }
+        public Dictionary<string, string[]> Keys { get; } = [];
+        public string Role { get; set; } = "role-administrator";
         public int Unhealthy { get; set; }
         public bool RequiresKey { get; set; } = true;
         public List<string> Asked { get; } = [];
@@ -105,62 +111,111 @@ public class SeqSetupTests
             var path = r.RequestUri!.AbsolutePath.Trim('/');
             Asked.Add(path);
             static HttpResponseMessage Say(HttpStatusCode code, string json = "{}") => new(code) { Content = new StringContent(json) };
+            var key = r.Headers.TryGetValues("X-Seq-ApiKey", out var k) ? k.Single() : null;
+            var session = r.Headers.TryGetValues("X-Seq-CsrfToken", out var t) && t.Single() == "csrf";
+            var may = key is not null && Keys.TryGetValue(key, out var has) ? has : session ? Role == "role-ro" ? ["Read"] : ["Read", "Write", "Ingest", "Project", "Organization", "System"] : [];
+            var changes = r.Method != HttpMethod.Get;
+            HttpResponseMessage If(string permission, Func<HttpResponseMessage> then) => may.Contains(permission) ? then() : Say(may.Length == 0 ? HttpStatusCode.Unauthorized : HttpStatusCode.Forbidden);
             switch (path)
             {
                 case "health": return Unhealthy-- > 0 ? throw new HttpRequestException("starting") : Say(HttpStatusCode.OK);
-                case "api/events/raw": return Say(!RequiresKey || (Key is not null && r.Headers.TryGetValues("X-Seq-ApiKey", out var with) && with.Single() == Key) ? HttpStatusCode.Created : HttpStatusCode.Unauthorized);
-                case "api/users/login": return (string?)JsonNode.Parse(body)!["Password"] == password ? Say(HttpStatusCode.OK, """{"CsrfToken":"csrf"}""") : Say(HttpStatusCode.Unauthorized);
+                case "api/events/raw": return RequiresKey ? If("Ingest", () => Say(HttpStatusCode.Created)) : Say(HttpStatusCode.Created);
+                case "api/users/login": return (string?)JsonNode.Parse(body)!["Password"] == password ? Say(HttpStatusCode.OK, """{"CsrfToken":"csrf"}""") : Say(HttpStatusCode.BadRequest);
                 case "api/settings/setting-requireapikeyforwritingevents":
-                    if (r.Method == HttpMethod.Get) return Say(HttpStatusCode.OK, $$"""{"Name":"requireapikeyforwritingevents","Value":{{(RequiresKey ? "true" : "false")}}}""");
-                    if (!r.Headers.TryGetValues("X-Seq-CsrfToken", out var token) || token.Single() != "csrf") return Say(HttpStatusCode.Unauthorized);
-                    RequiresKey = (bool)JsonNode.Parse(body)!["Value"]!;
-                    return Say(HttpStatusCode.OK);
-                case "api/apikeys/template": return Say(HttpStatusCode.OK, """{"Title":null,"Token":null,"AssignedPermissions":["Ingest"]}""");
+                    return If("Project", () =>
+                    {
+                        if (changes) RequiresKey = (bool)JsonNode.Parse(body)!["Value"]!;
+                        return Say(HttpStatusCode.OK, $$"""{"Name":"requireapikeyforwritingevents","Value":{{(RequiresKey ? "true" : "false")}}}""");
+                    });
+                case "api/users/user-admin":
+                    return If(changes ? "System" : "Read", () =>
+                    {
+                        if (changes) Role = (string)JsonNode.Parse(body)!["RoleIds"]![0]!;
+                        return Say(HttpStatusCode.OK, $$"""{"Username":"admin","RoleIds":["{{Role}}"]}""");
+                    });
+                case "api/apikeys/template": return If("Read", () => Say(HttpStatusCode.OK, """{"Title":null,"Token":null,"AssignedPermissions":["Ingest"]}"""));
                 case "api/apikeys":
-                    if (!r.Headers.TryGetValues("X-Seq-CsrfToken", out var csrf) || csrf.Single() != "csrf") return Say(HttpStatusCode.Unauthorized);
-                    var made = JsonNode.Parse(body)!;
-                    (Key, Permissions) = ((string?)made["Token"], made["AssignedPermissions"]!.ToJsonString());
-                    return Say(HttpStatusCode.Created);
+                    return If("Write", () =>
+                    {
+                        var made = JsonNode.Parse(body)!;
+                        Keys[(string)made["Token"]!] = [.. made["AssignedPermissions"]!.AsArray().Select(p => (string)p!)];
+                        return Say(HttpStatusCode.Created);
+                    });
                 default: return Say(HttpStatusCode.NotFound);
             }
         })) { BaseAddress = new Uri("http://seq") };
     }
 
+    private static readonly SeqKey.Keys Made = new("fake-pw", "fake-key", "fake-management");
+    private static Task<string> Register(HttpClient http, SeqKey.Keys? keys = null, bool admin = false, int seconds = 0) => SeqKey.RegisterAsync(http, keys ?? Made, admin, TimeSpan.FromSeconds(seconds));
+
     [Fact]
-    public async Task The_key_is_registered_once_and_can_only_add_logs()
+    public async Task Seq_gets_a_key_that_only_adds_logs_and_a_login_that_only_reads()
     {
         var seq = new Seq("fake-pw") { Unhealthy = 1 };
         using var http = seq.Client();
-        Assert.Contains("now takes logs", await SeqKey.RegisterAsync(http, "fake-pw", "fake-key", TimeSpan.FromSeconds(20)));
-        Assert.Equal(("fake-key", """["Ingest"]"""), (seq.Key, seq.Permissions));
+        Assert.Contains("can only read", await Register(http, seconds: 20));
+        Assert.Equal(["Ingest"], seq.Keys["fake-key"]);
+        Assert.Equal(("role-ro", 2), (seq.Role, seq.Keys.Count));
+
+        // The next start needs no login, and changes nothing.
         seq.Asked.Clear();
-        Assert.Contains("already", await SeqKey.RegisterAsync(http, "changed since", "fake-key", TimeSpan.Zero));
+        await Register(http, Made with { Password = "changed since" });
         Assert.DoesNotContain("api/users/login", seq.Asked);
+        Assert.DoesNotContain("api/apikeys", seq.Asked);
     }
 
-    [Theory]
-    [InlineData(false, "now takes logs")] // an open Seq takes any key, so it would look as if this one was known
-    [InlineData(true, "already")]
-    public async Task Seq_never_stays_open_for_logs_without_a_key(bool known, string says)
+    [Fact]
+    public async Task The_login_can_manage_Seq_only_until_the_next_start()
     {
         var seq = new Seq("fake-pw");
         using var http = seq.Client();
-        if (known) await SeqKey.RegisterAsync(http, "fake-pw", "fake-key", TimeSpan.Zero);
+        await Register(http);
+        Assert.Contains("until", await Register(http, admin: true));
+        Assert.Equal("role-administrator", seq.Role);
+        await Register(http);
+        Assert.Equal("role-ro", seq.Role);
+    }
+
+    [Theory]
+    [InlineData(false)] // an open Seq takes any key, so it would look as if this one was known
+    [InlineData(true)]
+    public async Task Seq_never_stays_open_for_logs_without_a_key(bool known)
+    {
+        var seq = new Seq("fake-pw");
+        using var http = seq.Client();
+        if (known) await Register(http);
         seq.RequiresKey = false;
-        var said = await SeqKey.RegisterAsync(http, "fake-pw", "fake-key", TimeSpan.Zero);
-        Assert.Contains(says, said);
-        Assert.Contains("switched off now", said);
-        Assert.Equal((true, "fake-key"), (seq.RequiresKey, seq.Key));
+        Assert.Contains("switched off now", await Register(http));
+        Assert.True(seq.RequiresKey);
+        Assert.Equal(["Ingest"], seq.Keys["fake-key"]);
     }
 
     [Fact]
     public async Task Problems_are_explained_without_the_password_or_key()
     {
+        async Task<string> Fails(HttpClient http, SeqKey.Keys? keys = null) => (await Assert.ThrowsAsync<InvalidOperationException>(() => Register(http, keys))).Message;
         using var other = new Seq("another").Client();
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => SeqKey.RegisterAsync(other, "fake-pw", "fake-key", TimeSpan.Zero));
-        Assert.Contains("an earlier setup", ex.Message);
-        Assert.DoesNotContain("fake-", ex.Message);
+        var wrong = await Fails(other);
+        Assert.Contains("an earlier setup", wrong);
+        using var seq = new Seq("fake-pw").Client();
+        await Register(seq);
+        var lost = await Fails(seq, Made with { Management = "fake-other" }); // a read-only login can't make a new one
+        Assert.Contains("management_key.txt", lost);
+        Assert.All(new[] { wrong, lost }, m => Assert.DoesNotContain("fake-", m));
         using var down = new Seq("x") { Unhealthy = 99 }.Client();
-        Assert.Contains("didn't start", (await Assert.ThrowsAsync<InvalidOperationException>(() => SeqKey.RegisterAsync(down, "x", "k", TimeSpan.Zero))).Message);
+        Assert.Contains("didn't start", await Fails(down));
+    }
+
+    [Fact]
+    public void Only_the_container_that_sets_Seq_up_sees_the_key_that_manages_it()
+    {
+        var root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "Rekey.slnx"))) root = Path.GetDirectoryName(root)!;
+        var compose = File.ReadAllText(Path.Combine(root, "docker-compose.yml")).ReplaceLineEndings("\n");
+        Assert.Single(compose.Split('\n'), l => l.Contains("subpath: secrets/seq-admin"));
+        // The intake gets the folder above it, so that has to be covered there.
+        var all = Assert.Single(compose.Split("\n\n"), service => service.Contains("subpath: secrets,"));
+        Assert.Contains("tmpfs: [/tmp, /run/secrets/seq-admin]", all);
     }
 }

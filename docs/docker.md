@@ -176,7 +176,7 @@ Not drawn: `seq-key`, which gives Seq its API key once per start, and that `db`,
 | `api` | always | Gives the viewers the findings, over HTTPS, and builds gatherers for them. Answers only a viewer with a valid config. |
 | `web` | always | The web viewer. It idles with `INTAKE_GUI=none`. |
 | `seq` | always, unless turned off | [Seq](https://datalust.co/seq), to search logs and traces. |
-| `seq-key` | once per start | Gives Seq the API key that setup made. That key can only add logs. Also makes sure that Seq refuses logs without a key, and switches that on again if someone turned it off. |
+| `seq-key` | once per start | Gives Seq the API key that setup made. That key can only add logs. Also makes sure that Seq refuses logs without a key, and that its login can only read. |
 | `db` | always, unless another database was chosen | PostgreSQL, for the findings. It can't reach the internet. |
 | `desktop` | when you ask for it | The desktop viewer, in a window: see [Viewers](#viewers). |
 | `gatherer` | when you ask for it | Scans a folder of this computer: see [Gatherers](#gatherers). |
@@ -479,7 +479,15 @@ docker compose logs -f intake       # as they happen
 docker compose logs setup           # what the first run did
 ```
 
-Seq has more: http://localhost:8545, user `admin`, password in `secrets/seq/admin_password.txt` (`get-viewer` shows it). Besides log lines it gets **traces**: every upload is one tree of timed steps, from the request
+Seq has more: http://localhost:8545. `get-viewer` shows its **read-only** login: user `admin`, with the password from `secrets/seq/admin_password.txt`.
+
+The user is called `admin` because that is the one user Seq starts with, but Rekey takes its admin rights away. It searches logs and traces, but can't add or delete them, make API keys or change settings. To save searches, make dashboards or set how long logs are kept, give it all rights for a while; the next `scripts/docker-up.sh` or `docker compose up -d` takes them away again:
+
+```sh
+docker compose run --rm seq-key seq-key --login admin
+```
+
+(Seq's free license has one user, so there is no second login for this.) Besides log lines it gets **traces**: every upload is one tree of timed steps, from the request
 through decrypting and storing to finding rotated secrets. Useful searches:
 
 | Search | Finds |

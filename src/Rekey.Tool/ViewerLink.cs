@@ -21,11 +21,11 @@ internal static class ViewerLink
         """;
 
     /// <summary>Where to read the logs, or null when they only go to the console. </summary>
-    /// <param name="passwordFile">Holds the bundled Seq's admin password, which is shown. For the terminal only, never for a log.</param>
+    /// <param name="passwordFile">Holds the password of the bundled Seq's login, which is shown. For the terminal only, never for a log.</param>
     public static string? LogViewer(IntakeConfig cfg, string passwordFile = "/run/secrets/seq/admin_password.txt") =>
         cfg.SeqUrl is null ? null
         : cfg.SeqUrl != IntakeConfig.DockerSeqUrl ? $"Log viewer:\n  {cfg.SeqLocalUrl ?? cfg.SeqUrl}"
-        : $"Log viewer (Seq):\n  {cfg.SeqLocalUrl}\n  User:     admin\n  Password: {Password(passwordFile)}";
+        : $"Log viewer (Seq):\n  {cfg.SeqLocalUrl}\n  User:     admin\n  Password: {Password(passwordFile)}\n  This login can only read. To change things in Seq for a while:\n    {SeqKey.AdminCommand}";
 
     /// <summary>'logs' in the window of 'rekey serve': opens Seq, and says where it is and who can sign in.</summary>
     /// <param name="secrets">The secrets folder of the deployment.</param>

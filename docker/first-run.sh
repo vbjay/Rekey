@@ -47,12 +47,12 @@ if [ -f "$info" ]; then
   port="$(sed -n 's/^ *"port": *\([0-9][0-9]*\).*/\1/p' "$info")"
   [ "$port" = "$INTAKE_PORT" ] || die "$here was set up for port $port, not $INTAKE_PORT. $fix"
   # A folder has its own compose file, which can be from an earlier version.
-  if ! grep -q '^ *"seq": *"' "$info" || [ "${REKEY_IN_VOLUME:-}" != 1 ] && ! grep -qs '^ *- \./secrets:/run/secrets:ro' "$d/docker-compose.yml"; then
-    echo "Bringing docker-compose.yml in $here up to date. Its ports, database, addresses and tokens stay."
+  if ! grep -q '^ *"seq": *"' "$info" || [ "${REKEY_IN_VOLUME:-}" != 1 ] && ! grep -qs '^ *- \./secrets:/run/secrets:ro' "$d/docker-compose.yml" || [ ! -d "$d/secrets/seq-admin" ]; then
+    echo "Bringing the deployment in $here up to date. Its ports, database, addresses and tokens stay."
     trap hand_over EXIT
     setup --no-gatherer
     lock
-    echo "If you ran 'docker compose up' yourself, run it once more: only then is the new docker-compose.yml used."
+    if [ "${REKEY_IN_VOLUME:-}" != 1 ]; then echo "If you ran 'docker compose up' yourself, run it once more: only then is the new docker-compose.yml used."; fi
     exit 0
   fi
   if [ "${SEQ_REPLICAS:-0}" = 1 ]; then # not set by a compose file from before Seq

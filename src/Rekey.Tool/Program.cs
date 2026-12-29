@@ -729,12 +729,17 @@ getViewer.SetAction(async (_, ct) =>
 });
 root.Subcommands.Add(getViewer);
 
-var seqKey = new Command("seq-key", "Used by docker compose: gives the bundled Seq the API key that setup made.") { Hidden = true };
-var seqConfig = new Option<string>("--config") { Description = "intake.json.", Required = true };
-var seqPassword = new Option<string>("--password-file") { Description = "File holding Seq's admin password.", Required = true };
+var seqKey = new Command("seq-key", "Used by docker compose: gives the bundled Seq the API key that setup made, and makes its login read-only.") { Hidden = true };
+var seqConfig = new Option<string>("--config") { Description = "intake.json.", DefaultValueFactory = _ => "/config/intake.json" };
+var seqPassword = new Option<string>("--password-file") { Description = "File holding the password of Seq's login.", DefaultValueFactory = _ => "/run/secrets/seq/admin_password.txt" };
+var seqManagement = new Option<string>("--management-key-file") { Description = "File holding the key that manages Seq.", DefaultValueFactory = _ => SeqKey.ManagementKeyFile };
+var seqLogin = new Option<string>("--login") { Description = "What Seq's login may do: read-only, or admin until the next start.", DefaultValueFactory = _ => "read-only" };
+seqLogin.AcceptOnlyFromAmong("read-only", "admin");
 seqKey.Options.Add(seqConfig);
 seqKey.Options.Add(seqPassword);
-seqKey.SetAction((p, ct) => SeqKey.RunAsync(p.GetValue(seqConfig)!, p.GetValue(seqPassword)!, ct));
+seqKey.Options.Add(seqManagement);
+seqKey.Options.Add(seqLogin);
+seqKey.SetAction((p, ct) => SeqKey.RunAsync(p.GetValue(seqConfig)!, p.GetValue(seqPassword)!, p.GetValue(seqManagement)!, p.GetValue(seqLogin) == "admin", ct));
 root.Subcommands.Add(seqKey);
 
 var lockKeys = new Command("lock", "Used by docker compose: locks the files that open the findings and the bundles with this computer's unlock key.") { Hidden = true };

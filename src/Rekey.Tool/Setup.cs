@@ -157,20 +157,24 @@ internal static class Setup
         }
 
         var ownSeqFolder = Path.Combine(d.Secrets, "seq"); // on its own, so Seq's container gets these and no other secret
-        void EnsureSeqSecret(string name, Func<string> make)
+        var seqAdminFolder = Path.Combine(d.Secrets, "seq-admin"); // only for the container that sets Seq up
+        void EnsureSeqSecret(string name, Func<string> make, string? folder = null)
         {
-            var path = Path.Combine(ownSeqFolder, name + ".txt");
-            Directory.CreateDirectory(ownSeqFolder);
-            Restrict(ownSeqFolder, directory: true);
+            folder ??= ownSeqFolder;
+            var path = Path.Combine(folder, name + ".txt");
+            Directory.CreateDirectory(folder);
+            Restrict(folder, directory: true);
             if (File.Exists(path)) return; // also with --force: Seq has them in its data, where setup can't change them
             File.WriteAllText(path, make());
             Restrict(path);
-            created.Add($"secrets/seq/{name}.txt");
+            created.Add($"secrets/{Path.GetFileName(folder)}/{name}.txt");
         }
         if (o.HasOwnSeq)
         {
             EnsureSeqSecret("admin_password", RandomSecret);
-            EnsureSeqSecret("api_key", () => RandomNumberGenerator.GetString("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", 40));
+            static string NewKey() => RandomNumberGenerator.GetString("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", 40);
+            EnsureSeqSecret("api_key", NewKey);
+            EnsureSeqSecret("management_key", NewKey, seqAdminFolder);
         }
         if (o.SeqUrl is not null)
         {
@@ -179,7 +183,7 @@ internal static class Setup
             if (o.SeqApiKeyFile is not null) EnsureSeqSecret("external_api_key", () => File.ReadAllText(o.SeqApiKeyFile).Trim());
         }
 
-        if (o.Mode == "docker") { Directory.CreateDirectory(ownSeqFolder); Restrict(ownSeqFolder, directory: true); } // the API's container gets it, with or without Seq
+        if (o.Mode == "docker") foreach (var f in new[] { ownSeqFolder, seqAdminFolder }) { Directory.CreateDirectory(f); Restrict(f, directory: true); } // compose mounts them, with or without Seq
 
         // Run again without a connection file: keep the one given before.
         var keepConnection = !o.Force && o.PostgresConnectionFile is null && provider == StoreProvider.Postgres && File.Exists(d.Secret("db_connection"))
@@ -332,7 +336,7 @@ internal static class Setup
         Console.WriteLine($"  Intake TLS:      {string.Join(", ", hosts)} port {o.Port}, certificate sha256 {certHash}");
         Console.WriteLine($"  Web viewer:      port {o.ViewerPort}, on this computer only");
         Console.WriteLine($"  API:             port {o.ViewersPort}, on this computer only; the desktop viewer's config for it is viewers/{Viewers.Desktop}.json");
-        if (o.HasOwnSeq) Console.WriteLine($"  Log viewer:      Seq on port {o.LogPort}, on this computer only; user admin, password in secrets/seq/admin_password.txt");
+        if (o.HasOwnSeq) Console.WriteLine($"  Log viewer:      Seq on port {o.LogPort}, on this computer only; user admin, which can only read; password in secrets/seq/admin_password.txt");
         else if (IntakeConfig.Load(d.IntakeConfig).SeqUrl is { } logs) Console.WriteLine($"  Logs also go to: {logs}");
         Console.WriteLine("  Time server:     " + (saved.TimestampUrl switch
         {

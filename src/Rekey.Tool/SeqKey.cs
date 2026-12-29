@@ -7,15 +7,21 @@ using Rekey.Store;
 namespace Rekey.Tool;
 
 /// <summary>
-/// 'rekey seq-key', run once by Compose beside the bundled Seq: tells Seq the API key that setup made, with permission to add events and
-/// nothing else, and makes sure that Seq refuses events without a key. Done here and not with seqcli, whose command line would show the key to other users of this computer.
+/// 'rekey seq-key', run by Compose beside the bundled Seq at every start. Seq then takes logs only with the API key that setup made, which can add
+/// events and nothing else, and its one login can only read. (Seq's free license has one user, so there is no second login for managing it.)
+/// What manages Seq is another key, in a folder that only this container sees. Done here and not with seqcli, whose command line would show the keys.
 /// </summary>
 internal static class SeqKey
 {
-    private const string Title = "rekey";
-    private const string RequireKey = "api/settings/setting-requireapikeyforwritingevents";
+    /// <summary>What setup made for Seq.</summary>
+    internal sealed record Keys(string Password, string Logs, string Management);
 
-    public static async Task<int> RunAsync(string configPath, string passwordFile, CancellationToken ct)
+    public const string ManagementKeyFile = "/run/secrets/seq-admin/management_key.txt";
+    public const string AdminCommand = "docker compose run --rm seq-key seq-key --login admin";
+    private const string RequireKey = "api/settings/setting-requireapikeyforwritingevents", Login = "api/users/user-admin";
+    private const string StartEmpty = "To start Seq empty: docker compose rm -sf seq seq-key setup && docker volume rm rekey_seqdata, then docker compose up -d.";
+
+    public static async Task<int> RunAsync(string configPath, string passwordFile, string managementFile, bool admin, CancellationToken ct)
     {
         var cfg = IntakeConfig.Load(configPath);
         if (cfg.SeqUrl != IntakeConfig.DockerSeqUrl || cfg.SeqApiKeyFile is null) { Console.WriteLine("This deployment doesn't use the bundled Seq."); return 0; }
@@ -23,54 +29,82 @@ internal static class SeqKey
         {
             BaseAddress = new Uri(cfg.SeqUrl), Timeout = TimeSpan.FromSeconds(15),
         };
-        Console.WriteLine(await RegisterAsync(http, (await File.ReadAllTextAsync(passwordFile, ct)).Trim(),
-            (await File.ReadAllTextAsync(IntakeConfigHost.MapPath(configPath, cfg.SeqApiKeyFile), ct)).Trim(), TimeSpan.FromMinutes(3), ct));
+        async Task<string> Read(string file) => (await File.ReadAllTextAsync(file, ct)).Trim();
+        var keys = new Keys(await Read(passwordFile), await Read(IntakeConfigHost.MapPath(configPath, cfg.SeqApiKeyFile)), await Read(managementFile));
+        Console.WriteLine(await RegisterAsync(http, keys, admin, TimeSpan.FromMinutes(3), ct));
         return 0;
     }
 
-    /// <summary>Returns what was done. Safe to run on every start: a key Seq already takes is left alone, and the requirement for one is switched on again when it is off.</summary>
-    internal static async Task<string> RegisterAsync(HttpClient http, string password, string key, TimeSpan wait, CancellationToken ct = default)
+    /// <summary>Returns what was done. Safe to run on every start: what is right already is left alone.</summary>
+    /// <param name="admin">Lets the login change things in Seq, instead of only read.</param>
+    internal static async Task<string> RegisterAsync(HttpClient http, Keys keys, bool admin, TimeSpan wait, CancellationToken ct = default)
     {
         for (var until = DateTime.UtcNow + wait; !await HealthyAsync(); await Task.Delay(TimeSpan.FromSeconds(1), ct))
             if (DateTime.UtcNow >= until) throw new InvalidOperationException("Seq didn't start, so its API key wasn't registered. See 'docker compose logs seq', then run 'docker compose up -d' again.");
 
+        var said = new List<string>();
+        using (var manages = await SendAsync(HttpMethod.Get, RequireKey))
+            if (!manages.IsSuccessStatusCode) await MakeManagementKeyAsync();
+
         // Compose asks Seq for this, but Seq only listens to that when it starts empty. While it is off, Seq takes any key, so this comes first.
-        string? csrf = null;
-        var closed = "";
         if (await TakesAsync(null))
         {
-            await LoginAsync();
-            var setting = await ReadAsync(await http.GetAsync(RequireKey, ct));
+            var setting = await ReadAsync(await SendAsync(HttpMethod.Get, RequireKey));
             setting["Value"] = true;
             await ReadAsync(await SendAsync(HttpMethod.Put, RequireKey, setting));
             if (await TakesAsync(null)) throw new InvalidOperationException("Seq takes logs from programs without an API key, and that could not be switched off. Look in Seq's settings for what it requires of programs that send logs.");
-            closed = " It also took logs from programs without an API key. That is switched off now.";
+            said.Add("Seq took logs from programs without an API key. That is switched off now.");
         }
-        if (await TakesAsync(key)) return "Seq already takes logs from rekey, and refuses those without an API key." + closed;
-
-        if (csrf is null) await LoginAsync();
-        using var template = await http.GetAsync("api/apikeys/template", ct);
-        var entity = await ReadAsync(template);
-        entity["Title"] = Title;
-        entity["Token"] = key;
-        entity["AssignedPermissions"] = new JsonArray("Ingest");
-        await ReadAsync(await SendAsync(HttpMethod.Post, "api/apikeys/", entity));
-        return await TakesAsync(key) ? "Seq now takes logs from rekey, and refuses those without an API key." + closed
-            : throw new InvalidOperationException("Seq made the API key but doesn't accept logs with it. See 'docker compose logs seq'.");
-
-        async Task LoginAsync()
+        if (!await TakesAsync(keys.Logs))
         {
-            using var login = await http.PostAsync("api/users/login", Json(new JsonObject { ["Username"] = "admin", ["Password"] = password }), ct);
+            await ReadAsync(await MakeKeyAsync("rekey", keys.Logs, ["Ingest"]));
+            if (!await TakesAsync(keys.Logs)) throw new InvalidOperationException("Seq made the API key but doesn't accept logs with it. See 'docker compose logs seq'.");
+        }
+        said.Add("Seq takes logs from rekey, and refuses those without an API key.");
+
+        var role = admin ? "role-administrator" : "role-ro";
+        var user = await ReadAsync(await SendAsync(HttpMethod.Get, Login));
+        if (!HasRole(user))
+        {
+            user["RoleIds"] = new JsonArray(role);
+            await ReadAsync(await SendAsync(HttpMethod.Put, Login, user));
+            if (!HasRole(await ReadAsync(await SendAsync(HttpMethod.Get, Login)))) throw new InvalidOperationException("Seq didn't change what its login may do. See 'docker compose logs seq'.");
+        }
+        said.Add(admin ? "Its login can now change everything in Seq, until 'docker compose up -d' or scripts/docker-up.sh runs again." : "Its login can only read.");
+        return string.Join(Environment.NewLine, said);
+
+        bool HasRole(JsonObject u) => u["RoleIds"] is JsonArray { Count: 1 } roles && (string?)roles[0] == role;
+
+        // Only the first time: after that, the login may no longer do this.
+        async Task MakeManagementKeyAsync()
+        {
+            using var login = await http.PostAsync("api/users/login", Json(new JsonObject { ["Username"] = "admin", ["Password"] = keys.Password }), ct);
             if (login.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.BadRequest)
                 throw new InvalidOperationException("Seq doesn't accept the password in secrets/seq/admin_password.txt, so its API key wasn't registered. Either the password was changed in Seq (put the new one in that file), "
-                    + "or Seq still has the data of an earlier setup. To start Seq empty: docker compose rm -sf seq seq-key setup && docker volume rm rekey_seqdata, then docker compose up -d.");
-            csrf = (string?)(await ReadAsync(login))["CsrfToken"];
+                    + "or Seq still has the data of an earlier setup. " + StartEmpty);
+            var csrf = (string?)(await ReadAsync(login))["CsrfToken"];
+            // A key can only do, and give to others, what it has itself. It gives the login back all of these.
+            using var made = await MakeKeyAsync("rekey management", keys.Management, ["Read", "Write", "Ingest", "Project", "Organization", "System"], csrf);
+            if (made.StatusCode == HttpStatusCode.Forbidden)
+                throw new InvalidOperationException("Seq doesn't know the key in secrets/seq-admin/management_key.txt, and its login can only read, so nothing can manage it. Restore that file from a backup. " + StartEmpty);
+            await ReadAsync(made);
         }
 
-        async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, JsonObject what)
+        async Task<HttpResponseMessage> MakeKeyAsync(string title, string key, string[] permissions, string? csrf = null)
         {
-            using var request = new HttpRequestMessage(method, path) { Content = Json(what) };
-            request.Headers.Add("X-Seq-CsrfToken", csrf);
+            var entity = await ReadAsync(await SendAsync(HttpMethod.Get, "api/apikeys/template", null, csrf));
+            entity["Title"] = title;
+            entity["Token"] = key;
+            entity["AssignedPermissions"] = new JsonArray([.. permissions.Select(p => (JsonNode)p)]);
+            return await SendAsync(HttpMethod.Post, "api/apikeys/", entity, csrf);
+        }
+
+        // With the management key, or as the login that this token is of.
+        async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, JsonObject? what = null, string? csrf = null)
+        {
+            using var request = new HttpRequestMessage(method, path);
+            if (what is not null) request.Content = Json(what);
+            if (csrf is null) request.Headers.Add("X-Seq-ApiKey", keys.Management); else request.Headers.Add("X-Seq-CsrfToken", csrf);
             return await http.SendAsync(request, ct);
         }
 
@@ -92,7 +126,7 @@ internal static class SeqKey
         // Only the status is reported: an answer could repeat what was sent.
         async Task<JsonObject> ReadAsync(HttpResponseMessage r) => r.IsSuccessStatusCode
             ? JsonNode.Parse(await r.Content.ReadAsStringAsync(ct)) as JsonObject ?? []
-            : throw new InvalidOperationException($"Seq refused '{r.RequestMessage?.RequestUri?.AbsolutePath}' ({(int)r.StatusCode}), so its API key wasn't registered.");
+            : throw new InvalidOperationException($"Seq refused '{r.RequestMessage?.RequestUri?.AbsolutePath}' ({(int)r.StatusCode}), so it isn't set up completely.");
     }
 
     private static StringContent Json(JsonNode n) => new(n.ToJsonString(), Encoding.UTF8, "application/json");
