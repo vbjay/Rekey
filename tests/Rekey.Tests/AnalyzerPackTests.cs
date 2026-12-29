@@ -99,7 +99,7 @@ public class AnalyzerPackTests
             Assert.True(p.ExitCode == 0, o.Result + e.Result);
             return o.Result;
         }
-        // The example that comes with Rekey, tested and built from the analyzers folder.
+        // The example that comes with Rekey, tested and built from src/Analyzers/3rdParty.
         var source = GathererBuilder.FindSource(AppContext.BaseDirectory)!;
         var packs = new AnalyzerPacks(new Deployment(dir.Path));
         var added = Assert.Single(packs.AddProject("acme.analyzers")); // and nothing that a gatherer has already
@@ -108,11 +108,11 @@ public class AnalyzerPackTests
         Assert.Equal(ExtraAnalyzersState.Added, packs.Overview().Single(a => a.Project == "Acme.Analyzers").State);
 
         // One whose tests fail isn't added.
-        GathererBuilder.CopySource(Path.Combine(source, "analyzers"), dir.File("mine/analyzers"));
+        GathererBuilder.CopySource(Path.Combine(source, "src/Analyzers/3rdParty"), dir.File("mine/src/Analyzers/3rdParty"));
         GathererBuilder.CopySource(Path.Combine(source, "src/Rekey.Core"), dir.File("mine/src/Rekey.Core"));
         File.Copy(Path.Combine(source, "Directory.Build.props"), dir.File("mine/Directory.Build.props"));
-        File.WriteAllText(dir.File("mine/analyzers/Acme.Analyzers.Tests/Bad.cs"), "public class Bad { [Fact] public void Fails() => Assert.True(false); }");
-        Assert.Contains("The tests of Acme.Analyzers failed", Assert.Throws<InvalidDataException>(() => packs.AddProjectIn(dir.File("mine/analyzers/Acme.Analyzers"))).Message);
+        File.WriteAllText(dir.File("mine/src/Analyzers/3rdParty/Acme.Analyzers.Tests/Bad.cs"), "public class Bad { [Fact] public void Fails() => Assert.True(false); }");
+        Assert.Contains("The tests of Acme.Analyzers failed", Assert.Throws<InvalidDataException>(() => packs.AddProjectIn(dir.File("mine/src/Analyzers/3rdParty/Acme.Analyzers"))).Message);
         Assert.Single(packs.List());
         packs.Remove("Rekey.Analyzers.UserSecrets");
         var props = packs.WriteBuildFile(dir.File("packs.props"))!;

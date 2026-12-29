@@ -803,8 +803,8 @@ setupGatherer.SetAction(p => BuilderService.BuildFirst(Setup.Existing(p.GetValue
 root.Subcommands.Add(setupGatherer);
 
 var analyzers = new Command("analyzers", "Choose the analyzers built into rekey-scan: add some from a project, a NuGet package or a DLL, or leave out ones it comes with. For the next gatherer that is built.");
-var anFrom = new Argument<string[]>("from") { Description = "A project in the analyzers folder, by name; a folder with a project; a NuGet package, with --version; DLL files, with the DLLs they need; or one of rekey-scan's own packs to put back.", Arity = ArgumentArity.ZeroOrMore };
-var anAll = new Option<bool>("--all") { Description = "Add every project in the analyzers folder. With Docker the 'analyzers' container builds them: scripts/docker-up.sh --analyzers starts it." };
+var anFrom = new Argument<string[]>("from") { Description = "A project in src/Analyzers/3rdParty, by name; a folder with a project; a NuGet package, with --version; DLL files, with the DLLs they need; or one of rekey-scan's own packs to put back.", Arity = ArgumentArity.ZeroOrMore };
+var anAll = new Option<bool>("--all") { Description = "Add every project in src/Analyzers/3rdParty. With Docker the 'analyzers' container builds them: scripts/docker-up.sh --analyzers starts it." };
 var anVersion = new Option<string?>("--version") { Description = "The exact version of the NuGet package." };
 var anAdd = new Command("add", "Add a pack. Its code will run inside rekey-scan, on every server you scan, and sees the files it reads: add only what you trust.") { dirOpt, anFrom, anVersion, anAll };
 anAdd.SetAction(p =>
@@ -907,7 +907,7 @@ var demoUrl = new Option<string?>("--url") { Description = "Where the intake is.
 var demoMix = new Option<bool>("--mix") { Description = "Do it although the project already has findings of other computers." };
 var demoNoApprove = new Option<bool>("--no-approve") { Description = "Don't allow the demo's servers to send: wait until you do that in a viewer." };
 var demoYes = new Option<bool>("--yes", "-y") { Description = "Don't ask, do the whole round." };
-var demoAnalyzers = new Option<bool>("--analyzers") { Description = "Build the projects in the analyzers folder and put them in the demo's gatherer." };
+var demoAnalyzers = new Option<bool>("--analyzers") { Description = "Build the projects in src/Analyzers/3rdParty and put them in the demo's gatherer." };
 foreach (var o in new Option[] { demoUrl, demoMix, demoNoApprove, demoYes, demoAnalyzers }) demo.Options.Add(o);
 demo.SetAction((p, ct) => Demo.RunAsync(p.GetValue(dirOpt)!, p.GetValue(demoUrl), p.GetValue(demoMix), !p.GetValue(demoNoApprove), p.GetValue(demoYes), p.GetValue(demoAnalyzers), ct));
 root.Subcommands.Add(demo);

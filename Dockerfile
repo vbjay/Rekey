@@ -30,7 +30,7 @@ COPY Directory.Build.props Rekey.slnx ./
 COPY src/Rekey.Core/ src/Rekey.Core/
 COPY src/Analyzers/ src/Analyzers/
 COPY src/Rekey.Gatherer/ src/Rekey.Gatherer/
-RUN cp -r /kit/src /tmp/warm && cd /tmp/warm && for rid in win-x64 linux-x64; do \
+RUN rm -rf src/Analyzers/3rdParty && cp -r /kit/src /tmp/warm && cd /tmp/warm && for rid in win-x64 linux-x64; do \
       NUGET_PACKAGES=/kit/packages dotnet publish src/Rekey.Gatherer/Rekey.Gatherer.csproj -c Release -r $rid --self-contained \
         -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o /tmp/out/$rid || exit 1; \
     done && chmod -R a+rX /kit
@@ -75,7 +75,7 @@ CMD []
 # need, so it works without a network too.
 FROM build AS analyzer-kit
 COPY --from=files /files/app/ /app/
-COPY analyzers/ /analyzers/
+COPY src/Analyzers/3rdParty/ /analyzers/
 RUN mkdir /kit && export REKEY_CORE=/app/Rekey.Core.dll NUGET_PACKAGES=/kit/analyzer-packages && cd /analyzers \
  && dotnet restore Acme.Analyzers.Tests/Acme.Analyzers.Tests.csproj && chmod -R a+rX /kit
 

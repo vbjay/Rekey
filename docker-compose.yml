@@ -249,7 +249,7 @@ services:
     cap_drop: [ALL]
     tmpfs: [/tmp]                   # gatherers are compiled here, and deleted when they are sent
 
-  # Builds analyzers of your own when the API asks for it: tests and compiles a project in the 'analyzers' folder, or downloads a NuGet package, and sends the DLLs back.
+  # Builds analyzers of your own when the API asks for it: tests and compiles a project in src/Analyzers/3rdParty, or downloads a NuGet package, and sends the DLLs back.
   # Nothing waits for it. It runs only when you start it with scripts/docker-up.sh --analyzers, which builds its image too.
   # It may reach the internet, for the packages. So it has nothing of the deployment: no key, no volume, no database. Nothing outside reaches it.
   analyzers:
@@ -260,7 +260,7 @@ services:
     environment:
       REKEY_ANALYZERS_NETWORK: "${REKEY_ANALYZERS_NETWORK:-internet}"
     volumes:
-      - "${REKEY_ANALYZERS:-./analyzers}:/analyzers:ro"
+      - "${REKEY_ANALYZERS:-./src/Analyzers/3rdParty}:/analyzers:ro"
     networks: [analyzers, "${REKEY_ANALYZERS_NETWORK:-internet}"]   # internet or closed
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8448/"]

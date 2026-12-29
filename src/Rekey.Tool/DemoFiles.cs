@@ -20,7 +20,7 @@ internal static partial class DemoFiles
     /// <summary>What the server outside the farm has. Nothing on it is the same as on the others.</summary>
     internal static IReadOnlyList<(string File, string Analyzer, string Shows)> OnAlone => [.. AloneTexts.Select(t => (t.File, t.Analyzer, t.Shows))];
 
-    /// <summary>On the farm too, for the example of an analyzer of your own (the 'analyzers' folder). Without that one nothing is found in it.</summary>
+    /// <summary>On the farm too, for the example of an analyzer of your own (src/Analyzers/3rdParty). Without that one nothing is found in it.</summary>
     internal static readonly (string File, string Analyzer, string Shows) ForExample = ("sync/nightly.acmelogin", "acme-login", "a made-up kind of file: only the example analyzer knows it (scripts/demo.sh --analyzers)");
 
     private const string Archive = "backup/old-site.zip", KeyFile = "home/deploy/.ssh/id_rsa";

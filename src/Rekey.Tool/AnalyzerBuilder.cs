@@ -16,10 +16,10 @@ using Rekey.Store;
 
 namespace Rekey.Tool;
 
-/// <summary>A project in the analyzers folder. The hash changes with its code.</summary>
+/// <summary>A project in src/Analyzers/3rdParty. The hash changes with its code.</summary>
 internal sealed record AnalyzerProject(string Name, string Sha256);
 
-/// <param name="Name">A project in the analyzers folder or, with a version, a NuGet package.</param>
+/// <param name="Name">A project in src/Analyzers/3rdParty or, with a version, a NuGet package.</param>
 internal sealed record AnalyzerRequest(string Name, string? Version);
 
 /// <summary>The DLLs with the analyzers, and those they need.</summary>
@@ -27,7 +27,7 @@ internal sealed record AnalyzerRequest(string Name, string? Version);
 internal sealed record AnalyzerBuild(IReadOnlyList<byte[]> Dlls, string? Sha256);
 
 /// <summary>
-/// Makes DLLs of analyzers of your own: tests and compiles a project in the analyzers folder, or downloads a NuGet package. In Docker the 'analyzers' container does it
+/// Makes DLLs of analyzers of your own: tests and compiles a project in src/Analyzers/3rdParty, or downloads a NuGet package. In Docker the 'analyzers' container does it
 /// ('rekey analyzer-builder'), which may reach the internet for that: it has none of the deployment's keys and data. Without Docker rekey does it here.
 /// </summary>
 internal static class AnalyzerBuilder
@@ -43,7 +43,7 @@ internal static class AnalyzerBuilder
 
     /// <summary>Whoever can write there decides what can be added. A viewer only chooses from it.</summary>
     public static string? Folder => Environment.GetEnvironmentVariable("REKEY_ANALYZERS") is { Length: > 0 } f ? Path.GetFullPath(f)
-        : GathererBuilder.FindSource(AppContext.BaseDirectory) is { } source ? Path.Combine(source, "analyzers") : null;
+        : GathererBuilder.FindSource(AppContext.BaseDirectory) is { } source ? Path.Combine(source, "src", "Analyzers", "3rdParty") : null;
 
     private static (DateTime Until, IReadOnlyList<AnalyzerProject> Projects) _last;
 
@@ -170,7 +170,7 @@ internal static class AnalyzerBuilder
         if (request.Version is null)
         {
             var project = folder is null || !Directory.Exists(folder) ? null : Directory.GetDirectories(folder).Select(ProjectFile).FirstOrDefault(p => p is not null && Path.GetFileNameWithoutExtension(p).Equals(request.Name, StringComparison.OrdinalIgnoreCase));
-            return BuildProject(project ?? throw new ArgumentException(folder is null ? "There is no analyzers folder here. REKEY_ANALYZERS can say where it is." : $"There is no project named '{request.Name}' in the analyzers folder."));
+            return BuildProject(project ?? throw new ArgumentException(folder is null ? "The folder src/Analyzers/3rdParty is not here. REKEY_ANALYZERS can say where it is." : $"There is no project named '{request.Name}' in src/Analyzers/3rdParty."));
         }
         CheckPackage(request.Name, request.Version);
         if (Environment.GetEnvironmentVariable("REKEY_ANALYZERS_NETWORK") == "closed") throw new InvalidOperationException("The analyzers container has no internet access, so it can't download packages: REKEY_ANALYZERS_NETWORK is 'closed'.");

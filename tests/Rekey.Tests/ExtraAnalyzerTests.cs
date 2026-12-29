@@ -91,7 +91,7 @@ public class ExtraAnalyzerTests
         using var store = CredentialStore.Open(dir.File("v.db"), "test-db-key-not-real");
         using var viewer = new FindingsViewer(store, log.Logger, who: "web", gatherers: new GathererMaker(d, IntakeConfig.Load(d.IntakeConfig), "aa"));
 
-        // A name, never a path: which code can be built is up to whoever writes in the analyzers folder.
+        // A name, never a path: which code can be built is up to whoever writes in src/Analyzers/3rdParty.
         foreach (var name in new[] { "../src/Rekey.Core", dir.Path, "Acme.Nowhere", "" })
             Assert.Contains("no project named", (await Assert.ThrowsAsync<ArgumentException>(() => viewer.AddGathererAnalyzersAsync(name, null))).Message);
         await Assert.ThrowsAsync<ArgumentException>(() => viewer.AddGathererAnalyzersAsync("a\"/>", "1.0.0"));

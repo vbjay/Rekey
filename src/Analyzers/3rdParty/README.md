@@ -15,7 +15,7 @@ In Rekey's source folder, on Linux or in WSL with Docker:
 bash scripts/demo.sh --analyzers
 ```
 
-This builds the example as it is and runs the [demo](../docs/docker.md#try-it-with-made-up-credentials) with it, on made-up servers. Look in the viewers for the login in `sync/nightly.acmelogin`: only the example finds it. It also works with your own version of it, to see that it builds and loads.
+This builds the example as it is and runs the [demo](../../../docs/docker.md#try-it-with-made-up-credentials) with it, on made-up servers. Look in the viewers for the login in `sync/nightly.acmelogin`: only the example finds it. It also works with your own version of it, to see that it builds and loads.
 
 ## Make one
 
@@ -54,13 +54,13 @@ With Docker, in Rekey's source folder. No .NET is needed on the computer:
 scripts/docker-up.sh --analyzers
 ```
 
-Then open **Get gatherer** > **Extra analyzers** in a viewer and press **build and add** beside your project. That runs its tests, builds the DLL and adds it. Build the gatherer again. See [docs/docker.md](../docs/docker.md#your-own-analyzers).
+Then open **Get gatherer** > **Extra analyzers** in a viewer and press **build and add** beside your project. That runs its tests, builds the DLL and adds it. Build the gatherer again. See [docs/docker.md](../../../docs/docker.md#your-own-analyzers).
 
 Without Docker, with the .NET 10 SDK, the viewers do the same when `rekey` runs from this source tree. Or on the command line:
 
 ```sh
-dotnet test analyzers/Acme.Analyzers.Tests
-rekey analyzers add analyzers/Acme.Analyzers --dir <setup folder>
+dotnet test src/Analyzers/3rdParty/Acme.Analyzers.Tests
+rekey analyzers add src/Analyzers/3rdParty/Acme.Analyzers --dir <setup folder>
 rekey build-gatherer --dir <setup folder>
 ```
 

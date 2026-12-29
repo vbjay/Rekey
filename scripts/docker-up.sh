@@ -7,7 +7,7 @@
 #        scripts/docker-up.sh --open     open them all: web viewer and log viewer in the browser, and the desktop viewer. Then show the links, with a new one for the web viewer
 #        scripts/docker-up.sh --prepare  only make the encrypted volumes, to put a backup in them ('Backup and restore' in docs/docker.md)
 #        scripts/docker-up.sh -i         (--interactive) then stay in this terminal, like 'rekey serve': shows what happens and takes commands; ? lists them
-#        scripts/docker-up.sh --analyzers  also start the container that builds analyzers of your own, from the 'analyzers' folder or NuGet. Everything else starts first and doesn't wait for it
+#        scripts/docker-up.sh --analyzers  also start the container that builds analyzers of your own, from src/Analyzers/3rdParty or NuGet. Everything else starts first and doesn't wait for it
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source="$PWD"
@@ -82,7 +82,7 @@ else
   prepare_unlock $prepare
   if [ -n "$prepare" ]; then keep_unlock; echo "The volumes are ready."; exit 0; fi
 fi
-REKEY_ANALYZERS="${REKEY_ANALYZERS:-$(env_value REKEY_ANALYZERS)}"; export REKEY_ANALYZERS="${REKEY_ANALYZERS:-$source/analyzers}"
+REKEY_ANALYZERS="${REKEY_ANALYZERS:-$(env_value REKEY_ANALYZERS)}"; export REKEY_ANALYZERS="${REKEY_ANALYZERS:-$source/src/Analyzers/3rdParty}"
 if [ -n "$(docker ps -q --filter "name=^$project-demo-1$")" ]; then export DEMO_SERVERS=1; fi # a demo is running: 'up' would stop its servers
 started="$(date +%s)"
 # Compose looks for a newer Seq and PostgreSQL once a day. It stops when that fails, though nothing is lost without them.
@@ -155,7 +155,7 @@ Commands:
   gui desktop   open the desktop viewer
   logs          open the log viewer in your browser
   analyzers     start the container that builds analyzers of your own
-  analyzers add test and build the projects in the 'analyzers' folder, for the gatherers built from now on. They run on every scanned computer: add only code you trust
+  analyzers add test and build the projects in src/Analyzers/3rdParty, for the gatherers built from now on. They run on every scanned computer: add only code you trust
   api help      open a page about the API to try its calls, for developers
   ?             show this list
   exit          leave this window; everything goes on in the background

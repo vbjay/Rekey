@@ -530,7 +530,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         try
         {
             var added = await Task.Run(() => Gatherers.AddAnalyzers(name, version));
-            Audit()?.Information("analyzers {Name} from {From} added by {Viewer} for new gatherers: {Packs}", name, version is null ? "the analyzers folder" : $"the NuGet package, version {version}", who, added);
+            Audit()?.Information("analyzers {Name} from {From} added by {Viewer} for new gatherers: {Packs}", name, version is null ? "src/Analyzers/3rdParty" : $"the NuGet package, version {version}", who, added);
             return added;
         }
         finally { Building.Release(); }

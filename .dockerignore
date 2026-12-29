@@ -1,3 +1,8 @@
+# Analyzers of your own never get into an image. Only the example does, for the packages its tests need.
+src/Analyzers/3rdParty/*
+!src/Analyzers/3rdParty/Directory.Build.props
+!src/Analyzers/3rdParty/Acme.Analyzers
+!src/Analyzers/3rdParty/Acme.Analyzers.Tests
 **/bin/
 **/obj/
 tests/

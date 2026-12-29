@@ -19,9 +19,9 @@
     <Project Path="src/Analyzers/Rekey.Analyzers.XmlFiles/Rekey.Analyzers.XmlFiles.csproj" />
     <Project Path="src/Analyzers/Rekey.Analyzers.Yaml/Rekey.Analyzers.Yaml.csproj" />
   </Folder>
-  <Folder Name="/analyzers/">
-    <Project Path="analyzers/Acme.Analyzers/Acme.Analyzers.csproj" />
-    <Project Path="analyzers/Acme.Analyzers.Tests/Acme.Analyzers.Tests.csproj" />
+  <Folder Name="/src/Analyzers/3rdParty/">
+    <Project Path="src/Analyzers/3rdParty/Acme.Analyzers/Acme.Analyzers.csproj" />
+    <Project Path="src/Analyzers/3rdParty/Acme.Analyzers.Tests/Acme.Analyzers.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Rekey.Desktop.Tests/Rekey.Desktop.Tests.csproj" />

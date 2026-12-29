@@ -7,7 +7,7 @@
 #        scripts/demo.sh --no-approve    wait until you allow the demo's servers in a viewer
 #        scripts/demo.sh --yes           don't ask, do the whole round
 #        scripts/demo.sh --no-desktop    without the desktop viewer
-#        scripts/demo.sh --analyzers     also build the example of an analyzer of your own (the 'analyzers' folder), and use it: it finds the login in sync/nightly.acmelogin
+#        scripts/demo.sh --analyzers     also build the example of an analyzer of your own (src/Analyzers/3rdParty), and use it: it finds the login in sync/nightly.acmelogin
 #        Other options go to 'rekey demo'.
 set -euo pipefail
 cd "$(dirname "$0")/.."

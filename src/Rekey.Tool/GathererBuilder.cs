@@ -169,11 +169,12 @@ internal static class GathererBuilder
     internal static string? ProgramIn(string folder, string runtime) =>
         Path.Combine(folder, ProgramName(runtime)) is var f && File.Exists(f) ? f : null;
 
+    /// <summary>Without src/Analyzers/3rdParty: a gatherer gets only the finished DLLs of analyzers that were added.</summary>
     internal static void CopySource(string from, string to)
     {
         Directory.CreateDirectory(to);
         foreach (var f in Directory.GetFiles(from)) File.Copy(f, Path.Combine(to, Path.GetFileName(f)));
-        foreach (var sub in Directory.GetDirectories(from).Where(x => Path.GetFileName(x) is not ("bin" or "obj" or ".git"))) CopySource(sub, Path.Combine(to, Path.GetFileName(sub)));
+        foreach (var sub in Directory.GetDirectories(from).Where(x => Path.GetFileName(x) is not ("bin" or "obj" or ".git" or "3rdParty"))) CopySource(sub, Path.Combine(to, Path.GetFileName(sub)));
     }
 
     /// <summary>

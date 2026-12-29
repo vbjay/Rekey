@@ -13,7 +13,7 @@ internal sealed record AnalyzerPack
     public required string Name { get; init; }
     /// <summary>Of the NuGet package it is from.</summary>
     public string? Version { get; init; }
-    /// <summary>The project in the analyzers folder it was built from, and the hash of its source.</summary>
+    /// <summary>The project in src/Analyzers/3rdParty it was built from, and the hash of its source.</summary>
     public string? Project { get; init; }
     public string? ProjectSha256 { get; init; }
     /// <summary>What the DLL was when it was added. The build stops when it is something else.</summary>
@@ -74,12 +74,12 @@ internal sealed class AnalyzerPacks(Deployment d)
     /// <summary>Adds DLLs, together because one may need another. They are read, not loaded.</summary>
     public IReadOnlyList<AnalyzerPack> AddDlls(IReadOnlyCollection<string> files) => Add(Inspect(files));
 
-    /// <summary>Tests and builds a project in the analyzers folder, and adds it with what it needs.</summary>
+    /// <summary>Tests and builds a project in src/Analyzers/3rdParty, and adds it with what it needs.</summary>
     public IReadOnlyList<AnalyzerPack> AddProject(string name) => Add(AnalyzerBuilder.Build(new(name, null)), AnalyzerBuilder.Projects().FirstOrDefault(p => Same(p.Name, name))?.Name ?? name, null);
 
-    /// <summary>Every project in the analyzers folder.</summary>
+    /// <summary>Every project in src/Analyzers/3rdParty.</summary>
     public IReadOnlyList<AnalyzerPack> AddAll() => AnalyzerBuilder.Projects() is { Count: > 0 } all ? [.. all.SelectMany(p => AddProject(p.Name)).DistinctBy(p => p.Name)]
-        : throw new ArgumentException("There are no projects in the analyzers folder, or the 'analyzers' container isn't running (scripts/docker-up.sh --analyzers starts it).");
+        : throw new ArgumentException("There are no projects in src/Analyzers/3rdParty, or the 'analyzers' container isn't running (scripts/docker-up.sh --analyzers starts it).");
 
     /// <summary>The same for a project anywhere on this computer.</summary>
     public IReadOnlyList<AnalyzerPack> AddProjectIn(string folder)
