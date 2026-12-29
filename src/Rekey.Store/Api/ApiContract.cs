@@ -17,8 +17,7 @@ public sealed record ApiState(string Project, string? NextUndo, string ProjectsF
 public sealed record ApiProblem(string Kind, string Message);
 
 /// <summary>
-/// How <see cref="IFindings"/> goes over HTTP: POST /api/v1/{method without Async}, the parameters as a JSON object, and "result" and "state" in the answer.
-/// A stream is the body itself; the other parameters are then in the address. Every call needs an API token.
+/// How <see cref="IFindings"/> goes over HTTP: each method has a verb and an address there, see <see cref="ApiCall"/>. The answer is the result as JSON, or a file. Every call needs an API token.
 /// </summary>
 public static class ApiContract
 {
@@ -36,8 +35,8 @@ public static class ApiContract
 
     public static string Name(MethodInfo m) => m.Name.EndsWith("Async", StringComparison.Ordinal) ? m.Name[..^5] : m.Name;
 
-    public static IReadOnlyDictionary<string, MethodInfo> Calls { get; } =
-        typeof(IFindings).GetMethods().Where(m => !m.IsSpecialName).ToDictionary(Name, StringComparer.OrdinalIgnoreCase);
+    public static IReadOnlyDictionary<string, ApiCall> Calls { get; } =
+        typeof(IFindings).GetMethods().Where(m => !m.IsSpecialName).Select(m => new ApiCall(m)).ToDictionary(c => c.Name, StringComparer.Ordinal);
 
     /// <summary>Follows from the calls and everything they carry, so a viewer of another version is told so instead of misreading an answer.</summary>
     public static string Version { get; } = MakeVersion();
@@ -59,9 +58,10 @@ public static class ApiContract
             foreach (var p in properties) Add(p.PropertyType);
             foreach (var d in t.GetCustomAttributes<JsonDerivedTypeAttribute>(inherit: false)) { text.Append(d.TypeDiscriminator); Add(d.DerivedType); }
         }
-        foreach (var (name, m) in Calls.OrderBy(c => c.Key, StringComparer.Ordinal))
+        foreach (var c in Calls.Values.OrderBy(c => c.Name, StringComparer.Ordinal))
         {
-            text.Append(name).Append('(').AppendJoin(',', m.GetParameters().Select(p => $"{p.ParameterType} {p.Name}")).Append(')').Append(m.ReturnType);
+            var m = c.Method;
+            text.Append(c.Verb).Append(' ').Append(c.Address).Append(' ').Append(c.Name).Append('(').AppendJoin(',', m.GetParameters().Select(p => $"{p.ParameterType} {p.Name}")).Append(')').Append(m.ReturnType);
             foreach (var t in m.GetParameters().Select(p => p.ParameterType).Append(m.ReturnType)) Add(t);
         }
         Add(typeof(ApiState));

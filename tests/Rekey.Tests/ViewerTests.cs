@@ -141,7 +141,7 @@ public class LinkManagementTests
             Findings = [F("s1", "app", "v1"), F("s2", "app", "v1"), F("s3", "app", "v1"), F("s1", "job", "v2"), F("s2", "job", "v2"), F("s1", "other", "v2")],
         });
         using var viewer = new FindingsViewer(store);
-        var preview = await viewer.LinkBySecretAsync(false);
+        var preview = await viewer.PreviewBySecretAsync();
         var app = preview.Single(p => p.Reason.Contains("login app"));
         Assert.Equal(3, app.CredentialIds.Count); // one login, one value, three servers
         Assert.False(preview.Single(p => p.Result == "reuse").CanApply);
@@ -174,7 +174,7 @@ public class LinkManagementTests
         var (dir, viewer) = await ViewerFixture.CreateAsync();
         using var _ = dir;
         using var __ = viewer;
-        await viewer.LinkByDnsAsync(apply: false, live: false);
+        await viewer.PreviewByDnsAsync(live: false);
         Assert.Null(viewer.NextUndo);
         var g = (await viewer.GroupsAsync())[0];
         await viewer.SetGroupStatusAsync(g.GroupId, CredentialStatus.FalsePositive);

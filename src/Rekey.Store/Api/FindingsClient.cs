@@ -56,22 +56,20 @@ public class FindingsClient : DispatchProxy
 
     private async Task<T> SendAsync<T>(MethodInfo method, object?[] args, string? step)
     {
-        var parameters = method.GetParameters();
-        var path = ApiContract.Path.TrimStart('/') + ApiContract.Name(method);
-        HttpContent body;
+        var call = ApiContract.Calls[ApiContract.Name(method)];
+        HttpContent? body = null;
         if (Array.Find(args, a => a is Stream) is Stream upload)
         {
-            path += "?" + string.Join('&', parameters.Zip(args).Where(x => x.Second is string).Select(x => $"{x.First.Name}={Uri.EscapeDataString((string)x.Second!)}"));
             body = new StreamContent(upload);
             body.Headers.ContentType = new("application/octet-stream");
         }
-        else
+        else if (call.HasBody)
         {
             var json = new JsonObject();
-            foreach (var (p, value) in parameters.Zip(args)) json[p.Name!] = JsonSerializer.SerializeToNode(value, p.ParameterType, ApiContract.Json);
+            foreach (var (p, value) in call.Parameters.Zip(args)) if (call.PlaceOf(p) == ArgumentPlace.Body) json[p.Name!] = JsonSerializer.SerializeToNode(value, p.ParameterType, ApiContract.Json);
             body = new StringContent(json.ToJsonString(ApiContract.Json), Encoding.UTF8, "application/json");
         }
-        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = body };
+        using var request = new HttpRequestMessage(new HttpMethod(call.Verb), call.AddressFor(args)) { Content = body };
         request.Headers.Add(ApiContract.SessionHeader, _session);
         if (_state is { } known) request.Headers.Add(ApiContract.ProjectHeader, "=" + known.Project);
         if (step is not null) request.Headers.Add(ApiContract.TraceHeader, step);

@@ -192,7 +192,7 @@ public sealed class MainWindow : Window
         await LoadBundlesAsync(machine);
     }
 
-    public Task PreviewDnsLinkingAsync() => Guard(() => PreviewAsync(_viewer.LinkByDnsAsync(false, false)));
+    public Task PreviewDnsLinkingAsync() => Guard(() => PreviewAsync(_viewer.PreviewByDnsAsync(false)));
 
     /// <summary>Checks every row of the DNS and linking preview that can be linked and has no warning, or clears them all. <paramref name="warned"/>: also those with one (also used by the headless render test).</summary>
     public int CheckProposals(bool on, bool warned = false)
@@ -809,10 +809,10 @@ public sealed class MainWindow : Window
             {
                 _linkNotice,
                 Card("Linking",
-                    Wide(Btn("Preview link by DNS", () => PreviewAsync(_viewer.LinkByDnsAsync(false, _live.IsChecked == true)))),
+                    Wide(Btn("Preview link by DNS", () => PreviewAsync(_viewer.PreviewByDnsAsync(_live.IsChecked == true)))),
                     _live,
-                    Wide(Btn("Preview link by same secret", () => PreviewAsync(_viewer.LinkBySecretAsync(false)))),
-                    Wide(Btn("Preview link by same setting", () => PreviewAsync(_viewer.LinkBySettingAsync(false)))),
+                    Wide(Btn("Preview link by same secret", () => PreviewAsync(_viewer.PreviewBySecretAsync()))),
+                    Wide(Btn("Preview link by same setting", () => PreviewAsync(_viewer.PreviewBySettingAsync()))),
                     _checkBar, _proposalsList, _apply, _undo3),
                 Card("DNS suffixes", Muted("Short names like somesql are also tried with each suffix."), _suffixes, removeSuffix,
                     new DockPanel { HorizontalSpacing = 8, Children = { Dock(addSuffix, Avalonia.Controls.Dock.Right), _newSuffix } }),

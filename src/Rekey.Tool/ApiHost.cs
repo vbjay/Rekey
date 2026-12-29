@@ -94,11 +94,17 @@ internal static class ApiHost
                 ctx.Response.StatusCode = 204;
                 return;
             }
-            if (request.Method != "POST" || !path.StartsWith(ApiContract.Path, StringComparison.Ordinal) || !ApiContract.Calls.TryGetValue(path[ApiContract.Path.Length..], out var call))
+            var here = ApiCall.At(AddressOf(request));
+            var (call, values) = here.FirstOrDefault(c => c.Call.Verb == request.Method);
+            if (call is null)
             {
-                await Answer(404, "api", "The API has no such call.");
+                if (here.Count == 0) { await Answer(404, "api", "The API has no such call."); return; }
+                var verbs = string.Join(", ", here.Select(c => c.Call.Verb));
+                ctx.Response.Headers.Allow = verbs;
+                await Answer(405, "api", $"This address takes {verbs}.");
                 return;
             }
+            if (call.HasBody && !request.HasJsonContentType()) { await Answer(415, "argument", "Send the parameters as application/json."); return; }
             if (request.Headers[ApiContract.SessionHeader].ToString() is not { Length: > 0 and <= 64 } window)
             {
                 await Answer(400, "argument", $"The header {ApiContract.SessionHeader} is missing.");
@@ -110,9 +116,9 @@ internal static class ApiHost
             try
             {
                 System.Diagnostics.ActivityContext.TryParse(request.Headers[ApiContract.TraceHeader], null, out var asked);
-                using var step = asked == default || FindingsViewer.IsRead(ApiContract.Name(call)) ? null : Spans.Start("API: " + ApiContract.Name(call), System.Diagnostics.ActivityKind.Server, asked).With("Viewer", client.Name);
+                using var step = asked == default || FindingsViewer.IsRead(call.Name) ? null : Spans.Start("API: " + call.Name, System.Diagnostics.ActivityKind.Server, asked).With("Viewer", client.Name);
                 w = windows.Enter(client, window, known);
-                if (call.Name == nameof(IFindings.WatchQueueAsync))
+                if (call.Method.Name == nameof(IFindings.WatchQueueAsync))
                 {
                     using var stop = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted, app.Lifetime.ApplicationStopping); // or stopping would wait for the viewers
                     State(ctx, w);
@@ -129,10 +135,10 @@ internal static class ApiHost
                     catch (Exception ex) when (ex is OperationCanceledException or IOException) { } // the viewer closed, or the API stops
                     return;
                 }
-                var args = await ArgumentsAsync(call, ctx);
-                var task = (Task)call.Invoke(w.Viewer, BindingFlags.DoNotWrapExceptions, null, args, null)!;
+                var args = await ArgumentsAsync(call, values, ctx);
+                var task = (Task)call.Method.Invoke(w.Viewer, BindingFlags.DoNotWrapExceptions, null, args, null)!;
                 await task;
-                var result = call.ReturnType.GetProperty(nameof(Task<int>.Result))!.GetValue(task);
+                var result = call.Method.ReturnType.GetProperty(nameof(Task<int>.Result))!.GetValue(task);
                 State(ctx, w);
                 if (result is Stream file)
                 {
@@ -143,14 +149,14 @@ internal static class ApiHost
                         await file.CopyToAsync(ctx.Response.Body, ctx.RequestAborted);
                     }
                 }
-                else await JsonSerializer.SerializeAsync(Json(ctx), result, call.ReturnType.GetGenericArguments()[0], ApiContract.Json, ctx.RequestAborted);
+                else await JsonSerializer.SerializeAsync(Json(ctx), result, call.Method.ReturnType.GetGenericArguments()[0], ApiContract.Json, ctx.RequestAborted);
             }
             catch (OperationCanceledException) when (ctx.RequestAborted.IsCancellationRequested) { } // the viewer closed
             catch (Exception ex) when (!ctx.Response.HasStarted)
             {
                 if (w is not null) State(ctx, w);
                 var problem = ApiContract.Problem(ex);
-                if (problem is null) log.Error(ex, "API call {Call} failed", ApiContract.Name(call));
+                if (problem is null) log.Error(ex, "API call {Call} failed", call.Name);
                 problem ??= new("api", "The API ran into a fault. Its log says what happened.");
                 await Answer(problem.Kind switch { "notFound" => 404, "argument" => 400, "refused" or "data" => 409, "database" => 503, _ => 500 }, problem.Kind, problem.Message);
             }
@@ -164,20 +170,28 @@ internal static class ApiHost
         static void State(HttpContext ctx, ApiWindows.Window w) => ctx.Response.Headers[ApiContract.StateHeader] = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(w.Viewer.State, ApiContract.Json));
     }
 
-    private static async Task<object?[]> ArgumentsAsync(MethodInfo call, HttpContext ctx)
+    /// <summary>The address as it was sent, without the query string: the usual path no longer tells a slash in a name from one between names.</summary>
+    internal static string AddressOf(HttpRequest request)
     {
-        var parameters = call.GetParameters();
-        if (parameters.Any(p => p.ParameterType == typeof(Stream)))
-        {
-            if (ctx.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit) limit.MaxRequestBodySize = null; // a whole project
-            return [.. parameters.Select(p => p.ParameterType == typeof(Stream) ? ctx.Request.Body : (object?)ctx.Request.Query[p.Name!].ToString())];
-        }
-        using var body = await JsonDocument.ParseAsync(ctx.Request.Body, cancellationToken: ctx.RequestAborted);
-        if (body.RootElement.ValueKind != JsonValueKind.Object) throw new ArgumentException("Send the parameters as a JSON object.");
+        var sent = (request.HttpContext.Features.Get<IHttpRequestFeature>()?.RawTarget ?? "").Split('?')[0];
+        return sent.StartsWith('/') ? sent : request.Path.ToUriComponent();
+    }
+
+    private static async Task<object?[]> ArgumentsAsync(ApiCall call, IReadOnlyDictionary<string, string> address, HttpContext ctx)
+    {
+        if (call.IsUpload && ctx.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit) limit.MaxRequestBodySize = null; // a whole project
+        using var body = call.HasBody ? await JsonDocument.ParseAsync(ctx.Request.Body, cancellationToken: ctx.RequestAborted) : null;
+        if (body is not null && body.RootElement.ValueKind != JsonValueKind.Object) throw new ArgumentException("Send the parameters as a JSON object.");
         var nullable = new NullabilityInfoContext();
-        return [.. parameters.Select(p =>
+        return [.. call.Parameters.Select(p =>
         {
-            var value = body.RootElement.TryGetProperty(p.Name!, out var v) ? v.Deserialize(p.ParameterType, ApiContract.Json) : p.HasDefaultValue ? p.DefaultValue : null;
+            if (p.ParameterType == typeof(Stream)) return ctx.Request.Body;
+            var value = call.PlaceOf(p) switch
+            {
+                ArgumentPlace.Address => ApiCall.Read(p, address[p.Name!]),
+                ArgumentPlace.Query => ApiCall.Read(p, ctx.Request.Query.TryGetValue(p.Name!, out var q) ? q.ToString() : null),
+                _ => body!.RootElement.TryGetProperty(p.Name!, out var v) ? v.Deserialize(p.ParameterType, ApiContract.Json) : p.HasDefaultValue ? p.DefaultValue : null,
+            };
             return value is not null || nullable.Create(p).WriteState == NullabilityState.Nullable ? value : throw new ArgumentException($"'{p.Name}' is missing.");
         })];
     }

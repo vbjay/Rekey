@@ -139,17 +139,16 @@ public class FarmTests
         s.Ingest(B("BATCH7", 1, F("fake-value-2")));
         s.Ingest(B("OTHER", 1, F("fake-value-3", @"D:\x\settings.json"))); // another file
         using var viewer = new FindingsViewer(s);
-        var p = Assert.Single(await viewer.LinkBySettingAsync(false));
+        var p = Assert.Single(await viewer.PreviewBySettingAsync());
         Assert.Equal(2, p.CredentialIds.Count);
         Assert.Contains("Smtp:Password in " + Site, p.Reason);
         Assert.Contains("Their secrets differ", p.Warning);
         Assert.False(p.CanCheckAll);
 
-        await viewer.LinkBySettingAsync(true); // never by itself: a person decides
         Assert.Empty(s.ListGroups());
         await viewer.ApplyProposalsAsync([p]);
         Assert.Equal(2, Assert.Single(s.ListGroups()).Members);
-        Assert.Equal("already linked", Assert.Single(await viewer.LinkBySettingAsync(false)).Result);
+        Assert.Equal("already linked", Assert.Single(await viewer.PreviewBySettingAsync()).Result);
     }
 
     [Theory]

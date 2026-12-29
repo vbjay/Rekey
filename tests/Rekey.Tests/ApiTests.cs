@@ -157,8 +157,8 @@ public class ApiTests
         await Same(v => v.BundlesAsync("WEB01"));
         await Same(v => v.SuffixesAsync());
         await Same(v => v.ResolutionsAsync());
-        await Same(v => v.LinkBySecretAsync(false));
-        await Same(v => v.LinkBySettingAsync(false));
+        await Same(v => v.PreviewBySecretAsync());
+        await Same(v => v.PreviewBySettingAsync());
         await Same(v => v.PlanRemediationAsync([linked], true));
         await Same(v => v.ProjectHasDataAsync());
         await Same(v => v.GathererAsync());
@@ -194,9 +194,9 @@ public class ApiTests
         api.Tokens.Single().RevokedAtUtc = null;
 
         var http = api.Connect(config).Http;
-        async Task<HttpStatusCode> Ask(Action<HttpRequestMessage> change, string path = "/api/v1/Summary", string body = "{}")
+        async Task<HttpStatusCode> Ask(Action<HttpRequestMessage> change, string path = "/api/v1/credentials", string body = "{}", string verb = Verb.Query)
         {
-            using var r = new HttpRequestMessage(HttpMethod.Post, path) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            using var r = new HttpRequestMessage(new HttpMethod(verb), path) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
             r.Headers.Add(ApiContract.SessionHeader, "a");
             change(r);
             using var answer = await http.SendAsync(r);
@@ -208,10 +208,11 @@ public class ApiTests
         Assert.Equal(HttpStatusCode.Forbidden, await Ask(r => r.Headers.Add("Origin", "https://evil.example")));
         Assert.Equal(HttpStatusCode.Forbidden, await Ask(r => r.Headers.Add("Sec-Fetch-Site", "cross-site")));
         Assert.Equal(HttpStatusCode.Forbidden, await Ask(r => r.Headers.Host = "evil.example"));
-        Assert.Equal(HttpStatusCode.NotFound, await Ask(r => r.Method = HttpMethod.Get));
-        foreach (var path in new[] { "/", "/api/v1/", "/api/v1/ToString", "/api/v1/get_NextUndo", "/api/v1/Dispose", "/health" }) Assert.Equal(HttpStatusCode.NotFound, await Ask(_ => { }, path));
+        foreach (var verb in new[] { "GET", "POST", "DELETE", "query", "HEAD" }) Assert.Equal(HttpStatusCode.MethodNotAllowed, await Ask(_ => { }, verb: verb));
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, await Ask(r => r.Content = new StringContent("{}")));
+        foreach (var path in new[] { "/", "/api/v1/", "/api/v1/Credentials", "/api/v1/hosts/a/b/c", "/api/v1/x/../credentials/1/2", "/api/v1/get_NextUndo", "/api/v1/Dispose", "/health" }) Assert.Equal(HttpStatusCode.NotFound, await Ask(_ => { }, path));
         Assert.Equal(HttpStatusCode.BadRequest, await Ask(r => r.Headers.Remove(ApiContract.SessionHeader)));
-        foreach (var body in new[] { "[]", "not json", "{}", """{"ids":null}""" }) Assert.Equal(HttpStatusCode.BadRequest, await Ask(_ => { }, "/api/v1/Unlink", body));
+        foreach (var body in new[] { "[]", "not json", "{}", """{"ids":null}""" }) Assert.Equal(HttpStatusCode.BadRequest, await Ask(_ => { }, "/api/v1/groups/unlink", body, Verb.Post));
         http.DefaultRequestHeaders.Remove(ApiContract.VersionHeader);
         Assert.Equal(HttpStatusCode.UpgradeRequired, await Ask(r => r.Headers.Add(ApiContract.VersionHeader, "older")));
 
@@ -320,7 +321,7 @@ public class ApiTests
         await using var _ = app;
         using var browser = app.GetTestServer().CreateClient();
         browser.BaseAddress = new Uri("http://localhost");
-        foreach (var path in new[] { "/api", "/openapi.json", "/api/v1/Summary", "/?token=wrong" }) Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync(path)).StatusCode);
+        foreach (var path in new[] { "/api", "/openapi.json", "/api/v1/summary", "/?token=wrong" }) Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync(path)).StatusCode);
 
         var entered = await browser.GetAsync("/?token=" + url.Split("token=")[1]);
         var cookie = entered.Headers.GetValues("Set-Cookie").Single();
@@ -335,9 +336,9 @@ public class ApiTests
         Assert.DoesNotContain("https://", html); // nothing from elsewhere, and the policy says so too
         Assert.Contains("connect-src 'self'", page.Headers.GetValues("Content-Security-Policy").Single());
 
-        Task<HttpResponseMessage> Call(string? token, string call = "Summary", string? origin = null)
+        Task<HttpResponseMessage> Call(string? token, string call = "summary", string? origin = null)
         {
-            var r = new HttpRequestMessage(HttpMethod.Post, ApiContract.Path + call) { Content = new StringContent("{}", Encoding.UTF8, "application/json") };
+            var r = new HttpRequestMessage(HttpMethod.Get, ApiContract.Path + call);
             if (token is not null) r.Headers.Authorization = new("Bearer", token);
             if (origin is not null) r.Headers.Add("Origin", origin);
             return browser.SendAsync(r);
@@ -349,6 +350,11 @@ public class ApiTests
         var good = await Call(config.Token, origin: "http://localhost");
         Assert.True((await good.Content.ReadFromJsonAsync<SummaryView>(ApiContract.Json))!.Credentials > 0);
         Assert.True(good.Headers.Contains(ApiContract.StateHeader));
+        using (var r = new HttpRequestMessage(new HttpMethod(Verb.Query), ApiContract.Path + "credentials") { Content = new StringContent("""{"filter":{"host":"none"}}""", Encoding.UTF8, "application/json") })
+        {
+            r.Headers.Authorization = new("Bearer", config.Token);
+            Assert.Equal("[]", await (await browser.SendAsync(r)).Content.ReadAsStringAsync()); // the body gets through
+        }
         api.Tokens.Single().RevokedAtUtc = DateTimeOffset.UtcNow;
         Assert.Equal(HttpStatusCode.Unauthorized, (await Call(config.Token)).StatusCode);
     }
@@ -357,10 +363,44 @@ public class ApiTests
     public void Every_call_is_described()
     {
         var paths = ApiHelp.Describe()["paths"]!.AsObject();
-        Assert.Equal(ApiContract.Calls.Count, paths.Count);
-        Assert.All(paths, p => Assert.False(string.IsNullOrEmpty((string?)p.Value!["post"]!["description"]) || p.Value["post"]!["tags"]![0] is null, p.Key));
+        var described = paths.SelectMany(p => p.Value!.AsObject().Select(v => (Call: $"{v.Key} {p.Key}", v.Value))).ToList();
+        Assert.Equal(ApiContract.Calls.Count, described.Count);
+        Assert.All(described, d => Assert.False(string.IsNullOrEmpty((string?)d.Value!["description"]) || d.Value["tags"]![0] is null, d.Call));
         Assert.DoesNotContain("$ref", paths.ToJsonString()); // it would point into the wrong place
-        Assert.Equal(["ids", "status", "wholeGroup"], paths[ApiContract.Path + "SetStatus"]!["post"]!["requestBody"]!["content"]!["application/json"]!["schema"]!["required"]!.AsArray().Select(r => (string)r!));
+        Assert.Equal(["ids", "status", "wholeGroup"], paths[ApiContract.Path + "credentials"]!["patch"]!["requestBody"]!["content"]!["application/json"]!["schema"]!["required"]!.AsArray().Select(r => (string)r!));
+    }
+
+    /// <summary>The verb says what a call can do, and no address can be taken for another one.</summary>
+    [Fact]
+    public void Verbs_and_addresses_fit_the_calls()
+    {
+        var calls = ApiContract.Calls.Values.ToList();
+        Assert.All(calls, c => Assert.Single(ApiCall.At(ApiContract.Path + c.Address.Replace("{", "").Replace("}", "")), x => x.Call.Verb == c.Verb));
+        Assert.All(calls.Where(c => FindingsViewer.IsRead(c.Name)), c => Assert.True(c.OnlyReads, c.Name));
+        string[] changes = ["Close", "SetStatus", "SetGroup", "Undo", "Rename", "Merge", "Dissolve", "Link", "Unlink", "Judge", "Add", "Remove", "Apply", "Export", "New", "Import", "Make"];
+        Assert.All(calls, c => Assert.Equal(!changes.Any(w => c.Name.StartsWith(w, StringComparison.Ordinal)), c.OnlyReads));
+        Assert.All(calls.Where(c => c.Verb is Verb.Get or Verb.Delete), c => Assert.False(c.HasBody, c.Name)); // many programs on the way drop it
+        // New secrets never go into an address, which ends up in logs.
+        Assert.All(calls.SelectMany(c => c.Parameters.Where(p => c.PlaceOf(p) is ArgumentPlace.Address or ArgumentPlace.Query)), p => Assert.DoesNotContain("password", p.Name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task Names_with_any_character_reach_the_right_call()
+    {
+        await using var api = await TestApi.StartAsync(listens: true); // the server in memory changes addresses
+        var viewer = api.Viewer();
+        foreach (var host in new[] { "FARM1", "FARM2" }) api.Store.Ingest(new GatherBundle { Host = new HostInfo { MachineName = host }, Findings = [] });
+        var name = await viewer.LinkHostsAsync(["FARM1", "FARM2"], "a/b %2F?c=d&e#f \u00e4+");
+        Assert.Equal("a/b %2F?c=d&e#f \u00e4+", name);
+        Assert.Equal("../x", await viewer.RenameFarmAsync(name, "../x"));
+        Assert.Equal("done", await viewer.RenameFarmAsync("../x", "done"));
+        await viewer.AddGathererFoldersAsync(["/srv/a & b/c+d"]);
+        Assert.True(await viewer.RemoveGathererFolderAsync("/srv/a & b/c+d"));
+        // The API says what is wrong with an empty or odd name, as beside the database.
+        await Assert.ThrowsAsync<ArgumentException>(() => viewer.AddAliasAsync("", "x"));
+        await Assert.ThrowsAsync<ArgumentException>(() => viewer.AddSuffixAsync(""));
+        await Assert.ThrowsAsync<ArgumentException>(() => viewer.AddSuffixAsync(".."));
+        Assert.False(await viewer.RemoveSuffixAsync("nothing.example.test"));
     }
 
     [Fact]

@@ -60,7 +60,7 @@ internal static class ApiHelp
             await next();
         });
         app.MapGet(Document, () => Results.Text(document, "application/json"));
-        app.MapPost(ApiContract.Path + "{call}", (string call, HttpContext ctx) => PassOnAsync(api, call, ctx));
+        app.Map(ApiContract.Path + "{**address}", ctx => PassOnAsync(api, ctx));
         app.MapScalarApiReference(Page, (o, ctx) =>
         {
             (o.Title, o.OpenApiRoutePattern, o.Nonce) = ("rekey API", Document, (string)ctx.Items[Cookie]!);
@@ -89,10 +89,16 @@ internal static class ApiHelp
 
     private static bool Same(string a, string b) => CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(a), Encoding.UTF8.GetBytes(b));
 
-    private static async Task PassOnAsync(ApiConnection api, string call, HttpContext ctx)
+    private static async Task PassOnAsync(ApiConnection api, HttpContext ctx)
     {
-        if (!ApiContract.Calls.ContainsKey(call)) { ctx.Response.StatusCode = 404; return; }
-        using var request = new HttpRequestMessage(HttpMethod.Post, ApiContract.Path + call + ctx.Request.QueryString) { Content = new StreamContent(ctx.Request.Body) };
+        var address = ApiHost.AddressOf(ctx.Request);
+        if (ApiCall.At(address).Select(c => c.Call).FirstOrDefault(c => c.Verb == ctx.Request.Method) is not { } call) { ctx.Response.StatusCode = 404; return; }
+        using var request = new HttpRequestMessage(new HttpMethod(call.Verb), address + ctx.Request.QueryString);
+        if (call.HasBody || call.IsUpload)
+        {
+            request.Content = new StreamContent(ctx.Request.Body);
+            if (ctx.Request.ContentType is { } type) request.Content.Headers.TryAddWithoutValidation("Content-Type", type);
+        }
         // Without a token of its own the call goes out with one that is never valid.
         if (ctx.Request.Headers.Authorization is [{ Length: > 0 } auth]) request.Headers.TryAddWithoutValidation("Authorization", auth);
         request.Headers.TryAddWithoutValidation(ApiContract.SessionHeader, ctx.Request.Headers[ApiContract.SessionHeader] is [{ Length: > 0 } window] ? window : "api-help");
@@ -119,15 +125,16 @@ internal static class ApiHelp
     {
         var nullable = new NullabilityInfoContext();
         var paths = new JsonObject();
-        foreach (var (name, m) in ApiContract.Calls.Select(c => (ApiContract.Name(c.Value), c.Value)))
+        foreach (var call in ApiContract.Calls.Values)
         {
-            var stream = m.GetParameters().Any(p => p.ParameterType == typeof(Stream));
+            var (name, m) = (call.Name, call.Method);
             var (parameters, properties, required) = (new JsonArray(Header(ApiContract.SessionHeader, "Any name: calls with the same one share an undo history."),
                 Header(ApiContract.ProjectHeader, "'=' and the project a change is meant for (\"project\" in the X-Rekey-State of an earlier answer, which is base64). With another project open, the call is refused.")), new JsonObject(), new JsonArray());
-            foreach (var p in m.GetParameters().Where(p => p.ParameterType != typeof(Stream) && p.ParameterType != typeof(CancellationToken)))
+            foreach (var p in call.Parameters.Where(p => call.PlaceOf(p) != ArgumentPlace.None))
             {
                 var needed = !p.HasDefaultValue && nullable.Create(p).WriteState != NullabilityState.Nullable;
-                if (stream) parameters.Add(new JsonObject { ["name"] = p.Name, ["in"] = "query", ["required"] = needed, ["schema"] = Schema(p.ParameterType) });
+                var place = call.PlaceOf(p);
+                if (place != ArgumentPlace.Body) parameters.Add(new JsonObject { ["name"] = p.Name, ["in"] = place == ArgumentPlace.Address ? "path" : "query", ["required"] = needed || place == ArgumentPlace.Address, ["schema"] = Schema(p.ParameterType) });
                 else
                 {
                     properties[p.Name!] = Schema(p.ParameterType);
@@ -137,31 +144,31 @@ internal static class ApiHelp
             var result = m.ReturnType.GetGenericArguments()[0];
             var body = new JsonObject { ["type"] = "object", ["properties"] = properties };
             if (required.Count > 0) body["required"] = required;
-            paths[ApiContract.Path + name] = new JsonObject
+            var operation = new JsonObject
             {
-                ["post"] = new JsonObject
+                ["operationId"] = name,
+                ["summary"] = name,
+                ["description"] = m.GetCustomAttribute<DescriptionAttribute>()?.Description,
+                ["tags"] = new JsonArray(m.GetCustomAttribute<CategoryAttribute>()?.Category),
+                ["parameters"] = parameters,
+                ["responses"] = new JsonObject
                 {
-                    ["operationId"] = name,
-                    ["summary"] = name,
-                    ["description"] = m.GetCustomAttribute<DescriptionAttribute>()?.Description,
-                    ["tags"] = new JsonArray(m.GetCustomAttribute<CategoryAttribute>()?.Category),
-                    ["parameters"] = parameters,
-                    ["requestBody"] = new JsonObject { ["required"] = true, ["content"] = stream ? File() : Json(body) },
-                    ["responses"] = new JsonObject
-                    {
-                        ["200"] = new JsonObject { ["description"] = "Done", ["content"] = result == typeof(Stream) ? File() : Json(Schema(result)) },
-                        ["default"] = new JsonObject { ["description"] = "What went wrong: 400 a wrong parameter, 401 no valid token, 404 not found, 409 not possible now, 503 no database", ["content"] = Json(Schema(typeof(ApiProblem))) },
-                    },
+                    ["200"] = new JsonObject { ["description"] = "Done", ["content"] = result == typeof(Stream) ? File() : Json(Schema(result)) },
+                    ["default"] = new JsonObject { ["description"] = "What went wrong: 400 a wrong parameter, 401 no valid token, 404 not found, 409 not possible now, 503 no database", ["content"] = Json(Schema(typeof(ApiProblem))) },
                 },
             };
+            if (call.HasBody || call.IsUpload) operation["requestBody"] = new JsonObject { ["required"] = true, ["content"] = call.IsUpload ? File() : Json(body) };
+            var address = ApiContract.Path + call.Address;
+            if (paths[address] is not JsonObject verbs) paths[address] = verbs = [];
+            verbs[call.Verb.ToLowerInvariant()] = operation;
         }
         return new JsonObject
         {
-            ["openapi"] = "3.1.1",
+            ["openapi"] = "3.2.0", // the first with QUERY
             ["info"] = new JsonObject
             {
                 ["title"] = "rekey API", ["version"] = ApiContract.Version,
-                ["description"] = "What the web and desktop viewers use. **Calls here work on the real findings, and changes are real.**\n\n"
+                ["description"] = "What the web and desktop viewers use. **Calls here work on the real findings, and changes are real.** GET and QUERY only read. QUERY is GET with a JSON body (RFC 10008).\n\n"
                     + "Every call needs the token of a viewer config. Make one for yourself with `rekey viewer-config --name <you>`, put its `token` under Authentication, and take it back afterwards with `rekey api-token revoke <you>`.\n\n"
                     + "Programs call the API itself, at the config's `apiUrl`, and also send `" + ApiContract.SessionHeader + "` and `" + ApiContract.VersionHeader + ": " + ApiContract.Version + "`; that number changes when the calls do. They must check the certificate against `certificateSha256`. Browsers are refused there; this page passes calls on.",
             },

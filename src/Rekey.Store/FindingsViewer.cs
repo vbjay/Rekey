@@ -367,46 +367,35 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         return chosen.Count;
     }, n => $"apply {n} proposed link(s)"));
 
-    public Task<IReadOnlyList<ProposalView>> LinkByDnsAsync(bool apply, bool live) => Run(() => UndoableAsync(async () =>
+    public Task<IReadOnlyList<ProposalView>> PreviewByDnsAsync(bool live) => Run<IReadOnlyList<ProposalView>>(async () =>
     {
         _liveLookups.Clear();
         var proposals = await store.LinkByDnsAsync(new DnsLinkOptions
         {
-            DryRun = !apply,
+            DryRun = true,
             LiveResolver = live
                 ? async (name, token) =>
                 {
                     using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
                     cts.CancelAfter(TimeSpan.FromSeconds(3));
                     var addresses = (await System.Net.Dns.GetHostAddressesAsync(name, cts.Token)).Select(a => a.ToString()).ToList();
-                    if (!apply) _liveLookups[name] = addresses;
+                    _liveLookups[name] = addresses;
                     return addresses;
                 }
                 : null,
         });
-        if (apply) Audit(proposals.Where(p => !p.AlreadyLinked && !p.SecretsDiffer).SelectMany(p => p.CredentialIds))?.Information("link by DNS applied: {LinkCount} new", proposals.Count(p => !p.AlreadyLinked && !p.SecretsDiffer));
-        return Describe(proposals, apply);
-    }, _ => "link by DNS"));
+        return Describe(proposals);
+    });
 
-    public Task<IReadOnlyList<ProposalView>> LinkBySecretAsync(bool apply) => Run(() => Undoable(() =>
-    {
-        var proposals = store.LinkBySecret(!apply);
-        if (apply) Audit(proposals.Where(p => !p.AlreadyLinked && p.Method != "reuse").SelectMany(p => p.CredentialIds))?.Information("link by same secret applied: {LinkCount} new", proposals.Count(p => !p.AlreadyLinked && p.Method != "reuse"));
-        return Describe(proposals, apply);
-    }, _ => "link by same secret"));
+    public Task<IReadOnlyList<ProposalView>> PreviewBySecretAsync() => Run(() => Describe(store.LinkBySecret(dryRun: true)));
 
-    public Task<IReadOnlyList<ProposalView>> LinkBySettingAsync(bool apply) => Run(() => Undoable(() =>
-    {
-        var proposals = store.LinkBySetting(!apply);
-        if (apply) Audit(proposals.Where(p => !p.AlreadyLinked && !p.SecretsDiffer).SelectMany(p => p.CredentialIds))?.Information("link by same setting applied: {LinkCount} new", proposals.Count(p => !p.AlreadyLinked && !p.SecretsDiffer));
-        return Describe(proposals, apply);
-    }, _ => "link by same setting"));
+    public Task<IReadOnlyList<ProposalView>> PreviewBySettingAsync() => Run(() => Describe(store.LinkBySetting(dryRun: true)));
 
-    private IReadOnlyList<ProposalView> Describe(IReadOnlyList<LinkProposal> proposals, bool applied)
+    private IReadOnlyList<ProposalView> Describe(IReadOnlyList<LinkProposal> proposals)
     {
         var rows = store.ListCredentials().ToDictionary(c => c.Id);
         return proposals.Select(p => new ProposalView(
-            p.Method == "reuse" ? "reuse" : p.AlreadyLinked ? "already linked" : applied && !p.SecretsDiffer ? "linked" : "would link",
+            p.Method == "reuse" ? "reuse" : p.AlreadyLinked ? "already linked" : "would link",
             p.Method, p.Reason, p.CredentialIds,
             string.Join("; ", p.CredentialIds.Select(id => $"#{id} {rows.GetValueOrDefault(id)?.DisplayName}")),
             p.SecretsDiffer ? "Their secrets differ: " + string.Join("; ", p.CredentialIds.Where(rows.ContainsKey).GroupBy(id => rows[id].ValueFingerprint).Select(g => $"{string.Join(", ", g.Select(id => "#" + id))} on {string.Join(", ", g.Select(id => rows[id].Hosts).Distinct())}")) + ". One may be out of date, or not what it says. Link them only if you know they are the same login." : null)).ToList();

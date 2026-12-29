@@ -180,7 +180,7 @@ public class LinkingTests
         Assert.Empty(s.ListGroups());
 
         using var viewer = new FindingsViewer(s);
-        var shown = Assert.Single(await viewer.LinkByDnsAsync(apply: false, live: false));
+        var shown = Assert.Single(await viewer.PreviewByDnsAsync(live: false));
         Assert.True(shown.CanApply);
         Assert.False(shown.CanCheckAll);
         Assert.Contains("OTHER", shown.Warning);
