@@ -6,7 +6,7 @@ using Rekey.Core.Models;
 namespace Rekey.Analyzers;
 
 /// <summary>
-/// .ini files: [sections] with name = value or name: value, and comments after a value. Also the answer files of older Windows versions (sysprep.inf, winnt.sif,
+/// .ini files: [sections] with name = value or name: value, or a [name] with only its value below it, and comments after a value. Also the answer files of older Windows versions (sysprep.inf, winnt.sif,
 /// unattend.txt), which are written the same way.
 /// </summary>
 public sealed partial class IniAnalyzer : IFileAnalyzer
@@ -26,6 +26,8 @@ public sealed partial class IniAnalyzer : IFileAnalyzer
         var seen = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var section = "";
         var number = 0;
+        var lines = 0; // in this section
+        Setting? alone = null;
         foreach (var range in ctx.Content.AsSpan().Split('\n'))
         {
             number++;
@@ -34,17 +36,32 @@ public sealed partial class IniAnalyzer : IFileAnalyzer
             if (text.Length == 0 || text[0] is ';' or '#') continue;
             if (text[0] == '[')
             {
+                EndSection();
                 if (text.IndexOf(']') is > 0 and var end) section = Numbered(text[1..end].Trim("\" ").ToString());
                 continue;
             }
+            lines++;
             var at = Separator(text);
-            if (at <= 0) continue;
+            // Base64 may end in "=".
+            if (at <= 0 || text[at] == '=' && text[at..].Trim("= ").Length == 0)
+            {
+                if (section.Length > 0) alone = new(section, section, Value(text.ToString()), "", number, range.Start.Value);
+                if (at <= 0) continue;
+            }
             var name = text[..at].Trim().ToString();
             var value = Value(text[(at + 1)..].Trim().ToString());
             if (name.StartsWith("Encrypted", StringComparison.OrdinalIgnoreCase) && value.ToLowerInvariant() is "yes" or "no") continue; // whether the password beside it is encrypted
             settings.Add(new(section.Length == 0 ? name : $"{section}:{name}", name, value, section, number, range.Start.Value));
         }
+        EndSection();
         return SettingList.Findings(Name, ctx, settings);
+
+        // [password] with nothing but the password below it. With more lines it is a list, such as of servers.
+        void EndSection()
+        {
+            if (lines == 1 && alone is not null) settings.Add(alone);
+            (lines, alone) = (0, null);
+        }
 
         // Two sections of one name, such as two servers, are kept apart.
         string Numbered(string name)

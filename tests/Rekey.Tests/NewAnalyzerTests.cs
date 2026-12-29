@@ -141,6 +141,9 @@ public class NewAnalyzerTests
     [InlineData("[db]\npassword:FakePw1", "db:password", "FakePw1")]
     [InlineData("[db]\npassword: Fake=Pw1", "db:password", "Fake=Pw1")]
     [InlineData("password = FakePw1", "password", "FakePw1")]
+    [InlineData("[password]\nFakePw1", "password", "FakePw1")]
+    [InlineData("[user]\napp\n\n[password]\n; the current one\n  FakePw1 ; until May\n\n[mode]\nfast\n", "password", "FakePw1")]
+    [InlineData("[api_token]\nRmFrZVB3MQ==\n", "api_token", "RmFrZVB3MQ==")]
     [InlineData("[db]\nhost=a\n[db]\npassword=FakePw1", "db#2:password", "FakePw1")]
     [InlineData("[GuiUnattended]\nAdminPassword=FakePw1\nEncryptedAdminPassword=NO\nOEMSkipRegional=1", "GuiUnattended:AdminPassword", "FakePw1")]
     [InlineData("[a]\nconn = Server=sql1;Uid=u ; Password=FakePw1", "a:conn", "FakePw1")]
@@ -151,8 +154,17 @@ public class NewAnalyzerTests
         Assert.StartsWith(location, f.Location, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Each_ini_section_keeps_its_own_login_and_server()
+    {
+        var two = In("a.ini", "[orders]\nserver=sql1.example.test\nuser=orders\npassword=FakePw1\n\n[payroll]\nserver=sql2.example.test\nuser=payroll\npassword=FakePw2\n");
+        Assert.Equal([("orders:password", "sql1.example.test", "orders", "FakePw1"), ("payroll:password", "sql2.example.test", "payroll", "FakePw2")],
+            two.Select(f => (f.Location, f.Endpoint!.Host!, f.Endpoint.Login!, f.Value!)).Order());
+    }
+
     [Theory]
     [InlineData("[db]\n; password = FakePw1x\npassword = ; none yet\npassword2 =\n")]
+    [InlineData("[password-servers]\nweb1.example.test\nweb2.example.test\n[password]\n")]
     [InlineData("[paths]\nC:\\password\\x=1\nhttps://password.example.test/a=2")]
     public void Comments_and_empty_values_in_ini_are_not_secrets(string text) => Assert.True(In("a.ini", text).Count == 0, Text(In("a.ini", text)));
 
