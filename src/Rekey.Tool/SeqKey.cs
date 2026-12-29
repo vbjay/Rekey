@@ -17,6 +17,8 @@ internal static class SeqKey
     internal sealed record Keys(string Password, string Logs, string Management);
 
     public const string ManagementKeyFile = "/run/secrets/seq-admin/management_key.txt";
+    /// <summary>What Seq's one user is called. It starts as "admin", but that isn't what it is any more.</summary>
+    public const string User = "viewer";
     public const string AdminCommand = "docker compose run --rm seq-key seq-key --login admin";
     private const string RequireKey = "api/settings/setting-requireapikeyforwritingevents", Login = "api/users/user-admin";
     private const string StartEmpty = "To start Seq empty: docker compose rm -sf seq seq-key setup && docker volume rm rekey_seqdata, then docker compose up -d.";
@@ -64,21 +66,25 @@ internal static class SeqKey
 
         var role = admin ? "role-administrator" : "role-ro";
         var user = await ReadAsync(await SendAsync(HttpMethod.Get, Login));
-        if (!HasRole(user))
+        if (!IsRight(user))
         {
+            user["Username"] = User;
+            user["DisplayName"] = "Viewer";
             user["RoleIds"] = new JsonArray(role);
             await ReadAsync(await SendAsync(HttpMethod.Put, Login, user));
-            if (!HasRole(await ReadAsync(await SendAsync(HttpMethod.Get, Login)))) throw new InvalidOperationException("Seq didn't change what its login may do. See 'docker compose logs seq'.");
+            if (!IsRight(await ReadAsync(await SendAsync(HttpMethod.Get, Login)))) throw new InvalidOperationException("Seq didn't change what its login may do. See 'docker compose logs seq'.");
         }
-        said.Add(admin ? "Its login can now change everything in Seq, until 'docker compose up -d' or scripts/docker-up.sh runs again." : "Its login can only read.");
+        said.Add(admin ? $"Its login '{User}' can now change everything in Seq, until 'docker compose up -d' or scripts/docker-up.sh runs again." : $"Its login '{User}' can only read.");
         return string.Join(Environment.NewLine, said);
 
-        bool HasRole(JsonObject u) => u["RoleIds"] is JsonArray { Count: 1 } roles && (string?)roles[0] == role;
+        bool IsRight(JsonObject u) => (string?)u["Username"] == User && u["RoleIds"] is JsonArray { Count: 1 } roles && (string?)roles[0] == role;
 
         // Only the first time: after that, the login may no longer do this.
         async Task MakeManagementKeyAsync()
         {
-            using var login = await http.PostAsync("api/users/login", Json(new JsonObject { ["Username"] = "admin", ["Password"] = keys.Password }), ct);
+            Task<HttpResponseMessage> LoginAs(string name) => http.PostAsync("api/users/login", Json(new JsonObject { ["Username"] = name, ["Password"] = keys.Password }), ct);
+            var login = await LoginAs("admin");
+            if (!login.IsSuccessStatusCode) login = await LoginAs(User); // renamed before, and the management key was lost since
             if (login.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.BadRequest)
                 throw new InvalidOperationException("Seq doesn't accept the password in secrets/seq/admin_password.txt, so its API key wasn't registered. Either the password was changed in Seq (put the new one in that file), "
                     + "or Seq still has the data of an earlier setup. " + StartEmpty);

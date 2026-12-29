@@ -479,15 +479,15 @@ docker compose logs -f intake       # as they happen
 docker compose logs setup           # what the first run did
 ```
 
-Seq has more: http://localhost:8545. `get-viewer` shows its **read-only** login: user `admin`, with the password from `secrets/seq/admin_password.txt`.
+Seq has more: http://localhost:8545. `get-viewer` shows its **read-only** login: user `viewer`, with the password from `secrets/seq/admin_password.txt`.
 
-The user is called `admin` because that is the one user Seq starts with, but Rekey takes its admin rights away. It searches logs and traces, but can't add or delete them, make API keys or change settings. To save searches, make dashboards or set how long logs are kept, give it all rights for a while; the next `scripts/docker-up.sh` or `docker compose up -d` takes them away again:
+There is no `admin` user: Seq's free license has one user, and Rekey renames that and takes its admin rights away. It searches logs and traces, but can't add or delete them, make API keys or change settings. To save searches, make dashboards or set how long logs are kept, give it all rights for a while. This starts the `seq-key` container once more, which tells Seq to do so with a key that only that container has. The next `scripts/docker-up.sh` or `docker compose up -d` takes them away again:
 
 ```sh
 docker compose run --rm seq-key seq-key --login admin
 ```
 
-(Seq's free license has one user, so there is no second login for this.) Besides log lines it gets **traces**: every upload is one tree of timed steps, from the request
+Besides log lines Seq gets **traces**: every upload is one tree of timed steps, from the request
 through decrypting and storing to finding rotated secrets. Useful searches:
 
 | Search | Finds |

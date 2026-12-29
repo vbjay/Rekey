@@ -39,6 +39,7 @@ public class SeqSetupTests
         Assert.DoesNotContain(key, shown);
         Assert.DoesNotContain(management, shown);
         Assert.Contains("can only read", shown);
+        Assert.Contains("viewer", shown);
         Assert.Contains("admin_password.txt", ViewerLink.LogViewer(cfg, dir.File("missing"))); // says where to look instead
 
         Setup.Run(Docker(dir, SetupDefaults.Before(d), seqPort: 9545, force: true));
@@ -102,6 +103,7 @@ public class SeqSetupTests
     {
         public Dictionary<string, string[]> Keys { get; } = [];
         public string Role { get; set; } = "role-administrator";
+        public string User { get; set; } = "admin";
         public int Unhealthy { get; set; }
         public bool RequiresKey { get; set; } = true;
         public List<string> Asked { get; } = [];
@@ -120,7 +122,7 @@ public class SeqSetupTests
             {
                 case "health": return Unhealthy-- > 0 ? throw new HttpRequestException("starting") : Say(HttpStatusCode.OK);
                 case "api/events/raw": return RequiresKey ? If("Ingest", () => Say(HttpStatusCode.Created)) : Say(HttpStatusCode.Created);
-                case "api/users/login": return (string?)JsonNode.Parse(body)!["Password"] == password ? Say(HttpStatusCode.OK, """{"CsrfToken":"csrf"}""") : Say(HttpStatusCode.BadRequest);
+                case "api/users/login": return JsonNode.Parse(body)! is var who && ((string?)who["Username"], (string?)who["Password"]) == (User, password) ? Say(HttpStatusCode.OK, """{"CsrfToken":"csrf"}""") : Say(HttpStatusCode.BadRequest);
                 case "api/settings/setting-requireapikeyforwritingevents":
                     return If("Project", () =>
                     {
@@ -130,8 +132,8 @@ public class SeqSetupTests
                 case "api/users/user-admin":
                     return If(changes ? "System" : "Read", () =>
                     {
-                        if (changes) Role = (string)JsonNode.Parse(body)!["RoleIds"]![0]!;
-                        return Say(HttpStatusCode.OK, $$"""{"Username":"admin","RoleIds":["{{Role}}"]}""");
+                        if (changes) (User, Role) = ((string)JsonNode.Parse(body)!["Username"]!, (string)JsonNode.Parse(body)!["RoleIds"]![0]!);
+                        return Say(HttpStatusCode.OK, $$"""{"Username":"{{User}}","RoleIds":["{{Role}}"]}""");
                     });
                 case "api/apikeys/template": return If("Read", () => Say(HttpStatusCode.OK, """{"Title":null,"Token":null,"AssignedPermissions":["Ingest"]}"""));
                 case "api/apikeys":
@@ -156,7 +158,7 @@ public class SeqSetupTests
         using var http = seq.Client();
         Assert.Contains("can only read", await Register(http, seconds: 20));
         Assert.Equal(["Ingest"], seq.Keys["fake-key"]);
-        Assert.Equal(("role-ro", 2), (seq.Role, seq.Keys.Count));
+        Assert.Equal(("viewer", "role-ro", 2), (seq.User, seq.Role, seq.Keys.Count));
 
         // The next start needs no login, and changes nothing.
         seq.Asked.Clear();
@@ -175,6 +177,9 @@ public class SeqSetupTests
         Assert.Equal("role-administrator", seq.Role);
         await Register(http);
         Assert.Equal("role-ro", seq.Role);
+        seq.User = "admin"; // as in a deployment where it still had that name
+        await Register(http);
+        Assert.Equal("viewer", seq.User);
     }
 
     [Theory]

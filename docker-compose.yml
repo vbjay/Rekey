@@ -234,7 +234,7 @@ services:
     cap_drop: [ALL]
     tmpfs: [/tmp]
 
-  # Log viewer, on this computer only: http://localhost:8545, user admin, which can only read; password in secrets/seq/admin_password.txt.
+  # Log viewer, on this computer only: http://localhost:8545, user viewer, which can only read; password in secrets/seq/admin_password.txt.
   # Uploads and the viewer work without it. Turn it off with 'rekey setup --no-seq' (scripts/setup.sh <folder> --no-seq).
   # ACCEPT_EULA accepts Seq's license, https://datalust.co/doc/eula-current.pdf (the free one is for one user).
   seq:
@@ -266,7 +266,7 @@ services:
     cap_add: [NET_BIND_SERVICE]     # Seq's program doesn't start without it
     tmpfs: [/tmp]
 
-  # Runs once beside Seq and stops: gives it the API key the intake and viewers send logs with, which can only add logs, and makes its login read-only.
+  # Runs once beside Seq and stops: gives it the API key the intake and viewers send logs with, which can only add logs, and makes its one user the read-only 'viewer'.
   # With Seq turned off it has nothing to do, and says so.
   # To change things in Seq, until the next 'up':  docker compose run --rm seq-key seq-key --login admin
   seq-key:

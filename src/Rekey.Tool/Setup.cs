@@ -336,7 +336,7 @@ internal static class Setup
         Console.WriteLine($"  Intake TLS:      {string.Join(", ", hosts)} port {o.Port}, certificate sha256 {certHash}");
         Console.WriteLine($"  Web viewer:      port {o.ViewerPort}, on this computer only");
         Console.WriteLine($"  API:             port {o.ViewersPort}, on this computer only; the desktop viewer's config for it is viewers/{Viewers.Desktop}.json");
-        if (o.HasOwnSeq) Console.WriteLine($"  Log viewer:      Seq on port {o.LogPort}, on this computer only; user admin, which can only read; password in secrets/seq/admin_password.txt");
+        if (o.HasOwnSeq) Console.WriteLine($"  Log viewer:      Seq on port {o.LogPort}, on this computer only; user {SeqKey.User}, which can only read; password in secrets/seq/admin_password.txt");
         else if (IntakeConfig.Load(d.IntakeConfig).SeqUrl is { } logs) Console.WriteLine($"  Logs also go to: {logs}");
         Console.WriteLine("  Time server:     " + (saved.TimestampUrl switch
         {
