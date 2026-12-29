@@ -569,6 +569,7 @@ The open TCP ports are recorded too, each with its address and the program behin
 Host details in both viewers have them in a section of their own, beside the metadata: `80 (http)`, `443 (https)`, whether the network can reach it, and the program. The names say what a port is usually for.
 They come from [IANA's registry](https://www.iana.org/assignments/service-names-port-numbers), kept in `src/Rekey.Store/ports.tsv`, with corrections in `HostPorts.cs` where another program is what people
 really meet there (1521 is Oracle's, though registered to nCube). Without administrator or root rights, the programs of other accounts can show as unknown.
+To get the registry's newest names, run `dotnet run scripts/ports.cs` in the source folder. It shows what changed, and publishing puts the new file in the programs.
 
 ```sh
 rekey host-info --db findings.db WEB01          # newest bundle; --all for every bundle from that machine

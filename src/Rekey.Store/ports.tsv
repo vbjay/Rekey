@@ -1,4 +1,4 @@
-# TCP port names from the IANA Service Name and Transport Protocol Port Number Registry, 2026-12-27.
+# TCP port names from the IANA Service Name and Transport Protocol Port Number Registry, 2026-12-29. Made by scripts/ports.cs.
 # https://www.iana.org/assignments/service-names-port-numbers  Port, name and description only.
 1	tcpmux	TCP Port Service Multiplexer
 5	rje	Remote Job Entry
@@ -37,10 +37,10 @@
 56	xns-auth	XNS Authentication
 58	xns-mail	XNS Mail
 62	acas	ACA Services
-63	whoispp	whois++ IANA assigned this well-formed service name as a replacement for "whois+
+63	whoispp	whois++
 64	covia	Communications Integrator (CI)
 65	tacacs-ds	TACACS-Database Service
-66	sql-net	Oracle SQL*NET IANA assigned this well-formed service name as a replacement for 
+66	sql-net	Oracle SQL*NET
 67	bootps	Bootstrap Protocol Server
 68	bootpc	Bootstrap Protocol Client
 69	tftp	Trivial File Transfer
@@ -140,7 +140,7 @@
 169	send	SEND
 170	print-srv	Network PostScript
 171	multiplex	Network Innovations Multiplex
-172	cl-1	Network Innovations CL/1 IANA assigned this well-formed service name as a replac
+172	cl-1	Network Innovations CL/1
 173	xyplex-mux	Xyplex
 174	mailq	MAILQ
 175	vmnet	VMNET
@@ -178,8 +178,8 @@
 207	at-7	AppleTalk Unused
 208	at-8	AppleTalk Unused
 209	qmtp	The Quick Mail Transfer Protocol
-210	z39-50	ANSI Z39.50 IANA assigned this well-formed service name as a replacement for "z3
-211	914c-g	Texas Instruments 914C/G Terminal IANA assigned this well-formed service name as
+210	z39-50	ANSI Z39.50
+211	914c-g	Texas Instruments 914C/G Terminal
 212	anet	ATEXSSTR
 213	ipx	IPX
 214	vmpwscs	VM PWSCS
@@ -198,7 +198,7 @@
 244	inbusiness	inbusiness
 245	link	LINK
 246	dsp3270	Display Systems Protocol
-247	subntbcst-tftp	SUBNTBCST_TFTP IANA assigned this well-formed service name as a replacement for 
+247	subntbcst-tftp	SUBNTBCST_TFTP
 248	bhfhs	bhfhs
 256	rap	RAP
 257	set	Secure Electronic Transaction
@@ -213,7 +213,7 @@
 267	td-service	Tobit David Service Layer
 268	td-replica	Tobit David Replica
 269	manet	MANET Protocols
-271	pt-tls	IETF Network Endpoint Assessment (NEA) Posture Transport Protocol over TLS (PT-T
+271	pt-tls	IETF Network Endpoint Assessment (NEA) Posture Transport Protocol over TLS...
 280	http-mgmt	http-mgmt
 281	personal-link	Personal Link
 282	cableport-ax	Cable Port A/X
@@ -258,7 +258,7 @@
 360	scoi2odialog	scoi2odialog
 361	semantix	Semantix
 362	srssend	SRS Send
-363	rsvp-tunnel	RSVP Tunnel IANA assigned this well-formed service name as a replacement for "rs
+363	rsvp-tunnel	RSVP Tunnel
 364	aurora-cmgr	Aurora CMGR
 365	dtk	DTK
 366	odmr	ODMR
@@ -323,8 +323,8 @@
 425	icad-el	ICAD
 426	smartsdp	smartsdp
 427	svrloc	Server Location
-428	ocs-cmu	OCS_CMU IANA assigned this well-formed service name as a replacement for "ocs_cm
-429	ocs-amu	OCS_AMU IANA assigned this well-formed service name as a replacement for "ocs_am
+428	ocs-cmu	OCS_CMU
+429	ocs-amu	OCS_AMU
 430	utmpsd	UTMPSD
 431	utmpcd	UTMPCD
 432	iasd	IASD
@@ -337,7 +337,7 @@
 439	dasp	dasp
 440	sgcp	sgcp
 441	decvms-sysmgt	decvms-sysmgt
-442	cvc-hostd	cvc_hostd IANA assigned this well-formed service name as a replacement for "cvc_
+442	cvc-hostd	cvc_hostd
 443	https	http protocol over TLS/SSL
 444	snpp	Simple Network Paging Protocol
 445	microsoft-ds	Microsoft-DS
@@ -407,12 +407,12 @@
 509	snare	snare
 510	fcp	FirstClass Protocol
 511	passgo	PassGo
-512	exec	remote process execution; authentication performed using passwords and UNIX logi
-513	login	remote login a la telnet; automatic authentication performed based on priviledge
+512	exec	remote process execution; authentication performed using passwords and UNIX...
+513	login	remote login a la telnet; automatic authentication performed based on...
 514	shell	cmd like exec, but automatic authentication is performed as for login server
 515	printer	spooler
 516	videotex	videotex
-517	talk	like tenex link, but across machine - unfortunately, doesn't use link protocol (
+517	talk	like tenex link, but across machine - unfortunately, doesn't use link...
 518	ntalk	
 519	utime	unixtime
 520	efs	extended file name server
@@ -519,7 +519,7 @@
 622	collaborator	Collaborator
 623	oob-ws-http	DMTF out-of-band web services management protocol
 624	cryptoadmin	Crypto Admin
-625	dec-dlm	DEC DLM IANA assigned this well-formed service name as a replacement for "dec_dl
+625	dec-dlm	DEC DLM
 626	asia	ASIA
 627	passgo-tivoli	PassGo Tivoli
 628	qmqp	QMQP
@@ -640,7 +640,7 @@
 776	wpages	
 777	multiling-http	Multiling HTTP
 780	wpgs	
-800	mdbs-daemon	IANA assigned this well-formed service name as a replacement for "mdbs_daemon".
+800	mdbs-daemon	
 801	device	
 802	mbap-s	Modbus Application Protocol Secure
 810	fcp-udp	FCP
@@ -656,7 +656,7 @@
 862	twamp-control	TWAMP-Control
 873	rsync	rsync
 886	iclcnet-locate	ICL coNETion locate server
-887	iclcnet-svinfo	ICL coNETion server info IANA assigned this well-formed service name as a replac
+887	iclcnet-svinfo	ICL coNETion server info
 888	accessbuilder	AccessBuilder
 900	omginitialrefs	OMG Initial Refs
 901	smpnameres	SMPNAMERES
@@ -719,8 +719,8 @@
 1064	jstel	JSTEL
 1065	syscomlan	SYSCOMLAN
 1066	fpo-fns	FPO-FNS
-1067	instl-boots	Installation Bootstrap Proto. Serv. IANA assigned this well-formed service name 
-1068	instl-bootc	Installation Bootstrap Proto. Cli. IANA assigned this well-formed service name a
+1067	instl-boots	Installation Bootstrap Proto. Serv.
+1068	instl-bootc	Installation Bootstrap Proto. Cli.
 1069	cognex-insight	COGNEX-INSIGHT
 1070	gmrupdateserv	GMRUpdateSERV
 1071	bsquare-voip	BSQUARE-VOIP
@@ -789,7 +789,7 @@
 1135	omnivision	OmniVision Communication Service
 1136	hhb-gateway	HHB Gateway Control
 1137	trim	TRIM Workgroup Service
-1138	encrypted-admin	encrypted admin requests IANA assigned this well-formed service name as a replac
+1138	encrypted-admin	encrypted admin requests
 1139	evm	Enterprise Virtual Manager
 1140	autonoc	AutoNOC Network Operations Protocol
 1141	mxomss	User Message Service
@@ -961,7 +961,7 @@
 1310	husky	Husky
 1311	rxmon	RxMon
 1312	sti-envision	STI Envision
-1313	bmc-patroldb	BMC_PATROLDB IANA assigned this well-formed service name as a replacement for "b
+1313	bmc-patroldb	BMC_PATROLDB
 1314	pdps	Photoscript Distributed Printing System
 1315	els	E.L.S., Event Listener Service
 1316	exbit-escp	Exbit-ESCP
@@ -1030,10 +1030,10 @@
 1379	dbreporter	Integrity Solutions
 1380	telesis-licman	Telesis Network License Manager
 1381	apple-licman	Apple Network License Manager
-1382	udt-os	udt_os IANA assigned this well-formed service name as a replacement for "udt_os"
+1382	udt-os	udt_os
 1383	gwha	GW Hannaway Network License Manager
 1384	os-licman	Objective Solutions License Manager
-1385	atex-elmd	Atex Publishing License Manager IANA assigned this well-formed service name as a
+1385	atex-elmd	Atex Publishing License Manager
 1386	checksum	CheckSum License Manager
 1387	cadsi-lm	Computer Aided Design Software Inc LM
 1388	objective-dbc	Objective Solutions DataBase Cache
@@ -1064,7 +1064,7 @@
 1413	innosys-acl	Innosys-ACL
 1414	ibm-mqseries	IBM MQSeries
 1415	dbstar	DBStar
-1416	novell-lu6-2	Novell LU6.2 IANA assigned this well-formed service name as a replacement for "n
+1416	novell-lu6-2	Novell LU6.2
 1417	timbuktu-srv1	Timbuktu Service 1 Port
 1418	timbuktu-srv2	Timbuktu Service 2 Port
 1419	timbuktu-srv3	Timbuktu Service 3 Port
@@ -1102,17 +1102,17 @@
 1451	infoman	IBM Information Management
 1452	gtegsc-lm	GTE Government Systems License Man
 1453	genie-lm	Genie License Manager
-1454	interhdl-elmd	interHDL License Manager IANA assigned this well-formed service name as a replac
+1454	interhdl-elmd	interHDL License Manager
 1455	esl-lm	ESL License Manager
 1456	dca	DCA
 1457	valisys-lm	Valisys License Manager
 1458	nrcabq-lm	Nichols Research Corp.
 1459	proshare1	Proshare Notebook Application
 1460	proshare2	Proshare Notebook Application
-1461	ibm-wrless-lan	IBM Wireless LAN IANA assigned this well-formed service name as a replacement fo
+1461	ibm-wrless-lan	IBM Wireless LAN
 1462	world-lm	World License Manager
 1463	nucleus	Nucleus
-1464	msl-lmd	MSL License Manager IANA assigned this well-formed service name as a replacement
+1464	msl-lmd	MSL License Manager
 1465	pipes	Pipes Platform
 1466	oceansoft-lm	Ocean Software License Manager
 1467	csdmbase	CSDMBASE
@@ -1134,13 +1134,13 @@
 1483	afs	AFS License Manager
 1484	confluent	Confluent License Manager
 1485	lansource	LANSource
-1486	nms-topo-serv	nms_topo_serv IANA assigned this well-formed service name as a replacement for "
+1486	nms-topo-serv	nms_topo_serv
 1487	localinfosrvr	LocalInfoSrvr
 1488	docstor	DocStor
 1489	dmdocbroker	dmdocbroker
 1490	insitu-conf	insitu-conf
 1492	stone-design-1	stone-design-1
-1493	netmap-lm	netmap_lm IANA assigned this well-formed service name as a replacement for "netm
+1493	netmap-lm	netmap_lm
 1494	ica	ica
 1495	cvc	cvc
 1496	liberty-lm	liberty-lm
@@ -1203,7 +1203,7 @@
 1553	sna-cs	sna-cs
 1554	caci-lm	CACI Products Company License Manager
 1555	livelan	livelan
-1556	veritas-pbx	VERITAS Private Branch Exchange IANA assigned this well-formed service name as a
+1556	veritas-pbx	VERITAS Private Branch Exchange
 1557	arbortext-lm	ArborText License Manager
 1558	xingmpeg	xingmpeg
 1559	web2host	web2host
@@ -1234,7 +1234,7 @@
 1584	tn-tl-fd2	tn-tl-fd2
 1585	intv	intv
 1586	ibm-abtact	ibm-abtact
-1587	pra-elmd	pra_elmd IANA assigned this well-formed service name as a replacement for "pra_e
+1587	pra-elmd	pra_elmd
 1588	triquest-lm	triquest-lm
 1589	vqp	VQP
 1590	gemini-lm	gemini-lm
@@ -1298,7 +1298,7 @@
 1648	concurrent-lm	concurrent-lm
 1649	kermit	kermit
 1650	nkd	nkdn
-1651	shiva-confsrvr	shiva_confsrvr IANA assigned this well-formed service name as a replacement for 
+1651	shiva-confsrvr	shiva_confsrvr
 1652	xnmp	xnmp
 1653	alphatech-lm	alphatech-lm
 1654	stargatealerts	stargatealerts
@@ -1863,7 +1863,7 @@
 2219	netiq-ncap	NetIQ NCAP Protocol
 2220	netiq	NetIQ End2End
 2221	ethernet-ip-s	EtherNet/IP over TLS
-2222	EtherNet-IP-1	EtherNet/IP I/O IANA assigned this well-formed service name as a replacement for
+2222	EtherNet-IP-1	EtherNet/IP I/O
 2223	rockwell-csp2	Rockwell CSP2
 2224	efi-mg	Easy Flexible Internet/Multiplayer Games
 2225	rcip-itu	Resource Connection Initiation Protocol
@@ -1981,16 +1981,16 @@
 2337	ideesrv	ideesrv
 2338	norton-lambert	Norton Lambert
 2339	3com-webview	3Com WebView
-2340	wrs-registry	WRS Registry IANA assigned this well-formed service name as a replacement for "w
+2340	wrs-registry	WRS Registry
 2341	xiostatus	XIO Status
 2342	manage-exec	Seagate Manage Exec
 2343	nati-logos	nati logos
 2344	fcmsys	fcmsys
 2345	dbm	dbm
-2346	redstorm-join	Game Connection Port IANA assigned this well-formed service name as a replacemen
-2347	redstorm-find	Game Announcement and Location IANA assigned this well-formed service name as a 
-2348	redstorm-info	Information to query for game status IANA assigned this well-formed service name
-2349	redstorm-diag	Diagnostics Port IANA assigned this well-formed service name as a replacement fo
+2346	redstorm-join	Game Connection Port
+2347	redstorm-find	Game Announcement and Location
+2348	redstorm-info	Information to query for game status
+2349	redstorm-diag	Diagnostics Port
 2350	psbserver	Pharos Booking Server
 2351	psrserver	psrserver
 2352	pslserver	pslserver
@@ -2035,7 +2035,7 @@
 2392	tacticalauth	Tactical Auth
 2393	ms-olap1	MS OLAP 1
 2394	ms-olap2	MS OLAP 2
-2395	lan900-remote	LAN900 Remote IANA assigned this well-formed service name as a replacement for "
+2395	lan900-remote	LAN900 Remote
 2396	wusage	Wusage
 2397	ncl	NCL
 2398	orbiter	Orbiter
@@ -2086,7 +2086,7 @@
 2443	powerclientcsf	PowerClient Central Storage Facility
 2444	btpp2sectrans	BT PP2 Sectrans
 2445	dtn1	DTN1
-2446	bues-service	bues_service IANA assigned this well-formed service name as a replacement for "b
+2446	bues-service	bues_service
 2447	ovwdb	OpenView NNM daemon
 2448	hpppssvr	hpppsvr
 2449	ratl	RATL
@@ -2168,7 +2168,7 @@
 2525	ms-v-worlds	MS V-Worlds
 2526	ema-sent-lm	EMA License Manager
 2527	iqserver	IQ Server
-2528	ncr-ccl	NCR CCL IANA assigned this well-formed service name as a replacement for "ncr_cc
+2528	ncr-ccl	NCR CCL
 2529	utsftp	UTS FTP
 2530	vrcommerce	VR Commerce
 2531	ito-e-gui	ITO-E GUI
@@ -2294,7 +2294,7 @@
 2651	ebinsite	EBInSite
 2652	interpathpanel	InterPathPanel
 2653	sonus	Sonus
-2654	corel-vncadmin	Corel VNC Admin IANA assigned this well-formed service name as a replacement for
+2654	corel-vncadmin	Corel VNC Admin
 2655	unglue	UNIX Nt Glue
 2656	kana	Kana
 2657	sns-dispatcher	SNS Dispatcher
@@ -2553,8 +2553,8 @@
 2913	boosterware	Booster Ware
 2914	gamelobby	Game Lobby
 2915	tksocket	TK Socket
-2916	elvin-server	Elvin Server IANA assigned this well-formed service name as a replacement for "e
-2917	elvin-client	Elvin Client IANA assigned this well-formed service name as a replacement for "e
+2916	elvin-server	Elvin Server
+2917	elvin-client	Elvin Client
 2918	kastenchasepad	Kasten Chase Pad
 2919	roboer	roboER
 2920	roboeda	roboEDA
@@ -2650,22 +2650,22 @@
 3011	trusted-web	Trusted Web
 3012	twsdss	Trusted Web Client
 3013	gilatskysurfer	Gilat Sky Surfer
-3014	broker-service	Broker Service IANA assigned this well-formed service name as a replacement for 
+3014	broker-service	Broker Service
 3015	nati-dstp	NATI DSTP
-3016	notify-srvr	Notify Server IANA assigned this well-formed service name as a replacement for "
-3017	event-listener	Event Listener IANA assigned this well-formed service name as a replacement for 
-3018	srvc-registry	Service Registry IANA assigned this well-formed service name as a replacement fo
-3019	resource-mgr	Resource Manager IANA assigned this well-formed service name as a replacement fo
+3016	notify-srvr	Notify Server
+3017	event-listener	Event Listener
+3018	srvc-registry	Service Registry
+3019	resource-mgr	Resource Manager
 3020	cifs	CIFS
 3021	agriserver	AGRI Server
 3022	csregagent	CSREGAGENT
 3023	magicnotes	magicnotes
-3024	nds-sso	NDS_SSO IANA assigned this well-formed service name as a replacement for "nds_ss
+3024	nds-sso	NDS_SSO
 3025	arepa-raft	Arepa Raft
 3026	agri-gateway	AGRI Gateway
-3027	LiebDevMgmt-C	LiebDevMgmt_C IANA assigned this well-formed service name as a replacement for "
-3028	LiebDevMgmt-DM	LiebDevMgmt_DM IANA assigned this well-formed service name as a replacement for 
-3029	LiebDevMgmt-A	LiebDevMgmt_A IANA assigned this well-formed service name as a replacement for "
+3027	LiebDevMgmt-C	LiebDevMgmt_C
+3028	LiebDevMgmt-DM	LiebDevMgmt_DM
+3029	LiebDevMgmt-A	LiebDevMgmt_A
 3030	arepa-cas	Arepa Cas
 3031	eppc	Remote AppleEvents/PPC Toolbox
 3032	redwood-chat	Redwood Chat
@@ -2686,7 +2686,7 @@
 3047	hlserver	Fast Security HL Server
 3048	pctrader	Sierra Net PC Trader
 3049	nsws	NSWS
-3050	gds-db	gds_db IANA assigned this well-formed service name as a replacement for "gds_db"
+3050	gds-db	gds_db
 3051	galaxy-server	Galaxy Server
 3052	apc-3052	APC 3052
 3053	dsom-server	dsom-server
@@ -2716,7 +2716,7 @@
 3077	orbix-loc-ssl	Orbix 2000 Locator SSL
 3078	orbix-cfg-ssl	Orbix 2000 Locator SSL
 3079	lv-frontpanel	LV Front Panel
-3080	stm-pproc	stm_pproc IANA assigned this well-formed service name as a replacement for "stm_
+3080	stm-pproc	stm_pproc
 3081	tl1-lv	TL1-LV
 3082	tl1-raw	TL1-RAW
 3083	tl1-telnet	TL1-TELNET
@@ -2755,7 +2755,7 @@
 3118	pkagent	PKAgent
 3119	d2000kernel	D2000 Kernel Port
 3120	d2000webserver	D2000 Webserver Port
-3121	pcmk-remote	The pacemaker remote (pcmk-remote) service extends high availability functionali
+3121	pcmk-remote	The pacemaker remote (pcmk-remote) service extends high availability...
 3122	vtr-emulator	MTI VTR Emulator port
 3123	edix	EDI Translation Protocol
 3124	beacon-port	Beacon Port
@@ -3020,7 +3020,7 @@
 3393	d2k-tapestry1	D2K Tapestry Client to Server
 3394	d2k-tapestry2	D2K Tapestry Server to Server
 3395	dyna-lm	Dyna License Manager (Elam)
-3396	printer-agent	Printer Agent IANA assigned this well-formed service name as a replacement for "
+3396	printer-agent	Printer Agent
 3397	cloanto-lm	Cloanto License Manager
 3398	mercantile	Mercantile
 3399	csms	CSMS
@@ -3496,7 +3496,7 @@
 3873	fagordnc	fagordnc
 3874	sixxsconfig	SixXS Configuration
 3875	pnbscada	PNBSCADA
-3876	dl-agent	DirectoryLockdown Agent IANA assigned this well-formed service name as a replace
+3876	dl-agent	DirectoryLockdown Agent
 3877	xmpcr-interface	XMPCR Interface Port
 3878	fotogcad	FotoG CAD interface
 3879	appss-lm	appss license manager
@@ -3520,7 +3520,7 @@
 3897	sdo-ssh	Simple Distributed Objects over SSH
 3898	senip	IAS, Inc. SmartEye NET Internet Protocol
 3899	itv-control	ITV Port
-3900	udt-os	Unidata UDT OS IANA assigned this well-formed service name as a replacement for 
+3900	udt-os	Unidata UDT OS
 3901	nimsh	NIM Service Handler
 3902	nimaux	NIMsh Auxiliary Port
 3903	charsetmgr	CharsetMGR
@@ -3558,7 +3558,7 @@
 3935	sdp-portmapper	SDP Port Mapper Protocol
 3936	mailprox	Mailprox
 3937	dvbservdsc	DVB Service Discovery
-3938	dbcontrol-agent	Oracle dbControl Agent po IANA assigned this well-formed service name as a repla
+3938	dbcontrol-agent	Oracle dbControl Agent po
 3939	aamp	Anti-virus Application Management Port
 3940	xecp-node	XeCP Node Service
 3941	homeportal-web	Home Portal Web Server
@@ -3567,7 +3567,7 @@
 3944	sops	S-Ops Management
 3945	emcads	EMCADS Server Port
 3946	backupedge	BackupEDGE Server
-3947	ccp	Connect and Control Protocol for Consumer, Commercial, and Industrial Electronic
+3947	ccp	Connect and Control Protocol for Consumer, Commercial, and Industrial...
 3948	apdap	Anton Paar Device Administration Protocol
 3949	drip	Dynamic Routing Information Protocol
 3950	namemunge	Name Munging
@@ -3605,7 +3605,7 @@
 3983	eisp	ESRI Image Service
 3984	mapper-nodemgr	MAPPER network node manager
 3985	mapper-mapethd	MAPPER TCP/IP server
-3986	mapper-ws-ethd	MAPPER workstation server IANA assigned this well-formed service name as a repla
+3986	mapper-ws-ethd	MAPPER workstation server
 3987	centerline	Centerline
 3988	dcs-config	DCS Configuration Port
 3989	bv-queryengine	BindView-Query Engine
@@ -3677,12 +3677,12 @@
 4057	wfm	Servigistics WFM server
 4058	kingfisher	Kingfisher protocol
 4059	dlms-cosem	DLMS/COSEM
-4060	dsmeter-iatc	DSMETER Inter-Agent Transfer Channel IANA assigned this well-formed service name
+4060	dsmeter-iatc	DSMETER Inter-Agent Transfer Channel
 4061	ice-location	Ice Location Service (TCP)
 4062	ice-slocation	Ice Location Service (SSL)
 4063	ice-router	Ice Firewall Traversal Service (TCP)
 4064	ice-srouter	Ice Firewall Traversal Service (SSL)
-4065	avanti-cdp	Avanti Common Data IANA assigned this well-formed service name as a replacement 
+4065	avanti-cdp	Avanti Common Data
 4066	pmas	Performance Measurement and Analysis
 4067	idp	Information Distribution Protocol
 4068	ipfltbcst	IP Fleet Broadcast
@@ -3746,15 +3746,15 @@
 4129	nuauth	NuFW authentication protocol
 4130	fronet	FRONET message protocol
 4131	stars	Global Maintech Stars
-4132	nuts-dem	NUTS Daemon IANA assigned this well-formed service name as a replacement for "nu
-4133	nuts-bootp	NUTS Bootp Server IANA assigned this well-formed service name as a replacement f
+4132	nuts-dem	NUTS Daemon
+4133	nuts-bootp	NUTS Bootp Server
 4134	nifty-hmi	NIFTY-Serve HMI protocol
 4135	cl-db-attach	Classic Line Database Server Attach
 4136	cl-db-request	Classic Line Database Server Request
 4137	cl-db-remote	Classic Line Database Server Remote
 4138	nettest	nettest
 4139	thrtx	Imperfect Networks Server
-4140	cedros-fds	Cedros Fraud Detection System IANA assigned this well-formed service name as a r
+4140	cedros-fds	Cedros Fraud Detection System
 4141	oirtgsvc	Workflow Server
 4142	oidocsvc	Document Server
 4143	oidsr	Document Replication
@@ -3764,8 +3764,8 @@
 4148	hhb-handheld	HHB Handheld Client
 4149	agslb	A10 GSLB Service
 4150	PowerAlert-nsa	PowerAlert Network Shutdown Agent
-4151	menandmice-noh	Men & Mice Remote Control IANA assigned this well-formed service name as a repla
-4152	idig-mux	iDigTech Multiplex IANA assigned this well-formed service name as a replacement 
+4151	menandmice-noh	Men & Mice Remote Control
+4152	idig-mux	iDigTech Multiplex
 4153	mbl-battd	MBL Remote Battery Monitoring
 4154	atlinks	atlinks device discovery
 4155	bzr	Bazaar version control system
@@ -3796,10 +3796,10 @@
 4181	macbak	MacBak
 4182	pcptcpservice	Production Company Pro TCP Service
 4183	cyborgnet	CyborgNet communications protocol
-4184	universe-suite	UNIVERSE SUITE MESSAGE SERVICE IANA assigned this well-formed service name as a 
+4184	universe-suite	UNIVERSE SUITE MESSAGE SERVICE
 4185	wcpp	Woven Control Plane Protocol
 4186	boxbackupstore	Box Backup Store Service
-4187	csc-proxy	Cascade Proxy IANA assigned this well-formed service name as a replacement for "
+4187	csc-proxy	Cascade Proxy
 4188	vatata	Vatata Peer to Peer Protocol
 4189	pcep	Path Computation Element Communication Protocol
 4190	sieve	ManageSieve Protocol
@@ -3837,7 +3837,7 @@
 4328	jaxer-manager	Jaxer Manager Command Protocol
 4329	publiqare-sync	PubliQare Distributed Environment Synchronisation Engine
 4330	dey-sapi	DEY Storage Administration REST API
-4331	ktickets-rest	ktickets REST API for event management and ticketing systems (embedded POS devic
+4331	ktickets-rest	ktickets REST API for event management and ticketing systems (embedded POS...
 4332	getty-focus	Getty Images FOCUS service
 4333	ahsp	ArrowHead Service Protocol (AHSP)
 4334	netconf-ch-ssh	NETCONF Call Home (SSH)
@@ -3861,10 +3861,10 @@
 4357	qsnet-cond	QSNet Conductor
 4358	qsnet-nucl	QSNet Nucleus
 4359	omabcastltkm	OMA BCAST Long-Term Key Messages
-4360	matrix-vnet	Matrix VNet Communication Protocol IANA assigned this well-formed service name a
+4360	matrix-vnet	Matrix VNet Communication Protocol
 4368	wxbrief	WeatherBrief Direct
 4369	epmd	Erlang Port Mapper Daemon
-4370	elpro-tunnel	ELPRO V2 Protocol Tunnel IANA assigned this well-formed service name as a replac
+4370	elpro-tunnel	ELPRO V2 Protocol Tunnel
 4371	l2c-control	LAN2CAN Control
 4372	l2c-data	LAN2CAN Data
 4373	remctl	Remote Authenticated Command Service
@@ -3959,7 +3959,7 @@
 4567	tram	TRAM
 4568	bmc-reporting	BMC Reporting
 4569	iax	Inter-Asterisk eXchange
-4570	deploymentmap	Service to distribute and update within a site deployment information for Oracle
+4570	deploymentmap	Service to distribute and update within a site deployment information for...
 4573	cardifftec-back	A port for communication between a server and client for a custom backup system
 4590	rid	RID over HTTP/TLS
 4591	l3t-at-an	HRPD L3T (AT-AN)
@@ -3977,7 +3977,7 @@
 4604	irp	Identity Registration Protocol
 4605	sixchat	Direct End to End Secure Chat Protocol
 4606	sixid	Secure ID to IP registration and lookup
-4646	dots-signal	Distributed Denial-of-Service Open Threat Signaling (DOTS) Signal Channel Protoc
+4646	dots-signal	Distributed Denial-of-Service Open Threat Signaling (DOTS) Signal Channel...
 4658	playsta2-app	PlayStation2 App Port
 4659	playsta2-lob	PlayStation2 Lobby Port
 4660	smaclmgr	smaclmgr
@@ -4060,7 +4060,7 @@
 4843	opcua-tls	OPC UA TCP Protocol over TLS/SSL
 4844	gw-log	nCode ICE-flow Library LogServer
 4845	wcr-remlib	WordCruncher Remote Library Service
-4846	contamac-icm	Contamac ICM Service IANA assigned this well-formed service name as a replacemen
+4846	contamac-icm	Contamac ICM Service
 4847	wfc	Web Fresh Communication
 4848	appserv-http	App Server - Admin HTTP
 4849	appserv-https	App Server - Admin HTTPS
@@ -4083,7 +4083,7 @@
 4894	lyskom	LysKOM Protocol A
 4899	radmin-port	RAdmin Port
 4900	hfcs	HFSQL Client/Server Database Engine
-4901	flr-agent	FileLocator Remote Search Agent IANA assigned this well-formed service name as a
+4901	flr-agent	FileLocator Remote Search Agent
 4902	magiccontrol	magicCONROL RF and Data Interface
 4912	lutap	Technicolor LUT Access Protocol
 4913	lutcp	LUTher Control Protocol
@@ -4196,10 +4196,10 @@
 5134	ppactivation	PP ActivationServer
 5135	erp-scale	ERP-Scale
 5137	ctsd	MyCTS server port
-5145	rmonitor-secure	RMONITOR SECURE IANA assigned this well-formed service name as a replacement for
+5145	rmonitor-secure	RMONITOR SECURE
 5146	social-alarm	Social Alarm Service
 5150	atmp	Ascend Tunnel Management Protocol
-5151	esri-sde	ESRI SDE Instance IANA assigned this well-formed service name as a replacement f
+5151	esri-sde	ESRI SDE Instance
 5152	sde-discovery	ESRI SDE Instance Discovery
 5154	bzflag	BZFlag game server
 5155	asctrl-agent	Oracle asControl Agent
@@ -4209,7 +4209,7 @@
 5162	snmpssh-trap	SNMP Notification over SSH Transport Model
 5163	sbackup	Shadow Backup
 5164	vpa	Virtual Protocol Adapter
-5165	ife-icorp	ife_1corp IANA assigned this well-formed service name as a replacement for "ife_
+5165	ife-icorp	ife_1corp
 5166	winpcs	WinPCS Service Connection
 5167	scte104	SCTE104 Connection
 5168	scte30	SCTE30 Connection
@@ -4219,8 +4219,8 @@
 5192	aol-2	AmericaOnline2
 5193	aol-3	AmericaOnline3
 5194	cpscomm	CipherPoint Config Service
-5195	ampl-lic	The protocol is used by a license server and client programs to control use of p
-5196	ampl-tableproxy	The protocol is used by two programs that exchange "table" data used in the AMPL
+5195	ampl-lic	The protocol is used by a license server and client programs to control use...
+5196	ampl-tableproxy	The protocol is used by two programs that exchange "table" data used in the...
 5197	tunstall-lwp	Tunstall Lone worker device interface
 5200	targus-getdata	TARGUS GetData
 5201	targus-getdata1	TARGUS GetData 1
@@ -4389,7 +4389,7 @@
 5583	tmo-icon-sync	T-Mobile SMS Protocol Message 2
 5584	bis-web	BeInSync-Web
 5585	bis-sync	BeInSync-sync
-5586	att-mt-sms	Planning to send mobile terminated SMS to the specific port so that the SMS is n
+5586	att-mt-sms	Planning to send mobile terminated SMS to the specific port so that the SMS...
 5597	ininmessaging	inin secure messaging
 5598	mctfeed	MCT Market Data Feed
 5599	esinstall	Enterprise Security Remote Install
@@ -4587,7 +4587,7 @@
 6268	grid	Grid Authentication
 6269	grid-alt	Grid Authentication Alt
 6300	bmc-grx	BMC GRX
-6301	bmc-ctd-ldap	BMC CONTROL-D LDAP SERVER IANA assigned this well-formed service name as a repla
+6301	bmc-ctd-ldap	BMC CONTROL-D LDAP SERVER
 6306	ufmp	Unified Fabric Management Protocol
 6315	scup	Sensor Control Unit Protocol
 6316	abb-escp	Ethernet Sensor Communications Protocol
@@ -4620,12 +4620,12 @@
 6440	heliosd	heliosd daemon
 6442	tarp	Transitory Application Request Protocol
 6443	sun-sr-https	Service Registry Default HTTPS Domain
-6444	sge-qmaster	Grid Engine Qmaster Service IANA assigned this well-formed service name as a rep
-6445	sge-execd	Grid Engine Execution Service IANA assigned this well-formed service name as a r
+6444	sge-qmaster	Grid Engine Qmaster Service
+6445	sge-execd	Grid Engine Execution Service
 6446	mysql-proxy	MySQL Proxy
 6455	skip-cert-recv	SKIP Certificate Receive
 6456	skip-cert-send	SKIP Certificate Send
-6464	ieee11073-20701	Port assignment for medical device communication in accordance to IEEE 11073-207
+6464	ieee11073-20701	Port assignment for medical device communication in accordance to IEEE...
 6471	lvision-lm	LVision License Manager
 6480	sun-sr-http	Service Registry Default HTTP Domain
 6481	servicetags	Service Tags
@@ -4638,13 +4638,13 @@
 6488	sun-sr-jmx	Service Registry Default JMX Domain
 6489	sun-sr-admin	Service Registry Default Admin Domain
 6500	boks	BoKS Master
-6501	boks-servc	BoKS Servc IANA assigned this well-formed service name as a replacement for "bok
-6502	boks-servm	BoKS Servm IANA assigned this well-formed service name as a replacement for "bok
-6503	boks-clntd	BoKS Clntd IANA assigned this well-formed service name as a replacement for "bok
-6505	badm-priv	BoKS Admin Private Port IANA assigned this well-formed service name as a replace
-6506	badm-pub	BoKS Admin Public Port IANA assigned this well-formed service name as a replacem
-6507	bdir-priv	BoKS Dir Server, Private Port IANA assigned this well-formed service name as a r
-6508	bdir-pub	BoKS Dir Server, Public Port IANA assigned this well-formed service name as a re
+6501	boks-servc	BoKS Servc
+6502	boks-servm	BoKS Servm
+6503	boks-clntd	BoKS Clntd
+6505	badm-priv	BoKS Admin Private Port
+6506	badm-pub	BoKS Admin Public Port
+6507	bdir-priv	BoKS Dir Server, Private Port
+6508	bdir-pub	BoKS Dir Server, Public Port
 6509	mgcs-mfp-port	MGCS-MFP Port
 6510	mcer-port	MCER Port
 6513	netconf-tls	NETCONF over TLS
@@ -4660,7 +4660,7 @@
 6556	checkmk-agent	Checkmk Monitoring Agent
 6558	xdsxdm	
 6566	sane-port	SANE Control Port
-6568	canit-store	CanIt Storage Manager IANA assigned this well-formed service name as a replaceme
+6568	canit-store	CanIt Storage Manager
 6579	affiliate	Affiliate
 6580	parsec-master	Parsec Masterserver
 6581	parsec-peer	Parsec Peer-to-Peer
@@ -4680,7 +4680,7 @@
 6626	wago-service	WAGO Service and Update
 6627	nexgen	Allied Electronics NeXGen
 6628	afesc-mc	AFE Stock Channel M/C
-6629	nexgen-aux	Secondary, (non ANDI) multi-protocol multi-function interface to the Allied ANDI
+6629	nexgen-aux	Secondary, (non ANDI) multi-protocol multi-function interface to the Allied...
 6632	mxodbc-connect	eGenix mxODBC Connect
 6640	ovsdb	Open vSwitch Database protocol
 6653	openflow	OpenFlow
@@ -4688,8 +4688,8 @@
 6656	emgmsg	Emergency Message Control Service
 6670	vocaltec-gold	Vocaltec Global Online Directory
 6671	p4p-portal	P4P Portal Service
-6672	vision-server	vision_server IANA assigned this well-formed service name as a replacement for "
-6673	vision-elmd	vision_elmd IANA assigned this well-formed service name as a replacement for "vi
+6672	vision-server	vision_server
+6673	vision-elmd	vision_elmd
 6678	vfbp	Viscount Freedom Bridge Protocol
 6679	osaut	Osorno Automation
 6687	clever-ctrace	CleverView for cTrace Message Service
@@ -4802,7 +4802,7 @@
 7174	clutild	Clutild
 7200	fodms	FODMS FLIP
 7201	dlip	DLIP
-7202	pon-ictp	Inter-Channel Termination Protocol (ICTP) for multi-wavelength PON (Passive Opti
+7202	pon-ictp	Inter-Channel Termination Protocol (ICTP) for multi-wavelength PON (Passive...
 7215	PS-Server	Communication ports for PaperStream Server services
 7216	PS-Capture-Pro	PaperStream Capture Professional
 7227	ramp	Registry A & M Protocol
@@ -5281,8 +5281,8 @@
 9600	micromuse-ncpw	MICROMUSE-NCPW
 9612	streamcomm-ds	StreamComm User Directory
 9614	iadt-tls	iADT Protocol over TLS
-9616	erunbook-agent	eRunbook Agent IANA assigned this well-formed service name as a replacement for 
-9617	erunbook-server	eRunbook Server IANA assigned this well-formed service name as a replacement for
+9616	erunbook-agent	eRunbook Agent
+9617	erunbook-server	eRunbook Server
 9618	condor	Condor Collector Service
 9628	odbcpathway	ODBC Pathway Service
 9629	uniport	UniPort SSO Controller
@@ -5338,7 +5338,7 @@
 10000	ndmp	Network Data Management Protocol
 10001	scp-config	SCP Configuration
 10002	documentum	EMC-Documentum Content Server Product
-10003	documentum-s	EMC-Documentum Content Server Product IANA assigned this well-formed service nam
+10003	documentum-s	EMC-Documentum Content Server Product
 10004	emcrmirccd	EMC Replication Manager Client
 10005	emcrmird	EMC Replication Manager Server
 10006	netapp-sync	Sync replication protocol among different NetApp platforms
@@ -5399,7 +5399,7 @@
 11105	netapp-icdata	NetApp Intercluster Data
 11106	sgi-lk	SGI LK Licensing service
 11109	sgi-dmfmgr	Data migration facility Manager (DMF) is a browser based interface to DMF
-11110	sgi-soap	Data migration facility (DMF) SOAP is a web server protocol to support remote ac
+11110	sgi-soap	Data migration facility (DMF) SOAP is a web server protocol to support remote...
 11111	vce	Viral Computing Environment (VCE)
 11112	dicom	DICOM
 11161	suncacao-snmp	sun cacao snmp access point
@@ -5449,7 +5449,7 @@
 12168	cawas	CA Web Access Service
 12172	hivep	HiveP
 12300	linogridengine	LinoGrid Engine
-12302	rads	Remote Administration Daemon (RAD) is a system service that offers secure, remot
+12302	rads	Remote Administration Daemon (RAD) is a system service that offers secure...
 12321	warehouse-sss	Warehouse Monitoring Syst SSS
 12322	warehouse	Warehouse Monitoring Syst
 12345	italk	Italk Chat System
@@ -5523,7 +5523,7 @@
 16385	rdgs	Reliable Datagram Sockets
 16619	xoms	X509 Objects Management Service
 16665	axon-tunnel	Reliable multipath data transport for high latencies
-16789	cadsisvr	This server provides callable services to mainframe External Security Managers f
+16789	cadsisvr	This server provides callable services to mainframe External Security...
 16900	newbay-snc-mc	Newbay Mobile Client Update Service
 16950	sgcip	Simple Generic Client Interface Protocol
 16991	intel-rci-mp	INTEL-RCI-MP
@@ -5538,7 +5538,7 @@
 17219	chipper	Chipper
 17220	avtp	IEEE 1722 Transport Protocol for Time Sensitive Applications
 17221	avdecc	IEEE 1722.1 AVB Discovery, Enumeration, Connection management, and Control
-17223	isa100-gci	ISA100 GCI is a service utilizing a common interface between an ISA100 Wireless 
+17223	isa100-gci	ISA100 GCI is a service utilizing a common interface between an ISA100...
 17225	trdp-md	Train Realtime Data Protocol (TRDP) Message Data
 17234	integrius-stp	Integrius Secure Tunnel Protocol
 17235	ssh-mgmt	SSH Tectia Manager
@@ -5595,7 +5595,7 @@
 20005	openwebnet	OpenWebNet protocol for electric network
 20013	ss-idi	Samsung Interdevice Interaction
 20014	opendeploy	OpenDeploy Listener
-20034	nburn-id	NetBurner ID Port IANA assigned this well-formed service name as a replacement f
+20034	nburn-id	NetBurner ID Port
 20046	tmophl7mts	TMOP HL7 Message Transfer Service
 20048	mountd	NFS mount protocol
 20049	nfsrdma	Network File System (NFS) over RDMA
@@ -5671,11 +5671,11 @@
 24249	vista-4gl	Vista 4GL
 24321	ild	Isolv Local Directory
 24323	vrmg-ip	Verimag mobile class protocol over TCP
-24386	intel-rci	Intel RCI IANA assigned this well-formed service name as a replacement for "inte
+24386	intel-rci	Intel RCI
 24465	tonidods	Tonido Domain Server
 24554	binkp	BINKP
 24577	bilobit	bilobit Service
-24666	sdtvwcam	Service used by SmarDTV to communicate between a CAM and a second screen applica
+24666	sdtvwcam	Service used by SmarDTV to communicate between a CAM and a second screen...
 24676	canditv	Canditv Message Service
 24677	flashfiler	FlashFiler
 24678	proactivate	Turbopower Proactivate
@@ -5737,7 +5737,7 @@
 30100	rwp	Remote Window Protocol
 30260	kingdomsonline	Kingdoms Online (CraigAvenue)
 30400	gs-realtime	GroundStar RealTime System
-30939	dilithium3	Persistent peer-to-peer connections for block propagation, transaction relay, an
+30939	dilithium3	Persistent peer-to-peer connections for block propagation, transaction relay...
 30999	ovobs	OpenView Service Desk Client
 31016	ka-sddp	Kollective Agent Secure Distributed Delivery Protocol
 31020	autotrac-acp	Autotrac ACP 245
@@ -5746,10 +5746,10 @@
 31416	xqosd	XQoS network monitor
 31457	tetrinet	TetriNET Protocol
 31620	lm-mon	lm mon
-31685	dsx-monitor	DS Expert Monitor IANA assigned this well-formed service name as a replacement f
+31685	dsx-monitor	DS Expert Monitor
 31765	gamesmith-port	GameSmith Port
-31948	iceedcp-tx	Embedded Device Configuration Protocol TX IANA assigned this well-formed service
-31949	iceedcp-rx	Embedded Device Configuration Protocol RX IANA assigned this well-formed service
+31948	iceedcp-tx	Embedded Device Configuration Protocol TX
+31949	iceedcp-rx	Embedded Device Configuration Protocol RX
 32034	iracinghelper	iRacing helper service
 32249	t1distproc60	T1 Distributed Processor
 32400	plex	Plex multimedia
@@ -5816,7 +5816,7 @@
 38202	fairview	Fairview Message Service
 38203	agpolicy	AppGate Policy Server
 38638	psqlmws	Premier SQL Middleware Server
-38800	sruth	Sruth is a service for the distribution of routinely- generated but arbitrary fi
+38800	sruth	Sruth is a service for the distribution of routinely- generated but arbitrary...
 38865	secrmmsafecopya	Security approval process for use of the secRMM SafeCopy program
 39063	vroa	Children's hearing test/Telemedicine
 39681	turbonote-1	TurboNote Default Port
@@ -5852,7 +5852,7 @@
 44444	cognex-dataman	Cognex DataMan Management Protocol
 44445	acronis-backup	Acronis Backup Gateway service port
 44553	rbr-debug	REALbasic Remote Debug
-44818	EtherNet-IP-2	EtherNet/IP messaging IANA assigned this well-formed service name as a replaceme
+44818	EtherNet-IP-2	EtherNet/IP messaging
 44900	m3da	M3DA is used for efficient machine-to-machine communications
 45000	asmp	Nuance AutoStore Status Monitoring Protocol (data transfer)
 45001	asmps	Nuance AutoStore Status Monitoring Protocol (secure data transfer)
@@ -5866,7 +5866,7 @@
 45825	qdb2service	Qpuncture Data Access Service
 45966	ssr-servermgr	SSRServerMgr
 46336	inedo	Listen port used for Inedo agent communication
-46998	spremotetablet	Connection between a desktop computer or server and a signature tablet to captur
+46998	spremotetablet	Connection between a desktop computer or server and a signature tablet to...
 46999	mediabox	MediaBox Server
 47000	mbus	Message Bus
 47001	winrm	Windows Remote Management Service
