@@ -62,7 +62,7 @@ It asks before each of the last steps, so you can look around first. Like `scrip
 | --- | --- |
 | `--yes` | do the whole round without questions |
 | `--no-desktop` | leave out the desktop viewer |
-| `--analyzers` | also build and use the example of [an analyzer of your own](src/Analyzers/3rdParty/README.md) |
+| `--analyzers` | also build and use the [analyzers in `3rdParty`](src/Analyzers/3rdParty/README.md): the example, and two that find names of secrets in Azure and AWS vaults |
 
 Its findings go in this deployment, so it stops when there are findings of other computers already. It ends with the command that deletes everything again. [More about the demo](docs/docker.md#try-it-with-made-up-credentials).
 
@@ -251,8 +251,6 @@ A Linux target can also run it in a container: see [Gatherers](docs/docker.md#ga
 | 2 | Something in the command, the config or the folder is missing or wrong |
 | 3 | The public key is too small, or not the one that was expected |
 | 4 | The bundle was written, but not sent; or the intake refused the question whether this computer may send, and nothing was gathered |
-| 5 | `az` is not installed, and a Key Vault was asked for |
-| 6 | The bundle was written, but some vault or secret couldn't be read |
 | 7 | The intake is on the internet, or `--out` is on another computer. Nothing was gathered |
 | 8 | The built-in config was changed. Nothing was gathered |
 | 9 | This computer isn't allowed yet or the intake is too busy (nothing was gathered), or the intake holds the bundle |
@@ -358,7 +356,7 @@ Link the hosts that run the same sites, and rekey tells you when a setting has a
   In WSL the gatherer reads those of the Windows around it, under `/mnt/c/Windows`. IIS's list of sites may need WSL to be started from a terminal that runs as administrator: when it can't be read, the bundle says so and sites are matched by folder. On a Linux that only has a copy or a share of a site, a missing key counts as unknown, and nothing is said about that site.
   You get a warning when a site's keys or algorithms aren't the same on every host. Keys that ASP.NET makes always differ, so a site that relies on them on several hosts gets one too; a site with its own `machineKey` doesn't.
   The same site is found by its folder, then by its IIS name when the folders differ, never by site number. A site that only one host has isn't compared, nor are ASP.NET Core sites and those without a `system.web` section. A credential's details say which sites use a machine key.
-* **What isn't:** a setting that a host doesn't have, settings without a secret (or a connection string where only the server or login differs), Key Vault secrets, whole login files, and settings marked `false_positive` on all hosts.
+* **What isn't:** a setting that a host doesn't have, settings without a secret (or a connection string where only the server or login differs), names of secrets in vaults, whole login files, and settings marked `false_positive` on all hosts.
 * Farms belong to the project: an export takes them along, and a new project starts without.
 
 ```sh
@@ -368,24 +366,18 @@ rekey farm list                    # the farms, and what differs
 rekey farm unlink web03
 ```
 
-## Azure Key Vault
+## Secrets in Azure and AWS vaults
 
-The gatherer can read Key Vault secrets through the Azure CLI, using the sign-in `az` already has (`az login`, a service principal or a managed identity). It never handles Azure credentials itself.
+A config file often only names a secret that is kept in Azure Key Vault, AWS Secrets Manager or AWS Parameter Store. Rekey can find those names and follow when the secret behind them was changed. **It never reads the secret itself**, only names, versions and dates.
 
-```sh
-az login
-rekey-scan --config gatherer.json --key-vault myvault --key-vault othervault    # or --public-key ...
-rekey-scan --config gatherer.json --all-key-vaults --azure-subscription "Production"
-```
-
-* With `--key-vault` or `--all-key-vaults` and no `--root`, only the vaults are read. Add `--root` to scan files in the same run.
-* The account needs permission to list and get secrets. The current version of each enabled secret is read; disabled secrets and older versions are not. Each read shows up in the vault's own logs.
-* Only hashes of the values go into the bundle. A key found in a config file and in a vault is treated as one only when the setting name, login or server matches too.
-* [Exit code](#exit-codes-of-the-gatherer) 5: `az` is not installed. 6: the bundle was written, but some vault or secret could not be read (the reasons are printed and stored).
+* The gatherer finds the names when you add the analyzers `AzureVaults` and `AwsVaults` from [`src/Analyzers/3rdParty`](src/Analyzers/3rdParty/README.md). It doesn't contact a cloud.
+* Looking them up needs [Rekey in Docker](docs/docker.md#secrets-in-cloud-vaults): two containers do it, one for each cloud, with your own sign-in. Nothing else in Rekey can reach a vault.
+* In the details of a credential, **In a vault** shows the version and since when. You can also link a secret found in a file to the item where it is kept. Rekey suggests items with the same name.
+* A newer version marks a name in a vault as `rotated`. For a secret in a file you decide, because the file may still have the old one.
 
 ## Detecting rotated secrets
 
-Run the gatherer again and ingest the new bundle. Each place (file and setting, or vault secret) is compared with the previous gather of the same place:
+Run the gatherer again and ingest the new bundle. Each place (file and setting) is compared with the previous gather of the same place:
 
 | What the new gather shows | The credential becomes |
 |---|---|
@@ -397,7 +389,7 @@ Run the gatherer again and ingest the new bundle. Each place (file and setting, 
 * The new value gets no entry in the list and isn't counted. Its hash is stored, so that the next change is noticed; the credential's **Value changes** lead to it, and the status filter `current` lists such values.
 * A new value that was already known as another finding keeps that entry, and still needs rotation.
 * The comparison happens at ingest. Gatherers leave no secrets or hashes behind on the target.
-* A Key Vault secret whose new value was read by a different machine than the old one becomes `in_progress` until you confirm it.
+* A secret in a cloud vault isn't read, so a scan can't tell that it changed. [Rekey asks the vault for the date instead](#secrets-in-azure-and-aws-vaults).
 * A different server or login is a repointed setting, not a rotation. A setting that was deleted is not treated as rotated either.
 * The details panel lists **Value changes**, and each status change is in the history. Statuses `false_positive` and `accepted_risk` are never overridden. `not_exposed` comes from [the hosts](#compromised-hosts-what-needs-rotation).
 * A changed setting shows that the new value is deployed, not that the old one was disabled. Check that at the server or provider.
@@ -438,10 +430,8 @@ sudo sh ./remediate-lin01-5.sh --apply
   `--any-host` skips that, for example after a rename.
 * **User secrets** of the account running the script are set with `dotnet user-secrets set --id <id>`. That command writes the file again
   with flat keys and without comments. Another account's, or without the .NET SDK, the file itself is edited.
-* **Azure Key Vault** secrets get one script for all vaults, to run on any computer with `az`. It uses the session `az` has, or runs
-  `az login` once, then `az keyvault secret set` for each. Vault names can't contain `:`, so `Smtp:Password` is `Smtp--Password` there.
-  Content type and tags are kept; an expiry date is not, and the script says so. The old version stays in the vault until you disable it.
-* **By hand:** encrypted config sections, private keys, archives, certificates in a vault, and secrets that couldn't be read. The script lists those on its host with
+* **Secrets in a cloud vault** aren't changed by a script. It says which vault and which secret; change it there, then press **Check again** in a viewer.
+* **By hand:** encrypted config sections, private keys, archives, secrets in a cloud vault, and secrets that couldn't be read. The script lists those on its host with
   what to do, a `cd` to the folder, and commands for the editors it finds there, such as `code`, Notepad++, `nano` or `vim`. It opens nothing itself.
   For an SSH key it shows each step with the commands: make a new pair, find where the old one is trusted, let the new one in, try it, swap the files, and take the old one out. It names the scanned servers that [trust the key](#who-trusts-an-ssh-key), with a command for each. A server's own host key has its own steps.
 
@@ -487,7 +477,7 @@ It runs `rekey setup` with the same names and ports, puts the settings back, and
 Each analyzer finds credentials in one kind of file and knows only `Rekey.Core`, not the other analyzers or the rest of the gatherer. The ones it
 comes with are separate projects (`src/Analyzers/Rekey.Analyzers.*`), and MEF (`System.Composition`) loads them the same way as any you add.
 
-**To make Rekey understand your own way of doing things**, such as a config format only your company has, write an analyzer. You don't change Rekey's code for that: [`src/Analyzers/3rdParty`](src/Analyzers/3rdParty/README.md) is the place for analyzers of your own, with an example that has a test.
+**To make Rekey understand your own way of doing things**, such as a config format only your company has, write an analyzer. You don't change Rekey's code for that: [`src/Analyzers/3rdParty`](src/Analyzers/3rdParty/README.md) is the place for analyzers of your own, with an example that has a test and two that are ready to use, for Azure and AWS vaults.
 Rekey tests and builds yours separately. A gatherer never includes that folder by itself: only the finished DLLs of what you add go into the next one you build. With Docker, `scripts/docker-up.sh --analyzers` starts the container that does so; see [Your own analyzers](docs/docker.md#your-own-analyzers).
 An analyzer is a public class that implements `IFileAnalyzer`, in a class library that references `Rekey.Core`. It needs no attributes:
 
@@ -683,7 +673,7 @@ The [security plan](docs/security-plan.md) has the threat model, every protectio
 ```
 src/Rekey.Core             models, scanner, bundle encryption, what analyzers build on
 src/Analyzers/             one project per analyzer that comes with Rekey
-src/Analyzers/3rdParty/    analyzers of your own, and an example to start from; not in a gatherer until you add them
+src/Analyzers/3rdParty/    analyzers of your own, an example to start from, and two for cloud vaults; not in a gatherer until you add them
 src/Rekey.Store            Dapper storage: SQLite/SQLCipher, PostgreSQL, SQL Server; linking; remediation scripts
 src/Rekey.Gatherer         the gatherer (rekey-scan)
 src/Rekey.Tool             rekey (CLI, setup, HTTPS intake, API, gatherer builder, Blazor web viewer)

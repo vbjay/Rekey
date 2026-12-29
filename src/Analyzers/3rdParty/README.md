@@ -6,6 +6,11 @@ An analyzer finds credentials in one kind of file. Rekey has some for common fil
 | --- | --- |
 | `Acme.Analyzers` | An example. `AcmeLoginAnalyzer` reads `*.acmelogin`, a made-up kind of file with a login on each line. |
 | `Acme.Analyzers.Tests` | Its tests, with made-up passwords. |
+| `AzureVaults` | Ready to use. Finds the names of Azure Key Vaults, and of secrets in them. |
+| `AwsVaults` | Ready to use. Finds the names of secrets in AWS Secrets Manager and Parameter Store. |
+| `AzureVaults.Tests`, `AwsVaults.Tests` | Their tests. |
+
+`AzureVaults` and `AwsVaults` only read names in files. They never contact a cloud. Someone can then [look up in a viewer](../../../docs/docker.md#secrets-in-cloud-vaults) when such a secret was last changed.
 
 ## See it work first
 
@@ -15,7 +20,7 @@ In Rekey's source folder, on Linux or in WSL with Docker:
 bash scripts/demo.sh --analyzers
 ```
 
-This builds the example as it is and runs the [demo](../../../docs/docker.md#try-it-with-made-up-credentials) with it, on made-up servers. Look in the viewers for the login in `sync/nightly.acmelogin`: only the example finds it. It also works with your own version of it, to see that it builds and loads.
+This builds the projects here as they are and runs the [demo](../../../docs/docker.md#try-it-with-made-up-credentials) with them, on made-up servers. Look in the viewers for what is in `sync/nightly.acmelogin`, `cloud/azure-settings.json` and `cloud/aws.env`: without `--analyzers` nothing is found in those files. It also works with your own version, to see that it builds and loads.
 
 ## Make one
 
@@ -24,7 +29,10 @@ This builds the example as it is and runs the [demo](../../../docs/docker.md#try
    * `Name`: short, and different from every other analyzer's. It is stored with each finding.
    * `CanAnalyze(path)`: whether this file is yours, by its name. It is asked for every file, so keep it quick.
    * `Analyze(context)`: gives a `Finding` for each credential in `context.Content`.
+   * `RunsAlongside`: set it to true when you look for something else in files that Rekey's own analyzers read too. Yours is then asked about every text file and only adds to what they find. `AzureVaults` does this.
 3. Change the tests. Use only made-up passwords.
+
+**Tests always run.** When you add a project, its tests run first, and it isn't added when one fails. In Rekey's source folder `dotnet test` runs those of every project listed in `Rekey.slnx`; add yours there too.
 
 More projects can go beside these, each in a folder of its own. The tests of `Your.Analyzers` are in `Your.Analyzers.Tests`, and run before it is added.
 

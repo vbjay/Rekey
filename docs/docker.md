@@ -47,15 +47,35 @@ scripts/docker-up.sh           # build, set up, start, and show the links
 scripts/docker-up.sh --open    # open the web viewer, the log viewer and the desktop viewer, then show the links
 scripts/docker-up.sh -i        # show the links, then stay in this terminal and take commands (--interactive)
 scripts/docker-up.sh --analyzers   # also start the container that builds analyzers of your own
+scripts/docker-up.sh --azure --aws # also start the containers that look up when secrets in cloud vaults changed; one of the two is fine too
 ```
 
-With `-i` the terminal works like the window of `rekey serve`: it shows what the intake, the API and the web viewer report, and you can type `gui`, `gui desktop`, `logs`, `analyzers`, `analyzers add`, `api help` or `?` whenever you like. `exit` leaves
+With `-i` the terminal works like the window of `rekey serve`: it shows what the intake, the API and the web viewer report, and you can type `gui`, `gui desktop`, `logs`, `analyzers`, `analyzers add`, `azure`, `azure sign-in`, `api help` or `?` whenever you like. `exit` leaves
 everything running in the background. Ctrl+C stops the containers; keys and findings stay. `-i` and `--open` can be used together.
 
 The first run takes some minutes: it builds the images and makes a default gatherer. It creates new keys, secrets and config in the Docker volume `rekey_config`, a PostgreSQL database in Docker, and an intake that only this
 computer can reach. **[Back up the keys](#backup-and-restore) now**; without them nothing can be decrypted.
 
-By hand it is `docker compose up -d --build`, then `docker compose exec intake get-viewer` for the links. Run `docker compose` in the source folder; `docker-up.sh` writes the ports and other settings to `.env` there.
+Use `docker compose` for everything else, such as `docker compose stop` and `docker compose logs`. Run it in the source folder; `docker-up.sh` writes the ports and other settings to `.env` there.
+
+### Why not just `docker compose up`?
+
+`docker compose up` only starts containers from the images that are on your computer already. It doesn't prepare anything around them. **Always start Rekey with `scripts/docker-up.sh`**: it does that work, then runs `docker compose up` itself.
+
+| | `scripts/docker-up.sh` | `docker compose up -d` |
+|---|---|---|
+| Encrypts the volumes of a new deployment | yes | **no**, and they can't be encrypted afterwards |
+| Opens the encrypted disk and gives setup the unlock key | yes | no: after a restart of the computer or WSL it works only when the disk's own service has opened it |
+| Builds the images again when Rekey's source changed | yes | no: it goes on with the old ones. `--build` does this part |
+| Looks for newer Seq and PostgreSQL, once a day | yes | yes: these two run as they are, so Compose can see to them |
+| Looks for newer .NET images, once a day, and builds on them | yes | **no**: Compose doesn't look at what your own images are built on, so they miss security fixes |
+| The same for the Azure and AWS tools, when you use them | yes, with `--azure` or `--aws` | **no** |
+| Starts the analyzers, Azure and AWS containers | with `--analyzers`, `--azure`, `--aws` | no: it stops them when they are running |
+| Goes on when you are offline and it is time to look | yes | no: it stops with an error, unless you add `--pull never` |
+| Records who runs it and on which computer | yes | no |
+| Writes the lists of what is in the images (SBOM) | yes | no |
+
+Plain `docker compose up -d` is right in one case: with [published images](#publishing-the-image), where there is no source code to build and no script. Your volumes are then not encrypted.
 
 To have the keys and config in a folder instead, put `REKEY_DIR=/opt/rekey` in front of the scripts. That folder then gets its own `docker-compose.yml` and `.env`, and you run `docker compose` there.
 
@@ -88,7 +108,8 @@ This starts everything, opens the desktop viewer, and shows the links of the web
 | `--yes` | Asks nothing and does the whole round. |
 | `--no-approve` | Waits until you allow the three servers in a viewer. Otherwise it allows them itself. |
 | `--no-desktop` | Doesn't open the desktop viewer. |
-| `--analyzers` | Also builds the example of [an analyzer of your own](#your-own-analyzers) and puts it in the demo's gatherer. Only that one finds the login in `sync/nightly.acmelogin`, on `demo-1` and `demo-2`. |
+| `--analyzers` | Also builds the example of [an analyzer of your own](#your-own-analyzers) and the two that find [secrets in cloud vaults](#secrets-in-cloud-vaults), and puts them in the demo's gatherer. Without it nothing is found in `sync/nightly.acmelogin`, `cloud/azure-settings.json` and `cloud/aws.env` on `demo-1` and `demo-2`; with it, each file has its finding. That shows that the analyzers in `3rdParty` work. |
+| `--azure`, `--aws` | Also starts the containers that look into vaults. The demo's vaults don't exist, so a lookup finds nothing. |
 | `--mix` | Runs even when the project has findings of other computers. |
 
 While it waits for your answer, you can look at the files on a server from another window:
@@ -98,7 +119,7 @@ docker exec rekey-demo-2 cat /srv/samples/intranet/web.config
 ```
 
 * Each server sees only its own folder. None of the demo's containers has a way out to the internet.
-* The servers, their image and files, the gatherer, its upload token and their places on the list of allowed hosts are gone when it ends, and the example analyzer is taken off the list again unless you had added it. The findings and the web farm stay until `docker compose down -v`, which deletes all data of this deployment; the next demo then starts with an empty database.
+* The servers, their image and files, the gatherer, its upload token and their places on the list of allowed hosts are gone when it ends, and the analyzers from `3rdParty` are taken off the list again unless you had added it. The findings and the web farm stay until `docker compose down -v`, which deletes all data of this deployment; the next demo then starts with an empty database.
 * It stops when the project already has findings of other computers, because made-up ones would get lost among them.
 * Before you scan your own computers, start an empty project: `docker compose exec intake rekey project new`, or the project panel in the viewers.
 
@@ -112,6 +133,8 @@ flowchart LR
   DW["Desktop viewer<br/>outside Docker (optional),<br/>such as in Windows"]
   AF["src/Analyzers/3rdParty<br/>on this computer"]
   NU["NuGet servers<br/>you allow"]
+  AZ["Azure<br/>sign-in and Key Vault"]
+  AM["AWS<br/>sign-in and vaults"]
 
   subgraph Docker
     subgraph SC["setup container<br/>image: rekey/intake"]
@@ -131,6 +154,18 @@ flowchart LR
     end
     subgraph NC["nuget-gate container<br/>image: rekey/analyzers"]
       NG["Firewall (optional)<br/>NuGet servers only"]
+    end
+    subgraph ZC["azure container<br/>image: rekey/azure"]
+      Z["Azure lookup (optional)<br/>names, versions, dates<br/>has your sign-in,<br/>no keys, no volume"]
+    end
+    subgraph ZG["azure-gate container<br/>image: rekey/azure"]
+      Z2["Firewall (optional)<br/>Azure only"]
+    end
+    subgraph MC["aws container<br/>image: rekey/aws"]
+      M["AWS lookup (optional)<br/>names, versions, dates<br/>has your sign-in,<br/>no keys, no volume"]
+    end
+    subgraph MG["aws-gate container<br/>image: rekey/aws"]
+      M2["Firewall (optional)<br/>AWS only"]
     end
     subgraph SG["setup-gatherer container<br/>image: rekey/intake"]
       S2["last step of setup:<br/>the default gatherer,<br/>then stops"]
@@ -175,18 +210,24 @@ flowchart LR
   A <-.->|"a name in,<br/>finished DLLs back"| X
   X -.->|"asks for packages"| NG
   NG -.->|"HTTPS"| NU
+  A <-.->|"a name in,<br/>version and date back"| Z
+  Z -.-> Z2
+  Z2 -.->|"HTTPS"| AZ
+  A <-.->|"a name in,<br/>version and date back"| M
+  M -.-> M2
+  M2 -.->|"HTTPS"| AM
 
   classDef program fill:#1d4ed8,stroke:#93c5fd,color:#ffffff
   classDef viewer fill:#047857,stroke:#6ee7b7,color:#ffffff
   classDef storage fill:#b45309,stroke:#fcd34d,color:#ffffff
   classDef outside fill:#4b5563,stroke:#d1d5db,color:#ffffff
-  class S,S2,I,A,GB,NG,P,Q,X program
+  class S,S2,I,A,GB,NG,P,Q,X,Z,Z2,M,M2 program
   class W,DV,DW viewer
   class CV,PV,SV storage
-  class G,B,AF,NU outside
+  class G,B,AF,NU,AZ,AM outside
 ```
 
-The ports are the defaults; [you can choose others](#ports-and-settings). Blue is a program and green a viewer, most inside a container of their own. Orange is storage on disk, and gray is what is outside Docker. Thin arrows are connections; thick arrows read or write files. The dotted ones are optional: see [Viewers](#viewers) and [Your own analyzers](#your-own-analyzers).
+The ports are the defaults; [you can choose others](#ports-and-settings). Blue is a program and green a viewer, most inside a container of their own. Orange is storage on disk, and gray is what is outside Docker. Thin arrows are connections; thick arrows read or write files. The dotted ones are optional: see [Viewers](#viewers), [Your own analyzers](#your-own-analyzers) and [Secrets in cloud vaults](#secrets-in-cloud-vaults).
 
 **The database, step by step:** the image `postgres:19-alpine` holds only the PostgreSQL 19 program. The `db` container runs that program, which serves the database `rekey`. The intake and the API ask it over the network and never
 touch its files. The viewers never ask it: they ask the API. It keeps those files in the volume `rekey_pgdata`. So the image can be updated and the container removed, and the findings stay. Seq works the same way: program from the image `datalust/seq`, files in `rekey_seqdata`.
@@ -213,7 +254,7 @@ flowchart LR
   class db,seq,builder,intake,api,web program
 ```
 
-Purple runs once and stops, blue keeps running. The dotted arrow isn't a dependency: `seq-key` itself waits up to 90 seconds for Seq. Not drawn: what follows from other arrows, and `analyzers` with its firewall `nuget-gate`, which no other container waits for. The builder comes after setup because it logs to Seq with the key that setup makes. That is why the default gatherer is setup's last step, in a container of its own. Nothing waits for that build, which takes a minute or two.
+Purple runs once and stops, blue keeps running. The dotted arrow isn't a dependency: `seq-key` itself waits up to 90 seconds for Seq. Not drawn: what follows from other arrows, and `analyzers`, `azure` and `aws`, each with its firewall, which no other container waits for. The builder comes after setup because it logs to Seq with the key that setup makes. That is why the default gatherer is setup's last step, in a container of its own. Nothing waits for that build, which takes a minute or two.
 These are plain `depends_on` lines in `docker-compose.yml`: when a part fails, what depends on it doesn't start, and `docker compose ps -a` shows which part it was.
 
 **How a gatherer is built:** the API signs the config and sends it to the builder, with the DLLs of the analyzers you added. The builder compiles a program with that inside, sends it back and deletes its copy. The API saves it in the volume. The builder does one build at a time; the next one waits.
@@ -228,6 +269,8 @@ Not drawn: `seq-key`, which keys and settings each part reads, and that `db`, `s
 | `builder` | always | Compiles gatherers: of the containers that keep running, the only one with the .NET SDK. It has no port on this computer and no way out. |
 | `analyzers` | when you ask for it | Tests and builds [analyzers of your own](#your-own-analyzers) when the API asks. Nothing waits for it. It has nothing of the deployment: no key, no volume, no database. Its only way out is `nuget-gate`. |
 | `nuget-gate` | with `analyzers` | The firewall of `analyzers`: connects only to the NuGet servers in `REKEY_NUGET_HOSTS`, and refuses everything else. |
+| `azure`, `aws` | when you ask for it | Look up names, versions and dates in [cloud vaults](#secrets-in-cloud-vaults) when the API asks, never a value. The only containers with your sign-in there. They have nothing of the deployment. |
+| `azure-gate`, `aws-gate` | with `azure`, `aws` | The firewall of each: connects only to that cloud's addresses for signing in and for vaults, and refuses everything else. |
 | `setup-gatherer` | once per start | The last step of setup: has the builder make the default gatherer when there is none. |
 | `web` | always | The web viewer. It idles with `INTAKE_GUI=none`. |
 | `seq` | always, unless turned off | [Seq](https://datalust.co/seq), to search logs and traces. |
@@ -278,17 +321,17 @@ To change ports, database or names of an existing deployment, run setup again wi
 
 ```sh
 scripts/setup.sh --port 9543 --gui-port 9544 --seq-port 9545 --api-port 9546
-docker compose up -d --force-recreate
+scripts/docker-up.sh --force-recreate
 ```
 
 Gatherers have the intake's address and port inside. Build them again after changing either.
 
-To choose everything before the first run, build the images and run setup yourself:
+To choose more than that, start once with the defaults, then run setup with your choices and start again:
 
 ```sh
-docker compose build intake builder
+scripts/docker-up.sh
 scripts/setup.sh --provider Sqlite --public-host intake.example.com --dns-suffix corp.example.com
-docker compose up -d
+scripts/docker-up.sh --force-recreate
 ```
 
 Add `--no-timestamp` if the gatherers must not contact the [public time servers](security-plan.md#on-the-target-machine), which get hashes only. It works on an existing deployment too.
@@ -445,7 +488,7 @@ A default deployment answers to `localhost`. For other servers, give it the name
 
 ```sh
 scripts/setup.sh --public-host intake.example.com
-docker compose up -d --force-recreate
+scripts/docker-up.sh --force-recreate
 ```
 
 The name must lead to a private address, and port 8543 must be open in this computer's firewall for those servers only. Never publish it to the internet: the intake refuses internet addresses, but behind
@@ -486,8 +529,8 @@ docker run --rm --network host --cap-drop ALL --cap-add DAC_READ_SEARCH -v /etc/
   rekey/gatherer --config=/config/gatherer.json --root=/scan --host-name=$(hostname) --out=/out/$(hostname).credbundle
 ```
 
-`docker-up.sh` passes on your user name and this computer's full name, which new gatherers and received bundles record. With plain `docker compose up`, set `REKEY_HOST_USER` and `REKEY_HOST_NAME`
-yourself, or the container's own made-up names are recorded.
+`docker-up.sh` passes on your user name and this computer's full name, which new gatherers and received bundles record. Plain `docker compose up` doesn't: the container's own made-up names are then recorded,
+unless you set `REKEY_HOST_USER` and `REKEY_HOST_NAME` yourself.
 
 ### Your own analyzers
 
@@ -524,6 +567,7 @@ flowchart LR
 4. Build the gatherer again: **Build gatherer** in the same panel. Gatherers built before stay as they are.
 
 * **An added analyzer runs on every scanned computer** with the gatherer's rights, usually administrator. Add only code you trust.
+* `AzureVaults` and `AwsVaults` in that folder are ready to add: they find [references to cloud vaults](#secrets-in-cloud-vaults).
 * When a project's tests fail, it isn't added, and the viewer says which test.
 * After a change to the source, the viewers show *added, and its source changed since*. Build it again to use the change.
 * The container runs until the next `scripts/docker-up.sh` or `docker compose up` without `--analyzers`. What you added stays.
@@ -553,6 +597,57 @@ scripts/docker-up.sh --analyzers
 * Only the step that downloads packages gets the login. The tests and the build of a project don't, and can't read it from the program that has it. For that, Rekey reads the packages and versions from the project file as text: with a login, give the versions there, not in a variable.
 * Some servers send downloads on to another name, such as Azure DevOps and GitHub Packages. `docker compose logs nuget-gate` shows it as refused; add it to `REKEY_NUGET_HOSTS` in `.env`.
 * **What an analyzer logs** is shown by the gatherer, goes along in the bundle and ends up in [Seq](#logs-and-traces): search for `Analyzer = 'acme-login'`.
+
+### Secrets in cloud vaults
+
+Config files often don't have the secret itself, but the name of one in Azure Key Vault, AWS Secrets Manager or AWS Parameter Store. When it leaked, it has to be changed there. Rekey can tell you which ones, and follow whether they were changed.
+
+**It never reads a secret in a vault.** It sees names, versions and dates.
+
+```mermaid
+flowchart LR
+  F["config file on a server<br/>names a secret in a vault"] -->|"gatherer with<br/>AzureVaults or AwsVaults"| R["finding:<br/>the name only"]
+  R --> V["you press Look it up<br/>in a viewer"]
+  V --> A["API"]
+  A -->|"name"| C["azure or aws container<br/>has your sign-in"]
+  C -->|"through its firewall"| K["cloud vault"]
+  C -->|"version and date"| A
+
+  classDef step fill:#1d4ed8,stroke:#93c5fd,color:#ffffff
+  classDef you fill:#047857,stroke:#6ee7b7,color:#ffffff
+  classDef outside fill:#4b5563,stroke:#d1d5db,color:#ffffff
+  class R,A,C step
+  class V you
+  class F,K outside
+```
+
+1. Start the containers you need, and the one that builds analyzers:
+
+   ```sh
+   scripts/docker-up.sh --analyzers --azure --aws
+   ```
+
+2. Add the analyzers `AzureVaults`, `AwsVaults` or both in a viewer (**Get gatherer** > **Extra analyzers**), and build the gatherer again. They only read the names in files. The gatherer never contacts a cloud.
+3. Sign in. The command shows an address and a code; you open that address in your own browser, on any computer:
+
+   ```sh
+   docker compose exec azure sign-in      # add --tenant example.com for a certain tenant
+   docker compose exec aws sign-in        # asks for your start URL and region the first time
+   ```
+
+4. Open a finding in a viewer. Under **In a vault**, press **Look it up**. **Check again** later shows whether there is a newer version.
+
+| Finding | When the vault has a version made after it needed rotation |
+|---|---|
+| The name of a secret in a vault | It becomes `rotated`, with the version and date in its history. |
+| A secret in a file that you linked to an item in a vault | The details say so. You set the status, because the file may still have the old value. |
+
+* **To link a secret in a file**, press **Pick the secret in a vault**, choose the kind of vault, give the vault's name (Azure) or the region (AWS), and press **List**. Names like the setting's come first, with a star. Rekey knows that `Stripe:ApiKey` is `Stripe--ApiKey` in Key Vault, where `:` isn't allowed, and often `/shop/Stripe/ApiKey` in Parameter Store.
+* **A new version isn't proof of a new value.** Someone can save the same value again. Rekey can't see that, because it doesn't read values.
+* **Use an account that may only list.** In Azure that is the role *Key Vault Reader*, which can't read values. In AWS allow only `secretsmanager:ListSecrets`, `secretsmanager:ListSecretVersionIds` and `ssm:DescribeParameters`. Then a stolen sign-in can't read a secret either.
+* **The sign-in is only in that container's memory.** The API and the viewers never see it. It is gone when the container stops, also at the next `scripts/docker-up.sh` without `--azure` or `--aws`: sign in again then. `docker compose exec azure sign-out` ends it earlier, and `signed-in` shows who it is.
+* `docker compose logs azure-gate` and `aws-gate` show what was connected to and what was refused.
+* Azure's and AWS's separate clouds for governments and China aren't supported.
 
 ## Viewers
 
@@ -590,7 +685,7 @@ docker compose exec intake rekey api-token list
 docker compose exec intake rekey api-token revoke laptop        # works at once
 ```
 
-If you revoke `web` or `desktop` itself, run `scripts/setup.sh` and `docker compose up -d --force-recreate` for new ones.
+If you revoke `web` or `desktop` itself, run `scripts/setup.sh` and `scripts/docker-up.sh --force-recreate` for new ones.
 
 **Antivirus that opens HTTPS**, such as Avast's Web Shield, puts its own certificate in place of the API's. The viewer accepts that only when all of this holds: the API is on this computer, an administrator of this computer installed what
 the certificate was made with, and the API proved that it has the key of the certificate named in the config. The token is sent only after that proof. The viewer then shows **read along by ...** at the top, because such a program can read what the viewer shows.
@@ -675,8 +770,8 @@ An existing deployment keeps its database. Running setup with another `--provide
 In the source folder, or in the folder of `REKEY_DIR`:
 
 ```sh
+scripts/docker-up.sh                   # start, in the source folder (REKEY_DIR=<folder> before it for a deployment in a folder)
 docker compose ps                      # what is running
-docker compose up -d                   # start
 docker compose stop                    # stop, keep everything
 docker compose restart intake api      # after editing config/intake.json
 docker compose down                    # remove the containers; your data stays
@@ -698,19 +793,20 @@ docker compose exec intake mv /inbox/site-a.part /inbox/site-a.credbundle
 
 ## Updating
 
-After getting new source code, run `scripts/docker-up.sh` again. It rebuilds the images and restarts what changed. By hand: `docker compose up -d --build`.
+After getting new source code, run `scripts/docker-up.sh` again. It rebuilds the images and restarts what changed. [Plain `docker compose up` doesn't](#why-not-just-docker-compose-up).
 
 Newer versions of all the images are looked for once a day, when you start something:
 
 | Image | Looked for by |
 |---|---|
-| Seq (`datalust/seq:latest`) and PostgreSQL (`postgres:19-alpine`) | `docker compose up` |
-| .NET 10 SDK and runtime, which the images here are built on | `scripts/docker-up.sh` and `scripts/desktop-wsl.sh`; by hand `docker compose build --pull` |
+| Seq (`datalust/seq:latest`) and PostgreSQL (`postgres:19-alpine`) | `scripts/docker-up.sh`; plain `docker compose up` too |
+| .NET 10 SDK and runtime, which the images here are built on | `scripts/docker-up.sh` and `scripts/desktop-wsl.sh` only |
+| The tools of Azure (`mcr.microsoft.com/azure-cli:latest`) and AWS (`amazon/aws-cli:latest`), which `rekey/azure` and `rekey/aws` are built on | `scripts/docker-up.sh --azure` and `--aws` only |
 | [Syft](#whats-inside-the-images-sbom) (`anchore/syft:latest`), which lists what is in the images | the same two scripts |
 
 Containers that keep running aren't changed until the next start.
 
-`up` looks for the newest Seq and the newest PostgreSQL 19 once a day (`pull_policy: daily`), and restarts them when there is one. To look right now, use `docker compose up -d --pull always`. When that look is due and you are offline, plain `up` stops with an error: add `--pull never`. `scripts/docker-up.sh` does that by itself.
+Seq and PostgreSQL run as they are, so Compose looks for newer ones itself (`pull_policy: daily`). The others are what Rekey's own images are built on. Compose doesn't look at those: with plain `docker compose up`, Rekey goes on with the .NET it was built with. To look for a newer Seq and PostgreSQL right now, use `scripts/docker-up.sh --pull always`.
 
 Build gatherers again when you want them to have the new version too.
 
@@ -895,7 +991,7 @@ docker compose cp intake:/gatherers ./new-gatherers           # to copy to your 
 * The script is a list of `rekey` commands without keys, passwords, tokens or findings. It does name your hosts and folders.
 * **Setup makes new keys**, so gatherers from before stop working and earlier bundles can't be opened. To keep keys and findings, use a [backup](#backup-and-restore) instead.
 * The API gets a new certificate and token too, so a desktop viewer on Windows needs the new [`desktop.json`](#how-viewers-get-the-findings).
-* `docker compose run` also works without `docker-up.sh` before it, and sets up what is missing. The new volumes are then **not encrypted**. Start the rest with `docker compose up -d`.
+* `docker compose run` also works without `docker-up.sh` before it, and sets up what is missing. The new volumes are then **not encrypted**, so run `scripts/docker-up.sh` first.
 * Web farms aren't in it, because they need hosts that have reported. Neither are your own analyzer packs, viewer configs or tokens.
 * It only adds. On a deployment that isn't empty, hosts and folders that aren't in the script stay.
 
@@ -922,7 +1018,9 @@ With `docker run`: `docker rm -f rekey && docker volume rm rekey`.
 * Seq and PostgreSQL get only their own password from the volume with the keys, read-only.
 * The builder has no port on this computer, no way out, and nothing of the deployment but its config and Seq's secrets. It gets configs that are already signed: the key that signs them stays with the API. A config holds an upload token, which can send bundles and never read any; the builder deletes it after each build. The network between them is Docker's own and plain HTTP, like the one to Seq: it doesn't leave this computer.
 * The analyzers container runs only after `scripts/docker-up.sh --analyzers`. It has no port on this computer. It shares a network only with the API, the demo and `nuget-gate`, and mounts nothing but the folder with your analyzers, read-only.
-* `nuget-gate` goes by the server's name and port. It doesn't open the encryption, so it can't see what is sent to a server you allow.
+* The `azure` and `aws` containers run only after `scripts/docker-up.sh --azure` or `--aws`. They have no port on this computer, no volume and no key. Each shares one network with the API and one with its own firewall, and can't reach the other cloud's. They accept a few fixed questions, all for names, versions and dates.
+* `azure-gate` and `aws-gate` let through only that cloud's addresses for signing in and for vaults: `login.microsoftonline.com`, `management.azure.com` and `*.vault.azure.net`; and for each AWS region `oidc`, `portal.sso`, `sts`, `secretsmanager` and `ssm`. The API has no way out, so it can't contact a vault itself.
+* `nuget-gate` goes by the server's name and port. It doesn't open the encryption, so it can't see what is sent to a server you allow. The two for the clouds work the same way.
 * The intake answers computers on your network, and has no route out itself. Nor have the API, the viewers, the builder, Seq and the database. To use a database or Seq on another computer, the intake (network `front`) and the API (network `viewers`) need one: set `com.docker.network.bridge.enable_ip_masquerade: "true"` under `driver_opts` of both networks in a `docker-compose.override.yml`. That opens the internet to them too, so limit it in your firewall.
 * The .NET SDK is only in the builder and the analyzers container, so someone who gets into the intake or the API finds no compiler there.
 * The database has no way out to other computers, and Seq can't reach the database.
@@ -942,7 +1040,9 @@ Start with `docker compose ps -a` and `docker compose logs setup builder intake 
 | `The keys of this deployment are locked`, or `no such file` or `does not exist` for `/run/rekey-unlock-...` or `/var/lib/rekey/...` | The encrypted disk isn't open. Run `scripts/docker-up.sh`. `systemctl status rekey-unlock-rekey` says why its service didn't run. |
 | `port is already allocated` | Another program has it. Choose another port with `scripts/setup.sh`, see above. |
 | The viewer says 401 | The link was used already, is older than 15 minutes, or the viewer was started again. Get a new one with `docker compose exec intake get-viewer`. |
-| `No gatherer was built` | `docker compose logs builder` says why. If it isn't running: `docker compose up -d`. |
+| `No gatherer was built` | `docker compose logs builder` says why. If it isn't running: `scripts/docker-up.sh`. |
+| `Nobody is signed in to Azure`, or to AWS | `docker compose exec azure sign-in` (or `aws`). The sign-in ends when that container stops. |
+| `The azure container isn't running` | `scripts/docker-up.sh --azure`, or `--aws`. |
 | `The web viewer has not started` | It is still starting or has stopped: `docker compose logs web`. |
 | `The API at ... isn't answering` in a viewer | It is still starting or has stopped: `docker compose logs api`. The viewer goes on by itself when it is back. |
 | `unknown or revoked` in a viewer | Its config is from another deployment, or its token was revoked. Copy `viewers/desktop.json` again. |
@@ -960,5 +1060,5 @@ Start with `docker compose ps -a` and `docker compose logs setup builder intake 
 | `Also tried https://...` on a gatherer | It found no intake on either side: see [Intake and gatherer on different sides](#intake-and-gatherer-on-different-sides). |
 | `this computer isn't allowed yet` on a gatherer | Press **Add to allowed hosts** on its warning card, then run it again. Nothing was gathered. |
 | A bundle was uploaded but isn't in the viewer | It is held. The warnings panel and `inbox/failed/` say why; `accept` loads it. |
-| `the intake stopped twice while it was loading this bundle` | It probably needs more memory than `REKEY_MEMORY` allows. If you know where it came from, raise that in `.env`, run `docker compose up -d`, and `accept` it. |
+| `the intake stopped twice while it was loading this bundle` | It probably needs more memory than `REKEY_MEMORY` allows. If you know where it came from, raise that in `.env`, run `scripts/docker-up.sh`, and `accept` it. |
 | The desktop viewer doesn't open | `~/.local/share/rekey/desktop.log`. In WSL: `wsl --update`, then `wsl --shutdown`, which stops everything in WSL. |

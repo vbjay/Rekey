@@ -11,7 +11,7 @@ if [ $# -eq 0 ] || [ "${1#-}" != "$1" ]; then
   use_my_ids
   docker compose run --rm --no-deps setup setup "$@"
   save_env
-  echo "Then, in $PWD: docker compose up -d --force-recreate && docker compose exec intake get-viewer"
+  echo "Then, in $PWD: scripts/docker-up.sh --force-recreate"
   exit 0
 fi
 DIR="$1"; shift
@@ -22,4 +22,4 @@ docker run --rm ${tty[@]+"${tty[@]}"} --user "$(id -u):$(id -g)" -e REKEY_UID="$
   -v "$DIR:/deploy" rekey/intake:latest setup --dir /deploy --mode docker "$@"
 cd "$DIR"
 keep_database
-echo "Then: cd $DIR && docker compose up -d && docker compose exec intake get-viewer"
+echo "Then, in Rekey's source folder: REKEY_DIR=$DIR scripts/docker-up.sh"

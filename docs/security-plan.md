@@ -34,6 +34,7 @@ The gatherer runs on machines that may still have an attacker on them, so nothin
 | Findings database | Analyst side | Disk theft, backups, shared drives | SQLite: the whole file is encrypted with SQLCipher. No secret is in it. Every engine: the hashes are encrypted by rekey under a data key that only the database key unlocks. |
 | Docker's volumes: keys, config, findings, logs | An encrypted disk on the computer that runs Docker | Someone copies the disk, or exports the WSL image, and opens it elsewhere | LUKS, with a random key that is sealed to the computer: with its TPM if it has one, and in WSL by your Windows account. See [Encrypted storage](#encrypted-storage). |
 | Secrets on screen, in exports and logs | Analyst session | Shoulder-surfing, tickets, log servers | The analyst side doesn't have them. It shows at most their length. Neither secrets nor their hashes are logged, at any level. CSV export guards against formula injection. |
+| Secrets in Azure and AWS vaults | The cloud | Rekey becomes a way to read them | It never asks for a value: only names, versions and dates. See [Cloud vaults](#cloud-vaults). |
 | Gatherer config | Inside the gatherer | Someone redirects the bundles | The config is signed with the deployment's key and checked at every start. |
 | The tool itself | Anywhere | Used to harvest secrets over the internet | Private networks only, with no option to turn that off. The one exception carries only hashes: public time servers, which you can turn off. |
 | Attacker-made config files | Target machine | Hostile XML or JSON aimed at the tools | No DTDs or external entities, size limits, no opening of files on other computers, errors recorded and never fatal. |
@@ -56,10 +57,12 @@ flowchart LR
   load -- "not proven" --> held[Held for a person]
   held -- accept --> load
   db <--> api["API, on this computer only"]
+  api -. "a name; gets back<br/>version and date" .-> look["azure and aws containers<br/>(optional)"]
+  look -. "through a firewall,<br/>with your sign-in" .-> cloud["Cloud vaults<br/>on the internet"]
   api -- "HTTPS, pinned certificate, token" --> view["Viewers, on this computer"]
 ```
 
-The dotted line to the time server is the only one that leaves the private network. Only the inbox watcher decrypts, also the short question a gatherer asks first. The upload endpoint, the transfer and the target only ever handle ciphertext.
+Two dotted lines leave the private network: hashes to the time server, and, when you start those containers, names to your own cloud. Neither carries a secret or a finding's hash. Only the inbox watcher decrypts, also the short question a gatherer asks first. The upload endpoint, the transfer and the target only ever handle ciphertext.
 
 ## Hashes instead of secrets
 
@@ -86,7 +89,8 @@ The gatherer hashes each secret in memory. Only the hash, the length, and where 
 * **Hostile files.** XML is read without DTDs, YAML aliases aren't expanded, nesting and layers of encoding have limits, every search pattern has a time limit, and large files are read in pieces.
 * **Hostile archives.** Zip, gzip and tar files are read as streams and never unpacked to the disk, so the names in them can't lead anywhere. Each archive on the disk, with all those inside it, may be 4 deep, unpack to 1024 MB and hold
   100,000 files. The bytes that come out are counted, because the sizes an archive states can be false. One that goes over is stopped and listed as an error. A web.config inside an archive can't make the gatherer read this computer's files.
-* **Trusted programs.** `dotnet` and `az` run by full path from a system folder, never from the current folder or from beside the gatherer. `dotnet user-secrets` is used by id only, so no project code runs.
+* **No cloud vaults.** The gatherer never contacts one. An analyzer you can add notes the names of secrets there that config files have.
+* **Trusted programs.** `dotnet` runs by full path from a system folder, never from the current folder or from beside the gatherer. `dotnet user-secrets` is used by id only, so no project code runs.
 * **Chosen analyzers only.** Analyzer packs are fixed when the gatherer is built. A DLL put beside it is not loaded. An added pack's code sees every file it reads: add only what you trust.
 * **Added analyzers stay away from the keys and the findings.** The intake, the API and the viewers read a DLL's description (its name, classes and what it needs) and never load it. A project's tests and build do run its code: in Docker in a container
   that has no key, volume or database. A firewall lets it reach only the NuGet servers you allow (`REKEY_NUGET_HOSTS`), and logins of feeds go only to the step that downloads, never to a project's own code. Without Docker they run on this computer, as the user who runs `rekey`.
@@ -145,6 +149,22 @@ At the intake:
 * **Remediation scripts hold the new secrets**, encoded but not encrypted, and their backups hold the old ones. Both are readable to anyone who gets the file. Delete them after use.
 * **Logs and traces** go to the console and, if set, to Seq on the private network. They hold names, counts, times and outcomes. The intake's own keys and tokens are masked even inside error messages. A sender's trace id is ignored, so nobody can write into a trace of yours.
 
+## Cloud vaults
+
+Rekey doesn't get the secrets in Azure Key Vault, AWS Secrets Manager or AWS Parameter Store. It gets only **the name of a secret, its version, and when that was made**. That is enough to see that a secret was changed, and there is no value that Rekey could leak, log or show.
+
+* **Only questions that return no value.** The containers `azure` and `aws` can run six commands, which are fixed in the program: list the secrets of a vault, or the versions of one. The commands that show a value aren't among them. No text from a viewer or a file becomes a command: every name is checked first, and passed on as one argument, without a shell.
+* **Siloed.** Only those two containers can contact a cloud. The API asks them over a Docker network that has no way out, and can't reach a vault itself. Neither can the gatherer, the intake or the viewers.
+* **A firewall for each.** `azure-gate` lets `azure` connect to Microsoft's addresses for signing in and for Key Vault, and `aws-gate` does the same for AWS. Everything else is refused and logged. A firewall goes by name: it can't tell your vault from someone else's in the same cloud.
+* **Your sign-in stays there.** You approve it in your own browser. The login is only in that container's memory; the API and the viewers never see it. The container has no key, volume or database of Rekey. It stops working when the container stops.
+* **Use an account that can only list:** *Key Vault Reader* in Azure; `ListSecrets`, `ListSecretVersionIds` and `DescribeParameters` in AWS. This is the part that Rekey can't do for you: with a stronger account, someone who takes over the container, or has Docker access, could use the sign-in to read secrets. With this one they can't.
+* **Off by default.** They run only after `scripts/docker-up.sh --azure` or `--aws`.
+* **What does leave:** names of your vaults and secrets, to the cloud they are in. Each lookup is in Rekey's audit trail with the viewer's name, and in the cloud's own logs.
+
+## Staying up to date
+
+Start Rekey with `scripts/docker-up.sh`, not with plain `docker compose up`. Compose starts images as they were built, and never looks for security fixes in .NET or the Azure and AWS tools below them. On a new deployment it also makes volumes that aren't encrypted. [The Docker page](docker.md#why-not-just-docker-compose-up) compares the two.
+
 ## Encrypted storage
 
 With Docker, `scripts/docker-up.sh` puts all volumes of a new deployment on an encrypted disk. It protects a **copy**: a backup of the whole disk, a stolen drive, or a `wsl --export` that ends up on another computer. There it stays closed, because the key can't be unsealed.
@@ -174,6 +194,8 @@ ASP.NET signs and encrypts login cookies and view state with a site's `machineKe
 - [ ] Copy `secrets/` and `keys/` to encrypted offline storage. With Docker, also save the [unlock key](docker.md#encrypted-volumes), apart from them. Losing `db_key.txt`, `key_password.txt` or `rekey.key.pem` makes everything unreadable.
 - [ ] Keep a firewall in front of the intake, and never publish its port to the internet.
 - [ ] Decide whether scanned computers may contact public time servers. If not, use `rekey setup --no-timestamp`.
+- [ ] With Docker, start with `scripts/docker-up.sh`, so the volumes are encrypted and the images get security fixes.
+- [ ] For cloud vaults, sign in with an account that may only list.
 - [ ] Make one gatherer config per batch or site, and revoke its token when that batch is done.
 - [ ] Note the config key id that setup shows, and check that the gatherer shows the same one on each server.
 - [ ] Run the gatherer as administrator or root, so every profile, site and program behind a web port is readable. The viewers warn about a host where it wasn't.
