@@ -608,6 +608,54 @@ Behind a proxy that opens HTTPS, give the build its certificate: `docker build -
 
 `scripts/docker-up.sh` puts the three volumes of a new deployment (keys and config, PostgreSQL, Seq) on an encrypted disk: a LUKS image, `/var/lib/rekey/rekey-unlock-rekey.img`. Docker, `docker compose` and tools that browse volumes see ordinary volumes while it is open.
 
+```mermaid
+%%{init: {"flowchart": {"subGraphTitleMargin": {"top": 6, "bottom": 26}}}}%%
+flowchart TB
+  subgraph START["When Linux or WSL starts, before Docker"]
+    CRED["Sealed unlock key, on disk<br/>/etc/rekey/rekey-unlock-rekey.cred"]
+    SVC["Service rekey-unlock-rekey<br/>unseals the key with systemd-creds"]
+    WIN["Windows DPAPI (only in WSL)<br/>opens only for your Windows account"]
+    KEY["Unlock key, only in memory<br/>/run/rekey-unlock-rekey/key"]
+  end
+
+  subgraph LUKS["Encrypted disk (LUKS): /var/lib/rekey/rekey-unlock-rekey.img"]
+    CV[("Volume rekey_config<br/>keys, config, inbox, gatherers<br/><br/>db_key.txt and key_password.txt<br/>are locked once more")]
+    PV[("Volume rekey_pgdata<br/>findings")]
+    SV[("Volume rekey_seqdata<br/>logs")]
+  end
+
+  subgraph RUN["Containers: they see ordinary volumes"]
+    APP["setup, intake, api<br/>(and demo while it runs)"]
+    WEB["web, desktop, seq-key"]
+    DB["db"]
+    SEQ["seq"]
+  end
+
+  WIPE["Service rekey-unlock-rekey-wipe<br/>empties a volume when Docker deletes it"]
+
+  CRED --> SVC
+  SVC <--> WIN
+  SVC --> KEY
+  KEY ==>|"opens the disk"| LUKS
+  KEY -->|"opens the two locked files"| APP
+  CV <==> APP
+  CV <==>|"only their own part"| WEB
+  PV <==> DB
+  SV <==> SEQ
+  WIPE -.->|"after down -v"| LUKS
+
+  classDef program fill:#1d4ed8,stroke:#93c5fd,color:#ffffff
+  classDef storage fill:#b45309,stroke:#fcd34d,color:#ffffff
+  classDef key fill:#047857,stroke:#6ee7b7,color:#ffffff
+  classDef service fill:#7e22ce,stroke:#d8b4fe,color:#ffffff
+  class APP,WEB,DB,SEQ program
+  class CV,PV,SV storage
+  class CRED,KEY,WIN key
+  class SVC,WIPE service
+```
+
+Blue is a container, orange is stored data, green belongs to the unlock key, and purple is a service of Linux itself, outside Docker. Not drawn: `db` and `seq` read their own password in `rekey_config`, and nothing else there.
+
 * **The unlock key** is random. `systemd-creds` seals it to the computer: with its TPM chip if it has one, otherwise with a key file that only root can read.
 * **In WSL only**, which has no TPM, Windows encrypts it first (DPAPI). Only your Windows account on this computer can undo that.
 * **A service**, `rekey-unlock-rekey`, unseals it into memory and opens the disk whenever Linux starts, before Docker. There is nothing to type after `wsl --shutdown` or a restart of Windows.

@@ -32,6 +32,7 @@ The gatherer runs on machines that may still have an attacker on them, so nothin
 | Bundle date | The intake | An old or future-dated bundle outranks real ones | Uploads must be dated within 15 minutes of the intake's clock, or carry timestamps from a time server you trust. |
 | Private key | Analyst side only | Theft opens every bundle | Password-protected PKCS#8 (AES-256, PBKDF2-SHA256, 600,000 rounds), readable by its owner only, never copied to targets. |
 | Findings database | Analyst side | Disk theft, backups, shared drives | SQLite: the whole file is encrypted with SQLCipher. No secret is in it. Every engine: the hashes are encrypted by rekey under a data key that only the database key unlocks. |
+| Docker's volumes: keys, config, findings, logs | An encrypted disk on the computer that runs Docker | Someone copies the disk, or exports the WSL image, and opens it elsewhere | LUKS, with a random key that is sealed to the computer: with its TPM if it has one, and in WSL by your Windows account. See [Encrypted storage](#encrypted-storage). |
 | Secrets on screen, in exports and logs | Analyst session | Shoulder-surfing, tickets, log servers | The analyst side doesn't have them. It shows at most their length. Neither secrets nor their hashes are logged, at any level. CSV export guards against formula injection. |
 | Gatherer config | Inside the gatherer | Someone redirects the bundles | The config is signed with the deployment's key and checked at every start. |
 | The tool itself | Anywhere | Used to harvest secrets over the internet | Private networks only, with no option to turn that off. The one exception carries only hashes: public time servers, which you can turn off. |
@@ -137,6 +138,16 @@ At the intake:
 * **Remediation scripts hold the new secrets**, encoded but not encrypted, and their backups hold the old ones. Both are readable to anyone who gets the file. Delete them after use.
 * **Logs and traces** go to the console and, if set, to Seq on the private network. They hold names, counts, times and outcomes. The intake's own keys and tokens are masked even inside error messages. A sender's trace id is ignored, so nobody can write into a trace of yours.
 
+## Encrypted storage
+
+With Docker, `scripts/docker-up.sh` puts all volumes of a new deployment on an encrypted disk. It protects a **copy**: a backup of the whole disk, a stolen drive, or a `wsl --export` that ends up on another computer. There it stays closed, because the key can't be unsealed.
+
+It doesn't protect the **running computer**. The disk has to be open for the containers to work, with the key in memory, so root, Docker access or your Windows account can read it. A Linux computer without a TPM keeps what unseals the key on its own disk, so encrypt that disk as well.
+
+Backups of single volumes are made while the disk is open, so they aren't encrypted by it. The two files that open the hashes and the bundles, `db_key.txt` and `key_password.txt`, are therefore locked a second time with the same key; host names, logins and paths in such a backup can be read.
+
+Not encrypted this way: deployments in a folder, plain `docker run`, and volumes that `docker compose up` made without the script. [Encrypted volumes](docker.md#encrypted-volumes) has a diagram, and what `down -v` deletes.
+
 ## New machine keys
 
 ASP.NET signs and encrypts login cookies and view state with a site's `machineKey`. Whoever has it can forge a login, or run code on the server through view state. So Rekey makes new ones with these recommendations, which you can change in the *Machine key* box:
@@ -181,7 +192,7 @@ ASP.NET signs and encrypts login cookies and view state with a site's `machineKe
 * **Hostile archives cost time.** One that unpacks to the limit can take several minutes, and many of them add up. If a scan hangs on such a folder, lower `--archive-mb` or use `--archive-depth 0`.
 * **Not everything is opened.** 7z, RAR, PDF, older Office files and anything encrypted are only counted or listed. Passwords known just by the word before them are a guess, so some are missed and some aren't passwords.
 * **Secrets in memory.** The gatherer holds them until they are hashed, and .NET can't guarantee they are wiped.
-* **Docker's volumes** are on an encrypted disk whose key is sealed to the computer (`systemd-creds`, and in WSL also Windows DPAPI). Root, Docker access, or your Windows account on the running computer still open them, and so does the disk of a Linux computer without a TPM. See [Encrypted volumes](docker.md#encrypted-volumes).
+* **Docker's volumes** are on an encrypted disk whose key is sealed to the computer (`systemd-creds`, and in WSL also Windows DPAPI). Root, Docker access, or your Windows account on the running computer still open them, and so does the disk of a Linux computer without a TPM. See [Encrypted storage](#encrypted-storage).
 * **Metadata in clear on server databases**, and so by default with Docker. Use SQLite (`--provider Sqlite`) or server-side encryption if host names and logins matter.
 * **SQLCipher** comes from a community build; Zetetic's supported package is the safer choice for production.
 * **Names in gatherers.** The config inside the gatherer names who made it and on which computer (user, machine, FQDN), so anyone who can read that file on a target sees them. These names are for tracing, not proof.
