@@ -26,7 +26,29 @@
                     <p class="muted">Every gatherer built from now on scans these besides the usual places. A computer that doesn't have one skips it.</p>
                 </div>
             </details>
-            <button class="primary" @onclick="BuildGathererAsync" disabled="@S.Building">@(S.Building ? "Building..." : "Build gatherer")</button>
+            <details class="folders" open="@(_analyzers.Count > 0)"><summary>Extra analyzers (@_analyzers.Count(a => a.State != ExtraAnalyzersState.Available))</summary>
+                @if (_analyzers.Count > 0)
+                {
+                    <ul class="hosts-allowed">
+                        @foreach (var a in _analyzers)
+                        {
+                            <li @key="a.Name"><span title="@string.Join(", ", a.Analyzers)">@a.Text</span>
+                                @if (a.CanAdd) { <button class="link" aria-label="@($"Add {a.Name}")" @onclick="() => AddAnalyzersAsync(a.Project ?? a.Name, null)" disabled="@NoAnalyzers">@(a.State == ExtraAnalyzersState.Changed ? "build again" : "build and add")</button> }
+                                @if (a.State != ExtraAnalyzersState.Available) { <button class="link" aria-label="@($"{Undo(a)} {a.Name}")" @onclick="() => Guard(() => UndoAsync(a))" disabled="@Busy">@Undo(a)</button> }
+                            </li>
+                        }
+                    </ul>
+                }
+                <div class="stack">
+                    <label><input type="checkbox" @bind="S.TrustAnalyzers" disabled="@Busy" /> @ExtraAnalyzers.Trust</label>
+                    <input @bind="S.PackageName" @bind:event="oninput" placeholder="NuGet package" aria-label="NuGet package" maxlength="100" disabled="@Busy" />
+                    <input @bind="S.PackageVersion" @bind:event="oninput" placeholder="Exact version, such as 1.2.0" aria-label="Package version" maxlength="100" disabled="@Busy" />
+                    <button @onclick="() => AddAnalyzersAsync(S.PackageName, S.PackageVersion)" disabled="@(NoAnalyzers || S.PackageName.Trim().Length == 0 || S.PackageVersion.Trim().Length == 0)">Add package</button>
+                    @if (S.AddingAnalyzers is { } adding) { <p class="muted" role="status">Building @adding... This can take a minute.</p> }
+                    <p class="muted">@ExtraAnalyzers.From Every gatherer built from now on has what you add.</p>
+                </div>
+            </details>
+            <button class="primary" @onclick="BuildGathererAsync" disabled="@Busy">@(S.Building ? "Building..." : "Build gatherer")</button>
             @if (S.Building) { <p class="muted" role="status">This can take a minute.</p> }
             @if (S.Built is not null) { <p class="@(S.Built.File is null ? "error" : "notice")" role="status">@S.Built.Message</p> }
             @if (S.Built is { File: { } file, Path: var path })
@@ -50,6 +72,34 @@
     {
         _gatherer ??= await Viewer.GathererAsync();
         _folders = await Viewer.GathererFoldersAsync();
+        _analyzers = await Viewer.GathererAnalyzersAsync();
+    }
+
+    private IReadOnlyList<ExtraAnalyzers> _analyzers = [];
+
+    private static string Undo(ExtraAnalyzers a) => a.State == ExtraAnalyzersState.LeftOut ? "put back" : "remove";
+
+    private bool Busy => S.Building || S.AddingAnalyzers is not null;
+    private bool NoAnalyzers => Busy || !S.TrustAnalyzers;
+
+    private async Task AddAnalyzersAsync(string name, string? version)
+    {
+        if (NoAnalyzers) return;
+        (Error, S.AddingAnalyzers) = (null, name.Trim());
+        await Guard(async () =>
+        {
+            await Viewer.AddGathererAnalyzersAsync(name, version);
+            if (version is not null) (S.PackageName, S.PackageVersion) = ("", "");
+        });
+        S.AddingAnalyzers = null;
+        Link.DataChanged();
+    }
+
+    private async Task UndoAsync(ExtraAnalyzers a)
+    {
+        Error = null;
+        await Viewer.RemoveGathererAnalyzersAsync(a.Name);
+        Link.DataChanged();
     }
 
     private async Task AddAsync()

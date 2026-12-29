@@ -7,16 +7,18 @@
 #        scripts/docker-up.sh --open     open them all: web viewer and log viewer in the browser, and the desktop viewer. Then show the links, with a new one for the web viewer
 #        scripts/docker-up.sh --prepare  only make the encrypted volumes, to put a backup in them ('Backup and restore' in docs/docker.md)
 #        scripts/docker-up.sh -i         (--interactive) then stay in this terminal, like 'rekey serve': shows what happens and takes commands; ? lists them
+#        scripts/docker-up.sh --analyzers  also start the container that builds analyzers of your own, from the 'analyzers' folder or NuGet. Everything else starts first and doesn't wait for it
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source="$PWD"
-open=false; interactive=false; links_later=false; prepare=""; args=()
+open=false; interactive=false; links_later=false; analyzers=false; prepare=""; args=()
 for a in "$@"; do
   case "$a" in
     --open) open=true ;;
     --prepare) prepare=prepare ;;
     --no-links) links_later=true ;; # for scripts/demo.sh, which shows them itself
     -i | --interactive) interactive=true ;;
+    --analyzers) analyzers=true ;;
     *) args+=("$a") ;;
   esac
 done
@@ -80,6 +82,7 @@ else
   prepare_unlock $prepare
   if [ -n "$prepare" ]; then keep_unlock; echo "The volumes are ready."; exit 0; fi
 fi
+REKEY_ANALYZERS="${REKEY_ANALYZERS:-$(env_value REKEY_ANALYZERS)}"; export REKEY_ANALYZERS="${REKEY_ANALYZERS:-$source/analyzers}"
 if [ -n "$(docker ps -q --filter "name=^$project-demo-1$")" ]; then export DEMO_SERVERS=1; fi # a demo is running: 'up' would stop its servers
 started="$(date +%s)"
 # Compose looks for a newer Seq and PostgreSQL once a day. It stops when that fails, though nothing is lost without them.
@@ -90,11 +93,29 @@ docker compose up -d ${args[@]+"${args[@]}"} || {
 if [ -z "$folder" ] && ! grep -qs '^REKEY_UID=' .env; then save_env; fi
 keep_unlock
 stop_all_with_down
+start_analyzers() { # nothing waits for it. It runs until the next 'docker compose up' without --analyzers
+  echo "Starting the container that builds analyzers, for the projects in $REKEY_ANALYZERS..."
+  if docker build -q --target analyzers -t rekey/analyzers:latest "$source" >/dev/null && REKEY_ANALYZERS_ON=1 docker compose up -d --no-deps --wait analyzers; then
+    echo "It is ready. Add analyzers in a viewer: 'Get gatherer' > 'Extra analyzers'. Or add every project here:"
+    echo "  docker compose exec api rekey analyzers add --all --dir /"
+    return
+  fi
+  echo "The analyzers container didn't start; the reason is above. Everything else goes on." >&2; return 1
+}
+add_analyzers() { docker compose exec -T api rekey analyzers add --all --dir / < /dev/null; }
 # shellcheck disable=SC2046
 bash "$source/scripts/sbom.sh" $(docker compose config --images | sort -u) mcr.microsoft.com/dotnet/sdk:10.0 mcr.microsoft.com/dotnet/aspnet:10.0 || true # only what is new; never keeps Rekey from starting
 if [ -n "$earlier" ]; then echo; echo "$earlier"; fi
 echo
-if $links_later; then exit 0; fi
+if $links_later; then
+  if $analyzers; then start_analyzers < /dev/null; fi # the demo needs it
+  exit 0
+fi
+if $analyzers && ! $interactive; then
+  docker compose exec -T intake get-viewer || true # these work already
+  echo; start_analyzers < /dev/null
+  if ! $open; then exit 0; fi
+fi
 if ! $open && ! $interactive; then exec docker compose exec -T intake get-viewer; fi
 
 # One viewer that is off or can't open doesn't keep the others from opening.
@@ -133,6 +154,8 @@ Commands:
   gui           open the web viewer in your browser
   gui desktop   open the desktop viewer
   logs          open the log viewer in your browser
+  analyzers     start the container that builds analyzers of your own
+  analyzers add test and build the projects in the 'analyzers' folder, for the gatherers built from now on. They run on every scanned computer: add only code you trust
   api help      open a page about the API to try its calls, for developers
   ?             show this list
   exit          leave this window; everything goes on in the background
@@ -177,6 +200,7 @@ trap 'exit 1' TERM HUP
 trap 'echo; echo "Stopping..."; leave; docker compose stop; echo "Stopped. Start it again with scripts/docker-up.sh."; exit 0' INT
 docker compose logs -f --since "$started" intake api builder web < /dev/null &
 shown=$!
+if $analyzers; then start_analyzers < /dev/null & fi
 echo "Type ? for commands, such as 'gui' to open the viewer."
 while IFS= read -r line; do
   read -r -a words <<< "${line,,}" || true
@@ -187,6 +211,8 @@ while IFS= read -r line; do
     "gui desktop") open_desktop || true ;;
     logs) open_link "log viewer" "Log viewer" ;;
     api | "api help") open_api_help ;;
+    analyzers) start_analyzers < /dev/null & ;;
+    "analyzers add") add_analyzers || true ;;
     exit | quit) break ;;
     *) printf 'Unknown command: %q. Type ? for the list.\n' "$line" ;;
   esac

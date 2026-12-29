@@ -55,13 +55,8 @@
     <ProjectReference Include="..\Analyzers\Rekey.Analyzers.Yaml\Rekey.Analyzers.Yaml.csproj" />
   </ItemGroup>
   <Import Project="$(AnalyzerPacks)" Condition="'$(AnalyzerPacks)' != ''" />
-  <Target Name="NameAnalyzerPacks" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="ResolvePackageAssets">
-    <PropertyGroup>
-      <_AnalyzerPackages>;@(AnalyzerPackage);</_AnalyzerPackages>
-    </PropertyGroup>
+  <Target Name="NameAnalyzerPacks" BeforeTargets="GetAssemblyAttributes">
     <ItemGroup>
-      <_FromPackage Include="@(RuntimeCopyLocalItems)" />
-      <AnalyzerPack Include="@(_FromPackage->'%(Filename)')" Condition="'@(AnalyzerPackage)' != '' and $(_AnalyzerPackages.ToLowerInvariant().Contains(';$([System.String]::new('%(_FromPackage.NuGetPackageId)').ToLowerInvariant());'))" />
       <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
         <_Parameter1>AnalyzerPack</_Parameter1>
         <_Parameter2>%(AnalyzerPack.Identity)</_Parameter2>

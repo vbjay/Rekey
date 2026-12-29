@@ -13,6 +13,7 @@ One command builds everything, sets up a deployment and starts it. Nothing else 
 * [Intake and gatherer on different sides](#intake-and-gatherer-on-different-sides)
 * [Letting other servers send bundles](#letting-other-servers-send-bundles)
 * [Gatherers](#gatherers)
+  * [Your own analyzers](#your-own-analyzers)
 * [Viewers](#viewers)
 * [Logs and traces](#logs-and-traces)
 * [Choosing a database](#choosing-a-database)
@@ -44,10 +45,11 @@ Then, in the source folder, as yourself. The first run asks for your `sudo` pass
 ```sh
 scripts/docker-up.sh           # build, set up, start, and show the links
 scripts/docker-up.sh --open    # open the web viewer, the log viewer and the desktop viewer, then show the links
-scripts/docker-up.sh -i        # the same, then stay in this terminal and take commands (--interactive)
+scripts/docker-up.sh -i        # show the links, then stay in this terminal and take commands (--interactive)
+scripts/docker-up.sh --analyzers   # also start the container that builds analyzers of your own
 ```
 
-With `-i` the terminal works like the window of `rekey serve`: it shows what the intake, the API and the web viewer report, and you can type `gui`, `gui desktop`, `logs`, `api help` or `?` whenever you like. `exit` leaves
+With `-i` the terminal works like the window of `rekey serve`: it shows what the intake, the API and the web viewer report, and you can type `gui`, `gui desktop`, `logs`, `analyzers`, `analyzers add`, `api help` or `?` whenever you like. `exit` leaves
 everything running in the background. Ctrl+C stops the containers; keys and findings stay. `-i` and `--open` can be used together.
 
 The first run takes some minutes: it builds the image and makes a default gatherer. It creates new keys, secrets and config in the Docker volume `rekey_config`, a PostgreSQL database in Docker, and an intake that only this
@@ -86,6 +88,7 @@ This starts everything, opens the desktop viewer, and shows the links of the web
 | `--yes` | Asks nothing and does the whole round. |
 | `--no-approve` | Waits until you allow the three servers in a viewer. Otherwise it allows them itself. |
 | `--no-desktop` | Doesn't open the desktop viewer. |
+| `--analyzers` | Also builds the example of [an analyzer of your own](#your-own-analyzers) and puts it in the demo's gatherer. Only that one finds the login in `sync/nightly.acmelogin`, on `demo-1` and `demo-2`. |
 | `--mix` | Runs even when the project has findings of other computers. |
 
 While it waits for your answer, you can look at the files on a server from another window:
@@ -95,7 +98,7 @@ docker exec rekey-demo-2 cat /srv/samples/intranet/web.config
 ```
 
 * Each server sees only its own folder. None of the demo's containers has a way out to the internet.
-* The servers, their image and files, the gatherer, its upload token and their places on the list of allowed hosts are gone when it ends. The findings and the web farm stay until `docker compose down -v`, which deletes all data of this deployment; the next demo then starts with an empty database.
+* The servers, their image and files, the gatherer, its upload token and their places on the list of allowed hosts are gone when it ends, and the example analyzer is taken off the list again unless you had added it. The findings and the web farm stay until `docker compose down -v`, which deletes all data of this deployment; the next demo then starts with an empty database.
 * It stops when the project already has findings of other computers, because made-up ones would get lost among them.
 * Before you scan your own computers, start an empty project: `docker compose exec intake rekey project new`, or the project panel in the viewers.
 
@@ -107,6 +110,8 @@ flowchart LR
   G["Gatherer<br/>on a server"]
   B["Browser"]
   DW["Desktop viewer<br/>outside Docker (optional),<br/>such as in Windows"]
+  AF["analyzers folder<br/>on this computer"]
+  NU["NuGet<br/>on the internet"]
 
   subgraph Docker
     subgraph SC["setup container<br/>image: rekey/intake"]
@@ -120,6 +125,9 @@ flowchart LR
     end
     subgraph BC["builder container<br/>image: rekey/builder"]
       GB["Gatherer builder<br/>.NET 10 SDK<br/>not reachable from outside"]
+    end
+    subgraph XC["analyzers container<br/>image: rekey/analyzers"]
+      X["Analyzer builder (optional)<br/>tests and builds your own<br/>no keys, no volume<br/>not reachable from outside"]
     end
     subgraph SG["setup-gatherer container<br/>image: rekey/intake"]
       S2["last step of setup:<br/>the default gatherer,<br/>then stops"]
@@ -171,7 +179,7 @@ flowchart LR
   class G,B outside
 ```
 
-Blue is a running program and green a viewer, each inside its container. Orange is storage on disk. Thin arrows are connections; thick arrows read or write files in a volume. The dotted one is optional: see [Viewers](#viewers).
+Blue is a program and green a viewer, most inside a container of their own. Orange is storage on disk, and gray is what is outside Docker. Thin arrows are connections; thick arrows read or write files. The dotted ones are optional: see [Viewers](#viewers) and [Your own analyzers](#your-own-analyzers).
 
 **The database, step by step:** the image `postgres:19-alpine` holds only the PostgreSQL 19 program. The `db` container runs that program, which serves the database `rekey`. The intake and the API ask it over the network and never
 touch its files. The viewers never ask it: they ask the API. It keeps those files in the volume `rekey_pgdata`. So the image can be updated and the container removed, and the findings stay. Seq works the same way: program from the image `datalust/seq`, files in `rekey_seqdata`.
@@ -197,10 +205,10 @@ flowchart LR
   class db,seq,builder,intake,api,web program
 ```
 
-Purple runs once and stops, blue keeps running. The builder comes after setup because it logs to Seq with the key that setup makes. That is why the default gatherer is setup's last step, in a container of its own. Nothing waits for that build, which takes a minute or two.
+Purple runs once and stops, blue keeps running. The dotted arrow isn't a dependency: `seq-key` itself waits up to 90 seconds for Seq. Not drawn: what follows from other arrows, and `analyzers`, which waits for nothing. The builder comes after setup because it logs to Seq with the key that setup makes. That is why the default gatherer is setup's last step, in a container of its own. Nothing waits for that build, which takes a minute or two.
 These are plain `depends_on` lines in `docker-compose.yml`: when a part fails, what depends on it doesn't start, and `docker compose ps -a` shows which part it was.
 
-**How a gatherer is built:** the API signs the config and sends it to the builder, with the analyzers you added. The builder compiles a program with that inside, sends it back and deletes its copy. The API saves it in the volume. The builder does one build at a time; the next one waits.
+**How a gatherer is built:** the API signs the config and sends it to the builder, with the DLLs of the analyzers you added. The builder compiles a program with that inside, sends it back and deletes its copy. The API saves it in the volume. The builder does one build at a time; the next one waits.
 
 Not drawn: `seq-key`, and that `db`, `seq`, `seq-key`, `builder`, `web` and `desktop` can read their own password or viewer config in `rekey_config`, and nothing else there.
 
@@ -209,7 +217,8 @@ Not drawn: `seq-key`, and that `db`, `seq`, `seq-key`, `builder`, `web` and `des
 | `setup` | first, then stops | Creates the deployment when there is none, otherwise checks it. Has no network. |
 | `intake` | always | Receives bundles over HTTPS, watches the inbox, decrypts and stores. Nobody can read findings through it. |
 | `api` | always | Gives the viewers the findings, over HTTPS, and has the builder make gatherers for them. Answers only a viewer with a valid config. |
-| `builder` | always | Compiles gatherers: the only container with the .NET SDK. It has no port on this computer and no way out. |
+| `builder` | always | Compiles gatherers: of the containers that keep running, the only one with the .NET SDK. It has no port on this computer and no way out. |
+| `analyzers` | when you ask for it | Tests and builds [analyzers of your own](#your-own-analyzers) when the API asks. Nothing waits for it. It may reach the internet, to download NuGet packages, so it has nothing of the deployment: no key, no volume, no database. |
 | `setup-gatherer` | once per start | The last step of setup: has the builder make the default gatherer when there is none. |
 | `web` | always | The web viewer. It idles with `INTAKE_GUI=none`. |
 | `seq` | always, unless turned off | [Seq](https://datalust.co/seq), to search logs and traces. |
@@ -244,6 +253,8 @@ Settings are variables. For the first run, put them in front of the command; aft
 | `SEQ_REPLICAS`, `DB_REPLICAS` | `1` | Set by setup when Seq or PostgreSQL isn't wanted; don't change them by hand. |
 | `REKEY_MEMORY`, `REKEY_DB_MEMORY`, `REKEY_SEQ_MEMORY` | `3g`, `2g`, `2g` | The most memory the intake, the API and the builder (each), PostgreSQL and Seq may use. |
 | `REKEY_LOCK` | (empty) | `off`: don't [encrypt the volumes](#encrypted-volumes) or lock the keys. |
+| `REKEY_ANALYZERS` | `./analyzers` | The folder with [analyzers of your own](#your-own-analyzers). |
+| `REKEY_ANALYZERS_NETWORK` | `internet` | `closed` keeps the container that builds them off the internet. NuGet packages can't be added then. |
 | `REKEY_DISK_SIZE` | `64G` | The most the encrypted disk may hold. First run only. |
 | `REKEY_UNLOCK` | set by `scripts/docker-up.sh` | Where the unlock key is in memory. |
 | `REKEY_LOG_LEVEL` | (empty) | `Debug` or `Verbose` shows more in `docker compose logs`. A deployment made before this setting needs setup run again once. |
@@ -291,7 +302,7 @@ So `down` is safe, and `down -v` deletes everything: make a [backup](#backup-and
 | `secrets/` | database key, key and certificate passwords, the passwords of PostgreSQL and Seq | read-only |
 | `keys/` | the private key that opens bundles, and the key that signs gatherer configs | read-only |
 | `tls/` | the certificates of the intake and the API | read-only |
-| `config/` | `intake.json`, upload and API tokens (only their hashes) | writable |
+| `config/` | `intake.json`, upload and API tokens (only their hashes) and `analyzers/` (the DLLs you added) | writable |
 | `inbox/` | bundles waiting to be loaded, in order of arrival (`.pending`: still being uploaded), then `processing/` and `processed/`, or `failed/` | writable |
 | `data/` | the SQLite database, if you chose that | writable |
 | `gatherers/` | gatherer configs and finished programs. **They hold upload tokens.** | writable |
@@ -471,6 +482,48 @@ yourself, or the container's own made-up names are recorded.
 
 ```sh
 docker compose exec intake get-viewer     # links of the web viewer and Seq, and Seq's password
+### Your own analyzers
+
+An analyzer finds credentials in one kind of file. It can come from source code in the `analyzers` folder, which has an example to change or copy, or from a NuGet package. No .NET is needed on this computer: a container of its own tests and builds it.
+
+```mermaid
+flowchart LR
+  F["project in the<br/>analyzers folder"] --> C["you add it<br/>in a viewer"]
+  P["NuGet package,<br/>exact version"] --> C
+  C --> X["analyzers container<br/>tests and builds the project,<br/>or downloads the package"]
+  X -->|"only the DLLs"| L["on the list for<br/>new gatherers"]
+  L -->|"Build gatherer"| N["new gatherer<br/>with your analyzers"]
+
+  classDef step fill:#1d4ed8,stroke:#93c5fd,color:#ffffff
+  classDef you fill:#047857,stroke:#6ee7b7,color:#ffffff
+  class X,L,N step
+  class F,P,C you
+```
+
+1. Start the container. Everything else starts first and doesn't wait for this:
+
+   ```sh
+   scripts/docker-up.sh --analyzers
+   ```
+
+2. Change the example, or add a project beside it. [analyzers/README.md](../analyzers/README.md) shows how. Skip this for a NuGet package.
+3. In a viewer, open **Get gatherer** > **Extra analyzers**. Press **build and add** beside your project, or give a package's name and version. Or here:
+
+   ```sh
+   docker compose exec api rekey analyzers add Acme.Analyzers --dir /                 # --all adds every project in the folder
+   docker compose exec api rekey analyzers add Acme.Packs --version 1.2.0 --dir /     # a NuGet package
+   ```
+
+4. Build the gatherer again: **Build gatherer** in the same panel. Gatherers built before stay as they are.
+
+* **An added analyzer runs on every scanned computer** with the gatherer's rights, usually administrator. Add only code you trust.
+* When a project's tests fail, it isn't added, and the viewer says which test.
+* After a change to the source, the viewers show *added, and its source changed since*. Build it again to use the change.
+* The container runs until the next `scripts/docker-up.sh` or `docker compose up` without `--analyzers`. What you added stays.
+* In the window of `docker-up.sh -i`, `analyzers` starts the container and `analyzers add` adds every project.
+* For packages from your own server, put a `nuget.config` in the `analyzers` folder. To keep the container off the internet: `REKEY_ANALYZERS_NETWORK=closed scripts/docker-up.sh --analyzers`.
+* **What an analyzer logs** is shown by the gatherer, goes along in the bundle and ends up in [Seq](#logs-and-traces): search for `Analyzer = 'acme-login'`.
+
 scripts/desktop-wsl.sh                    # desktop viewer in WSL or on a Linux desktop
 ```
 
@@ -541,7 +594,7 @@ through decrypting and storing to finding rotated secrets. Useful searches:
 | `Credentials[?] like '%sql01%'` | what was done with credentials of that name or server |
 | `Part = 'web viewer'` | one part: `intake`, `API`, `builder`, `web viewer`, `desktop viewer` or `command line` |
 | `Action = 'Build'` | gatherers: who asked, for which system, how long it took, and why one failed |
-| `Analyzer = 'web.config'` | what one analyzer found or had trouble with, in loaded bundles |
+| `Analyzer = 'web.config'` | what one analyzer found, logged or had trouble with, in loaded bundles |
 | `BundleId = '<id>'` | everything about one bundle |
 | `Outcome = 'Refused'` | uploads and connections that were turned away |
 | `Outcome = 'NotLoaded'` | held bundles, with the reason |
@@ -822,13 +875,15 @@ With `docker run`: `docker rm -f rekey && docker volume rm rekey`.
 
 ## How the containers are locked down
 
-* The intake, the API, the builder, the viewers, Seq and the gatherer run with a read-only disk, without extra rights, and can't gain any. All but the gatherer and `setup` run as your user, not root.
+* The intake, the API, the builder, the analyzers container, the viewers, Seq and the gatherer run with a read-only disk, without extra rights, and can't gain any. All but the gatherer and `setup` run as your user, not root.
 * `setup` runs as root because Docker makes volumes and missing folders as root. It has no network, and hands what it makes to your user.
 * Only the intake can be reached from other computers, and it only takes in bundles. The web viewer, the API and Seq are published on 127.0.0.1 only. PostgreSQL isn't published at all.
 * The viewers' containers have their own viewer config and nothing else: no database password, no keys. The API has the database, but not the key that opens bundles, nor the intake's certificate.
 * Seq and PostgreSQL get only their own password from the volume with the keys, read-only.
 * The builder has no port on this computer, no way out, and nothing of the deployment but its config and Seq's secrets. It gets configs that are already signed: the key that signs them stays with the API. A config holds an upload token, which can send bundles and never read any; the builder deletes it after each build. The network between them is Docker's own and plain HTTP, like the one to Seq: it doesn't leave this computer.
-* The .NET SDK is only in the builder, so someone who gets into the intake or the API finds no compiler there.
+* The analyzers container runs only after `scripts/docker-up.sh --analyzers`. It has no port on this computer. It can reach the internet, shares a network only with the API and the demo, and mounts nothing but the `analyzers` folder, read-only.
+* The intake's network has a route out as well, because other computers must reach the intake. Nothing in Rekey uses it for the internet, but Docker doesn't enforce that: block it in your firewall if you need to. The API, the viewers, the builder, Seq and the database have no route out.
+* The .NET SDK is only in the builder and the analyzers container, so someone who gets into the intake or the API finds no compiler there.
 * The database has no way out to other computers, and Seq can't reach the database.
 * Passwords and keys are files, not variables, so `docker inspect` doesn't show them.
 

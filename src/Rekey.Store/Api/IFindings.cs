@@ -192,6 +192,15 @@ public interface IFindings
     [Category("Gatherers"), Description("Takes a folder off that list, and returns whether it was on it.")]
     [Call(Verb.Delete, "gatherer-folders")]
     Task<bool> RemoveGathererFolderAsync(string folder);
+    [Category("Gatherers"), Description("What differs from the analyzers a gatherer comes with: packs that were added or left out, and the projects in the analyzers folder that can be added.")]
+    [Call(Verb.Get, "gatherer-analyzers")]
+    Task<IReadOnlyList<ExtraAnalyzers>> GathererAnalyzersAsync();
+    [Category("Gatherers"), Description("Adds analyzers to every gatherer built from now on, and returns the names of the DLLs. Without a version it tests and builds a project in the analyzers folder; with one it downloads that NuGet package. Their code runs with the gatherer's rights on every scanned computer. Takes a minute or so.")]
+    [Call(Verb.Post, "gatherer-analyzers")]
+    Task<IReadOnlyList<string>> AddGathererAnalyzersAsync(string name, string? version);
+    [Category("Gatherers"), Description("Takes an added pack out again, or puts back one that was left out. Returns whether it was on the list. Gatherers built before stay as they are.")]
+    [Call(Verb.Delete, "gatherer-analyzers")]
+    Task<bool> RemoveGathererAnalyzersAsync(string name);
     [Category("Gatherers"), Description("Builds a gatherer that sends to this intake. Takes a minute or so.")]
     [Call(Verb.Post, "gatherers")]
     Task<GathererMade> MakeGathererAsync(string name, string? runtime, string? host);
@@ -208,6 +217,45 @@ public sealed record GathererInfo(string? Unavailable, string Address);
 /// <param name="Path">Where it is on the computer (or in the container) that built it.</param>
 public sealed record GathererMade(string? File, string Message, string? Path = null);
 
+/// <summary>A pack of analyzers besides those a gatherer comes with.</summary>
+/// <param name="Version">Of the NuGet package it is from.</param>
+/// <param name="Analyzers">The classes with the analyzers. Empty for a DLL that others need, and for a project that wasn't built yet.</param>
+/// <param name="Missing">The DLLs it needs that aren't added. Without them its analyzers don't work.</param>
+/// <param name="Project">The project in the analyzers folder it is from.</param>
+public sealed record ExtraAnalyzers(string Name, string? Version, IReadOnlyList<string> Analyzers, IReadOnlyList<string> Missing, ExtraAnalyzersState State, string? Project = null)
+{
+    /// <summary>What both viewers say about it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Text => Name + (Version is null ? "" : " " + Version) + State switch
+    {
+        ExtraAnalyzersState.LeftOut => ": left out",
+        ExtraAnalyzersState.Available => ": in the analyzers folder, not added",
+        ExtraAnalyzersState.Changed => ": added, and its source changed since",
+        _ => "",
+    } + (Missing.Count > 0 ? $". Needs {string.Join(", ", Missing)} too" : "");
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CanAdd => State is ExtraAnalyzersState.Available or ExtraAnalyzersState.Changed;
+
+    /// <summary>Shown where analyzers are added.</summary>
+    public const string Trust = "I trust this code. It will run on every scanned computer with the gatherer's rights, usually administrator, and sees the files it reads.";
+
+    /// <summary>Where they come from.</summary>
+    public const string From = "Projects in the analyzers folder are listed here: Rekey tests and builds one when you add it. With Docker, start with 'scripts/docker-up.sh --analyzers' first.";
+}
+
+public enum ExtraAnalyzersState
+{
+    /// <summary>In every gatherer built from now on.</summary>
+    Added,
+    /// <summary>One a gatherer comes with, and that new ones don't get.</summary>
+    LeftOut,
+    /// <summary>A project in the analyzers folder. It is in no gatherer until it is added.</summary>
+    Available,
+    /// <summary>Added, but its source is another one now.</summary>
+    Changed,
+}
+
 /// <summary>Builds gatherers. Beside the API only: it has the deployment. In Docker the builder container compiles them.</summary>
 public interface IGatherers
 {
@@ -217,6 +265,10 @@ public interface IGatherers
     string? FileFor(string name, string? runtime);
     /// <summary>Those that have a config, for a setup script.</summary>
     IReadOnlyList<SetupGatherer> Existing => [];
+    IReadOnlyList<ExtraAnalyzers> Analyzers => [];
+    /// <summary>Builds and adds a project in the analyzers folder or, with a version, a NuGet package.</summary>
+    IReadOnlyList<string> AddAnalyzers(string name, string? version) => throw new InvalidOperationException(Info.Unavailable);
+    bool RemoveAnalyzers(string name) => false;
     /// <summary>Null for a deployment in Docker.</summary>
     SetupComputer? Computer => null;
     /// <summary>"off", "public" or an address, and the certificate expected there.</summary>

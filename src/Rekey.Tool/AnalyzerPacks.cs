@@ -1,5 +1,3 @@
-using System.Reflection;
-using System.Runtime.Loader;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Xml.Linq;
@@ -9,16 +7,21 @@ using Rekey.Store;
 
 namespace Rekey.Tool;
 
-/// <summary>An added analyzer pack: a DLL copied into the deployment, or a NuGet package at one exact version.</summary>
+/// <summary>An added analyzer pack: a DLL copied into the deployment, wherever it came from.</summary>
 internal sealed record AnalyzerPack
 {
     public required string Name { get; init; }
-    /// <summary>The package version; null for a DLL.</summary>
+    /// <summary>Of the NuGet package it is from.</summary>
     public string? Version { get; init; }
+    /// <summary>The project in the analyzers folder it was built from, and the hash of its source.</summary>
+    public string? Project { get; init; }
+    public string? ProjectSha256 { get; init; }
     /// <summary>What the DLL was when it was added. The build stops when it is something else.</summary>
     public string? Sha256 { get; init; }
-    /// <summary>The analyzers in it. Empty for a DLL that others only need, and for a package, which isn't opened here.</summary>
+    /// <summary>The classes with the analyzers in it. Empty for a DLL that others only need.</summary>
     public List<string> Analyzers { get; init; } = [];
+    /// <summary>The DLLs it needs that a gatherer doesn't have by itself.</summary>
+    public List<string> Needs { get; init; } = [];
     /// <summary>One that comes with rekey-scan, and is not to be built in.</summary>
     public bool LeftOut { get; init; }
 }
@@ -42,6 +45,9 @@ internal sealed class AnalyzerPacks(Deployment d)
     private string ListFile => Path.Combine(Folder, "packs.json");
     private string Dll(string name) => Path.Combine(Folder, name + ".dll");
 
+    /// <summary>One change at a time: the API answers several viewers.</summary>
+    private static readonly Lock Changing = new();
+
     public IReadOnlyList<AnalyzerPack> List() => File.Exists(ListFile) ? JsonSerializer.Deserialize<List<AnalyzerPack>>(File.ReadAllText(ListFile), IntakeConfig.Json) ?? [] : [];
 
     private void Save(IEnumerable<AnalyzerPack> packs)
@@ -55,7 +61,7 @@ internal sealed class AnalyzerPacks(Deployment d)
         string.Join(", ", packs.Select(p => (p.LeftOut ? "without " : "with ") + p.Name + (p.Version is null ? "" : " " + p.Version)));
 
     /// <summary>The added files, to have the gatherer built in another container.</summary>
-    public IReadOnlyDictionary<string, byte[]> Dlls() => List().Where(p => p is { LeftOut: false, Version: null } && File.Exists(Dll(p.Name))).ToDictionary(p => p.Name, p => File.ReadAllBytes(Dll(p.Name)));
+    public IReadOnlyDictionary<string, byte[]> Dlls() => List().Where(p => !p.LeftOut && File.Exists(Dll(p.Name))).ToDictionary(p => p.Name, p => File.ReadAllBytes(Dll(p.Name)));
 
     /// <summary>What <see cref="List"/> and <see cref="Dlls"/> gave there. Building checks each file's hash.</summary>
     public void Restore(IReadOnlyList<AnalyzerPack> packs, IReadOnlyDictionary<string, byte[]> dlls)
@@ -65,35 +71,93 @@ internal sealed class AnalyzerPacks(Deployment d)
         foreach (var p in packs) if (dlls.TryGetValue(p.Name, out var content)) File.WriteAllBytes(Dll(p.Name), content);
     }
 
-    /// <summary>Adds DLLs, together because one may need another. Loads them here to see which analyzers they have.</summary>
-    public IReadOnlyList<AnalyzerPack> AddDlls(IReadOnlyCollection<string> files)
+    /// <summary>Adds DLLs, together because one may need another. They are read, not loaded.</summary>
+    public IReadOnlyList<AnalyzerPack> AddDlls(IReadOnlyCollection<string> files) => Add(Inspect(files));
+
+    /// <summary>Tests and builds a project in the analyzers folder, and adds it with what it needs.</summary>
+    public IReadOnlyList<AnalyzerPack> AddProject(string name) => Add(AnalyzerBuilder.Build(new(name, null)), AnalyzerBuilder.Projects().FirstOrDefault(p => Same(p.Name, name))?.Name ?? name, null);
+
+    /// <summary>Every project in the analyzers folder.</summary>
+    public IReadOnlyList<AnalyzerPack> AddAll() => AnalyzerBuilder.Projects() is { Count: > 0 } all ? [.. all.SelectMany(p => AddProject(p.Name)).DistinctBy(p => p.Name)]
+        : throw new ArgumentException("There are no projects in the analyzers folder, or the 'analyzers' container isn't running (scripts/docker-up.sh --analyzers starts it).");
+
+    /// <summary>The same for a project anywhere on this computer.</summary>
+    public IReadOnlyList<AnalyzerPack> AddProjectIn(string folder)
     {
-        var added = Inspect(files);
-        Directory.CreateDirectory(Folder);
-        foreach (var (pack, content) in added) File.WriteAllBytes(Dll(pack.Name), content);
-        Save(List().Where(p => !added.Any(a => Same(a.Pack.Name, p.Name))).Concat(added.Select(a => a.Pack)));
-        return added.Select(a => a.Pack).ToList();
+        var file = AnalyzerBuilder.ProjectFile(Path.GetFullPath(folder)) ?? throw new ArgumentException($"There isn't one project (.csproj) in {folder}, or it has only tests.");
+        return Add(AnalyzerBuilder.BuildProject(file), Path.GetFileNameWithoutExtension(file), null);
     }
 
-    public AnalyzerPack AddPackage(string id, string version)
+    public IReadOnlyList<AnalyzerPack> AddPackage(string id, string version)
     {
-        if (id.Length is 0 or > 100 || !id.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_')) throw new ArgumentException($"'{id}' isn't a package name.");
-        if (version.Length == 0 || !char.IsAsciiDigit(version[0]) || !version.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '+')) throw new ArgumentException($"'{version}' isn't an exact version, such as 1.2.0.");
-        var pack = new AnalyzerPack { Name = id, Version = version };
-        Save(List().Where(p => !Same(p.Name, id)).Append(pack));
-        File.Delete(Dll(id)); // it was a DLL before
-        return pack;
+        AnalyzerBuilder.CheckPackage(id, version);
+        return Add(AnalyzerBuilder.Build(new(id, version)), null, version);
+    }
+
+    internal IReadOnlyList<AnalyzerPack> Add(AnalyzerBuild built, string? project, string? version) =>
+        Add([.. built.Dlls.Select(content => Inspect(content, project ?? "The package")).Select(x => x.Pack.Analyzers.Count == 0 ? x
+            : (x.Pack with { Version = version, Project = project, ProjectSha256 = built.Sha256 }, x.Content))]);
+
+    /// <summary>The DLLs with analyzers in a folder where something was built, and those they need.</summary>
+    /// <param name="what">For the message when there are none.</param>
+    public static IReadOnlyList<byte[]> Pick(string folder, string what)
+    {
+        var found = new List<(AnalyzerPack Pack, byte[] Content)>();
+        foreach (var f in Directory.GetFiles(folder, "*.dll").Order(StringComparer.OrdinalIgnoreCase))
+        {
+            try { found.Add(Inspect(Content(f), Path.GetFileName(f))); }
+            catch (ArgumentException) { } // a gatherer has it already
+        }
+        var picked = found.Where(x => x.Pack.Analyzers.Count > 0).ToList();
+        if (picked.Count == 0) throw new InvalidDataException($"There are no analyzers in {what}: no public class implements {nameof(IFileAnalyzer)}.");
+        for (var i = 0; i < picked.Count; i++) picked.AddRange(found.Where(x => picked[i].Pack.Needs.Contains(x.Pack.Name, StringComparer.OrdinalIgnoreCase) && !picked.Contains(x)).ToList());
+        return [.. picked.Select(x => x.Content)];
+    }
+
+    private List<AnalyzerPack> Add(List<(AnalyzerPack Pack, byte[] Content)> added)
+    {
+        lock (Changing)
+        {
+            Directory.CreateDirectory(Folder);
+            foreach (var (pack, content) in added) File.WriteAllBytes(Dll(pack.Name), content);
+            Save(List().Where(p => !added.Any(a => Same(a.Pack.Name, p.Name))).Concat(added.Select(a => a.Pack)));
+            return added.Select(a => a.Pack).ToList();
+        }
+    }
+
+    /// <summary>For the viewers: what was added or left out, and the projects that can be built and added.</summary>
+    public IReadOnlyList<ExtraAnalyzers> Overview() => Overview(AnalyzerBuilder.Projects());
+
+    internal IReadOnlyList<ExtraAnalyzers> Overview(IReadOnlyList<AnalyzerProject> projects)
+    {
+        var packs = List();
+        return [.. packs.Select(p => new ExtraAnalyzers(p.Name, p.Version, p.Analyzers, [.. p.Needs.Where(n => !packs.Any(x => !x.LeftOut && Same(x.Name, n)))], p.LeftOut ? ExtraAnalyzersState.LeftOut
+                : projects.Any(x => p.Project is { } own && Same(x.Name, own) && x.Sha256 != p.ProjectSha256) ? ExtraAnalyzersState.Changed : ExtraAnalyzersState.Added, p.Project)),
+            .. projects.Where(x => !packs.Any(p => p.Project is { } own && Same(own, x.Name))).Select(x => new ExtraAnalyzers(x.Name, null, [], [], ExtraAnalyzersState.Available, x.Name))];
     }
 
     /// <summary>Puts one of rekey-scan's own back in.</summary>
     public bool PutBack(string name)
     {
         if (Own.FirstOrDefault(o => Same(o, name)) is null) return false;
-        Save(List().Where(p => !Same(p.Name, name)));
+        lock (Changing) Save(List().Where(p => !Same(p.Name, name)));
         return true;
     }
 
     public void Remove(string name)
+    {
+        lock (Changing) RemoveOne(name);
+    }
+
+    /// <summary>Undoes a change, whichever it was: takes out an added pack, or puts back one that was left out.</summary>
+    public bool Undo(string name)
+    {
+        if (!List().Any(p => Same(p.Name, name))) return false;
+        if (!PutBack(name)) Remove(name);
+        return true;
+    }
+
+    private void RemoveOne(string name)
     {
         var packs = List();
         if (Own.FirstOrDefault(o => Same(o, name)) is { } own)
@@ -104,8 +168,10 @@ internal sealed class AnalyzerPacks(Deployment d)
             return;
         }
         if (!packs.Any(p => Same(p.Name, name))) throw new ArgumentException($"No added analyzer pack is named '{name}'.");
-        Save(packs.Where(p => !Same(p.Name, name)));
-        File.Delete(Dll(packs.First(p => Same(p.Name, name)).Name));
+        var rest = packs.Where(p => !Same(p.Name, name)).ToList();
+        while (rest.RemoveAll(p => p is { LeftOut: false, Analyzers.Count: 0 } && !rest.Any(x => x.Needs.Contains(p.Name, StringComparer.OrdinalIgnoreCase))) > 0) { } // nothing needs them any more
+        Save(rest);
+        foreach (var gone in packs.Where(p => !p.LeftOut && !rest.Contains(p))) File.Delete(Dll(gone.Name));
     }
 
     /// <summary>Writes the build file that puts the packs into rekey-scan. Returns null when there are none.</summary>
@@ -117,11 +183,6 @@ internal sealed class AnalyzerPacks(Deployment d)
         foreach (var p in packs)
         {
             if (p.LeftOut) { items.Add(new XElement("AnalyzerPack", new XAttribute("Remove", p.Name)), new XElement("ProjectReference", new XAttribute("Remove", $"../Analyzers/{p.Name}/{p.Name}.csproj"))); continue; }
-            if (p.Version is { } version)
-            {
-                items.Add(new XElement("PackageReference", new XAttribute("Include", p.Name), new XAttribute("Version", $"[{version}]")), new XElement("AnalyzerPackage", new XAttribute("Include", p.Name)));
-                continue;
-            }
             if (!File.Exists(Dll(p.Name)) || Sha256Hex.Of(File.ReadAllBytes(Dll(p.Name))) != p.Sha256)
                 throw new InvalidDataException($"{Dll(p.Name)} is missing or not the file that was added. Add it again with 'rekey analyzers add', or remove it.");
             items.Add(new XElement("Reference", new XAttribute("Include", p.Name), new XElement("HintPath", Escape(Dll(p.Name)))));
@@ -136,39 +197,17 @@ internal sealed class AnalyzerPacks(Deployment d)
 
     private static List<(AnalyzerPack Pack, byte[] Content)> Inspect(IReadOnlyCollection<string> files)
     {
-        var context = new Loader(files.Select(f => Path.GetDirectoryName(Path.GetFullPath(f))!).Distinct().ToList());
-        try
-        {
-            var found = new List<(AnalyzerPack, byte[])>();
-            foreach (var f in files)
-            {
-                var content = File.ReadAllBytes(f);
-                Assembly a;
-                try { a = context.LoadFromStream(new MemoryStream(content)); }
-                catch (BadImageFormatException) { throw new InvalidDataException($"{f} isn't a .NET assembly."); }
-                var name = a.GetName().Name!;
-                if (name.StartsWith("Rekey.", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException($"{name} is already part of rekey-scan.");
-                List<string> analyzers;
-                try { analyzers = a.GetExportedTypes().Any(t => t is { IsClass: true, IsAbstract: false } && typeof(IFileAnalyzer).IsAssignableFrom(t)) ? AnalyzerRegistry.Compose(a).Analyzers.Select(x => x.Name).ToList() : []; }
-                catch (Exception ex) when (ex is FileNotFoundException or FileLoadException or TypeLoadException or MissingMethodException or System.Composition.Hosting.CompositionFailedException)
-                {
-                    throw new InvalidDataException($"The analyzers in {f} can't be loaded: {ex.Message} Add the DLLs it needs in the same command, and build it against this rekey's Rekey.Core.", ex);
-                }
-                found.Add((new AnalyzerPack { Name = name, Sha256 = Sha256Hex.Of(content), Analyzers = analyzers }, content));
-            }
-            if (found.All(x => x.Item1.Analyzers.Count == 0)) throw new InvalidDataException($"There are no analyzers in {string.Join(", ", files)}: no public class implements {nameof(IFileAnalyzer)}.");
-            return found;
-        }
-        finally { context.Unload(); }
+        var found = files.Select(f => Inspect(Content(f), f)).ToList();
+        if (found.All(x => x.Pack.Analyzers.Count == 0)) throw new InvalidDataException($"There are no analyzers in {string.Join(", ", files)}: no public class implements {nameof(IFileAnalyzer)}.");
+        return found;
     }
 
-    /// <summary>Finds what the DLLs need beside them. Rekey.Core and .NET come from this program.</summary>
-    private sealed class Loader(IReadOnlyList<string> folders) : AssemblyLoadContext("analyzers", isCollectible: true)
+    private static (AnalyzerPack Pack, byte[] Content) Inspect(byte[] content, string file)
     {
-        protected override Assembly? Load(AssemblyName name)
-        {
-            if (name.Name is null || name.Name.StartsWith("Rekey.", StringComparison.OrdinalIgnoreCase)) return null;
-            return folders.Select(f => Path.Combine(f, name.Name + ".dll")).FirstOrDefault(File.Exists) is { } file ? LoadFromStream(new MemoryStream(File.ReadAllBytes(file))) : null;
-        }
+        var dll = AnalyzerDll.Read(content, file);
+        return (new AnalyzerPack { Name = dll.Name, Sha256 = Sha256Hex.Of(content), Analyzers = [.. dll.Analyzers], Needs = [.. dll.Needs] }, content);
     }
+
+    private static byte[] Content(string file) =>
+        new FileInfo(file).Length <= AnalyzerDll.MostBytes ? File.ReadAllBytes(file) : throw new InvalidDataException($"{file} is larger than {AnalyzerDll.MostBytes / 1024 / 1024} MB.");
 }

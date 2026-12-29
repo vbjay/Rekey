@@ -1,0 +1,24 @@
+<Project>
+  <!-- For every project in this folder. None needs Rekey's source code: only Rekey.Core.dll and Serilog.dll, which the analyzers container has (REKEY_CORE says where). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- Packages you use go beside your DLL, because the gatherer needs them too. -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <!-- A gatherer has Rekey.Core and Serilog already, so only the tests get a copy of those. -->
+    <CoreBeside>false</CoreBeside>
+    <CoreBeside Condition="$(MSBuildProjectName.EndsWith('.Tests'))">true</CoreBeside>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(REKEY_CORE)' != ''">
+    <Reference Include="Rekey.Core" HintPath="$(REKEY_CORE)" Private="$(CoreBeside)" />
+    <Reference Include="Serilog" HintPath="$([System.IO.Path]::GetDirectoryName('$(REKEY_CORE)'))/Serilog.dll" Private="$(CoreBeside)" />
+  </ItemGroup>
+  <!-- In Rekey's own source tree. -->
+  <ItemGroup Condition="'$(REKEY_CORE)' == '' and '$(CoreBeside)' == 'true'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Rekey.Core/Rekey.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(REKEY_CORE)' == '' and '$(CoreBeside)' == 'false'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Rekey.Core/Rekey.Core.csproj" Private="false" ExcludeAssets="runtime" />
+  </ItemGroup>
+</Project>

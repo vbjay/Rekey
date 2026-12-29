@@ -793,39 +793,49 @@ builder.Options.Add(builderConfig);
 builder.SetAction((p, ct) => BuilderService.RunAsync(IntakeConfig.Load(p.GetValue(builderConfig)!), Environment.GetEnvironmentVariable("REKEY_SOURCE") ?? "", f => LockedFile.Read(f), ct));
 root.Subcommands.Add(builder);
 
+var analyzerBuilder = new Command("analyzer-builder", "Used by docker-compose.yml: tests and builds analyzers of your own for the API.") { Hidden = true };
+analyzerBuilder.SetAction((_, ct) => AnalyzerBuilder.RunAsync(ct));
+root.Subcommands.Add(analyzerBuilder);
+
 var setupGatherer = new Command("setup-gatherer", "Used by docker-compose.yml: the last step of setup, which has the builder make the default gatherer.") { dirOpt };
 setupGatherer.Hidden = true;
 setupGatherer.SetAction(p => BuilderService.BuildFirst(Setup.Existing(p.GetValue(dirOpt)!)));
 root.Subcommands.Add(setupGatherer);
 
-var analyzers = new Command("analyzers", "Choose the analyzers built into rekey-scan: add some from a DLL or a NuGet package, or leave out ones it comes with. For the next gatherer that is built.");
-var anFrom = new Argument<string[]>("from") { Description = "DLL files (with the DLLs they need, in one command), one NuGet package name, or one of rekey-scan's own packs to put back.", Arity = ArgumentArity.OneOrMore };
+var analyzers = new Command("analyzers", "Choose the analyzers built into rekey-scan: add some from a project, a NuGet package or a DLL, or leave out ones it comes with. For the next gatherer that is built.");
+var anFrom = new Argument<string[]>("from") { Description = "A project in the analyzers folder, by name; a folder with a project; a NuGet package, with --version; DLL files, with the DLLs they need; or one of rekey-scan's own packs to put back.", Arity = ArgumentArity.ZeroOrMore };
+var anAll = new Option<bool>("--all") { Description = "Add every project in the analyzers folder. With Docker the 'analyzers' container builds them: scripts/docker-up.sh --analyzers starts it." };
 var anVersion = new Option<string?>("--version") { Description = "The exact version of the NuGet package." };
-var anAdd = new Command("add", "Add a pack. Its code will run inside rekey-scan, on every server you scan, and sees the files it reads: add only what you trust. A DLL is also loaded here, to list its analyzers.") { dirOpt, anFrom, anVersion };
+var anAdd = new Command("add", "Add a pack. Its code will run inside rekey-scan, on every server you scan, and sees the files it reads: add only what you trust.") { dirOpt, anFrom, anVersion, anAll };
 anAdd.SetAction(p =>
 {
     var (packs, from, version) = (new AnalyzerPacks(Setup.Existing(p.GetValue(dirOpt)!)), p.GetValue(anFrom)!, p.GetValue(anVersion));
-    if (version is not null)
+    if (p.GetValue(anAll) == (from.Length > 0) || (p.GetValue(anAll) && version is not null)) throw new ArgumentException("Give what to add, or only --all.");
+    void Show(IReadOnlyList<AnalyzerPack> added) { foreach (var a in added) Console.WriteLine($"Added {a.Name}: {(a.Analyzers.Count > 0 ? string.Join(", ", a.Analyzers) : "no analyzers, used by the others")}"); }
+    if (p.GetValue(anAll)) Show(packs.AddAll());
+    else if (version is not null)
     {
         if (from.Length != 1) throw new ArgumentException("Give one package name with --version.");
-        var added = packs.AddPackage(from[0], version);
-        Console.WriteLine($"Added the package {added.Name} {added.Version}. It is downloaded when a gatherer is built; 'rekey-scan --list-analyzers' then shows what it has.");
+        Show(packs.AddPackage(from[0], version));
     }
     else if (from is [var own] && packs.PutBack(own)) Console.WriteLine($"{own} is built in again.");
     else
     {
-        if (from.FirstOrDefault(f => !File.Exists(f)) is { } missing) throw new FileNotFoundException($"{missing} doesn't exist. For a NuGet package, give --version too.", missing);
-        foreach (var a in packs.AddDlls(from)) Console.WriteLine($"Added {a.Name}: {(a.Analyzers.Count > 0 ? string.Join(", ", a.Analyzers) : "no analyzers, used by the others")}");
+        if (from.All(File.Exists)) Show(packs.AddDlls(from));
+        else foreach (var f in from) Show(Directory.Exists(f) ? packs.AddProjectIn(f) : packs.AddProject(f));
     }
+    foreach (var x in packs.Overview().Where(x => x.State != ExtraAnalyzersState.Available && x.Missing.Count > 0)) Console.WriteLine($"{x.Name} also needs {string.Join(", ", x.Missing)}. Add it too.");
     Console.WriteLine("Build the gatherers again to use it: rekey build-gatherer");
     return 0;
 });
 var anList = new Command("list", "List the packs that go into rekey-scan.") { dirOpt };
 anList.SetAction(p =>
 {
-    var added = new AnalyzerPacks(Setup.Existing(p.GetValue(dirOpt)!)).List();
+    var packs = new AnalyzerPacks(Setup.Existing(p.GetValue(dirOpt)!));
+    var added = packs.List();
     foreach (var own in AnalyzerPacks.Own) Console.WriteLine($"{own}  {(added.Any(a => a.LeftOut && a.Name == own) ? "left out" : "comes with rekey-scan")}");
-    foreach (var a in added.Where(a => !a.LeftOut)) Console.WriteLine(a.Version is null ? $"{a.Name}  DLL, SHA-256 {a.Sha256}  {string.Join(", ", a.Analyzers)}" : $"{a.Name}  NuGet package {a.Version}");
+    foreach (var a in added.Where(a => !a.LeftOut)) Console.WriteLine($"{a.Name}  {(a.Version is { } v ? $"NuGet package {v}" : a.Project is not null ? "built from source" : "DLL")}, SHA-256 {a.Sha256}  {string.Join(", ", a.Analyzers)}");
+    foreach (var x in packs.Overview().Where(x => x.CanAdd || x.Missing.Count > 0)) Console.WriteLine($"  {x.Text}");
     return 0;
 });
 var anName = new Argument<string>("name");

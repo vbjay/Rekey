@@ -2,6 +2,7 @@
 # Builds both programs from source. Targets:
 #   intake   - rekey (the main tool; runs 'serve' in docker compose, also 'setup' and every other command), without the .NET SDK
 #   builder  - rekey with the .NET SDK and the gatherer's source: compiles gatherers for the others in docker compose, and is all of rekey for 'docker run'
+#   analyzers - the builder image with test packages, to build analyzers of your own (scripts/docker-up.sh --analyzers)
 #   demo     - the intake image with python3, for 'rekey demo' (scripts/demo.sh)
 #   gatherer - rekey-scan (Linux container; on Windows/IIS servers use the single-file .exe instead, see README)
 #   desktop  - rekey-desktop for WSL and Linux desktops, shown in a window there (scripts/desktop-wsl.sh opens it)
@@ -69,6 +70,22 @@ ENV REKEY_SOURCE=/kit/src NUGET_PACKAGES=/kit/packages NuGetAudit=false \
 USER 1654
 ENTRYPOINT ["/bin/sh", "/app/start.sh"]
 CMD []
+
+# Tests and builds analyzers of your own ('rekey analyzer-builder', started by scripts/docker-up.sh --analyzers). The builder's image with the packages the example's tests
+# need, so it works without a network too.
+FROM build AS analyzer-kit
+COPY --from=files /files/app/ /app/
+COPY analyzers/ /analyzers/
+RUN mkdir /kit && export REKEY_CORE=/app/Rekey.Core.dll NUGET_PACKAGES=/kit/analyzer-packages && cd /analyzers \
+ && dotnet restore Acme.Analyzers.Tests/Acme.Analyzers.Tests.csproj && chmod -R a+rX /kit
+
+FROM builder AS analyzers
+LABEL org.opencontainers.image.title="rekey analyzers" \
+      org.opencontainers.image.description="Builds analyzers of your own for rekey"
+COPY --from=analyzer-kit /kit/analyzer-packages/ /kit/analyzer-packages/
+# Packages that aren't in the image go to /tmp: the container's own disk is read-only.
+ENV REKEY_ANALYZERS=/analyzers REKEY_CORE=/app/Rekey.Core.dll NUGET_PACKAGES=/tmp/packages NUGET_FALLBACK_PACKAGES="/kit/analyzer-packages;/kit/packages"
+CMD ["analyzer-builder"]
 
 # 'rekey demo' and its servers. They run the remediation scripts it makes, and those need python3.
 FROM intake AS demo

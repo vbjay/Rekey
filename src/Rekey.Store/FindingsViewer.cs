@@ -54,7 +54,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     public static IReadOnlyList<string> SettableStatuses => CredentialStatus.Settable;
 
     /// <summary>Asked again on every refresh.</summary>
-    private static readonly HashSet<string> Reads = [nameof(SummaryAsync), nameof(CredentialsAsync), nameof(DetailAsync), nameof(GroupsAsync), nameof(GroupNamesAsync), nameof(HostsAsync), nameof(FarmsAsync), nameof(AllowedHostsAsync), nameof(GathererFoldersAsync),
+    private static readonly HashSet<string> Reads = [nameof(SummaryAsync), nameof(CredentialsAsync), nameof(DetailAsync), nameof(GroupsAsync), nameof(GroupNamesAsync), nameof(HostsAsync), nameof(FarmsAsync), nameof(AllowedHostsAsync), nameof(GathererFoldersAsync), nameof(GathererAnalyzersAsync),
         nameof(BundlesAsync), nameof(SuffixesAsync), nameof(ResolutionsAsync), nameof(ProjectHasDataAsync), nameof(ProjectFilesAsync), nameof(WarningsAsync), nameof(HostWarningsAsync), nameof(AffectedHostsAsync), nameof(SetupChoicesAsync), nameof(QueueAsync), nameof(WatchQueueAsync)];
 
     /// <param name="call">As in the API: without Async.</param>
@@ -515,6 +515,31 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     {
         var listed = store.RemoveGathererFolder(folder);
         Audit()?.Information("folder {Folder} removed by {Viewer} from what new gatherers scan", folder, who);
+        return listed;
+    });
+
+    private IGatherers Gatherers => gatherers ?? throw new InvalidOperationException("The API wasn't started from a rekey setup folder.");
+
+    public Task<IReadOnlyList<ExtraAnalyzers>> GathererAnalyzersAsync() => Run(() => gatherers?.Analyzers ?? []);
+
+    public async Task<IReadOnlyList<string>> AddGathererAnalyzersAsync(string name, string? version)
+    {
+        (name, version) = (name.Trim(), string.IsNullOrWhiteSpace(version) ? null : version.Trim());
+        using var step = Spans.Start("add analyzers").With("Name", name);
+        await Building.WaitAsync();
+        try
+        {
+            var added = await Task.Run(() => Gatherers.AddAnalyzers(name, version));
+            Audit()?.Information("analyzers {Name} from {From} added by {Viewer} for new gatherers: {Packs}", name, version is null ? "the analyzers folder" : $"the NuGet package, version {version}", who, added);
+            return added;
+        }
+        finally { Building.Release(); }
+    }
+
+    public Task<bool> RemoveGathererAnalyzersAsync(string name) => Run(() =>
+    {
+        var listed = Gatherers.RemoveAnalyzers(name);
+        Audit()?.Information("analyzer pack {Pack} set back by {Viewer}: new gatherers have it only if they come with it", name, who);
         return listed;
     });
 

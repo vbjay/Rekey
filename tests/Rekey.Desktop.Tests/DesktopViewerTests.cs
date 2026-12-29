@@ -35,6 +35,9 @@ public class DesktopViewerTests
         public GathererInfo Info => new(null, "https://intake.example.test:8443");
         public GathererMade Make(string name, string? runtime, string? host, IReadOnlyList<string> folders) { Asked.Enqueue(name); return Answer.Task.GetAwaiter().GetResult(); }
         public string? FileFor(string name, string? runtime) => null;
+        public IReadOnlyList<ExtraAnalyzers> Analyzers { get; private set; } = [new("Acme.Analyzers", null, [], [], ExtraAnalyzersState.Available, "Acme.Analyzers")];
+        public IReadOnlyList<string> AddAnalyzers(string name, string? version) { Analyzers = [new(name, version, [], [], ExtraAnalyzersState.Added)]; return [name]; }
+        public bool RemoveAnalyzers(string name) { Analyzers = []; return true; }
     }
 
     /// <summary>The API isn't running yet: the window says so, goes on trying, and then opens the viewer.</summary>
@@ -772,7 +775,7 @@ public class DesktopViewerTests
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         }
         // Folders of your own: added in the menu, and what is wrong with one is said there too.
-        var ownFolders = gathererForm.GetVisualDescendants().OfType<Expander>().Single();
+        var ownFolders = gathererForm.GetVisualDescendants().OfType<Expander>().First();
         Assert.Equal("Folders of your own (0)", ownFolders.Header);
         ownFolders.IsExpanded = true;
         await Settle();
@@ -788,6 +791,27 @@ public class DesktopViewerTests
         ownFolders.GetVisualDescendants().OfType<ListBox>().Single().SelectedItem = "/srv/config";
         await Press("Remove selected folder");
         Assert.Equal(["/mnt/c/Windows/SomeCompanyConfig"], await viewer.GathererFoldersAsync());
+        // Analyzers of your own: projects are offered, and added only by someone who says they trust it.
+        var extra = gathererForm.GetVisualDescendants().OfType<Expander>().Last();
+        Assert.Equal("Extra analyzers (0)", extra.Header);
+        ownFolders.IsExpanded = false;
+        extra.IsExpanded = true;
+        await Settle();
+        extra.GetVisualDescendants().OfType<ListBox>().Single().SelectedIndex = 0;
+        await Settle();
+        Assert.False(Named("Build and add selected").IsEnabled || Named("Add package").IsEnabled);
+        await Shot("desktop-analyzers.png");
+        extra.GetVisualDescendants().OfType<CheckBox>().Single().IsChecked = true;
+        await Press("Build and add selected");
+        Assert.Equal("Extra analyzers (1)", extra.Header);
+        await Press("Remove selected");
+        Assert.Equal("Extra analyzers (0)", extra.Header);
+        Assert.Empty(gatherers.Analyzers);
+        var package = extra.GetVisualDescendants().OfType<TextBox>().ToList();
+        (package[0].Text, package[1].Text) = ("Acme.Packs", "1.2.0");
+        await Press("Add package");
+        Assert.Equal(("Acme.Packs", "1.2.0"), (gatherers.Analyzers[0].Name, gatherers.Analyzers[0].Version));
+        Assert.Equal("", package[0].Text);
         await Press("Build gatherer");
         Assert.False(Named("Build gatherer").IsEnabled);
         await Press("Build gatherer");

@@ -118,6 +118,11 @@ internal sealed class ProjectInput
     public string GathererRuntime { get; set; } = GathererBuilder.DefaultRuntime;
     public string GathererHost { get; set; } = "";
     public string GathererFolders { get; set; } = "";
+    public bool TrustAnalyzers { get; set; }
+    public string PackageName { get; set; } = "";
+    public string PackageVersion { get; set; } = "";
+    /// <summary>The analyzers being built.</summary>
+    public string? AddingAnalyzers { get; set; }
     public string BuiltName { get; set; } = "";
     public string BuiltRuntime { get; set; } = "";
     public GathererMade? Built { get; set; }

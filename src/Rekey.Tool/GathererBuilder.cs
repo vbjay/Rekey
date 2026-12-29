@@ -251,6 +251,21 @@ internal sealed class GathererMaker(Deployment? deployment, IntakeConfig? runnin
         var c => (c.TimestampUrl, c.TimestampCertificates.LastOrDefault(x => x != PublicTimeServers.Setting)),
     };
 
+    private AnalyzerPacks Packs => new(deployment ?? throw new InvalidOperationException(Unavailable));
+
+    public IReadOnlyList<ExtraAnalyzers> Analyzers => deployment is null ? [] : Packs.Overview();
+
+    public IReadOnlyList<string> AddAnalyzers(string name, string? version) => Said(() => (version is null ? Packs.AddProject(name) : Packs.AddPackage(name, version)).Select(p => p.Sha256 is { } s ? $"{p.Name} (SHA-256 {s})" : p.Name).ToList());
+
+    public bool RemoveAnalyzers(string name) => Said(() => Packs.Undo(name));
+
+    /// <summary>What is wrong with the code is for the viewer to show, like a wrong name.</summary>
+    private static T Said<T>(Func<T> change)
+    {
+        try { return change(); }
+        catch (InvalidDataException ex) { throw new ArgumentException(ex.Message, ex); }
+    }
+
     public string? FileFor(string name, string? runtime) =>
         deployment is not null && IsName(name) ? GathererBuilder.ProgramIn(Path.Combine(deployment.Gatherers, name), runtime ?? GathererBuilder.DefaultRuntime) : null;
 
@@ -293,7 +308,8 @@ internal sealed class GathererMaker(Deployment? deployment, IntakeConfig? runnin
             if (problem is not null) return new(null, $"No gatherer was built: {problem.TrimEnd('.')}.");
             var to = GathererConfig.Load(Path.Combine(deployment!.Gatherers, name + ".json")).IntakeUrl;
             var file = FileFor(name, runtime);
-            return new(Path.GetFileName(file), to is null ? "Built. Its config is offline: it writes bundles to a file and uploads nothing." : $"Built. It sends to {to}.", file);
+            var extra = Packs.List() is { Count: > 0 } packs ? $" Its analyzers: the usual ones, {AnalyzerPacks.Describe(packs)}." : "";
+            return new(Path.GetFileName(file), to is null ? $"Built. Its config is offline: it writes bundles to a file and uploads nothing.{extra}" : $"Built. It sends to {to}.{extra}", file);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or ArgumentException or UnauthorizedAccessException or CryptographicException or InternetAddressException)
         {

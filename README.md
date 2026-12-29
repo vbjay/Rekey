@@ -34,7 +34,7 @@ A program that collects credentials is dangerous in the wrong hands. These choic
 | --- | --- |
 | Never takes a secret along, only a slow, salted hash of it and its length | The hash is enough to see whether a secret was changed and where else it is used. It doesn't log anyone in |
 | Encrypts what it reports, always, for one key that isn't on the scanned computer | Whoever is still on that computer, or runs the gatherer without the key, gets nothing readable |
-| Sends only to private networks. There is no option to change that | Findings must not leave your network. The only internet contact is with public time servers, which get hashes; you can turn it off |
+| Sends only to private networks. There is no option to change that | Findings must not leave your network. The gatherer's only internet contact is with public time servers, which get hashes; you can turn it off. Adding a NuGet package with analyzers downloads it |
 | Never tries a password or key it finds | Finding out what an account can reach is what an attacker does. To replace it, you don't need to know |
 | Loads results only from computers a person allowed | Nobody can quietly add computers, or report in another one's name |
 | Has its config signed and built in | A gatherer that was made for you can't be pointed at someone else |
@@ -47,6 +47,25 @@ A program that collects credentials is dangerous in the wrong hands. These choic
 The [security plan](docs/security-plan.md) has the details and the known limits.
 
 ## Quick start (command line)
+## Try it out: the demo
+
+One command shows the whole thing on made-up servers with made-up credentials. You need Linux or WSL with Docker, no .NET and no server of your own. In Rekey's source folder:
+
+```sh
+bash scripts/demo.sh
+```
+
+It starts everything, opens the desktop viewer and shows the links of the web viewer and the logs. Then it scans three small servers, makes remediation scripts for what must be replaced, runs those, and scans again to show the result.
+It asks before each of the last steps, so you can look around first. Like `scripts/docker-up.sh`, it asks for `sudo` once and needs `cryptsetup` (`sudo apt install cryptsetup-bin`).
+
+| Add | To |
+| --- | --- |
+| `--yes` | do the whole round without questions |
+| `--no-desktop` | leave out the desktop viewer |
+| `--analyzers` | also build and use the example of [an analyzer of your own](analyzers/README.md) |
+
+Its findings go in this deployment, so it stops when there are findings of other computers already. It ends with the command that deletes everything again. [More about the demo](docs/docker.md#try-it-with-made-up-credentials).
+
 
 ```sh
 dotnet build -c Release
@@ -453,8 +472,8 @@ It runs `rekey setup` with the same names and ports, puts the settings back, and
 Each analyzer finds credentials in one kind of file and knows only `Rekey.Core`, not the other analyzers or the rest of the gatherer. The ones it
 comes with are separate projects (`src/Analyzers/Rekey.Analyzers.*`), and MEF (`System.Composition`) loads them the same way as any you add.
 
-To add one, make a class library that references `Rekey.Core` (the project or its DLL) and implement `IFileAnalyzer` in a public class.
-It needs no attributes:
+To add one, start from the example in the [`analyzers`](analyzers/README.md) folder: a project with an analyzer and its test. Rekey tests and builds it when you add it. With Docker, `scripts/docker-up.sh --analyzers` starts the container that does so; see [Your own analyzers](docs/docker.md#your-own-analyzers).
+An analyzer is a public class that implements `IFileAnalyzer`, in a class library that references `Rekey.Core`. It needs no attributes:
 
 ```csharp
 public sealed class LicenseAnalyzer : IFileAnalyzer
@@ -467,10 +486,11 @@ public sealed class LicenseAnalyzer : IFileAnalyzer
 }
 ```
 
-Then choose what goes into the gatherers of a setup, and build them again:
+Then add it in a viewer: **Get gatherer** > **Extra analyzers** lists the projects in the `analyzers` folder, and takes the name and version of a NuGet package. Build the gatherer again. Or on the command line:
 
 ```
-rekey analyzers add Acme.License.dll --dir <setup folder>                  # with the DLLs it needs, if any, in the same command
+rekey analyzers add Acme.Analyzers --dir <setup folder>                    # a project in the analyzers folder, or a path to one elsewhere; --all adds every one there
+rekey analyzers add Acme.License.dll --dir <setup folder>                  # one built elsewhere, with the DLLs it needs, if any, in the same command
 rekey analyzers add Acme.Packs --version 1.2.0 --dir <setup folder>       # a NuGet package, at exactly that version
 rekey analyzers remove Rekey.Analyzers.UserSecrets --dir <setup folder>   # leave out one it comes with; 'add' puts it back
 rekey analyzers list --dir <setup folder>
@@ -480,8 +500,10 @@ rekey-scan --list-analyzers                                                 # wh
 
 * **They are compiled into the gatherer**, never picked up from a folder on the scanned server: someone who can put a DLL there gets nothing run.
 * **Add only what you trust.** An analyzer runs with the gatherer's rights on every server and sees the files it reads.
-* A DLL is copied to `config/analyzers` with its SHA-256; the build stops if it was changed since.
-* The gatherer config is signed, the added code is not. A NuGet package is downloaded from the sources set up for the computer that builds. The builder container has no internet access, so in Docker use a DLL.
+* `rekey` and the viewers read what is in a DLL without loading it. Only a project's own tests and build run beforehand: in Docker in a container without your keys and findings, otherwise on this computer as you. Of a package, no code runs when it is added.
+* The viewers don't take DLLs or paths. Someone who only has a viewer can add what is in the `analyzers` folder, or a package. `REKEY_ANALYZERS` names another folder.
+* Every DLL, also one from a project or a package, is copied to `config/analyzers` with its SHA-256; the build stops if it was changed since.
+* The gatherer config is signed, the added code is not. A NuGet package is downloaded once, when you add it, from the sources set up for your account or in a `nuget.config` in the `analyzers` folder.
 
 For files over 10 MB to be given to it in pieces, an analyzer sets `ReadsPieces` to true. It then runs for several pieces at once, so it must not keep anything in fields.
 Use `FindingFactory`, `SettingList` (a list of settings) and `TextSecrets` (free text), so connection-string parsing, endpoint extraction, placeholder skipping and masking stay consistent.
@@ -500,6 +522,7 @@ Built in:
 * `login-file`: `.pgpass`, `.netrc`, `.git-credentials`, `.docker/config.json`, `.htpasswd`, private keys (PEM, SSH, PuTTY). A `.pfx` is reported, not opened.
 * `web-code`: settings in the code of websites: PHP (WordPress, phpMyAdmin, Laravel and others), and Python, Ruby and JavaScript files named for settings, such as `settings.py`. Packages of others (`vendor`, `site-packages`) are left out.
 * `text`: any text that no other analyzer takes, whatever its name: source code, web pages, notes, logs. Keys with a known format, connection strings, addresses with a password, passwords on command lines,
+Write to `context.Log` (Serilog) for anything someone should know: the gatherer shows it, and from level Information up it goes into the bundle and from there to Seq, marked with the analyzer and the file. Secrets found in the file are masked.
   and what is named a password or key: `password = "x"`, `Password: x`, `the password is x`. The last kind is a guess: labels, variables and versions are left out, and what remains has *low* confidence,
   or *medium* when it has the mix of characters of a real password. In other people's packages (`vendor`, `site-packages`) names alone don't count.
 * `user-secrets`: `.csproj`/`.vbproj`/`.fsproj`/`Directory.Build.props` with `<UserSecretsId>`. Reads that id's `secrets.json`
@@ -642,13 +665,14 @@ The [security plan](docs/security-plan.md) has the threat model, every protectio
 ## Layout
 
 ```
-src/Rekey.Core       models, scanner, bundle encryption, what analyzers build on
-src/Analyzers/                 one project per analyzer
-src/Rekey.Store      Dapper storage: SQLite/SQLCipher, PostgreSQL, SQL Server; linking
-src/Rekey.Gatherer   the gatherer (rekey-scan)
-src/Rekey.Tool       rekey (CLI, setup, HTTPS intake, Blazor web viewer)
-src/Rekey.Desktop    rekey-desktop (Avalonia desktop viewer)
-tests/Rekey.Tests    xUnit tests (all secrets are fake). Change the files in Samples as you like: no test expects a value from them
+src/Rekey.Core             models, scanner, bundle encryption, what analyzers build on
+src/Analyzers/             one project per analyzer
+src/Rekey.Store            Dapper storage: SQLite/SQLCipher, PostgreSQL, SQL Server; linking; remediation scripts
+src/Rekey.Gatherer         the gatherer (rekey-scan)
+src/Rekey.Tool             rekey (CLI, setup, HTTPS intake, API, gatherer builder, Blazor web viewer)
+src/Rekey.Desktop          rekey-desktop (Avalonia desktop viewer)
+analyzers/                 an example to make analyzers of your own from
+tests/Rekey.Tests          xUnit tests (all secrets are fake). Change the files in Samples as you like: no test expects a value from them
 tests/Rekey.Desktop.Tests  headless render of the desktop viewer (REKEY_SCREENSHOTS=dir keeps PNGs)
 docs/                          Docker guide, security plan
 Dockerfile, docker-compose.yml, scripts/

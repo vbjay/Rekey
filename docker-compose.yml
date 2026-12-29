@@ -39,9 +39,14 @@ networks:
     internal: true          # database <-> intake and API only; no route out
   viewers:                  # viewers -> API. Published on this computer only; without masquerading there is no way out
     driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
-  front: {}                 # gatherers reach the intake's published port
+  front: {}                 # gatherers reach the intake's published port. This one has a route out
   builds:
     internal: true          # intake, API and demo -> builder; no route out
+  analyzers:
+    internal: true          # API and demo -> analyzers; no route out
+  internet: {}              # only for the analyzers container, to download NuGet packages
+  closed:                   # for it instead of 'internet', with REKEY_ANALYZERS_NETWORK=closed
+    internal: true
   logs:                     # intake, API and builder -> Seq; Seq can't reach the database, and there is no way out
     driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
 
@@ -183,6 +188,7 @@ services:
       - "127.0.0.1:${API_PORT:-8546}:8445"
     environment:
       REKEY_BUILDER: "http://builder:8447"
+      REKEY_ANALYZER_BUILDER: "http://analyzers:8448"
       REKEY_LOG_LEVEL: "${REKEY_LOG_LEVEL:-}"
       REKEY_HOST_USER: "${REKEY_HOST_USER:-}"
       REKEY_HOST_NAME: "${REKEY_HOST_NAME:-}"
@@ -201,7 +207,7 @@ services:
       - { type: volume, source: config, target: /gatherers, volume: { subpath: gatherers, nocopy: true } }      # finished gatherers
       - { type: volume, source: config, target: /inbox, volume: { subpath: inbox, nocopy: true } }              # uploads that were held back
       - { type: volume, source: config, target: /data, volume: { subpath: data, nocopy: true } }
-    networks: [backend, viewers, logs, builds]
+    networks: [backend, viewers, logs, builds, analyzers]
     restart: unless-stopped
     mem_limit: "${REKEY_MEMORY:-3g}"
     user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
@@ -210,7 +216,7 @@ services:
     cap_drop: [ALL]
     tmpfs: [/tmp]
 
-  # Compiles gatherers for the API: the only container with the .NET SDK. It gets a config that is already signed and sends the finished program back. It has no
+  # Compiles gatherers for the API: of what keeps running, the only container with the .NET SDK. It gets a config that is already signed and sends the finished program back. It has no
   # port on this computer, no way out, no database and none of the deployment's keys; of its secrets only those for Seq. The first start waits for setup, which makes that key.
   builder:
     image: ${REKEY_BUILDER_IMAGE:-rekey/builder:latest}
@@ -241,6 +247,33 @@ services:
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     tmpfs: [/tmp]                   # gatherers are compiled here, and deleted when they are sent
+
+  # Builds analyzers of your own when the API asks for it: tests and compiles a project in the 'analyzers' folder, or downloads a NuGet package, and sends the DLLs back.
+  # Nothing waits for it. It runs only when you start it with scripts/docker-up.sh --analyzers, which builds its image too.
+  # It may reach the internet, for the packages. So it has nothing of the deployment: no key, no volume, no database. Nothing outside reaches it.
+  analyzers:
+    scale: ${REKEY_ANALYZERS_ON:-0}
+    image: ${REKEY_ANALYZERS_IMAGE:-rekey/analyzers:latest}
+    pull_policy: ${REKEY_PULL_POLICY:-never}
+    command: ["analyzer-builder"]
+    environment:
+      REKEY_ANALYZERS_NETWORK: "${REKEY_ANALYZERS_NETWORK:-internet}"
+    volumes:
+      - "${REKEY_ANALYZERS:-./analyzers}:/analyzers:ro"
+    networks: [analyzers, "${REKEY_ANALYZERS_NETWORK:-internet}"]   # internet or closed
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8448/"]
+      interval: 60s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 1s
+    restart: unless-stopped
+    mem_limit: "${REKEY_MEMORY:-3g}"
+    user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    tmpfs: [/tmp]                   # code is compiled here, and deleted when the DLLs are sent
 
   # The last step of setup, once the builder runs: has it make the default gatherer when there is none. Nothing waits for this. Then it stops.
   setup-gatherer:
@@ -395,6 +428,7 @@ services:
     command: []
     environment:
       REKEY_BUILDER: "http://builder:8447"
+      REKEY_ANALYZER_BUILDER: "http://analyzers:8448"
       REKEY_HOST_USER: "${REKEY_HOST_USER:-}"
       REKEY_HOST_NAME: "${REKEY_HOST_NAME:-}"
     volumes:
@@ -410,7 +444,7 @@ services:
       - { type: volume, source: config, target: /gatherers, volume: { subpath: gatherers, nocopy: true } }
       - { type: volume, source: config, target: /data, volume: { subpath: data, nocopy: true } }
       - /etc/machine-id:/etc/machine-id:ro   # the intake wants to know which computer a bundle comes from
-    networks: [backend, logs, builds]   # it reaches the intake through the database's network, so it has no way out
+    networks: [backend, logs, builds, analyzers]   # it reaches the intake through the database's network, so it has no way out
     restart: "no"
     mem_limit: "${REKEY_MEMORY:-3g}"
     user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"

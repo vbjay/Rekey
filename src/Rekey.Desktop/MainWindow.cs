@@ -293,7 +293,23 @@ public sealed class MainWindow : Window
         _folderPart.Content = new StackPanel { Spacing = 8, Children = { _folderList, _removeFolder, _newFolders,
             Wide(Btn("Add folders", () => ChangeFoldersAsync(async () => { await _viewer.AddGathererFoldersAsync([_newFolders.Text ?? ""]); _newFolders.Text = ""; }))), _folderProblem,
             Muted("One per line. Every gatherer built from now on scans these besides the usual places. A computer that doesn't have one skips it.") } };
-        form.Children.AddRange([_gathererName, _gathererHost, _gathererRuntime, _folderPart, _buildGatherer, _gathererResult, _openGatherer, _showGatherer,
+        _analyzerList.ItemTemplate = new FuncDataTemplate<ExtraAnalyzers>((a, _) =>
+        {
+            if (a is null) return null;
+            var text = new TextBlock { Text = a.Text, TextWrapping = TextWrapping.Wrap };
+            ToolTip.SetTip(text, a.Analyzers.Count > 0 ? string.Join("\n", a.Analyzers) : null);
+            return text;
+        });
+        _addProject = Wide(Btn("Build and add selected", () => _analyzerList.SelectedItem is ExtraAnalyzers { CanAdd: true } a ? AddAnalyzersAsync(a.Project ?? a.Name, null) : Task.CompletedTask));
+        _undoAnalyzers = Wide(Btn("Remove selected", () => ChangeAnalyzersAsync(async () => { if (_analyzerList.SelectedItem is ExtraAnalyzers a) await _viewer.RemoveGathererAnalyzersAsync(a.Name); })));
+        _addPackage = Wide(Btn("Add package", () => AddAnalyzersAsync(_packageName.Text ?? "", _packageVersion.Text ?? "")));
+        foreach (var box in new[] { _packageName, _packageVersion }) box.TextChanged += (_, _) => ShowAnalyzerButtons();
+        _analyzerList.SelectionChanged += (_, _) => ShowAnalyzerButtons();
+        _trustAnalyzers.IsCheckedChanged += (_, _) => ShowAnalyzerButtons();
+        ShowAnalyzerButtons();
+        _analyzerPart.Content = new StackPanel { Spacing = 8, Children = { _analyzerList, _undoAnalyzers, _trustAnalyzers, _addProject, _packageName, _packageVersion, _addPackage, _analyzerProblem,
+            Muted(ExtraAnalyzers.From + " Every gatherer built from now on has what you add.") } };
+        form.Children.AddRange([_gathererName, _gathererHost, _gathererRuntime, _folderPart, _analyzerPart, _buildGatherer, _gathererResult, _openGatherer, _showGatherer,
             new TextBlock { Text = "Builds a rekey-scan that sends to this setup's intake. Enter a host name if the scanned computers reach it under another one than now; it is then kept. An existing name keeps its upload token; a new name gets its own. The file holds that token, so keep it private.", Foreground = Look.Muted, TextWrapping = TextWrapping.Wrap }]);
         return new Button { Content = "Get gatherer ▾", Flyout = new Flyout { Content = new ScrollViewer { Content = form, MaxHeight = 560 }, Placement = PlacementMode.BottomEdgeAlignedLeft } };
     }
@@ -317,6 +333,60 @@ public sealed class MainWindow : Window
         if (_folderList.ItemsSource is not IEnumerable<string> shown || !shown.SequenceEqual(folders)) _folderList.ItemsSource = folders; // an unchanged list keeps its selection
         _folderPart.Header = $"Folders of your own ({folders.Count})";
         _folderList.IsVisible = _removeFolder!.IsVisible = folders.Count > 0;
+    }
+
+    private readonly ListBox _analyzerList = new() { MaxHeight = 160, Background = Brushes.Transparent, IsVisible = false };
+    private readonly CheckBox _trustAnalyzers = new() { Content = new TextBlock { Text = ExtraAnalyzers.Trust, TextWrapping = TextWrapping.Wrap } };
+    private readonly TextBlock _analyzerProblem = new() { TextWrapping = TextWrapping.Wrap, Foreground = Look.Status(CredentialStatus.NeedsRotation).Text, IsVisible = false };
+    private readonly Expander _analyzerPart = new() { Header = "Extra analyzers (0)", HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly TextBox _packageName = new() { PlaceholderText = "NuGet package", MaxLength = 100 }, _packageVersion = new() { PlaceholderText = "Exact version, such as 1.2.0", MaxLength = 100 };
+    private Button? _addProject, _undoAnalyzers, _addPackage;
+    private bool _addingAnalyzers;
+
+    private async Task AddAnalyzersAsync(string name, string? version)
+    {
+        if (_addingAnalyzers || _trustAnalyzers.IsChecked != true) return;
+        var button = version is null ? _addProject! : _addPackage!;
+        var text = button.Content;
+        (_addingAnalyzers, button.Content) = (true, "Building... This can take a minute.");
+        ShowAnalyzerButtons();
+        await ChangeAnalyzersAsync(async () =>
+        {
+            await _viewer.AddGathererAnalyzersAsync(name, version);
+            if (version is not null) _packageName.Text = _packageVersion.Text = "";
+        });
+        (_addingAnalyzers, button.Content) = (false, text);
+        ShowAnalyzerButtons();
+    }
+
+    private async Task ChangeAnalyzersAsync(Func<Task> change)
+    {
+        _analyzerProblem.IsVisible = false;
+        try { await change(); ShowAnalyzers(await _viewer.GathererAnalyzersAsync()); }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException) { (_analyzerProblem.Text, _analyzerProblem.IsVisible) = (ex.Message, true); }
+    }
+
+    private void ShowAnalyzers(IReadOnlyList<ExtraAnalyzers> analyzers)
+    {
+        if (_analyzerList.ItemsSource is not IEnumerable<ExtraAnalyzers> shown || !shown.Select(a => a.Text).SequenceEqual(analyzers.Select(a => a.Text)))
+        {
+            var selected = (_analyzerList.SelectedItem as ExtraAnalyzers)?.Name;
+            _analyzerList.ItemsSource = analyzers;
+            _analyzerList.SelectedItem = analyzers.FirstOrDefault(a => a.Name == selected);
+        }
+        _analyzerPart.Header = $"Extra analyzers ({analyzers.Count(a => a.State != ExtraAnalyzersState.Available)})";
+        _analyzerList.IsVisible = analyzers.Count > 0;
+        ShowAnalyzerButtons();
+    }
+
+    private void ShowAnalyzerButtons()
+    {
+        var (a, can) = (_analyzerList.SelectedItem as ExtraAnalyzers, _trustAnalyzers.IsChecked == true && !_addingAnalyzers);
+        (_addProject!.IsVisible, _addProject.IsEnabled) = (a?.CanAdd == true, can);
+        _addPackage!.IsEnabled = can && !string.IsNullOrWhiteSpace(_packageName.Text) && !string.IsNullOrWhiteSpace(_packageVersion.Text);
+        _undoAnalyzers!.IsVisible = a is not null && a.State != ExtraAnalyzersState.Available;
+        _undoAnalyzers.IsEnabled = !_addingAnalyzers;
+        _undoAnalyzers.Content = a?.State == ExtraAnalyzersState.LeftOut ? "Put back selected" : "Remove selected";
     }
 
     /// <summary>It was built where the API runs, which can be a container.</summary>
@@ -1102,6 +1172,7 @@ public sealed class MainWindow : Window
         ShowAllowed(allowed);
         ShowGuide(await GettingStarted.LoadAsync(_viewer, s, hosts, allowed), GettingStarted.ShowFirst(s));
         ShowFolders(await _viewer.GathererFoldersAsync());
+        ShowAnalyzers(await _viewer.GathererAnalyzersAsync());
         await LoadProjectAsync(s);
         await LoadDnsAsync();
         await LoadTabAsync();
