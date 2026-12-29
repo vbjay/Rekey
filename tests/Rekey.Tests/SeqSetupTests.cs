@@ -97,6 +97,7 @@ public class SeqSetupTests
         public string? Key { get; private set; }
         public string? Permissions { get; private set; }
         public int Unhealthy { get; set; }
+        public bool RequiresKey { get; set; } = true;
         public List<string> Asked { get; } = [];
 
         public HttpClient Client() => new(new FakeConnection((r, body) =>
@@ -107,8 +108,13 @@ public class SeqSetupTests
             switch (path)
             {
                 case "health": return Unhealthy-- > 0 ? throw new HttpRequestException("starting") : Say(HttpStatusCode.OK);
-                case "api/events/raw": return Say(Key is not null && r.Headers.GetValues("X-Seq-ApiKey").Single() == Key ? HttpStatusCode.Created : HttpStatusCode.Unauthorized);
+                case "api/events/raw": return Say(!RequiresKey || (Key is not null && r.Headers.TryGetValues("X-Seq-ApiKey", out var with) && with.Single() == Key) ? HttpStatusCode.Created : HttpStatusCode.Unauthorized);
                 case "api/users/login": return (string?)JsonNode.Parse(body)!["Password"] == password ? Say(HttpStatusCode.OK, """{"CsrfToken":"csrf"}""") : Say(HttpStatusCode.Unauthorized);
+                case "api/settings/setting-requireapikeyforwritingevents":
+                    if (r.Method == HttpMethod.Get) return Say(HttpStatusCode.OK, $$"""{"Name":"requireapikeyforwritingevents","Value":{{(RequiresKey ? "true" : "false")}}}""");
+                    if (!r.Headers.TryGetValues("X-Seq-CsrfToken", out var token) || token.Single() != "csrf") return Say(HttpStatusCode.Unauthorized);
+                    RequiresKey = (bool)JsonNode.Parse(body)!["Value"]!;
+                    return Say(HttpStatusCode.OK);
                 case "api/apikeys/template": return Say(HttpStatusCode.OK, """{"Title":null,"Token":null,"AssignedPermissions":["Ingest"]}""");
                 case "api/apikeys":
                     if (!r.Headers.TryGetValues("X-Seq-CsrfToken", out var csrf) || csrf.Single() != "csrf") return Say(HttpStatusCode.Unauthorized);
@@ -130,6 +136,21 @@ public class SeqSetupTests
         seq.Asked.Clear();
         Assert.Contains("already", await SeqKey.RegisterAsync(http, "changed since", "fake-key", TimeSpan.Zero));
         Assert.DoesNotContain("api/users/login", seq.Asked);
+    }
+
+    [Theory]
+    [InlineData(false, "now takes logs")] // an open Seq takes any key, so it would look as if this one was known
+    [InlineData(true, "already")]
+    public async Task Seq_never_stays_open_for_logs_without_a_key(bool known, string says)
+    {
+        var seq = new Seq("fake-pw");
+        using var http = seq.Client();
+        if (known) await SeqKey.RegisterAsync(http, "fake-pw", "fake-key", TimeSpan.Zero);
+        seq.RequiresKey = false;
+        var said = await SeqKey.RegisterAsync(http, "fake-pw", "fake-key", TimeSpan.Zero);
+        Assert.Contains(says, said);
+        Assert.Contains("switched off now", said);
+        Assert.Equal((true, "fake-key"), (seq.RequiresKey, seq.Key));
     }
 
     [Fact]
