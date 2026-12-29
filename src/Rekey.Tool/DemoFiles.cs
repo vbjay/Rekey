@@ -20,8 +20,8 @@ internal static partial class DemoFiles
     /// <summary>What the server outside the farm has. Nothing on it is the same as on the others.</summary>
     internal static IReadOnlyList<(string File, string Analyzer, string Shows)> OnAlone => [.. AloneTexts.Select(t => (t.File, t.Analyzer, t.Shows))];
 
-    /// <summary>On the farm too, for the example of an analyzer of your own (src/Analyzers/3rdParty). Without that one nothing is found in it.</summary>
-    internal static readonly (string File, string Analyzer, string Shows) ForExample = ("sync/nightly.acmelogin", "acme-login", "a made-up kind of file: only the example analyzer knows it (scripts/demo.sh --analyzers)");
+    /// <summary>On the farm too, for the analyzers in src/Analyzers/3rdParty. Without those nothing is found in these files.</summary>
+    internal static IReadOnlyList<(string File, string Analyzer, string Shows)> ForPlugins => [.. PluginTexts.Select(t => (t.File, t.Analyzer, t.Shows))];
 
     private const string Archive = "backup/old-site.zip", KeyFile = "home/deploy/.ssh/id_rsa";
 
@@ -33,11 +33,7 @@ internal static partial class DemoFiles
     {
         var (samples, home) = (Path.Combine(folder, "samples"), Path.Combine(folder, "home"));
         foreach (var (file, _, _, text) in Texts) Save(Path.Combine(samples, file), text);
-        Save(Path.Combine(samples, ForExample.File), """
-            # server | user | password
-            files.example.test | nightly | Demo-Acme-93!
-            archive.example.test | reader |
-            """);
+        foreach (var (file, _, _, text) in PluginTexts) Save(Path.Combine(samples, file), text);
         MakeKey(samples, Demo.FarmHosts[0]);
         WriteArchive(samples, "Demo-Legacy-61!");
         // Where .NET keeps them: outside the project, so only the project file leads there.
@@ -111,6 +107,28 @@ internal static partial class DemoFiles
 
     [GeneratedRegex(@"\[base64:([^\]]*)\]")]
     private static partial Regex Encoded();
+
+    /// <summary>The vaults don't exist, and account 000000000000 can't.</summary>
+    private static readonly (string File, string Analyzer, string Shows, string Text)[] PluginTexts =
+    [
+        ("sync/nightly.acmelogin", "acme-login", "a made-up kind of file (only with --analyzers)", """
+            # server | user | password
+            files.example.test | nightly | Demo-Acme-93!
+            archive.example.test | reader |
+            """),
+        ("cloud/azure-settings.json", "azure-vaults", "secrets in Azure Key Vault (only with --analyzers)", """
+            {
+              "KeyVaultName": "rekey-demo-vault",
+              "Jwt": { "SigningKey": "@Microsoft.KeyVault(VaultName=rekey-demo-vault;SecretName=Jwt--SigningKey)" },
+              "Mail": { "Address": "https://rekey-demo-vault.vault.azure.net/secrets/Mail--Password" }
+            }
+            """),
+        ("cloud/aws.env", "aws-vaults", "secrets in AWS Secrets Manager and Parameter Store (only with --analyzers)", """
+            AWS_REGION=eu-west-1
+            ORDERS_DB=arn:aws:secretsmanager:eu-west-1:000000000000:secret:rekey-demo/orders-db-AbCdEf
+            SSM_PARAMETER_NAME=/rekey-demo/Stripe/ApiKey
+            """),
+    ];
 
     private static readonly (string File, string Analyzer, string Shows, string Text)[] AloneTexts =
     [

@@ -39,7 +39,7 @@ internal static class Demo
         {
             Console.WriteLine($"1. Three servers: {string.Join(" and ", FarmHosts)} run the same sites, as a web farm. {Alone} is separate, with sites and logins of its own. Every secret on them is made up.");
             DemoFiles.WriteAll(hosts.ToDictionary(h => h.Name, h => h.Folder));
-            Output.Table(["ANALYZER", "FILE", "ON", "WHAT IT SHOWS"], DemoFiles.OnFarm.Append(DemoFiles.ForExample).OrderBy(f => f.Analyzer, StringComparer.Ordinal).Select(f => (f, On: string.Join(", ", FarmHosts)))
+            Output.Table(["ANALYZER", "FILE", "ON", "WHAT IT SHOWS"], DemoFiles.OnFarm.Concat(DemoFiles.ForPlugins).OrderBy(f => f.Analyzer, StringComparer.Ordinal).Select(f => (f, On: string.Join(", ", FarmHosts)))
                 .Concat(DemoFiles.OnAlone.Select(f => (f, On: Alone))).Select(x => (IReadOnlyList<string?>)[x.f.Analyzer, x.f.File, x.On, x.f.Shows]));
 
             Console.WriteLine("\n2. A gatherer for them.");
@@ -84,7 +84,7 @@ internal static class Demo
             foreach (var left in GathererBuilder.Remove(work).Concat(hosts.SelectMany(h => h.Empty()))) Console.Error.WriteLine($"WARNING: could not delete {left}.");
             foreach (var h in hosts) h.Stop();
         }
-        if (own.Count > 0) Console.WriteLine($"\n{string.Join(", ", own)} was only in the demo's gatherer. To have it in yours, add it in a viewer: 'Get gatherer' > 'Extra analyzers'.");
+        if (own.Count > 0) Console.WriteLine($"\n{string.Join(", ", own)} {(own.Count > 1 ? "were" : "was")} only in the demo's gatherer. To have {(own.Count > 1 ? "them" : "it")} in yours, add {(own.Count > 1 ? "them" : "it")} in a viewer: 'Get gatherer' > 'Extra analyzers'.");
         Console.WriteLine($"""
 
             Done. The viewers show it all under the hosts {string.Join(", ", Hosts)}, and the web farm '{Farm}'.
@@ -117,7 +117,9 @@ internal static class Demo
         List<(DemoHost Host, string File)> scripts = [];
         using (var store = Setup.OpenStore(d))
         {
-            before = Rows(store).ToDictionary(c => c.Id, c => c.Status);
+            before = Rows(store).Where(c => !InVault(c)).ToDictionary(c => c.Id, c => c.Status);
+            if (Rows(store).Count(c => InVault(c) && c.Status == CredentialStatus.NeedsRotation) is > 0 and var vaults)
+                Console.WriteLine($"\n{vaults} of them are names of vaults and of secrets in them. Those would be changed in the vault, so the demo leaves them. These vaults don't exist.");
             var plan = store.PlanRemediation(ToRotate(store), wholeGroup: false);
             Console.WriteLine($"\n6. A script for each host that needs one. {plan.Manual.Count} places are left for a person: no script can change a private key or an archive. The scripts say what to do there.");
             foreach (var script in store.MakeRemediation(Entries(plan)))
@@ -163,7 +165,9 @@ internal static class Demo
         foreach (var w in store.WithinReach()) Console.WriteLine($"⚠ {w.Host} is within reach: {string.Join("; ", w.Ways)}.");
     }
 
-    internal static List<long> ToRotate(CredentialStore store) => [.. Rows(store).Where(c => c.Status == CredentialStatus.NeedsRotation).Select(c => c.Id)];
+    internal static List<long> ToRotate(CredentialStore store) => [.. Rows(store).Where(c => c.Status == CredentialStatus.NeedsRotation && !InVault(c)).Select(c => c.Id)];
+
+    private static bool InVault(CredentialRow c) => c.Kind == nameof(Core.Models.CredentialKind.VaultReference);
 
     private static List<CredentialRow> Rows(CredentialStore store) => [.. Hosts.SelectMany(h => store.ListCredentials(new() { Host = h })).DistinctBy(c => c.Id).OrderBy(c => c.Id)];
 
@@ -227,7 +231,7 @@ internal static class Demo
         ? $"this project has findings of {real} other computer(s), and the demo would add made-up ones. Start an empty project first ('rekey project new' keeps the current one in a file), or add --mix to do it anyway."
         : null;
 
-    /// <summary>Only the sample folder is read, and nothing but the intake is contacted: no DNS, time server or Azure. User secrets are looked up in the made-up home folder.</summary>
+    /// <summary>Only the sample folder is read, and nothing but the intake is contacted: no DNS or time server. User secrets are looked up in the made-up home folder.</summary>
     internal static string ScanCommand(DemoHost host) =>
         $"export HOME={host.Inside("home")} APPDATA={host.Inside("home")} DOTNET_BUNDLE_EXTRACT_BASE_DIR={host.Inside("work/unpacked")}\n" +
         $"cd {host.Inside("work")} && exec ./rekey-scan --root {host.Inside("samples")} --host-name {host.Name} --no-dns --no-timestamp --dotnet-user-secrets off --wait 30";

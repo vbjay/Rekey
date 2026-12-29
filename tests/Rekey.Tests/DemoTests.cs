@@ -28,18 +28,28 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         Assert.Equal(2, bundle.Findings.Where(f => f.Endpoint?.Login == "orders_app").Select(f => f.FilePath).Distinct().Count());
     }
 
-    private static Rekey.Core.Analyzers.AnalyzerRegistry WithExample() => TestHelpers.Analyzers().Register(new Acme.Analyzers.AcmeLoginAnalyzer());
+    private static Rekey.Core.Analyzers.AnalyzerRegistry WithPlugins() => TestHelpers.Analyzers().Register(new Acme.Analyzers.AcmeLoginAnalyzer()).Register(new AzureVaults.AzureVaultAnalyzer()).Register(new AwsVaults.AwsVaultAnalyzer());
 
+    /// <summary>What scripts/demo.sh shows without and with --analyzers.</summary>
     [Fact]
-    public async Task Only_the_example_analyzer_finds_the_login_in_its_file()
+    public async Task Only_the_3rd_party_analyzers_find_what_is_in_their_files()
     {
         using var dir = new TempDir();
-        var file = Path.Combine(DemoFiles.Write(dir.Path).Samples, DemoFiles.ForExample.File);
-        var options = new ScanOptions { Roots = [Path.GetDirectoryName(file)!], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off };
-        Assert.Empty((await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(options)).Findings);
-        var bundle = await new ConfigScanner(WithExample()).ScanAsync(options);
-        Assert.Equal(DemoFiles.ForExample.Analyzer, Assert.Single(bundle.Findings).Analyzer);
-        Assert.Equal("reader at archive.example.test has no password", Assert.Single(bundle.AnalyzerLog).Message);
+        var samples = DemoFiles.Write(dir.Path).Samples;
+        var options = new ScanOptions { Roots = [samples], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off };
+        bool ForPlugins(string path) => DemoFiles.ForPlugins.Any(f => path == Path.Combine(samples, f.File.Replace('/', Path.DirectorySeparatorChar)));
+        var without = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(options);
+        Assert.DoesNotContain(without.Findings, f => ForPlugins(f.FilePath) || f.Kind == Rekey.Core.Models.CredentialKind.VaultReference);
+
+        var with = await new ConfigScanner(WithPlugins()).ScanAsync(options);
+        Assert.All(DemoFiles.ForPlugins, p => Assert.Contains(with.Findings, f => f.Analyzer == p.Analyzer && ForPlugins(f.FilePath)));
+        Assert.Equal(["AWS Parameter Store eu-west-1: /rekey-demo/Stripe/ApiKey", "AWS Secrets Manager eu-west-1: rekey-demo/orders-db-AbCdEf", "Azure Key Vault rekey-demo-vault",
+            "Azure Key Vault rekey-demo-vault: Jwt--SigningKey", "Azure Key Vault rekey-demo-vault: Mail--Password"],
+            with.Findings.Where(f => f.Kind == Rekey.Core.Models.CredentialKind.VaultReference).Select(f => f.Location).Order(StringComparer.Ordinal));
+        // They only add: the analyzers a gatherer comes with find the same as before.
+        var plugins = DemoFiles.ForPlugins.Select(p => p.Analyzer).ToHashSet();
+        Assert.Equal(without.Findings.Select(f => (f.Analyzer, f.FilePath, f.Location, f.Value)), with.Findings.Where(f => !plugins.Contains(f.Analyzer)).Select(f => (f.Analyzer, f.FilePath, f.Location, f.Value)));
+        Assert.Equal("reader at archive.example.test has no password", Assert.Single(with.AnalyzerLog).Message);
     }
 
     /// <summary>Folders that stand for the demo's servers, with a scan of each.</summary>
@@ -55,7 +65,7 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
                 var link = dir.File("srv");
                 if (Path.Exists(link)) Directory.Delete(link);
                 Directory.CreateSymbolicLink(link, folder);
-                store.Ingest(await new ConfigScanner(WithExample()).ScanAsync(new ScanOptions { Roots = [Path.Combine(link, "samples")], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off, MachineNameOverride = host }));
+                store.Ingest(await new ConfigScanner(WithPlugins()).ScanAsync(new ScanOptions { Roots = [Path.Combine(link, "samples")], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off, MachineNameOverride = host }));
             }
         });
     }
@@ -111,6 +121,8 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         await Task.Delay(1100); // bundles are ordered by the second
         await scan();
         var before = plan.Items.SelectMany(i => i.CredentialIds).ToHashSet();
+        // Secrets in vaults are changed there. That their names are still in the files says nothing.
+        Assert.Equal([CredentialStatus.NeedsRotation], store.ListCredentials().Where(c => c.Kind == "VaultReference").Select(c => c.Status).Distinct());
         Assert.All(store.ListCredentials().Where(c => before.Contains(c.Id)), c => Assert.Equal((c.DisplayName, CredentialStatus.Rotated), (c.DisplayName, c.Status)));
         Assert.Empty(Assert.Single(store.FarmViews()).Differences);
         Assert.Empty(Assert.Single(Trust(CredentialStatus.Rotated)).Use.Trusted);

@@ -7,13 +7,13 @@
 #        scripts/demo.sh --no-approve    wait until you allow the demo's servers in a viewer
 #        scripts/demo.sh --yes           don't ask, do the whole round
 #        scripts/demo.sh --no-desktop    without the desktop viewer
-#        scripts/demo.sh --analyzers     also build the example of an analyzer of your own (src/Analyzers/3rdParty), and use it: it finds the login in sync/nightly.acmelogin
+#        scripts/demo.sh --analyzers     also build the analyzers in src/Analyzers/3rdParty, and use them: only those find what is in sync/nightly.acmelogin and in the cloud folder
 #        Other options go to 'rekey demo'.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source="$PWD"
 desktop=true; up=(); args=()
-for a in "$@"; do case "$a" in --no-desktop) desktop=false ;; --analyzers) up=(--analyzers); args+=("$a") ;; *) args+=("$a") ;; esac; done
+for a in "$@"; do case "$a" in --no-desktop) desktop=false ;; --analyzers) up+=(--analyzers); args+=("$a") ;; --azure | --aws) up+=("$a") ;; *) args+=("$a") ;; esac; done
 
 export REKEY_HOST_USER="${REKEY_HOST_USER:-$(id -un)}"
 export REKEY_HOST_NAME="${REKEY_HOST_NAME:-$(hostname -f 2>/dev/null || hostname)}"
