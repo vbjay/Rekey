@@ -4,6 +4,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 var (depsFile, program, output) = (args[0], args[1], args[2]);
@@ -49,6 +50,21 @@ if (main == "rekey")
     dependencies.First(d => (string?)d!["ref"] == Ref(root))!["dependsOn"]!.AsArray().Add((JsonNode)("pkg:npm/dockview-core@" + version));
 }
 
+// SQLite is compiled into a package, whose own version says nothing about it. This is how a search for a vulnerable SQLite finds it.
+if (libraries.Select(l => l.Key).FirstOrDefault(k => k.StartsWith("SQLite3MC.PCLRaw.bundle/", StringComparison.OrdinalIgnoreCase)) is { } sqlite)
+{
+    var about = Regex.Match(File.ReadAllText(Nuspec(Split(sqlite).Name, Split(sqlite).Version)), @"based on SQLite (\d+(\.\d+)+)");
+    if (!about.Success) throw new InvalidDataException(sqlite + " no longer says which SQLite is in it. Change scripts/sbom.cs.");
+    var version = about.Groups[1].Value;
+    components.Add((JsonNode)new JsonObject
+    {
+        ["type"] = "library", ["bom-ref"] = "pkg:generic/sqlite@" + version, ["name"] = "sqlite", ["version"] = version,
+        ["licenses"] = new JsonArray(new JsonObject { ["license"] = new JsonObject { ["name"] = "Public domain" } }),
+        ["cpe"] = $"cpe:2.3:a:sqlite:sqlite:{version}:*:*:*:*:*:*:*", ["purl"] = "pkg:generic/sqlite@" + version,
+    });
+    dependencies.First(d => (string?)d!["ref"] == Ref(sqlite))!["dependsOn"]!.AsArray().Add((JsonNode)("pkg:generic/sqlite@" + version));
+}
+
 using var bytes = File.OpenRead(program);
 var bom = new JsonObject
 {
@@ -80,11 +96,16 @@ string Ref(string key)
     return own.Contains(key) ? key : $"pkg:nuget/{name}@{Uri.EscapeDataString(version)}";
 }
 
-static JsonNode? License(string name, string version)
+static string Nuspec(string name, string version)
 {
     var packages = Environment.GetEnvironmentVariable("NUGET_PACKAGES") is { Length: > 0 } set ? set
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
-    var file = Path.Combine(packages, name.ToLowerInvariant(), version.ToLowerInvariant(), name.ToLowerInvariant() + ".nuspec");
+    return Path.Combine(packages, name.ToLowerInvariant(), version.ToLowerInvariant(), name.ToLowerInvariant() + ".nuspec");
+}
+
+static JsonNode? License(string name, string version)
+{
+    var file = Nuspec(name, version);
     if (!File.Exists(file)) return null;
     var about = XDocument.Load(file).Root!.Elements().First().Elements();
     if (about.FirstOrDefault(e => e.Name.LocalName == "license") is { } license)
