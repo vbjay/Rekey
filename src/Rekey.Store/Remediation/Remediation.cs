@@ -238,7 +238,7 @@ public sealed partial class CredentialStore
             ".netrc" or ".pgpass" or ".htpasswd" or ".git-credentials" => "words",
             _ when f.Analyzer is "xml" or "web.config" || Path.GetExtension(file) is ".xml" or ".config" => "xml",
             _ when f.Analyzer == "yaml" => "yaml",
-            _ when f.Analyzer == "key-value" => "ini",
+            _ when f.Analyzer is "key-value" or "ini" => "ini",
             _ when f.Analyzer == "login-file" => "words",
             _ when f.Analyzer is "script" or "web-code" => "code",
             ".txt" or ".md" or ".log" or "" => "text",

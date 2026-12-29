@@ -35,7 +35,7 @@ internal sealed class AnalyzerPacks(Deployment d)
     /// <summary>The ones rekey-scan comes with, as in its project file.</summary>
     public static readonly string[] Own =
     [
-        "Rekey.Analyzers.AppSettings", "Rekey.Analyzers.KeyValue", "Rekey.Analyzers.LoginFiles",
+        "Rekey.Analyzers.AppSettings", "Rekey.Analyzers.Ini", "Rekey.Analyzers.KeyValue", "Rekey.Analyzers.LoginFiles",
         "Rekey.Analyzers.PlainText", "Rekey.Analyzers.Scripts", "Rekey.Analyzers.Sql",
         "Rekey.Analyzers.UserSecrets", "Rekey.Analyzers.WebCode", "Rekey.Analyzers.WebConfig", "Rekey.Analyzers.XmlFiles",
         "Rekey.Analyzers.Yaml",

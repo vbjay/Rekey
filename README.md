@@ -523,7 +523,8 @@ Built in:
 * `sql`: scripts for SQL Server, PostgreSQL, MySQL and Oracle. Logins, users and roles with a password or password hash (`CREATE LOGIN`, `IDENTIFIED BY`, `sp_addlogin`...), credentials,
   linked servers, database mail, key passwords, password variables, and commands in job steps. Also in comments and dynamic SQL. It reads files; it doesn't connect to a database server.
 * `script`: PowerShell, batch, shell, VBScript and Dockerfiles. Password variables and parameters, `ConvertTo-SecureString`, and passwords on command lines (`sqlcmd -P`, `net use`, `schtasks /rp`, `curl -u`...).
-* `key-value`: `.env`, `.ini`, `.properties`, `.cnf`, `.conf`, `.toml`, `.tfvars`, `.udl`, `.dsn`, `.npmrc`, `.pypirc`, `.aws/credentials`, systemd units.
+* `ini`: `.ini` files, and the answer files of older Windows versions (`sysprep.inf`, `winnt.sif`, `unattend.txt`). Findings are named `section:name`. A comment behind a value, after a space and `;` or `#`, isn't taken for part of the password.
+* `key-value`: `.env`, `.properties`, `.cnf`, `.conf`, `.toml`, `.tfvars`, `.udl`, `.dsn`, `.npmrc`, `.pypirc`, `.aws/credentials`, systemd units.
 * `yaml`: compose files, Kubernetes (a Secret's values are decoded), pipelines, `application.yml`. Files a YAML parser refuses, such as Helm templates, are read by their indentation.
 * `xml`: SSIS packages and `.dtsConfig`, report data sources, publish profiles, Windows answer files, group policy preferences, Tomcat, Maven, Hibernate.
 * `login-file`: `.pgpass`, `.netrc`, `.git-credentials`, `.docker/config.json`, `.htpasswd`, private keys (PEM, SSH, PuTTY). A `.pfx` is reported, not opened.

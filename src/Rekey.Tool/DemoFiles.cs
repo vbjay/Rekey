@@ -202,6 +202,16 @@ internal static partial class DemoFiles
                   POSTGRES_USER: reporting
                   POSTGRES_PASSWORD: Demo-Report-55!
             """),
+        ("reports/settings.ini", "ini", "a reporting tool's database login, with a comment behind it", """
+            ; settings of the report server
+            [database]
+            server = reports01.example.test
+            user = report_app
+            password = Demo-Reports-58! ; ask the DBAs before changing this
+
+            [output]
+            folder = /srv/reports
+            """),
         ("tomcat/tomcat-users.xml", "xml", "Tomcat's manager login", """
             <tomcat-users>
               <user username="deployer" password="Demo-Tomcat-71!" roles="manager-script" />

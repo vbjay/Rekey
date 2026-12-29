@@ -6,8 +6,8 @@ using Rekey.Core.Models;
 namespace Rekey.Analyzers;
 
 /// <summary>
-/// Files with a name and a value on each line, with or without [sections]: .env, .ini, .properties, .cnf, .tfvars, .toml, systemd units, AWS credentials, .npmrc,
-/// .pypirc, ODBC .dsn and OLE DB .udl.
+/// Files with a name and a value on each line, with or without [sections]: .env, .properties, .cnf, .tfvars, .toml, systemd units, AWS credentials, .npmrc,
+/// .pypirc, ODBC .dsn and OLE DB .udl. An .ini file has an analyzer of its own; one under another name is recognized here.
 /// </summary>
 public sealed partial class KeyValueAnalyzer : IFileAnalyzer
 {
@@ -18,7 +18,7 @@ public sealed partial class KeyValueAnalyzer : IFileAnalyzer
     {
         var f = Path.GetFileName(filePath).ToLowerInvariant();
         return f == ".env" || f.StartsWith(".env.", StringComparison.Ordinal) || f is ".npmrc" or "_npmrc" or ".pypirc" or ".s3cfg" or ".boto" or "rclone.conf" or ".my.cnf" or "gradle.properties" or ".smbcredentials"
-               || Path.GetExtension(f) is ".env" or ".ini" or ".properties" or ".cnf" or ".cfg" or ".conf" or ".tfvars" or ".toml" or ".service" or ".dsn" or ".udl"
+               || Path.GetExtension(f) is ".env" or ".properties" or ".cnf" or ".cfg" or ".conf" or ".tfvars" or ".toml" or ".service" or ".dsn" or ".udl"
                || f is "env" or "environment" || Path.GetExtension(f).Length == 0 && Path.GetFileName(Path.GetDirectoryName(filePath)) is "default" or "sysconfig" // what systemd services read
                || f is "credentials" or "config" && Path.GetFileName(Path.GetDirectoryName(filePath)) is ".aws";
     }

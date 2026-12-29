@@ -134,6 +134,28 @@ public class NewAnalyzerTests
         Assert.Equal("FakePw6", One("redis.conf", "requirepass FakePw6").Value);
     }
 
+    [Theory]
+    [InlineData("[db]\npassword = FakePw1 ; changed in May", "db:password", "FakePw1")]
+    [InlineData("[db]\npassword = \"Fake ;Pw1\"\t# note", "db:password", "Fake ;Pw1")]
+    [InlineData("[db] ; main\r\npassword=Fake;Pw#1\r\n", "db:password", "Fake;Pw#1")]
+    [InlineData("[db]\npassword:FakePw1", "db:password", "FakePw1")]
+    [InlineData("[db]\npassword: Fake=Pw1", "db:password", "Fake=Pw1")]
+    [InlineData("password = FakePw1", "password", "FakePw1")]
+    [InlineData("[db]\nhost=a\n[db]\npassword=FakePw1", "db#2:password", "FakePw1")]
+    [InlineData("[GuiUnattended]\nAdminPassword=FakePw1\nEncryptedAdminPassword=NO\nOEMSkipRegional=1", "GuiUnattended:AdminPassword", "FakePw1")]
+    [InlineData("[a]\nconn = Server=sql1;Uid=u ; Password=FakePw1", "a:conn", "FakePw1")]
+    public void Reads_ini(string text, string location, string value)
+    {
+        var f = One("a.ini", text);
+        Assert.Equal((value, "ini"), (f.Value, f.Analyzer));
+        Assert.StartsWith(location, f.Location, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("[db]\n; password = FakePw1x\npassword = ; none yet\npassword2 =\n")]
+    [InlineData("[paths]\nC:\\password\\x=1\nhttps://password.example.test/a=2")]
+    public void Comments_and_empty_values_in_ini_are_not_secrets(string text) => Assert.True(In("a.ini", text).Count == 0, Text(In("a.ini", text)));
+
     [Fact]
     public void Reads_yaml()
     {

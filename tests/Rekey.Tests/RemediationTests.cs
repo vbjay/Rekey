@@ -211,7 +211,7 @@ public class RemediationTests
     private static readonly (string File, string Text)[] AnyFiles =
     [
         (".env", "DB_HOST=db1\nDB_USER=u\nDB_PASSWORD=old-Env-11\nAPI_PASSWORD='old-Env-12' # old\nREDIS_URL=redis://:old-Env-13@cache:6379/0\n"),
-        ("php.ini", "[mail]\nsmtp_password = \"old-Ini-21\"\n[db]\npassword = old-Ini-22\n"),
+        ("php.ini", "[mail]\nsmtp_password = \"old-Ini-21\"\n[db]\npassword = old-Ini-22\n[other]\npassword:old-Ini-23 ; keep this comment\n"),
         ("deploy.yaml", "app:\n  password: old-Yaml-31\n  other:\n    apiPassword: 'old-Yaml-32'\n    dbPassword: \"old-Yaml-33\"\nservices:\n  db:\n    environment:\n      - POSTGRES_PASSWORD=old-Yaml-34\n"),
         ("secret.yaml", "apiVersion: v1\nkind: Secret\ndata:\n  password: b2xkLUs4cy0zNQ==\n"),
         ("tomcat-users.xml", "<tomcat-users>\n  <user username=\"a\"\n        password=\"old-Xml-41\" />\n</tomcat-users>\n"),

@@ -32,6 +32,7 @@
        assembly attribute, and rekey-scan composes exactly those. -->
   <ItemGroup>
     <AnalyzerPack Include="Rekey.Analyzers.AppSettings" />
+    <AnalyzerPack Include="Rekey.Analyzers.Ini" />
     <AnalyzerPack Include="Rekey.Analyzers.KeyValue" />
     <AnalyzerPack Include="Rekey.Analyzers.LoginFiles" />
     <AnalyzerPack Include="Rekey.Analyzers.PlainText" />
@@ -43,6 +44,7 @@
     <AnalyzerPack Include="Rekey.Analyzers.XmlFiles" />
     <AnalyzerPack Include="Rekey.Analyzers.Yaml" />
     <ProjectReference Include="..\Analyzers\Rekey.Analyzers.AppSettings\Rekey.Analyzers.AppSettings.csproj" />
+    <ProjectReference Include="..\Analyzers\Rekey.Analyzers.Ini\Rekey.Analyzers.Ini.csproj" />
     <ProjectReference Include="..\Analyzers\Rekey.Analyzers.KeyValue\Rekey.Analyzers.KeyValue.csproj" />
     <ProjectReference Include="..\Analyzers\Rekey.Analyzers.LoginFiles\Rekey.Analyzers.LoginFiles.csproj" />
     <ProjectReference Include="..\Analyzers\Rekey.Analyzers.PlainText\Rekey.Analyzers.PlainText.csproj" />

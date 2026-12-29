@@ -8,6 +8,7 @@
   </Folder>
   <Folder Name="/src/Analyzers/">
     <Project Path="src/Analyzers/Rekey.Analyzers.AppSettings/Rekey.Analyzers.AppSettings.csproj" />
+    <Project Path="src/Analyzers/Rekey.Analyzers.Ini/Rekey.Analyzers.Ini.csproj" />
     <Project Path="src/Analyzers/Rekey.Analyzers.KeyValue/Rekey.Analyzers.KeyValue.csproj" />
     <Project Path="src/Analyzers/Rekey.Analyzers.LoginFiles/Rekey.Analyzers.LoginFiles.csproj" />
     <Project Path="src/Analyzers/Rekey.Analyzers.PlainText/Rekey.Analyzers.PlainText.csproj" />
