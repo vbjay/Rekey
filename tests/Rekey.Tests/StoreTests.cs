@@ -22,6 +22,43 @@ public class StoreTests
         };
     }
 
+    /// <summary>The key goes into a command as text: none may break out of it, and the file stays in SQLCipher 4's format.</summary>
+    [Theory]
+    [InlineData("it's a key")]
+    [InlineData("'; DROP TABLE findings; --")]
+    [InlineData("\"\\ p\u00e4ss \u6f22 %$k")]
+    public void Any_text_can_be_the_key_of_a_sqlite_file(string key)
+    {
+        var dialect = new SqliteCipherDialect();
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".db");
+        try
+        {
+            using (var db = dialect.Open(path, key, true))
+            {
+                Do(db, "CREATE TABLE t (a TEXT)");
+                dialect.RekeyDatabase(db, key + "2");
+                Do(db, "INSERT INTO t VALUES ('here')");
+            }
+            using (var db = dialect.Open(path, key + "2", false))
+            {
+                Assert.Equal("here", Do(db, "SELECT a FROM t"));
+                Assert.Equal("sqlcipher", Do(db, "PRAGMA cipher"));
+                Assert.Equal(4L, Convert.ToInt64(Do(db, "PRAGMA legacy")));
+                Assert.Equal(1L, Do(db, "PRAGMA foreign_keys"));
+            }
+            Assert.Throws<InvalidDataException>(() => dialect.Open(path, key, false));
+            Assert.Throws<ArgumentException>(() => dialect.Open(path, "", false));
+        }
+        finally { File.Delete(path); }
+
+        static object? Do(System.Data.Common.DbConnection db, string sql)
+        {
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = sql;
+            return cmd.ExecuteScalar();
+        }
+    }
+
     [Fact]
     public async Task Sqlite_file_is_encrypted_and_needs_the_key()
     {

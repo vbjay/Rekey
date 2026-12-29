@@ -194,6 +194,6 @@ ASP.NET signs and encrypts login cookies and view state with a site's `machineKe
 * **Secrets in memory.** The gatherer holds them until they are hashed, and .NET can't guarantee they are wiped.
 * **Docker's volumes** are on an encrypted disk whose key is sealed to the computer (`systemd-creds`, and in WSL also Windows DPAPI). Root, Docker access, or your Windows account on the running computer still open them, and so does the disk of a Linux computer without a TPM. See [Encrypted storage](#encrypted-storage).
 * **Metadata in clear on server databases**, and so by default with Docker. Use SQLite (`--provider Sqlite`) or server-side encryption if host names and logins matter.
-* **SQLCipher** comes from a community build; Zetetic's supported package is the safer choice for production.
+* **SQLite's encryption** comes from [SQLite3 Multiple Ciphers](https://utelle.github.io/SQLite3MultipleCiphers/), a maintained community project, in SQLCipher 4's file format (AES-256, HMAC-SHA512). Update its package when SQLite fixes a vulnerability; the program's SBOM shows which SQLite is inside.
 * **Names in gatherers.** The config inside the gatherer names who made it and on which computer (user, machine, FQDN), so anyone who can read that file on a target sees them. These names are for tracing, not proof.
 * **Self-signed intake certificate.** Safe because gatherers pin it. After replacing it, build the gatherers again.

@@ -84,26 +84,30 @@ internal sealed class SqliteCipherDialect : IStoreDialect
 
     public DbConnection Open(string path, string key, bool createIfMissing)
     {
+        ArgumentException.ThrowIfNullOrEmpty(key); // without one the file would not be encrypted
         if (!File.Exists(path) && !createIfMissing) throw new FileNotFoundException("Database not found. Run 'rekey init' first.", path);
         var cs = new SqliteConnectionStringBuilder
         {
             DataSource = path,
-            Password = key, // Microsoft.Data.Sqlite issues PRAGMA key with this (SQLCipher).
             Mode = createIfMissing ? SqliteOpenMode.ReadWriteCreate : SqliteOpenMode.ReadWrite,
             Pooling = false,
-            ForeignKeys = true,
         }.ToString();
         var conn = new SqliteConnection(cs);
         try
         {
             conn.Open();
-            Exec(conn, "SELECT count(*) FROM sqlite_master;");
+            // SQLCipher 4's file format (AES-256, HMAC-SHA512). The library knows others, so this comes before the key.
+            Exec(conn, "PRAGMA cipher = 'sqlcipher';");
+            Exec(conn, "PRAGMA legacy = 4;");
             using (var cipher = conn.CreateCommand())
             {
-                cipher.CommandText = "PRAGMA cipher_version;";
-                if (cipher.ExecuteScalar() is not string v || v.Length == 0)
-                    throw new InvalidOperationException("The SQLite library in use is not SQLCipher; refusing to store secrets unencrypted.");
+                cipher.CommandText = "PRAGMA cipher;";
+                if (cipher.ExecuteScalar() is not "sqlcipher")
+                    throw new InvalidOperationException("The SQLite library in use can't encrypt; refusing to store secrets unencrypted.");
             }
+            Exec(conn, $"PRAGMA key = {Quoted(key)};");
+            Exec(conn, "SELECT count(*) FROM sqlite_master;");
+            Exec(conn, "PRAGMA foreign_keys = ON;");
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode == 26) // SQLITE_NOTADB
         {
@@ -133,15 +137,16 @@ internal sealed class SqliteCipherDialect : IStoreDialect
 
     public void RekeyDatabase(DbConnection conn, string newKey)
     {
-        using var q = conn.CreateCommand();
-        q.CommandText = "SELECT quote($k);";
-        var p = q.CreateParameter(); p.ParameterName = "$k"; p.Value = newKey; q.Parameters.Add(p);
-        var quoted = (string)q.ExecuteScalar()!;
+        ArgumentException.ThrowIfNullOrEmpty(newKey); // that would decrypt the file
         Exec(conn, "PRAGMA wal_checkpoint(TRUNCATE);");
         Exec(conn, "PRAGMA journal_mode = DELETE;");
-        Exec(conn, $"PRAGMA rekey = {quoted};");
+        Exec(conn, $"PRAGMA rekey = {Quoted(newKey)};");
         Exec(conn, "PRAGMA journal_mode = WAL;");
     }
+
+    /// <summary>As SQL text, since a PRAGMA takes no parameters. SQLite's own quote() is no option: a SELECT reads the file, and that fails before the key is set.</summary>
+    private static string Quoted(string key) =>
+        key.Contains('\0') ? throw new ArgumentException("A key can't contain a null character.", nameof(key)) : "'" + key.Replace("'", "''") + "'";
 
     private static void Exec(DbConnection c, string sql)
     {
