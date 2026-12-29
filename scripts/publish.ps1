@@ -25,7 +25,7 @@ foreach ($p in @{ Gatherer = 'rekey-scan'; Tool = 'rekey'; Desktop = 'rekey-desk
   if ($LASTEXITCODE) { throw "Writing the SBOM of $name failed. $Out is unchanged." }
 }
 $dist = Join-Path $PWD.ProviderPath 'dist'
-if ((Test-Path $dist) -and ("$([IO.Path]::GetFullPath($Out, $PWD.ProviderPath))\").StartsWith("$dist\", 'OrdinalIgnoreCase')) {
+if ((Test-Path $dist) -and ("$([IO.Path]::GetFullPath([IO.Path]::Combine($PWD.ProviderPath, $Out)))\").StartsWith("$dist\", 'OrdinalIgnoreCase')) {
   # Moved out first, and back if one is in use, such as a running program: never half of it gone. The folder itself stays, since a window may have it open.
   $old = Join-Path $PWD.ProviderPath 'src\Rekey.Tool\obj\old-dist'
   if (Test-Path $old) { Remove-Item $old -Recurse -Force }
