@@ -110,6 +110,7 @@ This starts everything, opens the desktop viewer, and shows the links of the web
 | `--no-desktop` | Doesn't open the desktop viewer. |
 | `--analyzers` | Also builds the example of [an analyzer of your own](#your-own-analyzers) and the two that find [secrets in cloud vaults](#secrets-in-cloud-vaults), and puts them in the demo's gatherer. Without it nothing is found in `sync/nightly.acmelogin`, `cloud/azure-settings.json` and `cloud/aws.env` on `demo-1` and `demo-2`; with it, each file has its finding. That shows that the analyzers in `3rdParty` work. |
 | `--azure`, `--aws` | Also starts the containers that look into vaults. The demo's vaults don't exist, so a lookup finds nothing. |
+| `--full` | Everything on: the same as `--analyzers --azure --aws`. It still asks before each step; add `--yes` for no questions. |
 | `--mix` | Runs even when the project has findings of other computers. |
 
 While it waits for your answer, you can look at the files on a server from another window:

@@ -8,12 +8,26 @@
 #        scripts/demo.sh --yes           don't ask, do the whole round
 #        scripts/demo.sh --no-desktop    without the desktop viewer
 #        scripts/demo.sh --analyzers     also build the analyzers in src/Analyzers/3rdParty, and use them: only those find what is in sync/nightly.acmelogin and in the cloud folder
+#        scripts/demo.sh --azure, --aws  also start the containers that look into vaults there
+#        scripts/demo.sh --full          everything: the same as --analyzers --azure --aws. It still asks before each step; add --yes for no questions
 #        Other options go to 'rekey demo'.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source="$PWD"
-desktop=true; up=(); args=()
-for a in "$@"; do case "$a" in --no-desktop) desktop=false ;; --analyzers) up+=(--analyzers); args+=("$a") ;; --azure | --aws) up+=("$a") ;; *) args+=("$a") ;; esac; done
+desktop=true; analyzers=false; azure=false; aws=false; up=(); args=()
+for a in "$@"; do
+  case "$a" in
+    --no-desktop) desktop=false ;;
+    --analyzers) analyzers=true ;;
+    --azure) azure=true ;;
+    --aws) aws=true ;;
+    --full) analyzers=true; azure=true; aws=true ;;
+    *) args+=("$a") ;;
+  esac
+done
+if $analyzers; then up+=(--analyzers); args+=(--analyzers); fi
+if $azure; then up+=(--azure); fi
+if $aws; then up+=(--aws); fi
 
 export REKEY_HOST_USER="${REKEY_HOST_USER:-$(id -un)}"
 export REKEY_HOST_NAME="${REKEY_HOST_NAME:-$(hostname -f 2>/dev/null || hostname)}"

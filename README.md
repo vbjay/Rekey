@@ -60,6 +60,7 @@ It asks before each of the last steps, so you can look around first. Like `scrip
 
 | Add | To |
 | --- | --- |
+| `--full` | turn everything on: the example analyzers, and the containers that look into Azure and AWS vaults |
 | `--yes` | do the whole round without questions |
 | `--no-desktop` | leave out the desktop viewer |
 | `--analyzers` | also build and use the [analyzers in `3rdParty`](src/Analyzers/3rdParty/README.md): the example, and two that find names of secrets in Azure and AWS vaults |
