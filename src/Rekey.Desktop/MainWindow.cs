@@ -108,7 +108,7 @@ public sealed class MainWindow : Window
         _merge = Btn("Merge checked groups", MergeAsync, accent: true);
         Width = 1400; Height = 860; MinWidth = 900; MinHeight = 560;
         SizeChanged += (_, _) => { if (_warnings.Content is ScrollViewer s) s.MaxHeight = WarningsHeight; };
-        Title = "Rekey";
+        Title = ViewerTitle.Window(null);
         Icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri("avares://rekey-desktop/rekey-desktop.ico")));
         Background = Look.Page;
         Foreground = Look.Ink;
@@ -253,7 +253,7 @@ public sealed class MainWindow : Window
         {
             Background = Look.Bar, BorderBrush = Look.StrongLine, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(16, 11),
             Child = new TwoEnds(
-                new WrapPanel { ItemSpacing = 16, LineSpacing = 8, Children = { new TextBlock { Text = "Rekey", FontSize = 19, FontWeight = FontWeight.SemiBold, Foreground = Look.Title, VerticalAlignment = VerticalAlignment.Center }, _summary } },
+                new WrapPanel { ItemSpacing = 16, LineSpacing = 8, Children = { new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _heading, new TextBlock { Text = ViewerTitle.Purpose, FontSize = 12, Foreground = Look.Muted } } }, _summary } },
                 new WrapPanel { ItemSpacing = 10, LineSpacing = 8, Children = { LayoutMenu(), GathererMenu(), export, refresh, _auto, _refreshed } }),
         };
     }
@@ -845,6 +845,11 @@ public sealed class MainWindow : Window
 
     private static TextBox Secret(string hint) => new() { PlaceholderText = hint, PasswordChar = '•' };
 
+    private readonly TextBlock _heading = new() { Text = ViewerTitle.Name, FontSize = 19, FontWeight = FontWeight.SemiBold, Foreground = Look.Title };
+
+    /// <summary>For the title bar: which API this is, when there can be several.</summary>
+    public string? Address { get; init; }
+
     private const string ProjectSection = "Project", AllowedSection = "Allowed hosts", DnsSection = "DNS and linking";
 
     /// <summary>Shows a panel, "Project", "Allowed hosts" or "DNS and linking"; null hides all panels at the edges (also used by the headless render test).</summary>
@@ -1013,6 +1018,8 @@ public sealed class MainWindow : Window
     {
         var s = await _viewer.SummaryAsync();
         if (_generation != _viewer.Generation) { _generation = _viewer.Generation; DropSelections(); }
+        Title = ViewerTitle.Window(s) + (Address is null ? "" : $" ({Address})");
+        _heading.Text = ViewerTitle.Heading(s);
         _summary.Children.Clear();
         var chip = Brush.Parse("#c8ffffff");
         foreach (var (text, status) in new[] { ($"{s.Credentials} credentials", ""), ($"{s.NeedsRotation} to rotate", CredentialStatus.NeedsRotation), ($"{s.Rotated} rotated", CredentialStatus.Rotated), ($"{s.Hosts} hosts", ""), ($"{s.Groups} linked groups", ""), (s.Provider, "") })

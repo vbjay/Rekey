@@ -4,9 +4,10 @@
 @inject IJSRuntime JS
 @inject DetailLinks Links
 
+<PageTitle>@ViewerTitle.Window(_summary)</PageTitle>
 <div class="app">
     <header>
-        <h1>Rekey</h1>
+        <div><h1>@ViewerTitle.Heading(_summary)</h1><p class="purpose">@ViewerTitle.Purpose</p></div>
         @if (_summary is not null)
         {
             <div class="chips">

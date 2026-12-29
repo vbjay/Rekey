@@ -9,7 +9,7 @@
 @inject IJSRuntime JS
 @using Microsoft.JSInterop
 @* A panel in a tab of its own. It follows the list that opened it. *@
-<PageTitle>@(_title ?? DefaultTitle)</PageTitle>
+<PageTitle>@(_title ?? DefaultTitle) - @ViewerTitle.Name</PageTitle>
 <div class="app details-page">
     @if (_back)
     {

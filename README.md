@@ -578,6 +578,8 @@ is discovered automatically; its section appears under its `Name`.
 
 Two viewers get everything from one API of `rekey serve`, so they behave the same: three tabs (Credentials, Groups, Hosts), Project, Allowed hosts, and DNS and linking panels (on the left), a Details panel about the credential or host picked last (where a credential was found, linked logins and status history; or a host's warnings and what the gatherer recorded about it), a Remediation panel, set status for one, several or a whole linked group, link and unlink, DNS suffixes and aliases, and preview or apply linking.
 
+The title of the window or browser tab names the open project and how many credentials are left to rotate.
+
 The credentials list can be grouped by credential type, host it was found on, server it logs in to, or status; click a heading to collapse it. By host, a credential found on several machines is listed under each one, and it still counts once when you set a status or link.
 
 Linked groups can be managed in both viewers:

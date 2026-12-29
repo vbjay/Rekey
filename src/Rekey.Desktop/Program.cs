@@ -40,7 +40,7 @@ public static class Program
             {
                 App.Log = log;
                 log.Audit("OpenViewer").Information("desktop viewer opened by {User} on {Computer}", Environment.UserName, Environment.MachineName);
-                (App.Viewer, App.Title) = (FindingsClient.Create(connection), InContainer ? "Rekey" : $"Rekey - {new Uri(connection.Address).Authority}");
+                (App.Viewer, App.Address) = (FindingsClient.Create(connection), InContainer ? null : new Uri(connection.Address).Authority);
                 exit = BuildAvaloniaApp().StartWithClassicDesktopLifetime([]);
             }
         });

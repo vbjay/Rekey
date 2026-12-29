@@ -13,7 +13,7 @@ public sealed class ConnectWindow : Window
 
     public ConnectWindow(string problem)
     {
-        Title = "Rekey";
+        Title = ViewerTitle.Window(null);
         Icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri("avares://rekey-desktop/rekey-desktop.ico")));
         (Width, Height, Background, Foreground) = (620, 220, Look.Page, Look.Ink);
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
