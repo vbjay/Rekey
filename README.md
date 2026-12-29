@@ -11,9 +11,10 @@ It finds every credential on a compromised system that needs rotating, and track
 | Program | Runs on | Does |
 | --- | --- | --- |
 | **Gatherer** (`rekey-scan`) | Each machine under investigation | Scans config files, extracts connection strings, API keys, passwords and `machineKey` values, resolves the server names it found with that machine's DNS, and writes one **encrypted** `.credbundle` (plus a `.sha256`). |
-| `rekey` | The analyst workstation (or the Docker intake) | Decrypts bundles, stores findings in an encrypted database (SQLite/SQLCipher, PostgreSQL or SQL Server), de-duplicates across machines, links findings that are the same login, tracks rotation status. |
+| `rekey` | The analyst workstation (or Docker) | Receives and decrypts bundles, stores findings in a database (SQLite, PostgreSQL or SQL Server) with their hashes encrypted, de-duplicates across machines, links findings that are the same login, tracks rotation status, and shows it all in a web viewer. |
+| `rekey-desktop` | The same computer | The desktop viewer: the same as the web viewer, in a window of its own. |
 
-Both programs parse arguments with **System.CommandLine** (`--help` on any command).
+`rekey-scan` and `rekey` parse arguments with **System.CommandLine** (`--help` on any command).
 
 Guides: [running with Docker](docs/docker.md) and the [security plan](docs/security-plan.md).
 The [gatherer's own README](src/Rekey.Gatherer/README.md) explains the goal to whoever finds it on a server. It is built into the program; `rekey-scan --about` shows it.
@@ -46,7 +47,6 @@ A program that collects credentials is dangerous in the wrong hands. These choic
 **What this can't do:** the source is open to whoever has it, so someone determined can build a version without these limits. They protect against misuse of the program as it is, against mistakes, and against theft of what it collected. They are no substitute for deciding who may run it.
 The [security plan](docs/security-plan.md) has the details and the known limits.
 
-## Quick start (command line)
 ## Try it out: the demo
 
 One command shows the whole thing on made-up servers with made-up credentials. You need Linux or WSL with Docker, no .NET and no server of your own. In Rekey's source folder:
@@ -66,6 +66,7 @@ It asks before each of the last steps, so you can look around first. Like `scrip
 
 Its findings go in this deployment, so it stops when there are findings of other computers already. It ends with the command that deletes everything again. [More about the demo](docs/docker.md#try-it-with-made-up-credentials).
 
+## Quick start (command line)
 
 ```sh
 dotnet build -c Release
@@ -105,8 +106,8 @@ With Docker, start with the [Docker guide](docs/docker.md): first start, setting
 `rekey setup` needs no options: no Docker, a SQLite database, this computer's name, and port 8443 or the next one that works here. It uses the current
 folder if that is empty, otherwise `rekey` in it. Run again, it keeps what was chosen before. It also makes a gatherer config named `default` and builds
 `gatherers/default/rekey-scan` with that config inside (skip with `--no-gatherer`). Building needs the .NET SDK and the source code (`--source`); without
-them you still get the config. It creates random secrets, the bundle key pair, a self-signed TLS certificate for the intake, `config/intake.json`, an empty
-upload-token list, `docker-compose.yml` and `.env`.
+them you still get the config. It creates random secrets, the bundle key pair, a self-signed TLS certificate for the intake, `config/intake.json` and an empty
+upload-token list. With `--mode docker` it also writes `docker-compose.yml` and `.env`; the Docker scripts use that.
 
 ```sh
 scripts/docker-up.sh                 # Docker: builds, sets up encrypted volumes with defaults, starts, and shows the viewer's link
@@ -155,8 +156,8 @@ rekey setup --seq-url http://seq.corp.example:5341 --seq-api-key-file key.txt
 
 ### Without Docker
 
-Docker is optional everywhere. `scripts/publish.ps1` (or `.sh`) builds self-contained single-file `rekey-scan` and
-`rekey` for Windows, Linux or macOS, so neither machine needs .NET installed. Each run compiles everything again, then empties `dist`, other
+Docker is optional everywhere. `scripts/publish.ps1` (or `.sh`) builds self-contained single-file `rekey-scan`,
+`rekey` and `rekey-desktop` for Windows, Linux or macOS, so no computer needs .NET installed. Each run compiles everything again, then empties `dist`, other
 platforms too; to keep several, give each its own folder outside `dist` (`-Out`, or the second argument of the `.sh`).
 
 Beside each program is its SBOM, for example `rekey-scan.cdx.json`: every package inside it with version and license, the .NET runtime included,
@@ -204,7 +205,7 @@ rekey hosts remove web01 --dir .
 Press **Add to allowed hosts** on the card and the waiting gatherer goes on by itself: it scans and sends its bundle. It waits 3 minutes (`--wait <minutes>`, or 0 not to wait), then stops with exit code 9, having gathered nothing. Run it again once the host is allowed. Closing the card turns the computer away.
 From the first check-in that is let in, the name belongs to that computer's fingerprint. When the intake can't be reached at all, the gatherer still scans and keeps the encrypted bundle, to be carried by hand.
 
-A bundle from any other computer is held, also while the list is empty. Its warning card has **Add to allowed hosts**: that adds the host, and the intake loads the copy it held, so nothing has to be sent again.
+A bundle from any other computer is held, also while the list is empty. Its warning card has **Add to allowed hosts**, too: that adds the host, and the intake loads the copy it held, so nothing has to be sent again.
 `rekey accept` adds the host too. (`rekey ingest` and `rekey watch` without `--upload-tokens` work on a database of their own; there the list only counts once it has a name on it.) The list stays when you start a new project. A name is only what the sender says it is, so the list works together with the token and the fingerprint.
 
 **Addresses.** For each bundle it may load, the intake asks DNS for the computer's name and compares the answer, and the address that sent the bundle, with the addresses the computer reported. When they don't fit, the bundle is loaded and a warning card says what differs: address translation, a VPN or an old DNS entry can be the reason.
@@ -212,7 +213,7 @@ The answers appear under **Name lookups** (source `intake`) and count when linki
 
 Bundles are also signed with the config's upload token, over the whole encrypted file. The header holds a token id, not the token. An upload must be signed with the token that sends it, and bundles copied into the inbox by hand are checked the same way.
 Unsigned bundles (`--offline` configs, or `--public-key` without a config) and bundles signed with a token this intake didn't issue are held in `inbox/failed/` until you run `rekey accept`; a wrong signature is never accepted.
-Both viewers have a warnings panel, urgent ones first: rotated secrets that a later scan still found, bundles that were not loaded (with the reason), hosts whose latest scan had errors (such as files and folders it wasn't allowed to read), hosts whose latest scan ran without administrator or root rights, and hosts whose address doesn't fit. Select a host to see its own warnings on the Details panel, with up to 200 of the paths that couldn't be read. Close a card with its ×. For a bundle that was not loaded, that **deletes the bundle** (it asks first, and it can't be undone); the others are only hidden, for everyone, until it happens again. The gatherer waits 30 seconds after uploading, or longer while bundles ahead of it are being loaded, to say whether its bundle was loaded or held, and why (exit code 9 when held; the local copy is kept).
+Both viewers have a warnings panel, urgent ones first: rotated secrets that a later scan still found, hosts that let in an SSH key from a compromised one, bundles that were not loaded (with the reason), hosts whose latest scan had errors (such as files and folders it wasn't allowed to read), hosts whose latest scan ran without administrator or root rights, and hosts whose address doesn't fit. Select a host to see its own warnings on the Details panel, with up to 200 of the paths that couldn't be read. Close a card with its ×. For a bundle that was not loaded, that **deletes the bundle** (it asks first, and it can't be undone); the others are only hidden, for everyone, until it happens again. The gatherer waits 30 seconds after uploading, or longer while bundles ahead of it are being loaded, to say whether its bundle was loaded or held, and why (exit code 9 when held; the local copy is kept).
 WSL has the same host name as Windows, so the gatherer adds the distro there: `PC01-WSL-Ubuntu`. `--host-name` sets another name.
 Revoking a token blocks both routes: uploads with it are refused, bundles it signed are not loaded from the inbox, and `rekey accept` can't override that. Gather again with a new config. Uploads received before the token was revoked still load.
 `rekey ingest` and `rekey watch` check signatures when given `--upload-tokens <setup folder>/config/upload-tokens.json`.
@@ -241,6 +242,20 @@ It also stays when the intake hasn't said in time that it loaded it (30 seconds,
 `--offline` makes a config with only the public key; its bundles are unsigned, so each needs `rekey accept`.
 
 A Linux target can also run it in a container: see [Gatherers](docs/docker.md#gatherers).
+
+#### Exit codes of the gatherer
+
+| Code | Means |
+| --- | --- |
+| 0 | Done. With an intake: the findings are loaded, or it hasn't said yet |
+| 2 | Something in the command, the config or the folder is missing or wrong |
+| 3 | The public key is too small, or not the one that was expected |
+| 4 | The bundle was written, but not sent; or the intake refused the question whether this computer may send, and nothing was gathered |
+| 5 | `az` is not installed, and a Key Vault was asked for |
+| 6 | The bundle was written, but some vault or secret couldn't be read |
+| 7 | The intake is on the internet, or `--out` is on another computer. Nothing was gathered |
+| 8 | The built-in config was changed. Nothing was gathered |
+| 9 | This computer isn't allowed yet or the intake is too busy (nothing was gathered), or the intake holds the bundle |
 
 IIS servers are Windows: use the single-file `rekey-scan.exe` (`scripts/publish.ps1`) with the same `--config`.
 
@@ -366,7 +381,7 @@ rekey-scan --config gatherer.json --all-key-vaults --azure-subscription "Product
 * With `--key-vault` or `--all-key-vaults` and no `--root`, only the vaults are read. Add `--root` to scan files in the same run.
 * The account needs permission to list and get secrets. The current version of each enabled secret is read; disabled secrets and older versions are not. Each read shows up in the vault's own logs.
 * Only hashes of the values go into the bundle. A key found in a config file and in a vault is treated as one only when the setting name, login or server matches too.
-* Exit code 5: `az` is not installed. 6: the bundle was written, but some vault or secret could not be read (the reasons are printed and stored).
+* [Exit code](#exit-codes-of-the-gatherer) 5: `az` is not installed. 6: the bundle was written, but some vault or secret could not be read (the reasons are printed and stored).
 
 ## Detecting rotated secrets
 
@@ -436,7 +451,7 @@ it is issued, and don't mark anything rotated: the next scan does that.
 
 ## Projects: new, export and import
 
-The database holds one project at a time (an engagement, a client, a trial run): its findings, secrets, statuses, links, hosts and DNS settings. Use the **Project** panel in either viewer, or:
+The database holds one project at a time (an engagement, a client, a trial run): its findings, statuses, links, hosts, web farms and DNS settings. Use the **Project** panel in either viewer, or:
 
 ```sh
 rekey project --db data/findings.db                          # what is open, and the exported projects
@@ -449,7 +464,7 @@ rekey project import --db data/findings.db Contoso-20260105-101500.credproj
 * **Works with every database**, and an export from one opens in another: a project from PostgreSQL can be imported into SQLite and back.
 * **Nothing is lost by default:** `new` and `import` first export the current project to `data/projects/` of the setup folder (with only `--db`: `projects/` beside the SQLite file, or in the current folder for a server). If that fails, nothing is replaced. To skip it, untick the box (or `--discard-current`) and type DISCARD.
 * **Who can open an export:** without a password, only a database with the same key (as it was at the time; `rekey reset-db-key` doesn't change old exports). With a password (12 characters or more), any rekey database.
-* **An export holds the live secrets**, encrypted. Store it like the database, and delete it when it is no longer needed.
+* **An export holds the hashes of the secrets**, encrypted, not the secrets. Host names, logins and paths are in it too, and a weak password can be guessed from its hash. Store it like the database, and delete it when it is no longer needed.
 * **Not part of a project:** the database key, key pair, tokens, `config/` and bundle files (`bundles/`, `inbox/processed/`). Delete old bundle files yourself.
 * **Intake:** uploads go into whichever project is open. A bundle already in `inbox/processed/` is refused as a duplicate even in a new project; move it back to `inbox/` to load it again.
 * A new project keeps your DNS suffixes and aliases unless you untick it (`--clear-dns`). An imported one brings its own.
@@ -507,6 +522,7 @@ rekey-scan --list-analyzers                                                 # wh
 
 For files over 10 MB to be given to it in pieces, an analyzer sets `ReadsPieces` to true. It then runs for several pieces at once, so it must not keep anything in fields.
 Use `FindingFactory`, `SettingList` (a list of settings) and `TextSecrets` (free text), so connection-string parsing, endpoint extraction, placeholder skipping and masking stay consistent.
+Write to `context.Log` (Serilog) for anything someone should know: the gatherer shows it, and from level Information up it goes into the bundle and from there to Seq, marked with the analyzer and the file. Secrets found in the file are masked.
 Throw `FormatException` for unparsable files: the gatherer records it and carries on. Any other failure is recorded too, without its message.
 
 Built in:
@@ -522,7 +538,6 @@ Built in:
 * `login-file`: `.pgpass`, `.netrc`, `.git-credentials`, `.docker/config.json`, `.htpasswd`, private keys (PEM, SSH, PuTTY). A `.pfx` is reported, not opened.
 * `web-code`: settings in the code of websites: PHP (WordPress, phpMyAdmin, Laravel and others), and Python, Ruby and JavaScript files named for settings, such as `settings.py`. Packages of others (`vendor`, `site-packages`) are left out.
 * `text`: any text that no other analyzer takes, whatever its name: source code, web pages, notes, logs. Keys with a known format, connection strings, addresses with a password, passwords on command lines,
-Write to `context.Log` (Serilog) for anything someone should know: the gatherer shows it, and from level Information up it goes into the bundle and from there to Seq, marked with the analyzer and the file. Secrets found in the file are masked.
   and what is named a password or key: `password = "x"`, `Password: x`, `the password is x`. The last kind is a guess: labels, variables and versions are left out, and what remains has *low* confidence,
   or *medium* when it has the mix of characters of a real password. In other people's packages (`vendor`, `site-packages`) names alone don't count.
 * `user-secrets`: `.csproj`/`.vbproj`/`.fsproj`/`Directory.Build.props` with `<UserSecretsId>`. Reads that id's `secrets.json`
@@ -630,7 +645,7 @@ rekey viewer-config --dir . --name laptop                # a config for one more
 * The default comes from `"gui"` in intake.json (`none`, `web` or `desktop`); `--gui` overrides it. `--gui-port` (default 8444, or 8445 when the intake has 8444; never the same port as the intake), `--gui-bind` (default 127.0.0.1) and `--no-browser` tune the web viewer. `--desktop-path` or `REKEY_DESKTOP` points to rekey-desktop when it isn't next to rekey.
 * The web viewer listens on 127.0.0.1 only, on its own port, separate from the intake port gatherers use. Its link holds only a random id that works once, for 15 minutes; the browser gets an HttpOnly, SameSite=Strict cookie for it. For another browser, or after a restart, type `gui` in the window of `rekey serve`, or run `get-viewer` in Docker, for a new link. Other sites can't call it (Origin check, strict Content-Security-Policy, no framing). Binding anything other than loopback switches it to HTTPS with the intake certificate.
 * When the program behind the web viewer stops, the page shows the command that started it, with a button to copy it. Run it and open the new link it prints. In Docker it shows the `docker compose` command instead.
-* In Docker the intake, the API and the web viewer each have their own container. Compose publishes the web viewer on the host's 127.0.0.1:8544 only. `docker compose exec intake get-viewer` shows the link. Set `INTAKE_GUI=none` in `.env` to turn it off.
+* In Docker the intake, the API, the web viewer and the builder of gatherers each have their own container. Compose publishes the web viewer on the host's 127.0.0.1:8544 only. `docker compose exec intake get-viewer` shows the link. Set `INTAKE_GUI=none` in `.env` to turn it off.
 
 ### Panels
 
@@ -674,8 +689,9 @@ src/Rekey.Desktop          rekey-desktop (Avalonia desktop viewer)
 analyzers/                 an example to make analyzers of your own from
 tests/Rekey.Tests          xUnit tests (all secrets are fake). Change the files in Samples as you like: no test expects a value from them
 tests/Rekey.Desktop.Tests  headless render of the desktop viewer (REKEY_SCREENSHOTS=dir keeps PNGs)
-docs/                          Docker guide, security plan
-Dockerfile, docker-compose.yml, scripts/
+docs/                      Docker guide, security plan
+scripts/                   Docker, setup, publishing
+Dockerfile, docker-compose.yml, docker/    the images, the containers, and what runs in them
 ```
 
 Tests run on SQLite always; set `REKEY_TEST_POSTGRES` (or `REKEY_TEST_SQLSERVER`) to a connection string to run the store tests on that server too.

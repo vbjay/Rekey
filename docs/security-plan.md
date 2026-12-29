@@ -15,7 +15,7 @@ That makes the tool itself a risk twice over: it could be *used* as a credential
 | Can someone run it to steal credentials? | It writes only ciphertext, for a key that isn't there, and sends only to private networks. It has no hiding, no spreading, no staying behind, and never tries a login. | A stealer needs readable output, a way out and a way to stay unseen. Leaving those out costs a clean-up nothing. |
 | Can someone redirect a gatherer that we made? | Its config, with the key and the address, is signed and built in, and checked at each start. The intake's certificate is pinned. | A gatherer lies around on servers where an attacker may be. Editing it must not turn it into theirs. |
 | Can someone add or fake computers? | Only allowed computers are loaded, each known by its fingerprint. Everything else waits for a person. | A false "it was changed" would leave a stolen password in use. |
-| Can someone read what was collected? | Secrets are encrypted in the database, and Docker's volumes as a whole. The key is sealed to the computer. | Backups, copied disks and exported WSL images go to places nobody watches. |
+| Can someone read what was collected? | No secret is. Their hashes are encrypted in the database, and Docker's volumes as a whole. The key is sealed to the computer. | Backups, copied disks and exported WSL images go to places nobody watches. |
 | Can someone inside misuse it? | Nothing shows a found value, what each viewer does is logged by name, and viewer tokens can be revoked one by one. | People who do the work need the list, not the values. |
 
 These controls don't bind someone who changes the source and builds their own; see [Known limits](#known-limits). Who may run the tool, and where, stays a decision for your organization.
@@ -45,9 +45,10 @@ An attacker who controls a target can still make it report anything about *itsel
 ```mermaid
 flowchart LR
   subgraph target[Target machine]
-    files[Config files] --> gather[Gatherer]
+    files[Config files] --> gather["Gatherer<br/>keeps only hashes"]
   end
-  gather -- "encrypted, signed bundle<br/>HTTPS, pinned certificate" --> upload[Intake: upload endpoint]
+  gather -. "two hashes; can be turned off" .-> time["Public time server<br/>on the internet"]
+  gather -- "first asks whether it may, then sends<br/>the encrypted, signed bundle<br/>HTTPS, pinned certificate" --> upload[Intake: upload endpoint]
   gather -. "by hand" .-> inbox[(Inbox)]
   upload --> inbox
   inbox --> load[Intake: checks and decrypts]
@@ -58,7 +59,7 @@ flowchart LR
   api -- "HTTPS, pinned certificate, token" --> view["Viewers, on this computer"]
 ```
 
-Only the inbox watcher decrypts. The upload endpoint, the transfer and the target only ever handle ciphertext.
+The dotted line to the time server is the only one that leaves the private network. Only the inbox watcher decrypts, also the short question a gatherer asks first. The upload endpoint, the transfer and the target only ever handle ciphertext.
 
 ## Hashes instead of secrets
 
@@ -87,13 +88,13 @@ The gatherer hashes each secret in memory. Only the hash, the length, and where 
   100,000 files. The bytes that come out are counted, because the sizes an archive states can be false. One that goes over is stopped and listed as an error. A web.config inside an archive can't make the gatherer read this computer's files.
 * **Trusted programs.** `dotnet` and `az` run by full path from a system folder, never from the current folder or from beside the gatherer. `dotnet user-secrets` is used by id only, so no project code runs.
 * **Chosen analyzers only.** Analyzer packs are fixed when the gatherer is built. A DLL put beside it is not loaded. An added pack's code sees every file it reads: add only what you trust.
-* **Says what it couldn't read.** Files, folders and web server configs that this account may not read are listed in the bundle with the reason, and the viewers show them as a warning for that host. So "nothing found" isn't mistaken for "nothing there".
 * **Added analyzers stay away from the keys and the findings.** The intake, the API and the viewers read a DLL's description (its name, classes and what it needs) and never load it. A project's tests and build do run its code: in Docker in a container
   that has no key, volume or database. It may reach the internet, for NuGet packages (`REKEY_ANALYZERS_NETWORK=closed` stops that). Without Docker they run on this computer, as the user who runs `rekey`.
   A viewer can't send code or a path: it names a project in the `analyzers` folder, or a NuGet package with its exact version, of which no code runs until a gatherer does. So whoever can write in that folder, or has a viewer config, can put code in
   new gatherers, which run as administrator: give those out with that in mind. Every change is in the audit trail with the SHA-256 of each DLL, and a new gatherer's message names its extra analyzers.
 * **What analyzers log can't leak what they found.** Secrets found in the file, and what looks like one in any text, are masked before an entry is shown or put in the bundle. Of an exception only the kind is kept. The intake logs such entries as said by that
   computer, so they can't pass for its own or for the audit trail.
+* **Says what it couldn't read.** Files, folders and web server configs that this account may not read are listed in the bundle with the reason, and the viewers show them as a warning for that host. So "nothing found" isn't mistaken for "nothing there".
 * **Nothing secret in metadata.** Names, OS, network settings, arguments, times. No environment variables. Fingerprint parts are sent as hashes, inside the encrypted bundle.
 * **Who trusts an SSH key.** Of `authorized_keys` files the bundle has the path, the account, and each key's public fingerprint and comment. Options are only counted as present, never copied, since a command there can hold a password. This does show which key opens which server, so it is only in the encrypted bundle and the database, like the findings.
 * **Its log stays there.** The gatherer never learns where the logs are kept. `--verbose` shows steps and times, not values.
@@ -110,7 +111,7 @@ At the intake:
 * **Upload-only tokens**, one per batch. Only their hash is stored. A stolen one can send, never read.
 * **Revoking works everywhere.** A revoked token can't upload, and bundles it signed are not loaded from the inbox either. Nobody can wave that through.
 * **Held, not dropped.** Unsigned bundles, unknown tokens, unconfirmed dates, changed computers and hosts that aren't allowed wait in `inbox/failed/` with the reason, shown in both viewers. `rekey accept` loads one.
-* **Limits.** 30 uploads per minute per address, 64 MB per bundle (`maxBundleMegabytes`). Uploads go straight to disk and are checked and loaded one at a time. The number of findings in a bundle isn't limited. In Docker every container has a memory limit.
+* **Limits.** 30 uploads per minute per address, 64 MB per bundle (`maxBundleMegabytes`). Uploads go straight to disk and are checked and loaded one at a time. The number of findings in a bundle isn't limited. In Docker every container that keeps running has a memory limit.
 * **Read as a stream.** A bundle is encrypted in pieces of 64 KB, each checked before it is used; a missing, swapped, repeated or cut-off piece is noticed. It is unpacked and loaded one entry at a time, and one entry may be 16 MB at most, so a small file that unpacks to gigabytes doesn't fill the memory. Everything goes into one database transaction: when anything is wrong, even at the very end, nothing of the bundle stays.
 * **Checked before opened.** The first line of an upload names its key and token; when they are wrong, the rest isn't received. The intake then checks the hash, signature, dates and computer, and only then moves the bundle to `inbox/processing/` and loads it.
 * **Asked before gathering.** The gatherer first sends its computer's name and fingerprint. Until that computer is allowed, nothing is read there, so no secrets are collected for an intake that wouldn't take them.
@@ -127,12 +128,12 @@ At the intake:
 | Database key | From a file, `REKEY_DB_KEY` or a prompt; never on a command line | `secrets/db_key.txt` |
 | Data key | Random 256-bit key wrapped under the database key; `rekey reset-db-key` wraps it again | `meta` table |
 | Hashes of secrets | PBKDF2 with 1,300,000 rounds, then AES-256-GCM, bound to their row | `credentials.secret_hash`, on every engine |
-| PostgreSQL, SQL Server | DBAs and backups see only ciphertext for secrets. Host names, logins and paths are stored in clear. The PostgreSQL that Docker runs by default can only be reached by the intake and the API, has a random password, and has no way out. | your server, or the volume `rekey_pgdata` |
+| PostgreSQL, SQL Server | DBAs and backups see only ciphertext for the hashes of secrets. Host names, logins and paths are stored in clear. The PostgreSQL that Docker runs by default can only be reached by the intake and the API, has a random password, and has no way out. | your server, or the volume `rekey_pgdata` |
 
 * **Folders.** Setup lets only you open the deployment's folders; on Windows also Administrators and SYSTEM. `rekey serve` warns when others can, and `rekey protect` fixes it.
 * **Never shown.** No viewer, command, export or API call can show a secret that was found, because none has it. They show its length. Remediation scripts recognize the old secret by its hash.
 * **File times are a hint.** The details show when a file was last changed, as that computer tells it. Anyone who can write the file can fake that, so nothing is decided by it: a secret counts as rotated only when its value changed.
-* **Three parts.** The intake is the only one other computers can reach, and it only takes in bundles. The API and the web viewer listen on 127.0.0.1. With Docker each has its own container and only the keys it needs: the web viewer has no key at all, and the API can't open bundles or pose as the intake. Gatherers are compiled in one more, the builder: the only one with a compiler. It has no way out and none of the deployment's keys, and gets each config already signed.
+* **Three parts.** The intake is the only one other computers can reach, and it only takes in bundles. The API and the web viewer listen on 127.0.0.1. With Docker each has its own container and only the keys it needs: the web viewer has no key at all, and the API can't open bundles or pose as the intake. Gatherers are compiled in one more, the builder: of those that keep running, the only one with a compiler. It has no way out and none of the deployment's keys, and gets each config already signed.
 * **API.** Every call needs the token of a viewer config; the server keeps only its hash. Tokens have names and are revoked one by one, at once. Requests from web pages, or under another host name, are refused even with a token. No call returns a secret that was found; what a viewer does is logged with its name.
 * **Viewer config.** It names the API's certificate, and a viewer talks to no other. An antivirus program that opens HTTPS puts its own in between. A viewer accepts that only on this computer, only when an administrator installed what it was made with, and only after the API signed a random number with the right certificate's key. The token is sent after that. The viewer shows it, because that program can then read the findings. Whoever can read a viewer config can read every finding.
 * **Audit trail.** Seq records who did what (`Audit = true`), including every gatherer that is built. The API writes it under the name of the viewer config's token, so a viewer can't act under another name. Secret values, tokens and typed notes are left out. The bundled Seq takes logs only with an API key that setup makes, which can add logs and not read them; this is checked at every start. Its login can only read. What manages Seq is a key that only the `seq-key` container gets. Someone with Docker access can use that to give the login all rights, and then add and delete entries, so it isn't tamper-proof against them.

@@ -52,7 +52,7 @@ scripts/docker-up.sh --analyzers   # also start the container that builds analyz
 With `-i` the terminal works like the window of `rekey serve`: it shows what the intake, the API and the web viewer report, and you can type `gui`, `gui desktop`, `logs`, `analyzers`, `analyzers add`, `api help` or `?` whenever you like. `exit` leaves
 everything running in the background. Ctrl+C stops the containers; keys and findings stay. `-i` and `--open` can be used together.
 
-The first run takes some minutes: it builds the image and makes a default gatherer. It creates new keys, secrets and config in the Docker volume `rekey_config`, a PostgreSQL database in Docker, and an intake that only this
+The first run takes some minutes: it builds the images and makes a default gatherer. It creates new keys, secrets and config in the Docker volume `rekey_config`, a PostgreSQL database in Docker, and an intake that only this
 computer can reach. **[Back up the keys](#backup-and-restore) now**; without them nothing can be decrypted.
 
 By hand it is `docker compose up -d --build`, then `docker compose exec intake get-viewer` for the links. Run `docker compose` in the source folder; `docker-up.sh` writes the ports and other settings to `.env` there.
@@ -149,6 +149,7 @@ flowchart LR
     SV[("Storage volume<br/>rekey_seqdata<br/><br/>Seq's files:<br/>logs and traces")]
   end
 
+  AF ===>|"source code"| X
   G -->|"encrypted bundles"| I
   B -->|"findings"| W
   B -->|"logs"| Q
@@ -166,17 +167,19 @@ flowchart LR
   Q ==>|"reads and writes<br/>/data"| SV
   S ==>|"makes keys and config"| CV
   I ==>|"keys, config, inbox"| CV
-  A ==>|"finished gatherers"| CV
+  A ==>|"config, signing key,<br/>finished gatherers"| CV
   S2 ==>|"the default gatherer"| CV
+  A <-.->|"a name in,<br/>finished DLLs back"| X
+  X -.->|"downloads packages"| NU
 
   classDef program fill:#1d4ed8,stroke:#93c5fd,color:#ffffff
   classDef viewer fill:#047857,stroke:#6ee7b7,color:#ffffff
   classDef storage fill:#b45309,stroke:#fcd34d,color:#ffffff
   classDef outside fill:#4b5563,stroke:#d1d5db,color:#ffffff
-  class S,S2,I,A,GB,P,Q program
+  class S,S2,I,A,GB,P,Q,X program
   class W,DV,DW viewer
   class CV,PV,SV storage
-  class G,B outside
+  class G,B,AF,NU outside
 ```
 
 Blue is a program and green a viewer, most inside a container of their own. Orange is storage on disk, and gray is what is outside Docker. Thin arrows are connections; thick arrows read or write files. The dotted ones are optional: see [Viewers](#viewers) and [Your own analyzers](#your-own-analyzers).
@@ -191,6 +194,7 @@ flowchart LR
   setup["setup<br/>makes keys and config"] --> db["db"]
   setup --> seqkey["seq-key<br/>gives Seq its key"]
   setup --> seq["seq"]
+  seq -.->|"waits until<br/>it answers"| seqkey
   seqkey --> builder["builder"]
   builder -->|"ready"| first["setup-gatherer<br/>builds the default gatherer"]
   builder -->|"ready"| intake["intake"]
@@ -210,7 +214,7 @@ These are plain `depends_on` lines in `docker-compose.yml`: when a part fails, w
 
 **How a gatherer is built:** the API signs the config and sends it to the builder, with the DLLs of the analyzers you added. The builder compiles a program with that inside, sends it back and deletes its copy. The API saves it in the volume. The builder does one build at a time; the next one waits.
 
-Not drawn: `seq-key`, and that `db`, `seq`, `seq-key`, `builder`, `web` and `desktop` can read their own password or viewer config in `rekey_config`, and nothing else there.
+Not drawn: `seq-key`, which keys and settings each part reads, and that `db`, `seq`, `seq-key`, `builder`, `web` and `desktop` can read their own password or viewer config in `rekey_config`, and nothing else there.
 
 | Service | Runs | What it does |
 | --- | --- | --- |
@@ -222,7 +226,7 @@ Not drawn: `seq-key`, and that `db`, `seq`, `seq-key`, `builder`, `web` and `des
 | `setup-gatherer` | once per start | The last step of setup: has the builder make the default gatherer when there is none. |
 | `web` | always | The web viewer. It idles with `INTAKE_GUI=none`. |
 | `seq` | always, unless turned off | [Seq](https://datalust.co/seq), to search logs and traces. |
-| `seq-key` | once per start | Gives Seq the API key that setup made. That key can only add logs. Also makes sure that Seq refuses logs without a key, and that its login can only read. The builder and the intake, and after them the API and the web viewer, wait for this. With Seq turned off it does nothing. If it fails they start anyway, and logs are then only on the console. |
+| `seq-key` | once per start | Gives Seq the API key that setup made. That key can only add logs. Also makes sure that Seq refuses logs without a key, and that its login can only read. The builder and the intake, and after them the API and the web viewer, wait for this. With Seq turned off it does nothing. If it fails, they don't start: `docker compose logs seq-key` says why. |
 | `db` | always, unless another database was chosen | PostgreSQL, for the findings. It can't reach the internet. |
 | `desktop` | when you ask for it | The desktop viewer, in a window: see [Viewers](#viewers). |
 | `gatherer` | when you ask for it | Scans a folder of this computer: see [Gatherers](#gatherers). |
@@ -249,12 +253,12 @@ Settings are variables. For the first run, put them in front of the command; aft
 | `REKEY_UID`, `REKEY_GID` | `1000` | The user the containers run as, who owns the files. |
 | `INTAKE_PORT`, `GUI_PORT`, `SEQ_PORT`, `API_PORT` | 8543, 8544, 8545, 8546 | Ports on this computer. |
 | `REKEY_IMAGE`, `REKEY_BUILDER_IMAGE`, `REKEY_PULL_POLICY` | `rekey/intake:latest`, `rekey/builder:latest`, `never` | Use [published images](#publishing-the-image) instead of building them: their names, and `missing`. |
+| `REKEY_ANALYZERS` | `./analyzers` | The folder with [analyzers of your own](#your-own-analyzers). |
+| `REKEY_ANALYZERS_NETWORK` | `internet` | `closed` keeps the container that builds them off the internet. NuGet packages can't be added then. |
 | `INTAKE_GUI` | `web` | `none` turns the web viewer off. |
 | `SEQ_REPLICAS`, `DB_REPLICAS` | `1` | Set by setup when Seq or PostgreSQL isn't wanted; don't change them by hand. |
 | `REKEY_MEMORY`, `REKEY_DB_MEMORY`, `REKEY_SEQ_MEMORY` | `3g`, `2g`, `2g` | The most memory the intake, the API and the builder (each), PostgreSQL and Seq may use. |
 | `REKEY_LOCK` | (empty) | `off`: don't [encrypt the volumes](#encrypted-volumes) or lock the keys. |
-| `REKEY_ANALYZERS` | `./analyzers` | The folder with [analyzers of your own](#your-own-analyzers). |
-| `REKEY_ANALYZERS_NETWORK` | `internet` | `closed` keeps the container that builds them off the internet. NuGet packages can't be added then. |
 | `REKEY_DISK_SIZE` | `64G` | The most the encrypted disk may hold. First run only. |
 | `REKEY_UNLOCK` | set by `scripts/docker-up.sh` | Where the unlock key is in memory. |
 | `REKEY_LOG_LEVEL` | (empty) | `Debug` or `Verbose` shows more in `docker compose logs`. A deployment made before this setting needs setup run again once. |
@@ -384,7 +388,7 @@ Without a volume it doesn't start, since the keys would be lost with the contain
 
 An image never holds anything from a volume, so nobody gets your keys, config, gatherers or findings. Everyone's own volume starts empty, and their first start fills it with their own.
 
-There are two images. `rekey/intake` is the small one, about 320 MB: the intake, the API, the web viewer and setup run from it. `rekey/builder`, about 1.4 GB, is the same with the .NET SDK, and is only for the builder, or for `docker run`.
+There are two images to publish. `rekey/intake` is the small one, about 320 MB: the intake, the API, the web viewer and setup run from it. `rekey/builder`, about 1.4 GB, is the same with the .NET SDK, and is only for the builder, or for `docker run`.
 
 | In the images | Not in them |
 | --- | --- |
@@ -478,10 +482,6 @@ docker run --rm --network host --cap-drop ALL --cap-add DAC_READ_SEARCH -v /etc/
 `docker-up.sh` passes on your user name and this computer's full name, which new gatherers and received bundles record. With plain `docker compose up`, set `REKEY_HOST_USER` and `REKEY_HOST_NAME`
 yourself, or the container's own made-up names are recorded.
 
-## Viewers
-
-```sh
-docker compose exec intake get-viewer     # links of the web viewer and Seq, and Seq's password
 ### Your own analyzers
 
 An analyzer finds credentials in one kind of file. It can come from source code in the `analyzers` folder, which has an example to change or copy, or from a NuGet package. No .NET is needed on this computer: a container of its own tests and builds it.
@@ -524,6 +524,10 @@ flowchart LR
 * For packages from your own server, put a `nuget.config` in the `analyzers` folder. To keep the container off the internet: `REKEY_ANALYZERS_NETWORK=closed scripts/docker-up.sh --analyzers`.
 * **What an analyzer logs** is shown by the gatherer, goes along in the bundle and ends up in [Seq](#logs-and-traces): search for `Analyzer = 'acme-login'`.
 
+## Viewers
+
+```sh
+docker compose exec intake get-viewer     # links of the web viewer and Seq, and Seq's password
 scripts/desktop-wsl.sh                    # desktop viewer in WSL or on a Linux desktop
 ```
 
@@ -545,7 +549,7 @@ docker compose cp intake:/viewers/desktop.json dist/win-x64/
 dist/win-x64/rekey-desktop.exe
 ```
 
-That config opens every finding and secret. Keep it in a folder only you can read; it stays valid when the containers are updated. Beside `rekey-desktop.exe` it is found without `--config`, so you can also start that from Explorer. Publishing again empties `dist`: copy the config again then. When the containers aren't running, the viewer says so and waits.
+That config opens every finding. Keep it in a folder only you can read; it stays valid when the containers are updated. Beside `rekey-desktop.exe` it is found without `--config`, so you can also start that from Explorer. Publishing again empties `dist`: copy the config again then. When the containers aren't running, the viewer says so and waits.
 
 One more viewer, for another person on this computer, gets its own config, which can be taken back without the others noticing:
 
@@ -712,14 +716,20 @@ Move the data once, with the earlier `docker-compose.yml`. A deployment in a fol
 
 ```sh
 docker compose down
-docker compose -f docker-compose.yml.old --profile postgres up -d --wait db
+docker compose -f docker-compose.yml.old up -d --wait db
 (umask 077; docker compose -f docker-compose.yml.old exec -T db pg_dump -U rekey rekey > rekey.sql)
-docker compose -f docker-compose.yml.old --profile postgres down
+docker compose -f docker-compose.yml.old down
 ```
 
 Check that `rekey.sql` ends with `PostgreSQL database dump complete`. Only then delete the old data with `docker volume rm rekey_pgdata`, and load the file as in [Backup and restore](#backup-and-restore).
 
-Behind a proxy that opens HTTPS, give the build its certificate: `docker build --secret id=extra_ca,src=proxy-ca.crt --target intake -t rekey/intake:latest .`
+### Building behind a proxy that opens HTTPS
+
+The build then needs that proxy's certificate to download packages. Build the images once by hand; `scripts/docker-up.sh` afterwards takes these steps from Docker's build cache:
+
+```sh
+for i in intake builder; do docker build --secret id=extra_ca,src=proxy-ca.crt --target $i -t rekey/$i:latest .; done
+```
 
 ## Encrypted volumes
 
@@ -907,7 +917,7 @@ Start with `docker compose ps -a` and `docker compose logs setup builder intake 
 | `unknown or revoked` in a viewer | Its config is from another deployment, or its token was revoked. Copy `viewers/desktop.json` again. |
 | `has another certificate than this viewer config names` | Another program has that port, the config is from another deployment, or something replaces the certificate that this computer doesn't know. |
 | `from different versions of rekey` in a viewer | Update both: `scripts/docker-up.sh`, and the desktop viewer in Windows. |
-| `external volume "rekey_pgdata" not found` | The database's volume was deleted. `scripts/docker-up.sh` makes an empty one; or restore a [backup](#backup-and-restore). |
+| `external volume "rekey_pgdata" not found` | Only with a deployment in a folder: the database's volume was deleted. `scripts/docker-up.sh` makes an empty one; or restore a [backup](#backup-and-restore). |
 | `this database was made with PostgreSQL ...` | See [A newer PostgreSQL](#a-newer-postgresql). |
 | `there is a database from an earlier setup, but its keys are gone` | The volume with the keys was deleted by itself. Restore the keys from a [backup](#backup-and-restore), or start over with `scripts/docker-reset.sh`. |
 | `password authentication failed for user "rekey"` | The volume `rekey_pgdata` is from another deployment: the same. |
