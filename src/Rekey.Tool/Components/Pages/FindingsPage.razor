@@ -30,7 +30,7 @@
                 <button @onclick="@(() => LayoutAsync("both", "tab", "right"))">Right panels as tabs</button>
                 <hr />
                 <button disabled="@(_link.Away.Count == 0)" @onclick="@(() => ArrangeAsync("home"))">Close all popped-out tabs</button>
-                <button @onclick="@(() => ArrangeAsync("reset"))">Reset layout</button>
+                <button @onclick="@(() => ArrangeAsync("reset", GuideFirst))">Reset layout</button>
             </div></details>
             <GathererMenu Link="_link" />
             <a class="button" href="report.md" download>Export Markdown report</a>
@@ -131,7 +131,7 @@
                             @if (!open) { continue; }
                             @foreach (var c in g.Credentials)
                             {
-                            <tr class="@RowClass(c)" data-credential="@c.Id" @onclick="() => _link.Select(c.Id)">
+                            <tr class="@RowClass(c)" data-credential="@c.Id" @onclick="() => PickAsync(() => _link.Select(c.Id))">
                                 <td class="check" @onclick:stopPropagation="true"><input type="checkbox" checked="@_checked.Contains(c.Id)" @onchange="e => Check(c.Id, e)" /></td>
                                 <td>@c.Id</td>
                                 <td @onclick:stopPropagation="true">
@@ -226,7 +226,7 @@
                     <tbody>
                         @foreach (var h in _hosts)
                         {
-                            <tr class="@(h.MachineName == _link.Host ? "selected" : "") @(h.Verdict is null ? "" : "verdict-" + h.Verdict)" data-host="@h.MachineName" @onclick="() => _link.SelectHost(h.MachineName)">
+                            <tr class="@(h.MachineName == _link.Host ? "selected" : "") @(h.Verdict is null ? "" : "verdict-" + h.Verdict)" data-host="@h.MachineName" @onclick="() => PickAsync(() => _link.SelectHost(h.MachineName))">
                                 <td class="check" @onclick:stopPropagation="true"><input type="checkbox" aria-label="@($"Pick {h.MachineName}")" checked="@_farmPick.Contains(h.MachineName)" @onchange="e => { if (e.Value is true) _farmPick.Add(h.MachineName); else _farmPick.Remove(h.MachineName); }" /></td>
                                 <td><span class="@("host-" + h.Verdict)">@h.MachineName</span></td><td>@if (h.Verdict is null) { <span class="muted">@h.VerdictText</span> } else { <span class="status @(h.Verdict == HostVerdict.Compromised ? "compromised" : "rotated")">@h.VerdictText</span> }</td><td>@h.Fqdn</td><td>@h.Farm</td><td>@h.Credentials</td><td>@h.Bundles</td><td>@h.LastSeen</td>
                             </tr>
@@ -242,6 +242,7 @@
     <div class="part" data-part="Linking" data-title="DNS and linking">@if (Shows("Linking")) { <LinkingPanel Link="_link" /> }</div>
     <div class="part" data-part="Details"><div class="detail">@if (Shows("Details") && _link.ShowsHost) { <HostDetails Link="_link" /> } else if (Shows("Details")) { <CredentialDetails Link="_link" ShowRemediation="@(() => ShowPartAsync("Remediation"))" /> }</div></div>
     <div class="part" data-part="Remediation"><div class="detail">@if (Shows("Remediation")) { <RemediationPanel Link="_link" /> }</div></div>
+    <div class="part" data-part="Start" data-title="@GettingStarted.Title">@if (Shows("Start")) { <StartPanel Link="_link" Open="@(t => ShowPartAsync(t.ToString()))" /> }</div>
     </div>
     </div>
     </main>
@@ -254,6 +255,7 @@
     private IReadOnlyList<PanelKind> _awayShown = [];
     private HashSet<string> _shows = ["Credentials", "Project"]; // the parts that can be seen; only those are loaded and drawn
     private bool Shows(string part) => _shows.Contains(part);
+    private bool GuideFirst => _summary is { } s && GettingStarted.ShowFirst(s);
     private SummaryView? _summary;
     private IReadOnlyList<CredentialView> _credentials = [];
     private IReadOnlyList<HostRow> _hosts = [];
@@ -404,7 +406,7 @@
         await JoinAsync();
         (_self, _awayShown) = (DotNetObjectReference.Create(this), _link.Away);
         await TitleAsync();
-        await LayoutAsync("start", _dock, _self, _awayShown.Select(a => a.ToString()).ToArray());
+        await LayoutAsync("start", _dock, _self, _awayShown.Select(a => a.ToString()).ToArray(), GuideFirst);
     }
 
     /// <summary>The project's name is in the title of its panel.</summary>
@@ -458,6 +460,13 @@
         await Guard(LoadTabAsync);
         StateHasChanged();
     });
+
+    /// <summary>A click on a row. Its details come in front of the guide, but nothing else gives way.</summary>
+    private async Task PickAsync(Action select)
+    {
+        select();
+        if (Shows("Start") && !Shows("Details")) await LayoutAsync("uncover", "Details", "Start");
+    }
 
     private async Task ShowPartAsync(string part)
     {

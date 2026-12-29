@@ -576,9 +576,9 @@ is discovered automatically; its section appears under its `Name`.
 
 ## Viewing findings (web and desktop)
 
-Two viewers get everything from one API of `rekey serve`, so they behave the same: three tabs (Credentials, Groups, Hosts), Project, Allowed hosts, and DNS and linking panels (on the left), a Details panel about the credential or host picked last (where a credential was found, linked logins and status history; or a host's warnings and what the gatherer recorded about it), a Remediation panel, set status for one, several or a whole linked group, link and unlink, DNS suffixes and aliases, and preview or apply linking.
+Two viewers get everything from one API of `rekey serve`, so they behave the same: three tabs (Credentials, Groups, Hosts), Project, Allowed hosts, and DNS and linking panels (on the left), a Details panel about the credential or host picked last (where a credential was found, linked logins and status history; or a host's warnings and what the gatherer recorded about it), a Remediation panel, a Getting started panel, set status for one, several or a whole linked group, link and unlink, DNS suffixes and aliases, and preview or apply linking.
 
-The title of the window or browser tab names the open project and how many credentials are left to rotate.
+**Getting started** lists the steps from an empty project to replaced credentials. It ticks off what the open project already has, and its buttons go to the place each step is about. It is in front on the right while a project has no bundles yet. Picking a row brings Details to the front. The title of the window or browser tab names the open project and how many credentials are left to rotate.
 
 The credentials list can be grouped by credential type, host it was found on, server it logs in to, or status; click a heading to collapse it. By host, a credential found on several machines is listed under each one, and it still counts once when you set a status or link.
 
@@ -607,7 +607,7 @@ rekey viewer-config --dir . --name laptop                # a config for one more
 
 ### Panels
 
-Project, Allowed hosts, DNS and linking, Details and Remediation are panels you can put where you want, in both viewers. At the start Details is open on the right with Remediation as a tab behind it, and Project, Allowed hosts, and DNS and linking are hidden at the left edge: click a name to show it. In the desktop viewer it slides out over the list, and the pin in its title bar keeps it open. Drag one by its title or tab, or use its ▾ menu:
+Project, Allowed hosts, DNS and linking, Details, Remediation and Getting started are panels you can put where you want, in both viewers. At the start Details is open on the right with Remediation and Getting started as tabs behind it, and Project, Allowed hosts, and DNS and linking are hidden at the left edge: click a name to show it. In the desktop viewer it slides out over the list, and the pin in its title bar keeps it open. Drag one by its title or tab, or use its ▾ menu:
 
 * **Pop out** gives it a window of its own (desktop) or a browser tab of its own (web). It keeps showing what you select in the list. Double-clicking a row pops out Details. **Put back**, or closing it, returns it to where it was. The browser may ask to allow pop-ups for the viewer.
 * **Open as tab** puts it among Credentials, Groups and Hosts; **Put beside the list** undoes that.

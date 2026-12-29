@@ -123,6 +123,13 @@ public sealed class Workspace : Decorator
         w.Activate();
     }
 
+    /// <summary>Brings a panel to the front if the other one covers it; otherwise nothing moves.</summary>
+    public void Uncover(string panel, string by)
+    {
+        var (t, over) = (Panel(panel), Panel(by));
+        if (t.Owner is ToolDock d && d == over.Owner && d.ActiveDockable == over) _factory.SetActiveDockable(t);
+    }
+
     private void Hide(Tool t)
     {
         _factory.PinDockable(t);

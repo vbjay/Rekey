@@ -118,6 +118,7 @@ public sealed class MainWindow : Window
             [
                 new(ProjectSection, PanelOf(ProjectSection, ProjectCards(), Look.Side), Left: true), new(AllowedSection, PanelOf(AllowedSection, AllowedCards(), Look.Side), Left: true), new(DnsSection, PanelOf(DnsSection, DnsCards(), Look.Side), Left: true),
                 new(Details, PanelOf(Details, new Panel { Children = { _detail, _hostDetail } }), Left: false), new(Remediation, PanelOf(Remediation, _remediation), Left: false),
+                new(GettingStarted.Title, PanelOf(GettingStarted.Title, _guide, Look.Side), Left: false),
             ], Icon) { Margin = new Thickness(12, 8, 12, 12) };
         Avalonia.Automation.AutomationProperties.SetName(_queueBar, "Bundles done");
         _queueStrip.Child = new WrapPanel { ItemSpacing = 14, LineSpacing = 4, Children = { new TextBlock { Text = "Bundle queue", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center }, _queueBar, _queueText } };
@@ -269,7 +270,7 @@ public sealed class MainWindow : Window
             Items =
             {
                 Item("All panels as tabs", TabPanels), Item("All panels beside the list", ShowPanels), Item("Hide all panels at the edges", HidePanels),
-                new Separator(), Item("Left panels as tabs", () => Tabs(ProjectSection, AllowedSection, DnsSection)), Item("Right panels as tabs", () => Tabs(Details, Remediation)),
+                new Separator(), Item("Left panels as tabs", () => Tabs(ProjectSection, AllowedSection, DnsSection)), Item("Right panels as tabs", () => Tabs(Details, Remediation, GettingStarted.Title)),
                 new Separator(), close, Item("Reset layout", ResetLayout),
             },
         };
@@ -380,6 +381,7 @@ public sealed class MainWindow : Window
         {
             if (_reloading) return;
             ShowHost(false);
+            if (_grid.SelectedItems.Count > 0) _space.Uncover(Details, GettingStarted.Title);
             if (SelectedIds() is [var id] && id != _current?.Credential.Id) await ShowDetailAsync(id);
             else UpdateDetailButtons();
         };
@@ -431,7 +433,12 @@ public sealed class MainWindow : Window
     /// <summary>Puts a panel beside the tabs, among them, or in its own window (also used by the headless render test).</summary>
     public void PlacePanel(string panel, PanelPlace to) => _space.Place(panel, to);
 
-    public void ResetLayout() => _space.Reset();
+    public void ResetLayout()
+    {
+        _space.Reset();
+        if (_guideFirst) _space.Show(GettingStarted.Title);
+    }
+
     public void ShowPanels() => _space.ShowPanels();
     public void HidePanels() => _space.HidePanels();
     public void TabPanels() => _space.TabPanels();
@@ -516,11 +523,12 @@ public sealed class MainWindow : Window
             if (_reloading) return;
             if (_hostsGrid.SelectedItem is not HostRow h) return;
             if (h.MachineName != _hostShown) ShowHost(true); // not just a refresh
+            _space.Uncover(Details, GettingStarted.Title);
             await LoadBundlesAsync(h.MachineName);
         };
         // The one already selected, after looking at something else.
-        _hostsGrid.Tapped += (_, e) => { if (RowUnder(e, _hostsGrid) is HostRow) ShowHost(true); };
-        _grid.Tapped += (_, e) => { if (RowUnder(e, _grid) is CredentialListRow) ShowHost(false); };
+        _hostsGrid.Tapped += (_, e) => { if (RowUnder(e, _hostsGrid) is not HostRow) return; ShowHost(true); _space.Uncover(Details, GettingStarted.Title); };
+        _grid.Tapped += (_, e) => { if (RowUnder(e, _grid) is not CredentialListRow) return; ShowHost(false); _space.Uncover(Details, GettingStarted.Title); };
         _hostsGrid.DoubleTapped += (_, e) => { if (RowUnder(e, _hostsGrid) is HostRow) PopOutDetails(); };
         _bundlePick.SelectionChanged += (_, _) => ShowMetadata();
         _expandAll = Btn("Expand all", () => { _closedSections.Clear(); ShowMetadata(); return Task.CompletedTask; });
@@ -846,9 +854,47 @@ public sealed class MainWindow : Window
     private static TextBox Secret(string hint) => new() { PlaceholderText = hint, PasswordChar = '•' };
 
     private readonly TextBlock _heading = new() { Text = ViewerTitle.Name, FontSize = 19, FontWeight = FontWeight.SemiBold, Foreground = Look.Title };
+    private readonly StackPanel _guide = new() { Margin = new Thickness(12), Spacing = 10, MaxWidth = 620 };
+    private GettingStarted _guideShown = GettingStarted.None;
+    private bool _guideFirst;
+    private bool? _guideOpened;
 
     /// <summary>For the title bar: which API this is, when there can be several.</summary>
     public string? Address { get; init; }
+
+    private void ShowGuide(GettingStarted guide, bool first)
+    {
+        _guideFirst = first;
+        if (_guideOpened is null && first) _space.Show(GettingStarted.Title); // once: after that it is where the user left it
+        _guideOpened = true;
+        if (guide.Steps.SequenceEqual(_guideShown.Steps)) return;
+        _guideShown = guide;
+        _guide.Children.Clear();
+        _guide.Children.Add(new TextBlock { Text = $"{GettingStarted.Intro} {guide.Progress}", TextWrapping = TextWrapping.Wrap });
+        for (var i = 0; i < guide.Steps.Count; i++) _guide.Children.Add(StepCard(guide.Steps[i], i + 1, guide.Steps[i] == guide.Next));
+        _guide.Children.Add(Muted(GettingStarted.Help));
+    }
+
+    private Border StepCard(GuideStep step, int number, bool next)
+    {
+        var done = step.Done == true;
+        var badge = new Border
+        {
+            Width = 26, Height = 26, CornerRadius = new CornerRadius(13), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 12, 0), Background = done ? Look.GoodPanel : next ? Look.Strong : Look.Head,
+            Child = new TextBlock { Text = done ? "✓" : $"{number}", FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = done ? Look.Good : next ? Brushes.White : Look.Title, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+        };
+        var body = new StackPanel { Spacing = 6, Children = { new TextBlock { Text = step.Title + (done ? " (done)" : ""), FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap }, new TextBlock { Text = step.Text, TextWrapping = TextWrapping.Wrap, Foreground = done ? Look.Muted : Look.Ink } } };
+        if (step.Target != GuideTarget.None) body.Children.Add(Btn(step.Button, () => OpenGuideAsync(step.Target)));
+        return new Border { BorderBrush = next ? Look.Link : Look.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 12), Background = Brushes.White, BoxShadow = Look.Shadow, Child = new DockPanel { Children = { Dock(badge, Avalonia.Controls.Dock.Left), body } } };
+    }
+
+    private async Task OpenGuideAsync(GuideTarget target)
+    {
+        if (target == GuideTarget.Allowed) await ShowSideAsync(AllowedSection);
+        else if (target == GuideTarget.Remediation) _space.Show(Remediation);
+        else await ShowTabAsync(target.ToString()); // the views have the same names
+        if (PanelWindow(GettingStarted.Title) is not null) Activate(); // what was opened is in this window
+    }
 
     private const string ProjectSection = "Project", AllowedSection = "Allowed hosts", DnsSection = "DNS and linking";
 
@@ -1052,7 +1098,9 @@ public sealed class MainWindow : Window
         ShowFarms(await _viewer.FarmsAsync());
         ShowQueue(await _viewer.QueueAsync());
         ShowWarnings(await _viewer.WarningsAsync());
-        ShowAllowed(await _viewer.AllowedHostsAsync());
+        var allowed = await _viewer.AllowedHostsAsync();
+        ShowAllowed(allowed);
+        ShowGuide(await GettingStarted.LoadAsync(_viewer, s, hosts, allowed), GettingStarted.ShowFirst(s));
         ShowFolders(await _viewer.GathererFoldersAsync());
         await LoadProjectAsync(s);
         await LoadDnsAsync();

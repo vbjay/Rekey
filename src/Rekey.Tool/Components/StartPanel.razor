@@ -1,0 +1,32 @@
+@inherits ListPanel
+@* What to do, in order. In the docking area or in a tab of its own. *@
+<div class="side-body">
+    @if (Error is not null) { <p class="error" role="alert">@Error <button class="link" @onclick="() => Error = null">dismiss</button></p> }
+    @if (_guide.Steps.Count > 0)
+    {
+        <p>@GettingStarted.Intro <strong>@_guide.Progress</strong></p>
+        <ol class="steps">
+            @foreach (var (step, i) in _guide.Steps.Select((s, i) => (s, i)))
+            {
+                <li class="card @(step.Done == true ? "done" : step == _guide.Next ? "next" : "")" @key="step.Title" aria-current="@(step == _guide.Next ? "step" : null)">
+                    <span class="step" aria-hidden="true">@(step.Done == true ? "✓" : (i + 1).ToString())</span>
+                    <div>
+                        <strong>@step.Title</strong>@if (step.Done == true) { <span class="muted"> done</span> }
+                        <p>@step.Text</p>
+                        @if (step.Target != GuideTarget.None && Open.HasDelegate) { <button @onclick="() => Open.InvokeAsync(step.Target)">@step.Button</button> }
+                    </div>
+                </li>
+            }
+        </ol>
+        <p class="muted">@GettingStarted.Help</p>
+    }
+</div>
+
+@code {
+    /// <summary>Shows a view or panel of the list; there are no buttons without it.</summary>
+    [Parameter] public EventCallback<GuideTarget> Open { get; set; }
+
+    private GettingStarted _guide = GettingStarted.None;
+
+    protected override async Task LoadAsync() => _guide = await GettingStarted.LoadAsync(Viewer);
+}

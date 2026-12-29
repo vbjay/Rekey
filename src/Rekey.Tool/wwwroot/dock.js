@@ -1,7 +1,7 @@
 // The docking area: views as tabs, and panels beside them, among them, floating over them, hidden at the edge, or in a browser tab of their own.
 // Blazor draws each part inside its own [data-part] element and never moves those; this only puts them where they belong.
 (() => {
-    const side = { Project: 'left', Allowed: 'left', Linking: 'left', Details: 'right', Remediation: 'right' }, panels = Object.keys(side), key = 'rekey.layout.4', titles = {};
+    const side = { Project: 'left', Allowed: 'left', Linking: 'left', Details: 'right', Remediation: 'right', Start: 'right' }, panels = Object.keys(side), key = 'rekey.layout.4', titles = {};
     let api, area, net, away = [], before = {}, hidden = [], tucked = new Set(), settling = new Set(), widths = {}, quiet = false, told = '';
     const narrow = () => innerWidth <= 820;
     const parts = {};
@@ -49,8 +49,18 @@
         group('left')?.api.setSize({ width });
         hidden = here.filter(p => hide.includes(p));
     };
-    // At the start Details is open, with Remediation behind it; the left ones are a click away at the edge.
-    const fresh = () => arrange('side', panels.filter(p => side[p] === 'left'));
+    // At the start Details is open, with the others behind it, or the guide while there is nothing to show details of. The left ones are a click away at the edge.
+    const fresh = guide => {
+        arrange('side', panels.filter(p => side[p] === 'left'));
+        if (guide && !narrow()) uncover('Start', 'Details');
+    };
+    // Brings a panel to the front if the other one covers it. The active view stays the active one.
+    const uncover = (name, by) => {
+        const [p, over, now] = [api?.getPanel(name), api?.getPanel(by), api?.activePanel];
+        if (!p || !over?.api.isVisible || p.group !== over.group) return;
+        p.api.setActive();
+        if (now && now.group !== p.group) now.api.setActive();
+    };
 
     // Hides what is beside the views on one side; the names stay at the edge to bring it back.
     const edges = () => {
@@ -137,7 +147,7 @@
     });
 
     window.rekey.dock = {
-        start(element, dotnet, popped) {
+        start(element, dotnet, popped, guide) {
             [area, net, away, told] = [element, dotnet, popped, ''];
             area.querySelectorAll('[data-part]').forEach(e => { parts[e.dataset.part] = e; });
             const host = area.querySelector('[data-dock]');
@@ -165,7 +175,7 @@
                     tucked = new Set(hidden);
                     Object.keys(parts).forEach(n => api.getPanel(n)?.api.setTitle(title(n)));
                     away.forEach(n => { const p = api.getPanel(n); if (p) api.removePanel(p); });
-                } catch { fresh(); } // nothing kept, or by another version
+                } catch { fresh(guide); } // nothing kept, or by another version
             });
             api.onDidLayoutChange(report);
             api.onDidActivePanelChange(report);
@@ -203,7 +213,8 @@
             which.forEach(n => place(n, where));
             api.getPanel(which[0])?.api.setActive();
         },
-        reset() { change(fresh); },
+        reset(guide) { change(() => fresh(guide)); },
+        uncover,
         stop() { api?.dispose(); api = null; },
     };
 })();

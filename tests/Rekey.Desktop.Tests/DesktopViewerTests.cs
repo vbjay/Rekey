@@ -124,6 +124,46 @@ public class DesktopViewerTests
     }
 
     [AvaloniaFact]
+    public async Task An_empty_project_starts_with_the_guide_and_its_buttons_lead_on()
+    {
+        var file = Path.Combine(Path.GetTempPath(), "rekey-guide-" + Guid.NewGuid().ToString("N") + ".db");
+        using var store = CredentialStore.Open(file, "test-db-key-not-real");
+        store.RenameProject("Web farm");
+        using var viewer = new FindingsViewer(store);
+        var window = new MainWindow(viewer) { Width = 1500, Height = 900, Address = "127.0.0.1:1234" };
+        window.Show();
+        async Task Settle() { for (var i = 0; i < 12; i++) { Avalonia.Threading.Dispatcher.UIThread.RunJobs(); await Task.Delay(40); } }
+        string? Front() => window.GetVisualDescendants().OfType<Dock.Avalonia.Controls.ToolChromeControl>().Where(t => t.IsEffectivelyVisible).Select(t => (t.DataContext as Dock.Model.Core.IDock)?.ActiveDockable).FirstOrDefault(d => d?.Id is "Details" or "Remediation" or "Getting started")?.Id;
+        void Shot(string name) { if (Environment.GetEnvironmentVariable("REKEY_SCREENSHOTS") is { Length: > 0 } outDir) { using var fs = File.Create(Path.Combine(outDir, name)); window.CaptureRenderedFrame()!.Save(fs, PngBitmapEncoderOptions.Default); } }
+        await Settle();
+        Assert.Equal("Web farm: nothing found yet - Rekey (127.0.0.1:1234)", window.Title);
+        Assert.Equal("Getting started", Front());
+        Shot("desktop-guide-empty.png");
+        window.ShowPanels();
+        await Settle();
+        window.ResetLayout();
+        await Settle();
+        Assert.Equal("Getting started", Front());
+
+        store.Ingest(new GatherBundle { GatheredAtUtc = DateTimeOffset.UtcNow, Host = new HostInfo { MachineName = "WEB01" }, Findings = [new() { Analyzer = "t", FilePath = "/srv/app.json", Location = "Api:Key", Name = "Api:Key", Kind = CredentialKind.ApiKey, Value = "fake-not-real-1" }] });
+        window.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Refresh").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await Settle();
+        Assert.StartsWith("Web farm: 1 to rotate", window.Title);
+        Assert.Equal("Getting started", Front()); // it stays where it is
+        Shot("desktop-guide.png");
+        var grid = window.GetVisualDescendants().OfType<DataGrid>().First(g => g.IsEffectivelyVisible);
+        grid.SelectedItem = grid.ItemsSource!.Cast<object>().First();
+        await Settle();
+        Assert.Equal("Details", Front());
+        window.PlacePanel("Getting started", PanelPlace.Side); // to the front again
+        await Settle();
+        window.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible && b.Content as string == "Remediation").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await Settle();
+        Assert.Equal("Remediation", Front());
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public async Task Renders_every_tab_with_findings()
     {
         var dir = Path.Combine(Path.GetTempPath(), "rekey-desktop-" + Guid.NewGuid().ToString("N"));
@@ -170,7 +210,7 @@ public class DesktopViewerTests
         }
 
         // At the start Details is open, and the left panels are only names at the edge. A click slides it out over the list, and a window it had goes back to that.
-        var panels = new[] { "Project", "Allowed hosts", "DNS and linking", "Details", "Remediation" };
+        var panels = new[] { "Project", "Allowed hosts", "DNS and linking", "Details", "Remediation", "Getting started" };
         async Task Wait() { for (var i = 0; i < 15; i++) { Avalonia.Threading.Dispatcher.UIThread.RunJobs(); await Task.Delay(20); } }
         void AtStart()
         {
@@ -660,7 +700,7 @@ public class DesktopViewerTests
         await window.ShowSideAsync(null);
         window.ResetLayout();
         await Settle();
-        Assert.All(new[] { "Project", "Allowed hosts", "DNS and linking", "Details", "Remediation" }, p => Assert.Equal(PanelPlace.Side, window.PlaceOf(p)));
+        Assert.All(new[] { "Project", "Allowed hosts", "DNS and linking", "Details", "Remediation", "Getting started" }, p => Assert.Equal(PanelPlace.Side, window.PlaceOf(p)));
         // Two hosts of a web farm that don't agree about a password.
         store.Ingest(new GatherBundle { GatheredAtUtc = DateTimeOffset.UtcNow, Host = new HostInfo { MachineName = "WEB03" }, Findings = [key with { Value = "fake-not-real-2" }] });
         await viewer.LinkHostsAsync(["WEB02", "WEB03"], null);

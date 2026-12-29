@@ -3,6 +3,7 @@
 @page "/project/{Id:guid}"
 @page "/allowed/{Id:guid}"
 @page "/linking/{Id:guid}"
+@page "/start/{Id:guid}"
 @inject NavigationManager Nav
 @implements IDisposable
 @inject DetailLinks Links
@@ -22,6 +23,7 @@
         @if (Panel == PanelKind.Project) { <ProjectPanel Link="_link" /> }
         else if (Panel == PanelKind.Allowed) { <AllowedPanel Link="_link" /> }
         else if (Panel == PanelKind.Linking) { <LinkingPanel Link="_link" /> }
+        else if (Panel == PanelKind.Start) { <StartPanel Link="_link" /> }
         else
         {
         <div class="detail">

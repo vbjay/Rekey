@@ -83,11 +83,11 @@ public sealed class ListLink(IFindings viewer)
 
 internal static class PanelKinds
 {
-    public static string Title(this PanelKind panel) => panel switch { PanelKind.Linking => "DNS and linking", PanelKind.Allowed => "Allowed hosts", _ => panel.ToString() };
+    public static string Title(this PanelKind panel) => panel switch { PanelKind.Linking => "DNS and linking", PanelKind.Allowed => "Allowed hosts", PanelKind.Start => Rekey.Store.GettingStarted.Title, _ => panel.ToString() };
 }
 
 /// <summary>The panels that can be in a browser tab of their own.</summary>
-public enum PanelKind { Details, Remediation, Project, Allowed, Linking }
+public enum PanelKind { Details, Remediation, Project, Allowed, Linking, Start }
 
 /// <summary>What is typed, built or announced on the Project panel.</summary>
 internal sealed class ProjectInput

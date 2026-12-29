@@ -1,0 +1,57 @@
+using Rekey.Core.Models;
+using Rekey.Store;
+
+namespace Rekey.Tests;
+
+public class GettingStartedTests
+{
+    private static SummaryView Summary(int credentials = 0, int toRotate = 0, int bundles = 0, string project = "") => new(credentials, toRotate, 0, bundles, bundles, 0, "Sqlite", "test.db", project);
+    private static HostRow Host(string name, string? verdict = null) => new(1, name, null, null, "", "", "", "", 1, 1, null, verdict);
+    private static AllowedHosts Allowed(params (string Name, string? Machine)[] hosts) => new([.. hosts.Select(h => new AllowedHost(h.Name, h.Machine, null))], []);
+
+    [Fact]
+    public void The_title_names_the_project_and_what_is_left()
+    {
+        Assert.Equal("Web farm: 3 to rotate - Rekey", ViewerTitle.Window(Summary(5, 3, 1, "Web farm")));
+        Assert.Equal("Nothing to rotate - Rekey", ViewerTitle.Window(Summary(5, 0, 1)));
+        Assert.StartsWith("Web farm: nothing found yet", ViewerTitle.Window(Summary(project: "Web farm")));
+        Assert.StartsWith(ViewerTitle.Name, ViewerTitle.Window(null));
+        Assert.Equal("Rekey: Web farm", ViewerTitle.Heading(Summary(project: "Web farm")));
+        Assert.EndsWith("- Rekey", ViewerTitle.Window(Summary(project: new string('x', 200)))); // still visible behind a long name
+    }
+
+    [Fact]
+    public void Steps_are_ticked_off_in_order()
+    {
+        string? Next(SummaryView s, HostRow[] hosts, AllowedHosts allowed, bool busy = false) => GettingStarted.Of(s, hosts, allowed, busy).Next?.Title;
+        Assert.Equal("Allow your computers", Next(Summary(), [], AllowedHosts.None));
+        // It names the button of the warning card, because a computer that isn't allowed waits for it and is not scanned.
+        Assert.Contains("Add to allowed hosts", GettingStarted.Of(Summary(), [], AllowedHosts.None).Steps[0].Text);
+        Assert.Equal("Build a gatherer", Next(Summary(), [], Allowed(("web01", null))));
+        Assert.Equal("Run it on each computer", Next(Summary(4, 4, 1), [Host("WEB01")], Allowed(("web01", "WEB01"), ("web02", null))));
+        var all = Allowed(("web01", "WEB01"));
+        Assert.Equal("Say which hosts were compromised", Next(Summary(4, 4, 1), [Host("WEB01")], all));
+        HostRow[] judged = [Host("WEB01", HostVerdict.Compromised)];
+        Assert.Equal("Replace the credentials", Next(Summary(4, 4, 1), judged, all));
+        Assert.Equal("Replace the credentials", Next(Summary(4, 0, 1), judged, all, busy: true)); // begun isn't done
+        Assert.Null(Next(Summary(4, 0, 1), judged, all));
+    }
+
+    [Fact]
+    public async Task Credentials_in_progress_are_not_replaced_yet()
+    {
+        using var file = new TestDb(StoreProvider.Sqlite);
+        using var db = file.Open();
+        using var viewer = new FindingsViewer(db);
+        Assert.True(GettingStarted.ShowFirst(await viewer.SummaryAsync()));
+        db.Ingest(new GatherBundle { GatheredAtUtc = DateTimeOffset.UtcNow, Host = new HostInfo { MachineName = "WEB01" }, Findings = [new() { Analyzer = "test", FilePath = "app.json", Location = "Api:Key", Name = "Api:Key", Kind = CredentialKind.ApiKey, Value = "fake-not-real" }] });
+        await viewer.JudgeHostsAsync(["WEB01"], HostVerdict.Compromised);
+        Assert.False(GettingStarted.ShowFirst(await viewer.SummaryAsync()));
+        var id = (await viewer.CredentialsAsync()).Single().Id;
+        async Task<bool?> Replaced() => (await GettingStarted.LoadAsync(viewer)).Steps.Single(s => s.Target == GuideTarget.Remediation).Done;
+        await viewer.SetStatusAsync([id], CredentialStatus.InProgress, null, false);
+        Assert.False(await Replaced());
+        await viewer.SetStatusAsync([id], CredentialStatus.Rotated, null, false);
+        Assert.True(await Replaced());
+    }
+}
