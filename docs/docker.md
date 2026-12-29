@@ -574,6 +574,7 @@ Newer versions of all the images are looked for once a day, when you start somet
 |---|---|
 | Seq (`datalust/seq:latest`) and PostgreSQL (`postgres:19-alpine`) | `docker compose up` |
 | .NET 10 SDK and runtime, which the images here are built on | `scripts/docker-up.sh` and `scripts/desktop-wsl.sh`; by hand `docker compose build --pull` |
+| [Syft](#whats-inside-the-images-sbom) (`anchore/syft:latest`), which lists what is in the images | the same two scripts |
 
 Containers that keep running aren't changed until the next start.
 
@@ -583,6 +584,16 @@ Build gatherers again when you want them to have the new version too.
 
 A deployment in a folder gets this version's compose file on the next `REKEY_DIR=<folder> scripts/docker-up.sh`; the old one is kept as `docker-compose.yml.old`. `setup --force` makes a new certificate and compose file, but
 never new keys or passwords for your data.
+
+### What's inside the images (SBOM)
+
+An SBOM lists every package in an image with its version. When a vulnerability becomes known, search these files to see whether you have it. `docker-up.sh`, `desktop-wsl.sh` and `demo.sh` write one for each image they use to the `sbom` folder in the source folder, as CycloneDX JSON: Rekey's own images, and Seq, PostgreSQL and the .NET SDK. An image gets a new one only when it has changed. For all images on this computer at once:
+
+```sh
+scripts/sbom.sh
+```
+
+`metadata.component.version` in the file says exactly which image it describes: its digest in the registry or, for an image Docker keeps no such digest for, its ID on this computer. [Syft](https://github.com/anchore/syft) makes the lists. It runs in a container without network, reads the image's files and never starts it. If that fails, Rekey starts anyway.
 
 ### From ~/rekey to the volume
 

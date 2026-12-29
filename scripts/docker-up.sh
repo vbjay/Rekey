@@ -2,6 +2,7 @@
 # Rebuilds the image if the source changed, starts everything in the background, and shows the links of the web viewer and the log viewer.
 # The first time it also sets everything up with defaults and new keys, in the Docker volume rekey_config. REKEY_DIR=<folder> before it uses a folder instead.
 # Extra options go to 'docker compose up'. Once a day it looks for newer versions of Seq, PostgreSQL and the .NET images.
+# The sbom folder gets a list of every package in each image (scripts/sbom.sh).
 # Usage: scripts/docker-up.sh            start and show the links
 #        scripts/docker-up.sh --open     open them all: web viewer and log viewer in the browser, and the desktop viewer. Then show the links, with a new one for the web viewer
 #        scripts/docker-up.sh --prepare  only make the encrypted volumes, to put a backup in them ('Backup and restore' in docs/docker.md)
@@ -89,6 +90,8 @@ docker compose up -d ${args[@]+"${args[@]}"} || {
 if [ -z "$folder" ] && ! grep -qs '^REKEY_UID=' .env; then save_env; fi
 keep_unlock
 stop_all_with_down
+# shellcheck disable=SC2046
+bash "$source/scripts/sbom.sh" $(docker compose config --images | sort -u) mcr.microsoft.com/dotnet/sdk:10.0 || true # only what is new; never keeps Rekey from starting
 if [ -n "$earlier" ]; then echo; echo "$earlier"; fi
 echo
 if $links_later; then exit 0; fi

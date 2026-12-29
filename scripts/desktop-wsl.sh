@@ -17,6 +17,7 @@ fi
 
 newest_dotnet
 docker build --target desktop -t rekey/desktop:latest .
+bash scripts/sbom.sh rekey/desktop:latest || true
 if [ -n "$folder" ]; then cd "$folder"; else use_my_ids; fi
 [ -n "$(docker compose ps -q --status running api)" ] || echo "NOTE: the API isn't running, so the viewer will wait for it. Start it with scripts/docker-up.sh." >&2
 

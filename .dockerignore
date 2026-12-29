@@ -24,3 +24,4 @@ demo/
 **/*.db-shm
 .git/
 dist/
+sbom/

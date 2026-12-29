@@ -24,6 +24,7 @@ data/
 gatherers/
 
 /dist
+/sbom/
 /credential-report*.md
 
 # Windows ignores case, so the folder names above also match these source folders.

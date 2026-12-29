@@ -21,6 +21,7 @@ bash scripts/docker-up.sh --no-links
 use_my_ids
 echo "Building the demo..."
 docker build -q --target demo -t rekey/demo:latest . >/dev/null
+bash scripts/sbom.sh rekey/demo:latest || true
 if [ -n "${REKEY_DIR:-}" ]; then cd "$REKEY_DIR"; fi
 
 if $desktop; then
