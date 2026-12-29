@@ -796,6 +796,21 @@ root.Subcommands.Add(builder);
 var analyzerBuilder = new Command("analyzer-builder", "Used by docker-compose.yml: tests and builds analyzers of your own for the API.") { Hidden = true };
 analyzerBuilder.SetAction((_, ct) => AnalyzerBuilder.RunAsync(ct));
 root.Subcommands.Add(analyzerBuilder);
+var nugetGate = new Command("nuget-gate", "Used by docker-compose.yml: lets the 'analyzers' container reach NuGet servers, and nothing else.") { Hidden = true };
+nugetGate.SetAction((_, ct) => NugetGate.RunAsync(ct));
+root.Subcommands.Add(nugetGate);
+var feedHosts = new Option<bool>("--hosts") { Description = "Show only the servers." };
+var nugetFeeds = new Command("nuget-feeds", "Used by scripts/nuget-feeds.sh: reads a NuGet.Config from the input and shows one with only its feeds.") { Hidden = true };
+nugetFeeds.Options.Add(feedHosts);
+nugetFeeds.SetAction(p =>
+{
+    using var input = Console.OpenStandardInput();
+    var feeds = NugetFeeds.Read(input);
+    if (p.GetValue(feedHosts)) { Console.WriteLine(feeds.Hosts); return; }
+    Console.Write(feeds.Config);
+    foreach (var n in feeds.Notes) Console.Error.WriteLine("  " + n);
+});
+root.Subcommands.Add(nugetFeeds);
 
 var setupGatherer = new Command("setup-gatherer", "Used by docker-compose.yml: the last step of setup, which has the builder make the default gatherer.") { dirOpt };
 setupGatherer.Hidden = true;

@@ -45,9 +45,9 @@ networks:
     internal: true          # intake, API and demo -> builder; no route out
   analyzers:
     internal: true          # API and demo -> analyzers; no route out
-  internet: {}              # only for the analyzers container, to download NuGet packages
-  closed:                   # for it instead of 'internet', with REKEY_ANALYZERS_NETWORK=closed
-    internal: true
+  packages:
+    internal: true          # analyzers -> nuget-gate; no route out
+  internet: {}              # only for nuget-gate, which connects to the NuGet servers you allow and to nothing else
   logs:                     # intake, API and builder -> Seq; Seq can't reach the database, and there is no way out
     driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
 
@@ -251,17 +251,24 @@ services:
 
   # Builds analyzers of your own when the API asks for it: tests and compiles a project in src/Analyzers/3rdParty, or downloads a NuGet package, and sends the DLLs back.
   # Nothing waits for it. It runs only when you start it with scripts/docker-up.sh --analyzers, which builds its image too.
-  # It may reach the internet, for the packages. So it has nothing of the deployment: no key, no volume, no database. Nothing outside reaches it.
+  # Its only way out is nuget-gate. It has nothing of the deployment: no key, no volume, no database. Nothing outside reaches it.
   analyzers:
     scale: ${REKEY_ANALYZERS_ON:-0}
     image: ${REKEY_ANALYZERS_IMAGE:-rekey/analyzers:latest}
     pull_policy: ${REKEY_PULL_POLICY:-never}
     command: ["analyzer-builder"]
+    depends_on:
+      nuget-gate: { condition: service_healthy }
     environment:
-      REKEY_ANALYZERS_NETWORK: "${REKEY_ANALYZERS_NETWORK:-internet}"
+      REKEY_NUGET_HOSTS: "${REKEY_NUGET_HOSTS:-}"     # only to say so at once when it is 'none'; nuget-gate decides
+      REKEY_NUGET_LOGINS: "${REKEY_NUGET_LOGINS:-}"   # for feeds that need one; docker-up.sh fills it from NuGetPackageSourceCredentials_<feed>
+      http_proxy: "http://nuget-gate:8449"
+      https_proxy: "http://nuget-gate:8449"
+      no_proxy: "127.0.0.1,localhost"
+      DOTNET_EnableDiagnostics: "0"                   # the code it tests can't look into the program that has the logins
     volumes:
       - "${REKEY_ANALYZERS:-./src/Analyzers/3rdParty}:/analyzers:ro"
-    networks: [analyzers, "${REKEY_ANALYZERS_NETWORK:-internet}"]   # internet or closed
+    networks: [analyzers, packages]
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8448/"]
       interval: 60s
@@ -275,6 +282,29 @@ services:
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     tmpfs: [/tmp]                   # code is compiled here, and deleted when the DLLs are sent
+
+  # The firewall of 'analyzers': passes on encrypted connections to the NuGet servers in REKEY_NUGET_HOSTS and refuses the rest. 'docker compose logs nuget-gate' shows both.
+  nuget-gate:
+    scale: ${REKEY_ANALYZERS_ON:-0}
+    image: ${REKEY_ANALYZERS_IMAGE:-rekey/analyzers:latest}
+    pull_policy: ${REKEY_PULL_POLICY:-never}
+    command: ["nuget-gate"]
+    environment:
+      REKEY_NUGET_HOSTS: "${REKEY_NUGET_HOSTS:-}"     # names with commas between; empty is api.nuget.org, 'none' is nothing
+    networks: [packages, internet]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8449/"]
+      interval: 60s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 1s
+    restart: unless-stopped
+    mem_limit: 256m
+    user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    tmpfs: [/tmp]
 
   # The last step of setup, once the builder runs: has it make the default gatherer when there is none. Nothing waits for this. Then it stops.
   setup-gatherer:

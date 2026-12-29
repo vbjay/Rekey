@@ -83,8 +83,8 @@ FROM builder AS analyzers
 LABEL org.opencontainers.image.title="rekey analyzers" \
       org.opencontainers.image.description="Builds analyzers of your own for rekey"
 COPY --from=analyzer-kit /kit/analyzer-packages/ /kit/analyzer-packages/
-# Packages that aren't in the image go to /tmp: the container's own disk is read-only.
-ENV REKEY_ANALYZERS=/analyzers REKEY_CORE=/app/Rekey.Core.dll NUGET_PACKAGES=/tmp/packages NUGET_FALLBACK_PACKAGES="/kit/analyzer-packages;/kit/packages"
+# Other packages go to /tmp, for one build only: the container's own disk is read-only.
+ENV REKEY_ANALYZERS=/analyzers REKEY_CORE=/app/Rekey.Core.dll NUGET_FALLBACK_PACKAGES="/kit/analyzer-packages;/kit/packages"
 CMD ["analyzer-builder"]
 
 # 'rekey demo' and its servers. They run the remediation scripts it makes, and those need python3.

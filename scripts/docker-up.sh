@@ -93,9 +93,13 @@ docker compose up -d ${args[@]+"${args[@]}"} || {
 if [ -z "$folder" ] && ! grep -qs '^REKEY_UID=' .env; then save_env; fi
 keep_unlock
 stop_all_with_down
+nuget_logins() { # 'feed=login' for each variable that NuGet would read. They are not saved anywhere
+  local n; for n in $(compgen -e NuGetPackageSourceCredentials_ || true); do printf '%s=%s\n' "${n#NuGetPackageSourceCredentials_}" "${!n}"; done
+}
 start_analyzers() { # nothing waits for it. It runs until the next 'docker compose up' without --analyzers
   echo "Starting the container that builds analyzers, for the projects in $REKEY_ANALYZERS..."
-  if docker build -q --target analyzers -t rekey/analyzers:latest "$source" >/dev/null && REKEY_ANALYZERS_ON=1 docker compose up -d --no-deps --wait analyzers; then
+  REKEY_NUGET_LOGINS="${REKEY_NUGET_LOGINS:-$(nuget_logins)}"; export REKEY_NUGET_LOGINS
+  if docker build -q --target analyzers -t rekey/analyzers:latest "$source" >/dev/null && REKEY_ANALYZERS_ON=1 docker compose up -d --no-deps --wait nuget-gate analyzers; then
     echo "It is ready. Add analyzers in a viewer: 'Get gatherer' > 'Extra analyzers'. Or add every project here:"
     echo "  docker compose exec api rekey analyzers add --all --dir /"
     return

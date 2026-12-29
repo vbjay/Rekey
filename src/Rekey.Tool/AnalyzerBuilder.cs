@@ -28,7 +28,7 @@ internal sealed record AnalyzerBuild(IReadOnlyList<byte[]> Dlls, string? Sha256)
 
 /// <summary>
 /// Makes DLLs of analyzers of your own: tests and compiles a project in src/Analyzers/3rdParty, or downloads a NuGet package. In Docker the 'analyzers' container does it
-/// ('rekey analyzer-builder'), which may reach the internet for that: it has none of the deployment's keys and data. Without Docker rekey does it here.
+/// ('rekey analyzer-builder'), which reaches only the NuGet servers that <see cref="NugetGate"/> allows, and none of the deployment's keys and data. Without Docker rekey does it here.
 /// </summary>
 internal static class AnalyzerBuilder
 {
@@ -44,6 +44,14 @@ internal static class AnalyzerBuilder
     /// <summary>Whoever can write there decides what can be added. A viewer only chooses from it.</summary>
     public static string? Folder => Environment.GetEnvironmentVariable("REKEY_ANALYZERS") is { Length: > 0 } f ? Path.GetFullPath(f)
         : GathererBuilder.FindSource(AppContext.BaseDirectory) is { } source ? Path.Combine(source, "src", "Analyzers", "3rdParty") : null;
+
+    /// <summary>Of NuGet feeds. Only the steps that download packages get them, and no code of a project or package runs in those.</summary>
+    private static readonly IReadOnlyDictionary<string, string> Logins = NugetFeeds.Logins(Environment.GetEnvironmentVariable(LoginsSetting));
+    private const string LoginsSetting = "REKEY_NUGET_LOGINS";
+
+    private const int PR_SET_DUMPABLE = 4;
+    [System.Runtime.InteropServices.DllImport("libc")]
+    private static extern int prctl(int option, nuint a, nuint b, nuint c, nuint d);
 
     private static (DateTime Until, IReadOnlyList<AnalyzerProject> Projects) _last;
 
@@ -83,7 +91,9 @@ internal static class AnalyzerBuilder
     public static async Task<int> RunAsync(CancellationToken ct)
     {
         if (!GathererBuilder.InContainer || Folder is not { } folder) throw new InvalidOperationException("This is for the 'analyzers' container. Without Docker, 'rekey analyzers add' builds by itself.");
-        var secrets = new KnownSecrets();
+        // The code it tests runs as the same user: that could otherwise read the logins of feeds from this program's memory and variables.
+        if (OperatingSystem.IsLinux() && prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) throw new InvalidOperationException("The logins of NuGet feeds can't be protected here.");
+        var secrets = new KnownSecrets().Add(Logins.Values);
         await using var log = SeqLogs.Create("rekey-analyzers", secrets, null, () => null, part: Parts.Builder); // it gets no key for Seq
         await using var app = Create(r => BuildHere(r, folder), () => ProjectsIn(folder), log, k => k.Listen(IPAddress.Any, Port, l => l.OnlyPrivateNetworks(log)));
         await app.StartAsync(ct);
@@ -173,24 +183,39 @@ internal static class AnalyzerBuilder
             return BuildProject(project ?? throw new ArgumentException(folder is null ? "The folder src/Analyzers/3rdParty is not here. REKEY_ANALYZERS can say where it is." : $"There is no project named '{request.Name}' in src/Analyzers/3rdParty."));
         }
         CheckPackage(request.Name, request.Version);
-        if (Environment.GetEnvironmentVariable("REKEY_ANALYZERS_NETWORK") == "closed") throw new InvalidOperationException("The analyzers container has no internet access, so it can't download packages: REKEY_ANALYZERS_NETWORK is 'closed'.");
+        if (NugetGate.Parse(Environment.GetEnvironmentVariable(NugetGate.Setting)).Count == 0) throw new InvalidOperationException($"Packages can't be downloaded here: {NugetGate.Setting} is 'none'.");
         return InTemp(work =>
         {
-            // A project with nothing in it but this package. Only what its DLLs are is used: no code of a package runs here.
-            var project = Path.Combine(Directory.CreateDirectory(Path.Combine(work, "src")).FullName, "package.csproj");
             var core = Environment.GetEnvironmentVariable("REKEY_SOURCE") is { Length: > 0 } s && GathererBuilder.IsSource(s) ? s : GathererBuilder.FindSource(AppContext.BaseDirectory);
-            new XDocument(new XElement("Project", new XAttribute("Sdk", "Microsoft.NET.Sdk"),
-                new XElement("PropertyGroup", new XElement("TargetFramework", "net10.0"), new XElement("CopyLocalLockFileAssemblies", "true"), new XElement("SatelliteResourceLanguages", "en"),
-                    folder is null ? null : new[] { "nuget.config", "NuGet.Config" }.Select(n => Path.Combine(folder, n)).FirstOrDefault(File.Exists) is { } sources ? new XElement("RestoreConfigFile", sources) : null),
-                new XElement("ItemGroup",
-                    new XElement("PackageReference", new XAttribute("Include", request.Name), new XAttribute("Version", $"[{request.Version}]"), new XAttribute("IncludeAssets", "runtime")),
-                    // Takes the place of a package of that name, which nobody publishes.
-                    core is null ? null : new XElement("ProjectReference", new XAttribute("Include", Path.Combine(core, "src", "Rekey.Core", "Rekey.Core.csproj")))))).Save(project);
-            Dotnet($"The package {request.Name} {request.Version} can't be used", "build", project, "-c", "Release", "--artifacts-path", Path.Combine(work, "obj"), "-o", Path.Combine(work, "out"));
+            var project = Shell(work, "package", [(request.Name, $"[{request.Version}]")], folder, core);
+            string[] where = ["--artifacts-path", Path.Combine(work, "obj")];
+            Dotnet(work, $"The package {request.Name} {request.Version} can't be downloaded", ["restore", project, .. where], Logins);
+            Dotnet(work, $"The package {request.Name} {request.Version} can't be used", ["build", project, "--no-restore", "-c", "Release", "-o", Path.Combine(work, "out"), .. where]);
             File.Delete(Path.Combine(work, "out", "package.dll"));
             return new AnalyzerBuild(AnalyzerPacks.Pick(Path.Combine(work, "out"), $"the package {request.Name}"), null);
         });
     }
+
+    /// <summary>A project with nothing in it but packages. Only their DLLs are used: no code of a package runs when it is built.</summary>
+    /// <param name="core">Rekey's source, to take the place of a package named Rekey.Core, which nobody publishes.</param>
+    private static string Shell(string work, string name, IEnumerable<(string Id, string Version)> packages, string? folder, string? core)
+    {
+        var project = Path.Combine(Directory.CreateDirectory(Path.Combine(work, name)).FullName, name + ".csproj");
+        new XDocument(new XElement("Project", new XAttribute("Sdk", "Microsoft.NET.Sdk"),
+            new XElement("PropertyGroup", new XElement("TargetFramework", "net10.0"), new XElement("CopyLocalLockFileAssemblies", "true"), new XElement("SatelliteResourceLanguages", "en"),
+                NugetConfig(folder) is { } sources ? new XElement("RestoreConfigFile", sources) : null),
+            new XElement("ItemGroup", packages.Select(p => new XElement("PackageReference", new XAttribute("Include", p.Id), new XAttribute("Version", p.Version), new XAttribute("IncludeAssets", "runtime"))),
+                core is null ? null : new XElement("ProjectReference", new XAttribute("Include", Path.Combine(core, "src", "Rekey.Core", "Rekey.Core.csproj")))))).Save(project);
+        return project;
+    }
+
+    private static string? NugetConfig(string? folder) => folder is null ? null : new[] { "nuget.config", "NuGet.config", "NuGet.Config" }.Select(n => Path.Combine(folder, n)).FirstOrDefault(File.Exists);
+
+    /// <summary>The packages a project names, with their versions. Read as text: evaluating a project can run code in it.</summary>
+    internal static IReadOnlyList<(string Id, string Version)> PackagesOf(params string[] projects) => [.. projects.Where(File.Exists)
+        .SelectMany(p => XDocument.Load(p).Descendants().Where(e => e.Name.LocalName == "PackageReference"))
+        .Select(e => (Id: e.Attribute("Include")?.Value ?? "", Version: e.Attribute("Version")?.Value ?? e.Elements().FirstOrDefault(v => v.Name.LocalName == "Version")?.Value ?? ""))
+        .Where(p => IsName(p.Id) && p.Version.Length > 0 && !p.Version.Contains('$')).DistinctBy(p => p.Id, StringComparer.OrdinalIgnoreCase)];
 
     /// <summary>Runs the tests beside it (name.Tests), then compiles it. Leaves nothing in the source.</summary>
     internal static AnalyzerBuild BuildProject(string project) => InTemp(work =>
@@ -198,8 +223,11 @@ internal static class AnalyzerBuilder
         var (name, hash) = (Path.GetFileNameWithoutExtension(project), Hash(project));
         string[] where = ["--artifacts-path", Path.Combine(work, "obj"), .. CoreDll is { } core ? new[] { $"-p:REKEY_CORE={core}" } : []];
         var tests = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(project))!, name + ".Tests", name + ".Tests.csproj");
-        if (File.Exists(tests)) Dotnet($"The tests of {name} failed", ["test", tests, .. where]);
-        Dotnet($"{name} can't be compiled", ["build", project, "-c", "Release", "-o", Path.Combine(work, "out"), .. where]);
+        // Its build runs code of the project, so it gets no logins. The packages that need one are here already then.
+        if (Logins.Count > 0 && PackagesOf(project, tests) is { Count: > 0 } packages)
+            Dotnet(work, $"The packages of {name} can't be downloaded", ["restore", Shell(work, "packages", packages, Path.GetDirectoryName(Path.GetDirectoryName(project)), null), "--artifacts-path", Path.Combine(work, "restored")], Logins);
+        if (File.Exists(tests)) Dotnet(work, $"The tests of {name} failed", ["test", tests, .. where]);
+        Dotnet(work, $"{name} can't be compiled", ["build", project, "-c", "Release", "-o", Path.Combine(work, "out"), .. where]);
         return new AnalyzerBuild(AnalyzerPacks.Pick(Path.Combine(work, "out"), name), hash);
     });
 
@@ -209,6 +237,15 @@ internal static class AnalyzerBuilder
         if (version.Length is 0 or > 100 || !char.IsAsciiDigit(version[0]) || !version.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '+')) throw new ArgumentException($"'{version}' isn't an exact version, such as 1.2.0.");
     }
 
+    /// <summary>In the 'analyzers' container only: what an earlier project left running could read the logins from the program that downloads.</summary>
+    private static void EndTheRest()
+    {
+        foreach (var other in Process.GetProcesses())
+            using (other)
+                if (other.Id != 1 && other.Id != Environment.ProcessId)
+                    try { other.Kill(); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { } // it has ended
+    }
+
     private static AnalyzerBuild InTemp(Func<string, AnalyzerBuild> build)
     {
         var work = Directory.CreateTempSubdirectory("rekey-analyzers-").FullName;
@@ -216,9 +253,18 @@ internal static class AnalyzerBuilder
         finally { GathererBuilder.Remove(work); }
     }
 
-    private static void Dotnet(string problem, params string[] arguments)
+    private static void Dotnet(string work, string problem, string[] arguments, IReadOnlyDictionary<string, string>? logins = null)
     {
         if (ToolFinder.Dotnet([.. arguments, "-nodeReuse:false", "-p:UseSharedCompilation=false"]) is not { } psi) throw new InvalidOperationException("The .NET SDK isn't installed.");
+        psi.Environment.Remove(LoginsSetting);
+        if (GathererBuilder.InContainer)
+        {
+            // Packages for this build only: code of one project can't change those that the next one uses.
+            psi.Environment["NUGET_FALLBACK_PACKAGES"] = Environment.GetEnvironmentVariable("NUGET_FALLBACK_PACKAGES") ?? Environment.GetEnvironmentVariable("NUGET_PACKAGES");
+            psi.Environment["NUGET_PACKAGES"] = Path.Combine(work, "packages");
+            if (logins is { Count: > 0 } && CoreDll is not null) EndTheRest();
+        }
+        foreach (var (variable, login) in logins ?? new Dictionary<string, string>()) psi.Environment[variable] = login;
         using var p = Process.Start(psi)!;
         var (output, errors) = (p.StandardOutput.ReadToEndAsync(), p.StandardError.ReadToEndAsync());
         if (!p.WaitForExit(TimeSpan.FromMinutes(10))) { p.Kill(entireProcessTree: true); throw new InvalidOperationException($"{problem}: it took longer than 10 minutes."); }
