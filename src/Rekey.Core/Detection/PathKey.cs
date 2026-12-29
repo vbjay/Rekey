@@ -17,7 +17,7 @@ public static class PathKey
     {
         var linux = path.StartsWith('/'); // everything can be part of a name there, also a backslash, a colon and a space at the end
         var p = linux ? path : path.Trim();
-        if (!linux && p.Contains("://", StringComparison.Ordinal)) return p; // a Key Vault secret
+        if (!linux && p.Contains("://", StringComparison.Ordinal)) return p; // an address, such as that of a secret in a vault
         if (p.StartsWith(@"\\?\", StringComparison.Ordinal)) p = p.StartsWith(@"\\?\unc\", StringComparison.OrdinalIgnoreCase) ? @"\\" + p[8..] : p[4..];
         if (!linux) p = p.Replace('\\', '/');
         var share = p.StartsWith("//", StringComparison.Ordinal);

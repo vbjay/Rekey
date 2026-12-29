@@ -67,8 +67,6 @@ def pairs(text):
 
 def protect(s, kind):
     """Only plain ASCII comes out, so it fits whatever encoding the file has."""
-    if kind == 'text':
-        return s
     if kind == 'json':
         return json.dumps(s)[1:-1].replace('\x7f', '\\u007f')
     named = {v: '&%s;' % k for k, v in XML.items()}
@@ -389,7 +387,7 @@ def change(text, edit, new):
     kind = edit['kind']
     if kind == 'line':
         return change_line(text, edit, new)
-    spans = [(0, len(text))] if kind == 'text' else list((find_json if kind == 'json' else find_xml)(text, edit['location']))
+    spans = list((find_json if kind == 'json' else find_xml)(text, edit['location']))
     if not spans:
         return text, 'missing', [], None
     changed = done = 0
@@ -512,57 +510,6 @@ def run(command, folder, text=None):
     return p.returncode, p.stdout.decode('utf-8', 'replace').strip()
 
 
-def az(*arguments):
-    code, out = run([AZ] + list(arguments) + ['--only-show-errors'], temp)
-    if code:
-        raise OSError(out)
-    return out
-
-
-def put(name, text):
-    with open(os.open(os.path.join(temp, name), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w', encoding='utf-8', newline='') as f:
-        f.write(text)
-    return '@' + name
-
-
-def clean():
-    for f in os.listdir(temp):
-        os.remove(os.path.join(temp, f))
-
-
-def read_vault(edit):
-    try:
-        az('keyvault', 'secret', 'download', '--vault-name', edit['vault'], '--name', edit['location'], '--file', 'old', '--encoding', 'utf-8', '--output', 'none')
-        with open(os.path.join(temp, 'old'), encoding='utf-8', newline='') as f:
-            return f.read()
-    finally:
-        clean()
-
-
-def change_vault(edits):
-    global changes
-    vault, secret = edits[0]['vault'], edits[0]['location']
-    text, _, here = change_all(read_vault(edits[0]), edits)
-    if not here:
-        return
-    show('  %s: az keyvault secret set --vault-name %s --name %s (the value goes in by file)' % ('running' if apply else 'would run', vault, secret))
-    if apply:
-        # A new version starts without the old one's content type and tags, so they are given again.
-        was = json.loads(az('keyvault', 'secret', 'show', '--vault-name', vault, '--name', secret, '--query', '{type:contentType,tags:tags,expires:attributes.expires}', '--output', 'json'))
-        try:
-            more = ['--content-type', put('type', was['type'])] if was.get('type') else []
-            tags = [put('tag%d' % i, '%s=%s' % t) for i, t in enumerate((was.get('tags') or {}).items())]
-            az('keyvault', 'secret', 'set', '--vault-name', vault, '--name', secret, '--value', put('value', text), '--output', 'none', *(more + (['--tags'] + tags if tags else [])))
-        finally:
-            clean()
-        if read_vault(edits[0]) != text:
-            raise OSError('The vault does not hold what was sent to it.')
-        print('  The old version is still in the vault. Disable it when everything works.')
-        if was.get('expires'):
-            show('  The old version had an expiry date (%s); the new one has none. Set it if you need one.' % was['expires'])
-    changes += here
-
-
 def decode(data):
     for mark, encoding in ((b'\xef\xbb\xbf', 'utf-8'), (b'\xff\xfe', 'utf-16-le'), (b'\xfe\xff', 'utf-16-be')):
         if data.startswith(mark):
@@ -616,38 +563,9 @@ ENV = dict(os.environ, DOTNET_CLI_TELEMETRY_OPTOUT='1', DOTNET_NOLOGO='1')
 ENV.pop('APPDATA', None)  # dotnet would save user secrets there instead of in the home folder
 for m in plan['manual']:
     by_hand(m['file'], m['line'], m['step'], m['how'])
-files, vaults = {}, {}
+files = {}
 for edit in plan['edits']:
-    (vaults if edit['kind'] == 'text' else files).setdefault(edit['file'], []).append(edit)
-if vaults:
-    AZ = shutil.which('az')
-    if not AZ:
-        stop('This needs the Azure CLI (az). Nothing was changed.')
-    temp = tempfile.mkdtemp(prefix='rekey-')
-    ENV['AZURE_EXTENSION_DIR'] = temp + '-no-extensions'  # not needed, and a broken one stops az
-    try:
-        # One sign-in for every vault below, and none when az has a session that still works.
-        try:
-            az('account', 'get-access-token', '--output', 'none')
-        except OSError:
-            print('Signing in to Azure (az login)...')
-            sys.stdout.flush()
-            try:
-                keyboard = open('/dev/tty')
-            except OSError:
-                keyboard = subprocess.DEVNULL
-            if subprocess.call([AZ, 'login', '--output', 'none'], stdin=keyboard, env=ENV):
-                stop('Not signed in to Azure. Nothing was changed.')
-        for path, edits in vaults.items():
-            print()
-            show(path)
-            try:
-                change_vault(edits)
-            except (OSError, ValueError) as e:
-                problems += 1
-                show('  FAILED: %s' % e)
-    finally:
-        shutil.rmtree(temp, ignore_errors=True)
+    files.setdefault(edit['file'], []).append(edit)
 store = os.path.join(os.path.expanduser('~'), '.microsoft', 'usersecrets')
 dotnet = None
 for path, edits in files.items():

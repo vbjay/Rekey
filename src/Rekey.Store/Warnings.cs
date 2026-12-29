@@ -151,7 +151,7 @@ public sealed partial class CredentialStore
             """).ToList())
             found.Add(new ScanErrorsWarning(b.Host, (int)b.Errors, Query<(string? Path, string? Message)>("SELECT path, message FROM gather_errors WHERE bundle_id = @id ORDER BY id", new { id = b.Id })
                 .Take(mostErrors).Select(e => $"{e.Path}: {e.Message}").ToList(), Time(b.GatheredAt)));
-        // Only a bundle that says so: older gatherers and Key Vault runs don't need these rights or don't tell.
+        // Only a bundle that says so: older gatherers don't need these rights or don't tell.
         foreach (var b in Query<(string Host, string GatheredAt, string? Roots, string? Metadata)>("""
             SELECT h.machine_name, b.gathered_at, b.roots, b.metadata FROM bundles b JOIN hosts h ON h.id = b.host_id
             WHERE NOT EXISTS (SELECT 1 FROM bundles n WHERE n.host_id = b.host_id AND n.gathered_at > b.gathered_at)

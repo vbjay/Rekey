@@ -208,7 +208,7 @@ public class HeldUploadTests
         Assert.Equal(0, (await viewer.WarningsAsync()).Total);
         Assert.Equal(1, (await After("""{"system":{"elevated":false}}""", "/var/www")).Total); // again: a new warning
         Assert.Equal(0, (await After("""{"system":{"elevated":true}}""", "/var/www")).Total);
-        Assert.Equal(0, (await After("""{"system":{"elevated":false}}""")).Total); // Key Vaults only
+        Assert.Equal(0, (await After("""{"system":{"elevated":false}}""")).Total);
         foreach (var says in new[] { null, "{}", """{"system":1}""", """{"system":{"elevated":"x"}}""" }) Assert.Equal(0, (await After(says, "/var/www")).Total);
     }
 }

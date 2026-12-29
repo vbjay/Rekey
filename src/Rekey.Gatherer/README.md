@@ -31,7 +31,7 @@ The aim is to make stolen credentials worthless. It isn't to collect credentials
 - Counts what it left out, such as programs and pictures. --skipped writes a list of every one to a file on this computer.
 - Records facts about the computer that help the cleanup, such as its name, its open ports, and who ran this program.
 - Looks up the server names it found in DNS, unless told not to (--no-dns).
-- Reads Azure Key Vaults only when asked to, with the login of the person running it.
+- Never contacts a cloud vault such as Azure Key Vault. It can only note the names of secrets there that a config file has.
 - Writes one encrypted file, the bundle. Only the holder of the private key can read it; this computer can't.
 - Sends the bundle to the intake if its config names one.
 

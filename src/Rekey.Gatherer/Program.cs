@@ -43,18 +43,11 @@ var cliSecretsOpt = new Option<UserSecretsCliMode>("--dotnet-user-secrets")
     Description = "Read the current user's dotnet user-secrets with 'dotnet user-secrets list --id <id> --json': Auto (when 'dotnet --list-sdks' finds an SDK), On or Off. Every profile's secrets.json file is read either way.",
     DefaultValueFactory = _ => UserSecretsCliMode.Auto,
 };
-var vaultOpt = new Option<string[]>("--key-vault")
-{
-    Description = "Azure Key Vault name to read with the Azure CLI (uses your 'az login'). Repeatable. Without --root, only the vaults are read. Reading is recorded in the vault's own logs.",
-    AllowMultipleArgumentsPerToken = true,
-};
-var allVaultsOpt = new Option<bool>("--all-key-vaults") { Description = "Read every Key Vault the Azure CLI can list in the subscription." };
-var subscriptionOpt = new Option<string?>("--azure-subscription") { Description = "Azure subscription name or id for the Key Vaults. Default: the Azure CLI's current one." };
 var hostNameOpt = new Option<string?>("--host-name") { Description = "Machine name to record (default: this machine's). Set it when running in a container so findings name the real host." };
 
 var cmd = new RootCommand("Rekey gatherer: finds the credentials in this machine's config files that need changing, and puts them in one encrypted bundle for 'rekey ingest'. --about explains more.")
 {
-    rootsOpt, outOpt, configOpt, keyOpt, keyIdOpt, noUploadOpt, keepOpt, resendOpt, waitOpt, timeOpt, noTimeOpt, noDnsOpt, suffixOpt, noLinksOpt, analyzerOpt, listOpt, aboutOpt, maxMbOpt, archiveDepthOpt, archiveMbOpt, archiveFilesOpt, skippedOpt, quietOpt, verboseOpt, hostNameOpt, cliSecretsOpt, vaultOpt, allVaultsOpt, subscriptionOpt,
+    rootsOpt, outOpt, configOpt, keyOpt, keyIdOpt, noUploadOpt, keepOpt, resendOpt, waitOpt, timeOpt, noTimeOpt, noDnsOpt, suffixOpt, noLinksOpt, analyzerOpt, listOpt, aboutOpt, maxMbOpt, archiveDepthOpt, archiveMbOpt, archiveFilesOpt, skippedOpt, quietOpt, verboseOpt, hostNameOpt, cliSecretsOpt,
 };
 
 cmd.SetAction(async (parse, ct) =>
@@ -163,24 +156,10 @@ cmd.SetAction(async (parse, ct) =>
     using var spans = parse.GetValue(verboseOpt) ? Rekey.Core.Logging.Spans.Listen(log) : null;
 
     var roots = (parse.GetValue(rootsOpt) ?? []).ToList();
-    var vaults = (parse.GetValue(vaultOpt) ?? []).ToList();
-    var readVaults = vaults.Count > 0 || parse.GetValue(allVaultsOpt);
-    if (roots.Count == 0 && !readVaults) roots = DefaultRoots.Get(log, config?.Folders ?? []);
+    if (roots.Count == 0) roots = DefaultRoots.Get(log, config?.Folders ?? []);
     var limited = roots.Count > 0 && !Rekey.Core.Metadata.SystemMetadata.IsElevated(); // the bundle says it too, and the viewers warn about it
     if (limited)
         log.Warning("Not running as {Account}: results can be incomplete. Files of other accounts and the programs behind web ports may be out of reach.", OperatingSystem.IsWindows() ? "administrator" : "root");
-    var az = readVaults ? AzureCli.Find() : null;
-    if (readVaults && az is null)
-    {
-        Console.Error.WriteLine("Reading Key Vaults needs the Azure CLI, and 'az' is not on PATH. Install it (https://aka.ms/azure-cli), run 'az login' and try again.");
-        return 5;
-    }
-    if (vaults.FirstOrDefault(v => !KeyVaultCollector.IsVaultName(v)) is { } bad)
-    {
-        Console.Error.WriteLine($"'{bad}' is not a Key Vault name. Give the name only, e.g. 'myvault' for https://myvault.vault.azure.net.");
-        return 2;
-    }
-
     var options = new ScanOptions
     {
         EarlierErrors = DefaultRoots.Problems,
@@ -197,10 +176,6 @@ cmd.SetAction(async (parse, ct) =>
         CommandLine = args,
         ConfigCreatedBy = config?.CreatedBy,
         MachineNameOverride = parse.GetValue(hostNameOpt) ?? Environment.GetEnvironmentVariable("REKEY_SCAN_HOST_NAME"),
-        KeyVaults = vaults,
-        AllKeyVaults = parse.GetValue(allVaultsOpt),
-        AzureSubscription = parse.GetValue(subscriptionOpt),
-        AzureCli = az is null ? null : AzureCli.Runner(az),
         Log = log,
     };
 
@@ -272,11 +247,6 @@ cmd.SetAction(async (parse, ct) =>
     if (bundle.Metadata?["skipped"]?["total"]?.GetValue<long>() is > 0 and var skipped) Console.WriteLine($"Left out:  {skipped} files and folders, by kind in the bundle{(parse.GetValue(skippedOpt) is { } l ? $"; each one in {l}" : "; --skipped <file> lists each one")}");
     Console.WriteLine($"Findings:  {bundle.Findings.Count}");
     if (limited) Console.WriteLine($"Rights:    not {(OperatingSystem.IsWindows() ? "administrator" : "root")}, so findings can be missing; the viewers show this as a warning");
-    if (readVaults) Console.WriteLine($"Key Vault: {bundle.Findings.Count(f => f.Analyzer == KeyVaultCollector.AnalyzerName)} finding(s)");
-    var vaultErrors = bundle.Errors.Where(e => e.Path.StartsWith("keyvault:", StringComparison.Ordinal) || e.Path == "Azure Key Vault").ToList();
-    var done = vaultErrors.Count > 0 ? 6 : 0; // the bundle is still written and sent, but a scheduled run should notice
-    foreach (var e in vaultErrors.Take(20))
-        Console.Error.WriteLine($"  {e.Path}: {e.Message}");
     Console.WriteLine($"DNS:       {bundle.DnsResolutions.Count(d => d.Addresses.Count > 0)}/{bundle.DnsResolutions.Count} names resolved");
     Console.WriteLine($"Bundle:    {Path.GetFullPath(outPath)}");
     Console.WriteLine($"Key id:    {keyId} (encrypted; only the matching private key can read it)");
@@ -284,10 +254,9 @@ cmd.SetAction(async (parse, ct) =>
     if (dated is not null) Console.WriteLine($"Date:      {dated}");
     Console.WriteLine($"SHA-256:   {hash}  (also in {Path.GetFileName(outPath)}.sha256; send it separately to verify on intake)");
 
-    if (!send) return done;
+    if (!send) return 0;
     var (reached, alsoTried) = await BundleSender.FindAsync(config!, log, ct);
-    var sent = await BundleSender.SendAsync(reached, alsoTried, outPath, bundle.BundleId, parse.GetValue(keepOpt), log, ct);
-    return sent == 0 ? done : sent;
+    return await BundleSender.SendAsync(reached, alsoTried, outPath, bundle.BundleId, parse.GetValue(keepOpt), log, ct);
 });
 
 return await cmd.Parse(args).InvokeAsync();

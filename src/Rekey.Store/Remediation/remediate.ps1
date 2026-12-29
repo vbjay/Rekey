@@ -51,7 +51,6 @@ function Expand-Text([string]$raw, [string]$kind) {
 
 # Only plain ASCII comes out, so it fits whatever encoding the file has.
 function Protect-Text([string]$s, [string]$kind) {
-    if ($kind -eq 'text') { return $s }
     $sb = New-Object Text.StringBuilder
     for ($i = 0; $i -lt $s.Length; $i++) {
         $c = [int]$s[$i]
@@ -416,7 +415,7 @@ function Edit-Text([string]$text, $edit) {
     return @{ Text = $text; Result = $(if ($changed) { 'change' } elseif ($done) { 'done' } else { 'other' }); Diff = $diff; Value = $final }
 }
 
-# Makes every change to one file or secret in memory, and says what it did.
+# Makes every change to one file in memory, and says what it did.
 function Edit-All([string]$text, $edits) {
     $here = 0; $saved = @{}
     foreach ($edit in $edits) {
@@ -444,49 +443,6 @@ function Edit-All([string]$text, $edits) {
         else { $script:problems++; Write-Host "  LEFT ALONE  $what : it holds another value than the old secret" -ForegroundColor Yellow }
     }
     return @{ Text = $text; Here = $here; Values = $saved }
-}
-
-# Runs az with everything that isn't a plain name in a file (@name), so no secret is on a command line.
-function Invoke-Az([string[]]$arguments) {
-    $ErrorActionPreference = 'Continue' # what az writes to its error output must not stop this script
-    $out = & $az @arguments --only-show-errors 2>&1
-    $script:azCode = $LASTEXITCODE
-    return [string]::Join("`n", @($out | ForEach-Object { "$_" }))
-}
-
-function Read-Vault($edit) {
-    [IO.File]::Delete("$temp/old")
-    $out = Invoke-Az @('keyvault', 'secret', 'download', '--vault-name', $edit.vault, '--name', $edit.location, '--file', 'old', '--encoding', 'utf-8', '--output', 'none')
-    if ($azCode) { throw $out }
-    try { return [IO.File]::ReadAllText("$temp/old", (New-Object Text.UTF8Encoding($false, $true))) } finally { [IO.File]::Delete("$temp/old") }
-}
-
-function Update-Vault($edits) {
-    $first = $edits[0]
-    $r = Edit-All (Read-Vault $first) $edits
-    if (-not $r.Here) { return }
-    Write-Host "  $(if ($Apply) { 'running' } else { 'would run' }): az keyvault secret set --vault-name $($first.vault) --name $($first.location) (the value goes in by file)"
-    if ($Apply) {
-        # A new version starts without the old one's content type and tags, so they are given again.
-        $json = Invoke-Az @('keyvault', 'secret', 'show', '--vault-name', $first.vault, '--name', $first.location, '--query', '{type:contentType,tags:tags,expires:attributes.expires}', '--output', 'json')
-        if ($azCode) { throw $json }
-        $was = ConvertFrom-Json $json
-        $utf8 = New-Object Text.UTF8Encoding($false)
-        $set = @('keyvault', 'secret', 'set', '--vault-name', $first.vault, '--name', $first.location, '--value', '@value', '--output', 'none')
-        try {
-            [IO.File]::WriteAllText("$temp/value", $r.Text, $utf8)
-            if ($was.type) { [IO.File]::WriteAllText("$temp/type", $was.type, $utf8); $set += '--content-type', '@type' }
-            $tags = @(if ($was.tags) { $was.tags.PSObject.Properties })
-            if ($tags.Count) { $set += '--tags' }
-            for ($i = 0; $i -lt $tags.Count; $i++) { [IO.File]::WriteAllText("$temp/tag$i", "$($tags[$i].Name)=$($tags[$i].Value)", $utf8); $set += "@tag$i" }
-            $out = Invoke-Az $set
-            if ($azCode) { throw $out }
-        } finally { Get-ChildItem -LiteralPath $temp -File | Remove-Item -Force }
-        if ((Read-Vault $first) -cne $r.Text) { throw 'The vault does not hold what was sent to it.' }
-        Write-Host '  The old version is still in the vault. Disable it when everything works.'
-        if ($was.expires) { Write-Host "  The old version had an expiry date ($($was.expires)); the new one has none. Set it if you need one." -ForegroundColor Yellow }
-    }
-    $script:changes += $r.Here
 }
 
 function Protect-Folder([string]$path) {
@@ -544,33 +500,9 @@ $values = @(for ($i = 0; $i -lt @($plan.items).Count; $i++) {
 
 foreach ($m in @($plan.manual)) { Add-ByHand $m.file $m.line $m.step $m.how }
 $problems = 0; $changes = 0; $backup = $null; $count = 0
-$az = $null; $dotnet = $null; $temp = $null
-$vault = @($plan.edits | Where-Object { $_.kind -eq 'text' })
-if ($vault.Count) {
-    $az = @(Get-Command $(if ($env:OS -eq 'Windows_NT') { 'az.cmd' } else { 'az' }) -CommandType Application -ErrorAction SilentlyContinue)[0].Path
-    if (-not $az) { Write-Host 'This needs the Azure CLI (az). Nothing was changed.' -ForegroundColor Red; exit 2 }
-    $temp = Join-Path ([IO.Path]::GetTempPath()) "rekey-$([Guid]::NewGuid().ToString('N'))"
-    Protect-Folder $temp
-    Push-Location -LiteralPath $temp
-    $extensions = $env:AZURE_EXTENSION_DIR
-    $env:AZURE_EXTENSION_DIR = Join-Path $temp 'no-extensions' # not needed, and a broken one stops az
-    try {
-        # One sign-in for every vault below, and none when az has a session that still works.
-        [void](Invoke-Az @('account', 'get-access-token', '--output', 'none'))
-        if ($azCode) {
-            Write-Host 'Signing in to Azure (az login)...'
-            & $az login --output none
-            if ($LASTEXITCODE) { Write-Host 'Not signed in to Azure. Nothing was changed.' -ForegroundColor Red; exit 2 }
-        }
-        foreach ($group in @($vault | Group-Object file)) {
-            Write-Host ''
-            Write-Host $group.Name
-            try { Update-Vault @($group.Group) } catch { $problems++; Write-Host "  FAILED: $($_.Exception.Message)" -ForegroundColor Red }
-        }
-    } finally { Pop-Location; $env:AZURE_EXTENSION_DIR = $extensions; Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
-}
+$dotnet = $null
 $store = if ($env:APPDATA) { Join-Path $env:APPDATA 'Microsoft\UserSecrets' } else { '' }
-foreach ($group in @($plan.edits | Where-Object { $_.kind -ne 'text' } | Group-Object file)) {
+foreach ($group in @($plan.edits | Group-Object file)) {
     $edits = @($group.Group)
     $path = $edits[0].file
     if ($edits[0].userSecrets) { $path = Join-Path $store "$($edits[0].userSecrets)\secrets.json" }

@@ -126,7 +126,7 @@ public sealed partial class CredentialStore
                 FROM findings f JOIN hosts h ON h.id = f.host_id JOIN credentials c ON c.id = f.credential_id
                 """)
             // A vault has one value for everyone, a whole login file isn't a setting, and each host and account should have an SSH key of its own.
-            .Where(x => hosts?.Contains(x.Host) != false && x.Location != "file" && !IsSshKey(x.Kind, x.FilePath) && !KeyVaultCollector.IsVaultPath(x.FilePath))
+            .Where(x => hosts?.Contains(x.Host) != false && x.Location != "file" && !IsSshKey(x.Kind, x.FilePath))
             .Select(x => new FarmSighting(x.Host, x.FilePath, x.Location, x.Name, x.CredentialId, x.GatheredAt, x.Fingerprint, x.Masked, x.Status))
             .GroupBy(s => (Host: s.Host.ToLowerInvariant(), Path: PathKey.Of(s.FilePath), s.Location))
             .SelectMany(g =>

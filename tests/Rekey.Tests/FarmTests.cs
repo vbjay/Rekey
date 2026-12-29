@@ -227,7 +227,6 @@ public class FarmTests
     [InlineData(@"\\?\UNC\files01\web\app.json", "//files01/web/app.json")]
     [InlineData(@"/srv/odd\name.json", @"/srv/odd\name.json")]
     [InlineData(@"bin\app.json", "bin/app.json")]
-    [InlineData("https://shop.vault.azure.net/secrets/x", "https://shop.vault.azure.net/secrets/x")]
     public void Windows_and_WSL_paths_to_one_file_are_the_same(string path, string key) => Assert.Equal(key, PathKey.Of(path));
 
     [Fact]

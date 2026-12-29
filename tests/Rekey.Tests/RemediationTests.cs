@@ -547,7 +547,7 @@ public class RemediationTests
         void Host(string name, string os, params Finding[] f) => s.Ingest(new GatherBundle { GatheredAtUtc = DateTimeOffset.UtcNow, Host = new() { MachineName = name, OsDescription = os }, Findings = [.. f] });
         Host("WEB01", "Windows", F(@"C:\a\appsettings.json", "One:Password", "one-old"), F(@"C:\a\appsettings.json", "Two:Password", "two-old"),
             F("dotnet user-secrets list --id abc (dev)", "One:Password", "one-old", meta: new() { ["userSecretsId"] = "abc" }));
-        Host("lin\n1; rm -rf /", "Ubuntu", F("/srv/$(x)\n/appsettings.json", "Two:Password", "two-old"), F("https://v01.vault.azure.net/secrets/x", "x", "vault-old", analyzer: "azure-key-vault"),
+        Host("lin\n1; rm -rf /", "Ubuntu", F("/srv/$(x)\n/appsettings.json", "Two:Password", "two-old"), F("/srv/vault.json", "x", null, CredentialKind.VaultReference, "azure-vaults", new() { ["vaultService"] = "azure-key-vault", ["vault"] = "v01", ["vaultItem"] = "x" }),
             F("/srv/web.config", "sec", "cipher", CredentialKind.ProtectedConfigSection, "web.config"), F("/srv/other.txt", "Three:Password", "three-old", analyzer: "custom"));
         long Id(string value) => s.ListCredentials().First(c => c.Holds(value)).Id;
         long one = Id("one-old"), two = Id("two-old");
@@ -592,8 +592,8 @@ public class RemediationTests
         // What a script can't do is said.
         var rest = s.ListCredentials().Where(c => c.Id != one && c.Id != two && c.Id != same).Select(c => c.Id).ToList();
         var plan = s.PlanRemediation(rest, false);
-        Assert.Equal((1, 2), (plan.Edits.Count, plan.Manual.Count));
-        Assert.Equal((CredentialStore.VaultHost, "v01", "x"), (plan.Edits[0].Host, plan.Edits[0].Vault, plan.Edits[0].Location));
+        Assert.Equal((0, 3), (plan.Edits.Count, plan.Manual.Count)); // nothing here ever changes a vault
+        Assert.Contains(plan.Manual, m => m.Step.StartsWith("The secret is in Azure Key Vault v01: x."));
         Assert.Contains(plan.Manual, m => m.Step.Contains("aspnet_regiis"));
         var byHand = Assert.Single(s.MakeRemediation([new([Id("three-old")], "three", null)]));
         Assert.Contains(Regex.Matches(byHand.Content, "[A-Za-z0-9+/=]{40,}"), m => Convert.TryFromBase64String(m.Value, new byte[m.Length], out _) && Encoding.UTF8.GetString(Convert.FromBase64String(m.Value)).Contains("record where in the file", StringComparison.Ordinal));
@@ -604,117 +604,6 @@ public class RemediationTests
         // Once the new value has been gathered, that place needs nothing more.
         Host("WEB01", "Windows", F(@"C:\a\appsettings.json", "One:Password", "one-new"));
         Assert.DoesNotContain(s.PlanRemediation([one], false).Edits, e => e.File.StartsWith('C'));
-    }
-
-    [Theory]
-    [InlineData("Smtp:Password", "Smtp--Password")]
-    [InlineData("ConnectionStrings__Main", "ConnectionStrings--Main")]
-    [InlineData("Plain-1", "Plain-1")]
-    [InlineData("has space", null)]
-    [InlineData("a.b", null)]
-    public void Setting_names_are_translated_to_what_a_vault_accepts(string key, string? expected) => Assert.Equal(expected, KeyVaultCollector.SecretNameFor(key));
-
-    /// <summary>Behaves like az for the commands the scripts use: @name is a file, and a new version has only what it is given.</summary>
-    private const string FakeAz = """
-        import json, os, sys
-        home = os.environ['FAKE_AZ']
-        state = json.load(open(home + '/state.json', encoding='utf-8'))
-        open(home + '/log.txt', 'a', encoding='utf-8').write(json.dumps(sys.argv[1:]) + '\n')
-        args = [open(a[1:], encoding='utf-8', newline='').read() if a[0] == '@' else a for a in sys.argv[1:]]
-        def save(): json.dump(state, open(home + '/state.json', 'w', encoding='utf-8'))
-        def of(n): return args[args.index(n) + 1]
-        if args[:2] == ['account', 'get-access-token']:
-            if not state['in']: sys.exit("ERROR: Please run 'az login' to setup account.")
-        elif args[0] == 'login':
-            state['in'] = state['can']; save(); sys.exit(0 if state['can'] else 1)
-        else:
-            assert state['in']
-            key = of('--vault-name') + '/' + of('--name')
-            if key not in state['secrets']: sys.exit('ERROR: (SecretNotFound) no ' + key)
-            s = state['secrets'][key]
-            if args[2] == 'download': open(of('--file'), 'x', encoding='utf-8', newline='').write(s['value'])
-            elif args[2] == 'show': print(json.dumps({'type': s.get('type'), 'tags': s.get('tags'), 'expires': s.get('expires')}))
-            elif args[2] == 'set':
-                n = {'value': of('--value')}
-                if '--content-type' in args: n['type'] = of('--content-type')
-                if '--tags' in args: n['tags'] = dict(t.split('=', 1) for t in args[args.index('--tags') + 1:args.index('--only-show-errors')])
-                state['secrets'][key] = n; save()
-        """;
-
-    [Theory]
-    [MemberData(nameof(Kinds))]
-    public void Vault_secrets_are_changed_with_az_after_one_sign_in(bool shell)
-    {
-        if (Python is null) return;
-        using var dir = new TempDir();
-        var home = Directory.CreateDirectory(dir.File("az")).FullName;
-        File.WriteAllText(Path.Combine(home, "fake.py"), FakeAz);
-        File.WriteAllText(Path.Combine(home, "az.cmd"), $"@\"{Python}\" -I \"%~dp0fake.py\" %*\r\n");
-        File.WriteAllText(Path.Combine(home, "az"), $"#!/bin/sh\nexec \"{Python}\" -I \"$(dirname \"$0\")/fake.py\" \"$@\"\n");
-        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(Path.Combine(home, "az"), (UnixFileMode)0b111_101_101);
-        var temp = Directory.CreateDirectory(dir.File("temp")).FullName;
-        _environment = new() { ["FAKE_AZ"] = home, ["PATH"] = home + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"), ["TEMP"] = temp, ["TMP"] = temp, ["TMPDIR"] = temp };
-        void State(object s) => File.WriteAllText(Path.Combine(home, "state.json"), JsonSerializer.Serialize(s));
-        JsonElement Secret(string key) => JsonDocument.Parse(File.ReadAllText(Path.Combine(home, "state.json"))).RootElement.GetProperty("secrets").GetProperty(key);
-        List<string[]> Log() => File.Exists(Path.Combine(home, "log.txt")) ? File.ReadAllLines(Path.Combine(home, "log.txt")).Select(l => JsonSerializer.Deserialize<string[]>(l)!).ToList() : [];
-        var tags = new Dictionary<string, string> { ["owner"] = "a & \"b\" %PATH% \u00fc", ["empty"] = "" };
-        var full = new Dictionary<string, object>
-        {
-            ["vault-one/Smtp--Password"] = new { value = "old-smtp-1", type = "text & <plain>", tags, expires = "2027-01-01T00:00:00+00:00" },
-            ["vault-two/ConnectionStrings--Main"] = new { value = "Server=\u20ac;User Id=u;Password='old;main2';Database=d" },
-        };
-        State(new { @in = false, can = true, secrets = full });
-
-        using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
-        store.WindowsScriptForTest = !shell;
-        Finding F(string vault, string name, string value) => new() { Analyzer = KeyVaultCollector.AnalyzerName, FilePath = $"https://{vault}.vault.azure.net/secrets/{name}", Location = name, Name = name, Kind = CredentialKind.Password, Value = value };
-        foreach (var host in new[] { "A", "B" }) // read from two computers, still one place
-            store.Ingest(new GatherBundle { GatheredAtUtc = DateTimeOffset.UtcNow, Host = new() { MachineName = host, OsDescription = "Windows" }, Findings = [F("vault-one", "Smtp--Password", "old-smtp-1"), F("vault-two", "ConnectionStrings--Main", "old;main2")] });
-        var smtp = store.ListCredentials().Single(c => c.Holds("old-smtp-1")).Id;
-        var main = store.ListCredentials().Single(c => c.Holds("old;main2")).Id;
-        const string NewSmtp = "n\"e'w;1 & %PATH% \u00fc\\", NewMain = "it's;\"new\"";
-        var script = Assert.Single(store.MakeRemediation([smtp, main], false, new Dictionary<long, string> { [smtp] = NewSmtp, [main] = NewMain }));
-        Assert.Equal($"remediate-Azure-Key-Vault-{smtp}-{main}.{(shell ? "sh" : "ps1")}", script.FileName);
-
-        // Dry run: signs in once, only reads.
-        var (code, output) = Run(script, dir.File("run"), false, shell);
-        Assert.True(code == 0, output);
-        Assert.Contains("Smtp--Password (Smtp:Password to .NET programs)", output);
-        Assert.Contains("would run: az keyvault secret set --vault-name vault-two --name ConnectionStrings--Main", output);
-        Assert.Contains("DRY RUN, nothing was changed: 2 value(s) would change", output);
-        Assert.Single(Log(), l => l[0] == "login");
-        Assert.DoesNotContain(Log(), l => l.Contains("set"));
-        Assert.Equal("old-smtp-1", Secret("vault-one/Smtp--Password").GetProperty("value").GetString());
-
-        // For real: the session is used again, and what the old version had is kept.
-        (code, output) = Run(script, dir.File("run"), true, shell);
-        Assert.True(code == 0, output);
-        Assert.Single(Log(), l => l[0] == "login");
-        var s = Secret("vault-one/Smtp--Password");
-        Assert.Equal(NewSmtp, s.GetProperty("value").GetString());
-        Assert.Equal("text & <plain>", s.GetProperty("type").GetString());
-        Assert.Equal(tags, s.GetProperty("tags").Deserialize<Dictionary<string, string>>());
-        Assert.Contains("had an expiry date", output);
-        var after = Secret("vault-two/ConnectionStrings--Main").GetProperty("value").GetString()!;
-        Assert.Equal(NewMain, ConnectionStringParser.Parse(after)!.Password);
-        Assert.StartsWith("Server=\u20ac;User Id=u;", after);
-        Assert.All(Log().SelectMany(l => l), a => Assert.DoesNotContain("new", a)); // no secret on a command line
-        Assert.Empty(Directory.GetFileSystemEntries(temp, "rekey-*"));
-
-        // Not signed in: nothing happens, and nothing is left behind.
-        State(new { @in = false, can = false, secrets = full });
-        (code, output) = Run(script, dir.File("run"), true, shell);
-        Assert.Equal(2, code);
-        Assert.Contains("Not signed in to Azure", output);
-        Assert.Equal("old-smtp-1", Secret("vault-one/Smtp--Password").GetProperty("value").GetString());
-        Assert.Empty(Directory.GetFileSystemEntries(temp, "rekey-*"));
-
-        // A secret that is gone is a problem, and the other one is still changed.
-        State(new { @in = true, can = true, secrets = full.Skip(1).ToDictionary() });
-        (code, output) = Run(script, dir.File("run"), true, shell);
-        Assert.Equal(1, code);
-        Assert.Contains("SecretNotFound", output);
-        Assert.Contains("1 value(s) changed, 1 problem(s)", output);
     }
 
     [Theory]

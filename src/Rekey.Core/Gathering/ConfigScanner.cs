@@ -49,14 +49,6 @@ public sealed class ScanOptions
     public Metadata.RunBy? ConfigCreatedBy { get; init; }
     /// <summary>Report this machine name instead of the real one (for example when the gatherer runs in a container).</summary>
     public string? MachineNameOverride { get; init; }
-    /// <summary>Azure Key Vaults to read through the Azure CLI.</summary>
-    public List<string> KeyVaults { get; init; } = [];
-    /// <summary>Also read every vault the Azure CLI can list in the subscription.</summary>
-    public bool AllKeyVaults { get; init; }
-    /// <summary>Subscription name or id for Key Vault commands; null for the Azure CLI's default.</summary>
-    public string? AzureSubscription { get; init; }
-    /// <summary>How to run the Azure CLI. Needed when key vaults are asked for.</summary>
-    public AzureCliRunner? AzureCli { get; init; }
     /// <summary>Where IIS and the .NET Framework keep their configuration. In WSL that of the Windows around it; null without a Windows.</summary>
     public string? WindowsFolder { get; init; } = MachineKeyReader.WindowsHere();
     /// <summary>Also note which SSH keys may log in to this computer's accounts, whatever folders are scanned. Files of that kind in the scanned folders are always read.</summary>
@@ -149,20 +141,6 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         Took("readFilesMs");
         timings["filesSeen"] = scan.Seen;
 
-        if (options.KeyVaults.Count > 0 || options.AllKeyVaults)
-        {
-            var az = options.AzureCli ?? throw new InvalidOperationException("Reading Key Vaults needs the Azure CLI.");
-            var (vaultFindings, vaultErrors) = await Spans.RunAsync("read key vaults", async span =>
-            {
-                var r = await KeyVaultCollector.CollectAsync(az, options.KeyVaults, options.AllKeyVaults, options.AzureSubscription, host.MachineName, options.Log, ct);
-                span.With("Findings", r.Findings.Count).With("Errors", r.Errors.Count);
-                return r;
-            });
-            Took("readKeyVaultsMs");
-            findings.AddRange(vaultFindings);
-            errors.AddRange(vaultErrors);
-        }
-
         var dns = options.ResolveDns ? await Spans.RunAsync("look up server names", async span =>
         {
             var r = await DnsCollector.ResolveAsync(findings, host, options.DnsTimeout, ct);
@@ -184,7 +162,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         return new GatherBundle
         {
             Host = host,
-            Roots = [.. options.Roots, .. options.KeyVaults.Select(v => $"keyvault:{v}"), .. options.AllKeyVaults ? new[] { "keyvault:*" } : []],
+            Roots = [.. options.Roots],
             Files = files,
             Findings = findings
                 .GroupBy(f => (OperatingSystem.IsWindows() ? f.FilePath.ToLowerInvariant() : f.FilePath, f.Location, f.Kind))

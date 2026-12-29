@@ -159,7 +159,7 @@ public class RotationTests
     {
         using var db = new TestDb(provider);
         using var s = db.Open();
-        s.Ingest(B(1, "WEB01", F("same", "https://v.vault.azure.net/secrets/BillingFeed", "BillingFeed"), F("same", "a.json", "Reports:Export"),
+        s.Ingest(B(1, "WEB01", F("same", "d.json", "BillingFeed"), F("same", "a.json", "Reports:Export"),
             F("same", "b.json", "ApiKey"), F("same", "c.json", "ApiKey")));
         Assert.Equal(4, s.ListCredentials().Count);
         Assert.Equal([("reuse", "ApiKey,ApiKey,BillingFeed,Reports:Export")], Links(s));
@@ -171,7 +171,7 @@ public class RotationTests
     {
         using var db = new TestDb(StoreProvider.Sqlite);
         using var s = db.Open();
-        s.Ingest(B(1, "WEB01", F("same", "https://v.vault.azure.net/secrets/Stripe--ApiKey", "Stripe--ApiKey"), F("same", "a.json", "Stripe:ApiKey"), F("same", "b.json", "Payments:Stripe:ApiKey")));
+        s.Ingest(B(1, "WEB01", F("same", "d.json", "Stripe--ApiKey"), F("same", "a.json", "Stripe:ApiKey"), F("same", "b.json", "Payments:Stripe:ApiKey")));
         Assert.Equal(2, s.ListCredentials().Count); // the first two are the same name; the longer one is linked
         Assert.Equal("same-secret", Assert.Single(Links(s)).Method);
         Assert.Single(s.ListGroups());
@@ -189,21 +189,6 @@ public class RotationTests
         Assert.StartsWith("Linked 1", await intake.MatchAsync(apply: true, default));
         Assert.Single(s.ListGroups());
         Assert.Null(await intake.MatchAsync(apply: false, default));
-    }
-
-    [Fact]
-    public void A_vault_change_reported_by_another_machine_waits_for_a_person()
-    {
-        using var db = new TestDb(StoreProvider.Sqlite);
-        using var s = db.Open();
-        const string path = "https://v.vault.azure.net/secrets/K";
-        s.Ingest(B(1, "PC1", F("old-value", path)));
-        var r = s.Ingest(B(2, "PC2", F("new-value", path)));
-        Assert.Equal((0, 1), (r.Rotated, r.PartlyRotated));
-        Assert.Equal((CredentialStatus.InProgress, CredentialStatus.NeedsRotation), (Of(s, "old-value").Status, Of(s, "new-value").Status));
-        Assert.Contains("PC2", Of(s, "old-value").StatusNote);
-        // The same reader seeing its own value change is enough.
-        Assert.Equal(1, s.Ingest(B(3, "PC2", F("newer-value", path))).Rotated);
     }
 
     [Theory]

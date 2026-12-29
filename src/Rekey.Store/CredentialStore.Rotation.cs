@@ -15,9 +15,9 @@ public sealed partial class CredentialStore
     private sealed record Sighting(long Id, long CredentialId, string BundleId, string Host, string FilePath, string Location, string Kind, string GatheredAt)
     {
         /// <summary>
-        /// Where it was seen. A Key Vault secret is one place whichever machine read it. The kind isn't part of it: that is judged by the value, so a new value can be of another one.
+        /// Where it was seen. The kind isn't part of it: that is judged by the value, so a new value can be of another one.
         /// </summary>
-        public (string, string, string) Place => (KeyVaultCollector.IsVaultPath(FilePath) ? "" : Host.ToLowerInvariant(), PathKey.Of(FilePath), Location);
+        public (string, string, string) Place => (Host.ToLowerInvariant(), PathKey.Of(FilePath), Location);
     }
 
     private const string Replaced = "Replaced #";
@@ -87,18 +87,11 @@ public sealed partial class CredentialStore
             // The value only moved, e.g. entries in a JSON array changed order.
             if (current.Any(s => s.BundleId == @new.BundleId && s.Host == @new.Host && PathKey.Of(s.FilePath) == PathKey.Of(@new.FilePath))) continue;
 
-            // A vault secret is one place for every machine, so this machine may be speaking for a secret only another one has read. A person confirms that.
-            var otherReader = !string.Equals(old.Host, @new.Host, StringComparison.OrdinalIgnoreCase);
-            if (!otherReader && Replace(@new.CredentialId, old, now)) replacements.Add(@new.CredentialId);
+            if (Replace(@new.CredentialId, old, now)) replacements.Add(@new.CredentialId);
             var status = IdentityOf(id).Status;
             if (status is not (CredentialStatus.NeedsRotation or CredentialStatus.InProgress or CredentialStatus.Current or CredentialStatus.NotExposed)) continue;
             var where = $"{@new.FilePath} on {@new.Host} (gathered {@new.GatheredAt})";
-            if (otherReader)
-            {
-                SetStatusCore(id, CredentialStatus.InProgress, $"{@new.Host} reports a new value, #{@new.CredentialId}, in {@new.FilePath} (gathered {@new.GatheredAt}), but the old value was read by {old.Host}. Check the vault, then set both statuses.", now);
-                partly++;
-            }
-            else if (current.Count == 0 && NotChangedYet(id, @new) is { Count: > 0 } waiting)
+            if (current.Count == 0 && NotChangedYet(id, @new) is { Count: > 0 } waiting)
             {
                 SetStatusCore(id, CredentialStatus.InProgress, $"{ChangedIn}{where}, now #{@new.CredentialId}. Not changed yet in {waiting.Count} linked place(s): {HostsOf(waiting)}.", now);
                 partly++;
@@ -139,7 +132,7 @@ public sealed partial class CredentialStore
 
         bool SameOnFarm(long id, Sighting s, Sighting to)
         {
-            if (KeyVaultCollector.IsVaultPath(s.FilePath) || IsSshKey(s.Kind, s.FilePath) || s.Location != to.Location || s.Location == "file" || PathKey.FileName(s.FilePath) != PathKey.FileName(to.FilePath)) return false;
+            if (IsSshKey(s.Kind, s.FilePath) || s.Location != to.Location || s.Location == "file" || PathKey.FileName(s.FilePath) != PathKey.FileName(to.FilePath)) return false;
             if (s.Host.Equals(to.Host, StringComparison.OrdinalIgnoreCase) || !farmOf.TryGetValue(s.Host.ToLowerInvariant(), out var farm) || !farmOf.TryGetValue(to.Host.ToLowerInvariant(), out var its) || farm != its) return false;
             if (state[id].Login is { } a && state[s.CredentialId].Login is { } b && a != b) return false; // another account
             return PathKey.Of(s.FilePath) == PathKey.Of(to.FilePath) || OnlyOne(s) && OnlyOne(to);
