@@ -377,7 +377,7 @@ public class ApiTests
         var calls = ApiContract.Calls.Values.ToList();
         Assert.All(calls, c => Assert.Single(ApiCall.At(ApiContract.Path + c.Address.Replace("{", "").Replace("}", "")), x => x.Call.Verb == c.Verb));
         Assert.All(calls.Where(c => FindingsViewer.IsRead(c.Name)), c => Assert.True(c.OnlyReads, c.Name));
-        string[] changes = ["Close", "SetStatus", "SetGroup", "Undo", "Rename", "Merge", "Dissolve", "Link", "Unlink", "Judge", "Add", "Remove", "Apply", "Export", "New", "Import", "Make"];
+        string[] changes = ["Close", "SetStatus", "SetGroup", "Undo", "Rename", "Merge", "Dissolve", "Link", "Unlink", "Judge", "Add", "Remove", "Apply", "Export", "New", "Import", "Make", "CheckVault"];
         Assert.All(calls, c => Assert.Equal(!changes.Any(w => c.Name.StartsWith(w, StringComparison.Ordinal)), c.OnlyReads));
         Assert.All(calls.Where(c => c.Verb is Verb.Get or Verb.Delete), c => Assert.False(c.HasBody, c.Name)); // many programs on the way drop it
         // New secrets never go into an address, which ends up in logs.

@@ -55,7 +55,7 @@ internal static class IntakeServer
                 var store = CredentialStore.Open(cfg.Provider, dbTarget, dbKey, createIfMissing: false);
                 if (deployment is not null) store.ProjectsFolder = IntakeConfigHost.ProjectsFolder(deployment.IntakeConfig);
                 return store;
-            }, cfg.Inbox, new GathererMaker(deployment, cfg, intakeCertificateSha256), log), ct);
+            }, cfg.Inbox, new GathererMaker(deployment, cfg, intakeCertificateSha256), log, VaultClient.FromEnvironment()), ct);
 
     internal static X509Certificate2 ApiCertificateOf(IntakeConfig cfg, Func<string, string> readSecretFile, KnownSecrets secrets)
     {

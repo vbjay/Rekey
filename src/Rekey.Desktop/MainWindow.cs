@@ -95,6 +95,7 @@ public sealed class MainWindow : Window
     {
         _viewer = viewer;
         _remediation = new RemediationCard(viewer);
+        _vault = new VaultCard(viewer, RefreshAsync);
         _link = Btn("Link selected", LinkSelectedAsync, accent: true);
         _unlink = Btn("Unlink selected", UnlinkSelectedAsync);
         _clear = Btn("Clear", () => { _grid.SelectedItems.Clear(); return Task.CompletedTask; });
@@ -1375,7 +1376,7 @@ public sealed class MainWindow : Window
         var facts = new Grid { ColumnDefinitions = new ColumnDefinitions("110,*"), RowSpacing = 4 };
         var secretRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         secretRow.Children.Add(new TextBlock { Text = c.Masked, FontFamily = _metadata.FontFamily, VerticalAlignment = VerticalAlignment.Center });
-        if (!_current.Readable) secretRow.Children.Add(Muted("(it could not be read)"));
+        if (_current.NoSecret is { } none) secretRow.Children.Add(Muted(none));
         AddFact(facts, "Kind", new TextBlock { Text = $"{c.Kind} ({c.Confidence} confidence)" });
         AddFact(facts, "Status", new TextBlock { Text = $"{c.Status}  {c.StatusNote}{(c.RotatedAt is null ? "" : $" (rotated {c.RotatedAt})")}" });
         AddFact(facts, "Endpoint", new SelectableTextBlock { Text = c.Endpoint.Length == 0 ? "(none)" : c.Endpoint, TextWrapping = TextWrapping.Wrap });
@@ -1399,6 +1400,10 @@ public sealed class MainWindow : Window
         UpdateDetailButtons();
 
         if (_current.Differences.Count > 0) _detail.Children.Add(Differences(_current.Differences, c.Id));
+        _detail.Children.Add(Section("In a vault"));
+        if (_vault.Parent is Panel vp) vp.Children.Remove(_vault);
+        _vault.Show(c.Id, _current.Vault);
+        _detail.Children.Add(_vault);
         _detail.Children.Add(Section("Where it was found"));
         _detail.Children.Add(SmallGrid(_current.Findings, ("Host", "Host"), ("File", "FilePath"), ("Location", "Location"), ("File changed", "FileChanged"), ("Linked from", "LinkedFrom"), ("Note", "Note")));
         if (_current.Members.Count > 0)
@@ -1422,6 +1427,7 @@ public sealed class MainWindow : Window
 
     private readonly TextBlock _appliesTo = Muted("");
     private readonly RemediationCard _remediation;
+    private readonly VaultCard _vault;
     private string? _drawn;
     private bool _showMarkdown, _rawMarkdown;
 

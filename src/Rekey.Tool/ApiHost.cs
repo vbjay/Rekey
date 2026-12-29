@@ -17,7 +17,7 @@ internal static class ApiHost
 {
     /// <param name="Tokens">Read again for every call, so a revoked token stops working at once.</param>
     /// <param name="Open">A database connection for one viewer window.</param>
-    public sealed record Options(IPAddress Bind, int Port, X509Certificate2 Certificate, Func<IReadOnlyList<UploadToken>> Tokens, Func<CredentialStore> Open, string? Inbox, IGatherers? Gatherers, Serilog.ILogger Log);
+    public sealed record Options(IPAddress Bind, int Port, X509Certificate2 Certificate, Func<IReadOnlyList<UploadToken>> Tokens, Func<CredentialStore> Open, string? Inbox, IGatherers? Gatherers, Serilog.ILogger Log, Rekey.Core.Vaults.IVaults? Vaults = null);
 
     private const long MostJson = 16 * 1024 * 1024;
 
@@ -233,7 +233,7 @@ internal sealed class ApiWindows(ApiHost.Options options, Serilog.ILogger log) :
                 var store = options.Open();
                 try
                 {
-                    w = new Window { Key = (client.Sha256, id), Name = client.Name, Store = store, Viewer = new(store, log, options.Inbox, client.Name, project, options.Gatherers) };
+                    w = new Window { Key = (client.Sha256, id), Name = client.Name, Store = store, Viewer = new(store, log, options.Inbox, client.Name, project, options.Gatherers, options.Vaults) };
                 }
                 catch { store.Dispose(); throw; }
                 _open.Add(w.Key, w);

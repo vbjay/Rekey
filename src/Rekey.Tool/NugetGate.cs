@@ -10,7 +10,7 @@ namespace Rekey.Tool;
 /// The firewall of the 'analyzers' container ('rekey nuget-gate', a container of its own): a proxy that connects only to the NuGet servers in REKEY_NUGET_HOSTS, over HTTPS.
 /// The analyzers container has no other way out. It goes by name and doesn't open the encryption, so it can't see what is sent to a server that is allowed.
 /// </summary>
-internal sealed class NugetGate(IReadOnlyList<string> allowed, Serilog.ILogger log, Func<string, int, CancellationToken, Task<Stream>>? connect = null)
+internal sealed class NugetGate(IReadOnlyList<string> allowed, Serilog.ILogger log, Func<string, int, CancellationToken, Task<Stream>>? connect = null, string list = NugetGate.Setting)
 {
     public const int Port = 8449;
     public const string Usual = "api.nuget.org";
@@ -34,7 +34,15 @@ internal sealed class NugetGate(IReadOnlyList<string> allowed, Serilog.ILogger l
     }
 
     public static bool IsAllowed(IReadOnlyList<string> allowed, string host, int port) => allowed.Any(a =>
-        a.StartsWith("*.", StringComparison.Ordinal) ? $"{host}:{port}".EndsWith(a[1..], StringComparison.OrdinalIgnoreCase) && host.Length > 0 && host[0] != '.' : a.Equals($"{host}:{port}", StringComparison.OrdinalIgnoreCase));
+        a.StartsWith("*.", StringComparison.Ordinal) ? $"{host}:{port}".EndsWith(a[1..], StringComparison.OrdinalIgnoreCase) && host.Length > 0 && host[0] != '.'
+        : a.Split(".*.") is [var start, var end] ? Between($"{host}:{port}", start + ".", "." + end) : a.Equals($"{host}:{port}", StringComparison.OrdinalIgnoreCase));
+
+    private static bool Between(string at, string start, string end) =>
+        at.Length > start.Length + end.Length && at.StartsWith(start, StringComparison.OrdinalIgnoreCase) && at.EndsWith(end, StringComparison.OrdinalIgnoreCase) && !at[start.Length..^end.Length].Contains('.');
+
+    // The clouds have an address for each region or vault. A star in the middle is one part of the name.
+    internal static readonly IReadOnlyList<string> Azure = ["login.microsoftonline.com:443", "management.azure.com:443", "*.vault.azure.net:443"];
+    internal static readonly IReadOnlyList<string> Aws = ["oidc.*.amazonaws.com:443", "portal.sso.*.amazonaws.com:443", "sts.*.amazonaws.com:443", "secretsmanager.*.amazonaws.com:443", "ssm.*.amazonaws.com:443"];
 
     /// <summary>A name with or without a port. Null when it is something else.</summary>
     internal static (string Host, int Port)? Split(string at)
@@ -46,15 +54,21 @@ internal sealed class NugetGate(IReadOnlyList<string> allowed, Serilog.ILogger l
         return host.Length is > 0 and <= 253 && host.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_') && !host.StartsWith('.') && !host.EndsWith('.') && !host.Contains("..") ? (host, port) : null;
     }
 
-    public static async Task<int> RunAsync(CancellationToken ct)
+    public static Task<int> RunAsync(CancellationToken ct) => RunAsync("nuget-gate", () => Parse(Environment.GetEnvironmentVariable(Setting)), Setting, Parts.Builder, ct);
+
+    /// <summary>'rekey vault-gate azure': the firewall of that container. What it lets through is fixed: that cloud's own addresses for signing in and for vaults.</summary>
+    public static Task<int> RunAsync(string cloud, CancellationToken ct) =>
+        RunAsync(cloud + "-gate", () => cloud switch { VaultLookup.Azure => Azure, VaultLookup.Aws => Aws, _ => throw new ArgumentException("azure or aws") }, $"the addresses of {cloud}", Parts.Vaults, ct);
+
+    private static async Task<int> RunAsync(string name, Func<IReadOnlyList<string>> hosts, string list, string part, CancellationToken ct)
     {
-        if (!GathererBuilder.InContainer) throw new InvalidOperationException("This is for the 'nuget-gate' container.");
-        var allowed = Parse(Environment.GetEnvironmentVariable(Setting));
-        await using var log = SeqLogs.Create("rekey-nuget-gate", new KnownSecrets(), null, () => null, part: Parts.Builder);
-        log.Information("NuGet servers that can be reached: {Servers}", allowed);
+        if (!GathererBuilder.InContainer) throw new InvalidOperationException($"This is for the '{name}' container.");
+        var allowed = hosts();
+        await using var log = SeqLogs.Create("rekey-" + name, new KnownSecrets(), null, () => null, part: part);
+        log.Information("servers that can be reached: {Servers}", allowed);
         var listener = new TcpListener(IPAddress.Any, Port);
         listener.Start();
-        try { await new NugetGate(allowed, log).ServeAsync(listener, ct); } catch (OperationCanceledException) { }
+        try { await new NugetGate(allowed, log, list: list).ServeAsync(listener, ct); } catch (OperationCanceledException) { }
         listener.Stop();
         return 0;
     }
@@ -84,8 +98,8 @@ internal sealed class NugetGate(IReadOnlyList<string> allowed, Serilog.ILogger l
             if (asked is not ["CONNECT", var target, _] || Split(target) is not { } at) { await SayAsync(client, "405 Only HTTPS", ct); return; }
             if (!IsAllowed(allowed, at.Host, at.Port))
             {
-                log.Warning("refused {Server}: not in " + Setting, $"{at.Host}:{at.Port}");
-                await SayAsync(client, "403 Not a NuGet server you allowed", ct);
+                log.Warning("refused {Server}: not in {List}", $"{at.Host}:{at.Port}", list);
+                await SayAsync(client, "403 Not a server that is allowed", ct);
                 return;
             }
             Stream server;

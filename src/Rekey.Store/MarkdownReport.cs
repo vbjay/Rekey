@@ -100,6 +100,7 @@ public static class MarkdownReport
         if (d.Exposure is { } exposure) sb.AppendLine($"- **Exposure:** {Esc(exposure)}");
         if (d.MachineKey is { } use) sb.AppendLine($"- **Used:** {Esc(use.Text)}");
         if (d.SshKey is { } key) sb.AppendLine($"- **Public key:** {Code(key.Fingerprint)}").AppendLine($"- **Gets in:** {Esc(key.Text)}");
+        if (d.Vault is { } vault) sb.AppendLine($"- **In a vault:** {Code(vault.Place)}. {Esc(vault.Text)}");
         sb.AppendLine();
 
         WriteDifferences(sb, d.Differences, level + 1);

@@ -2,6 +2,7 @@ using Rekey.Core.Logging;
 using System.Net;
 using System.Text.Json;
 using Rekey.Core.Detection;
+using Rekey.Core.Models;
 using Dapper;
 
 namespace Rekey.Store;
@@ -291,7 +292,7 @@ public sealed partial class CredentialStore
 
     private IReadOnlyList<LinkProposal> LinkBySecretCore(bool dryRun)
     {
-        var rows = ListCredentials().Where(c => c.Kind != "ProtectedConfigSection").ToList();
+        var rows = ListCredentials().Where(c => c.Kind is not (nameof(CredentialKind.ProtectedConfigSection) or nameof(CredentialKind.VaultReference))).ToList();
         var names = Query<(long CredentialId, string Name, string Location)>("SELECT DISTINCT credential_id, name, location FROM findings")
             .GroupBy(x => x.CredentialId).ToDictionary(g => g.Key, g => g.Select(x => SettingIdentity.Parts(x.Name, x.Location)).ToList());
         string? SameName(CredentialRow a, CredentialRow b) =>
@@ -354,7 +355,7 @@ public sealed partial class CredentialStore
 
     private List<LinkProposal> LinkBySettingCore(bool dryRun, bool differentSecrets)
     {
-        var rows = ListCredentials().Where(c => c.Kind != "ProtectedConfigSection").ToDictionary(c => c.Id); // without the new values of rotated ones
+        var rows = ListCredentials().Where(c => c.Kind is not (nameof(CredentialKind.ProtectedConfigSection) or nameof(CredentialKind.VaultReference))).ToDictionary(c => c.Id); // without the new values of rotated ones
         var farmOf = Farms().SelectMany(f => f.Hosts.Select(h => (Host: h.ToLowerInvariant(), f.Name))).DistinctBy(x => x.Host).ToDictionary(x => x.Host, x => x.Name);
         var clusters = new List<(List<long> Ids, SortedSet<string> Why)>();
         foreach (var g in CurrentSightings().Where(s => rows.ContainsKey(s.CredentialId)).GroupBy(s => (File: PathKey.FileName(s.FilePath), s.Location)))

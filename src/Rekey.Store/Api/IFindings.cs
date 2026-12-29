@@ -45,6 +45,19 @@ public interface IFindings
     [Call(Verb.Patch, "credentials")]
     Task<IReadOnlyList<long>> SetStatusAsync(IReadOnlyCollection<long> ids, string status, string? note, bool wholeGroup);
 
+    [Category("Vaults"), Description("The names in a vault, those like the credential's first. The 'azure' or 'aws' container looks, and never reads a value. Service: azure-key-vault, aws-secrets-manager or aws-parameter-store. Where: the vault's name, or the AWS region.")]
+    [Call(Verb.Query, "credentials/{id}/vault/items")]
+    Task<IReadOnlyList<VaultChoice>> VaultItemsAsync(long id, string service, string where, string? account);
+    [Category("Vaults"), Description("Says that a credential is kept in that item of a vault, to follow when it changes.")]
+    [Call(Verb.Put, "credentials/{id}/vault")]
+    Task<string> LinkVaultAsync(long id, string service, string where, string item, string? account);
+    [Category("Vaults"), Description("Has the vault looked at again: which version it has, and since when. A newer one marks a credential that is only in the vault as rotated.")]
+    [Call(Verb.Post, "credentials/{id}/vault/check")]
+    Task<string> CheckVaultAsync(long id);
+    [Category("Vaults"), Description("Takes that link away. Nothing changes in the vault.")]
+    [Call(Verb.Delete, "credentials/{id}/vault")]
+    Task<bool> UnlinkVaultAsync(long id);
+
     [Category("Remediation"), Description("What a remediation script for these credentials would change, and where.")]
     [Call(Verb.Query, "remediation/plan")]
     Task<RemediationPlan> PlanRemediationAsync(IReadOnlyCollection<long> ids, bool wholeGroup);

@@ -1,5 +1,6 @@
 using Rekey.Core.Logging;
 using System.Text.Json.Nodes;
+using Rekey.Core.Vaults;
 
 namespace Rekey.Store;
 
@@ -20,7 +21,11 @@ public sealed record MemberView(CredentialView Credential, string LinkedBy);
 
 public sealed record CredentialDetail(CredentialView Credential, bool Readable, IReadOnlyList<FindingRow> Findings,
     IReadOnlyList<HistoryRow> History, IReadOnlyList<MemberView> Members,
-    IReadOnlyList<ValueChange> Changes, IReadOnlyList<CredentialView> SameValue, IReadOnlyList<FarmDifference> Differences, MachineKeyUse? MachineKey = null, SshKeyUse? SshKey = null, string? Exposure = null);
+    IReadOnlyList<ValueChange> Changes, IReadOnlyList<CredentialView> SameValue, IReadOnlyList<FarmDifference> Differences, MachineKeyUse? MachineKey = null, SshKeyUse? SshKey = null, string? Exposure = null, VaultView? Vault = null)
+{
+    /// <summary>What the viewers say in place of a secret's length when there is none.</summary>
+    public string? NoSecret => Readable ? null : Credential.Kind == nameof(Rekey.Core.Models.CredentialKind.VaultReference) ? "(it is in a vault, which Rekey doesn't read)" : "(it could not be read)";
+}
 
 public sealed record GroupView(long GroupId, string? Label, string Statuses, IReadOnlyList<CredentialView> Members, IReadOnlyList<string> Reasons);
 
@@ -45,7 +50,7 @@ public sealed record SummaryView(int Credentials, int NeedsRotation, int Rotated
 /// </summary>
 /// <param name="who">The viewer, for the log.</param>
 /// <param name="project">The project the window already shows, when the API started again since. Null: the present one.</param>
-public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit = null, string? inbox = null, string who = "the viewer", string? project = null, IGatherers? gatherers = null) : IFindings, IDisposable
+public sealed partial class FindingsViewer(CredentialStore store, Serilog.ILogger? audit = null, string? inbox = null, string who = "the viewer", string? project = null, IGatherers? gatherers = null, IVaults? vaults = null) : IFindings, IDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -54,7 +59,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     public static IReadOnlyList<string> SettableStatuses => CredentialStatus.Settable;
 
     /// <summary>Asked again on every refresh.</summary>
-    private static readonly HashSet<string> Reads = [nameof(SummaryAsync), nameof(CredentialsAsync), nameof(DetailAsync), nameof(GroupsAsync), nameof(GroupNamesAsync), nameof(HostsAsync), nameof(FarmsAsync), nameof(AllowedHostsAsync), nameof(GathererFoldersAsync), nameof(GathererAnalyzersAsync),
+    private static readonly HashSet<string> Reads = [nameof(SummaryAsync), nameof(CredentialsAsync), nameof(DetailAsync), nameof(VaultItemsAsync), nameof(GroupsAsync), nameof(GroupNamesAsync), nameof(HostsAsync), nameof(FarmsAsync), nameof(AllowedHostsAsync), nameof(GathererFoldersAsync), nameof(GathererAnalyzersAsync),
         nameof(BundlesAsync), nameof(SuffixesAsync), nameof(ResolutionsAsync), nameof(ProjectHasDataAsync), nameof(ProjectFilesAsync), nameof(WarningsAsync), nameof(HostWarningsAsync), nameof(AffectedHostsAsync), nameof(SetupChoicesAsync), nameof(QueueAsync), nameof(WatchQueueAsync)];
 
     /// <param name="call">As in the API: without Async.</param>
@@ -157,7 +162,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
         var sameValue = c.SecretHash is null ? [] : store.ListCredentials(new() { Replacements = true })
             .Where(o => o.Id != id && o.ValueFingerprint == c.ValueFingerprint && (o.GroupId is null || o.GroupId != c.GroupId)).Select(CredentialView.From).ToList();
         return new CredentialDetail(CredentialView.From(c), c.SecretHash is not null, store.FindingsFor(id), store.HistoryFor(id), members, store.ValueChangesFor(id), sameValue,
-            store.FarmViews().SelectMany(f => f.Differences).Where(d => d.Values.Any(v => v.CredentialId == id)).ToList(), store.MachineKeyUseOf(id), store.SshKeyUseOf(id), store.ExposureOf(id));
+            store.FarmViews().SelectMany(f => f.Differences).Where(d => d.Values.Any(v => v.CredentialId == id)).ToList(), store.MachineKeyUseOf(id), store.SshKeyUseOf(id), store.ExposureOf(id), store.VaultOf(id));
     });
 
     public Task<IReadOnlyList<long>> SetStatusAsync(IReadOnlyCollection<long> ids, string status, string? note, bool wholeGroup) => Run(() =>

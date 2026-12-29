@@ -225,7 +225,8 @@ public sealed partial class CredentialStore : IDisposable
             machineKeys |= f.Kind is CredentialKind.MachineKeyValidationKey or CredentialKind.MachineKeyDecryptionKey;
             var hash = f.Hash;
             if (hash is not null) CheckSalt(hash);
-            var fingerprint = hash is null
+            // A vault that several computers use is one place.
+            var fingerprint = f.Kind == CredentialKind.VaultReference ? Fingerprint(f.Scope, null) : hash is null
                 ? Fingerprint($"novalue|{bundle.Host.MachineName}|{PathKey.Of(f.FilePath)}|{f.Location}", null)
                 : Fingerprint(MachineKeyKinds.Contains(f.Kind.ToString()) ? MachineKeyIdentity(bundle.Host.MachineName, f.Name, f.FilePath) : f.Scope.Length > 0 ? f.Scope : SettingIdentity.Key(f.Name, f.Location, f.FilePath), hash);
             var credId = Scalar<long?>("SELECT id FROM credentials WHERE fingerprint = @fingerprint", new { fingerprint });
@@ -250,7 +251,8 @@ public sealed partial class CredentialStore : IDisposable
             else
             {
                 var (status, rotatedAt) = StatusOf(credId.Value);
-                if (status == CredentialStatus.Rotated && rotatedAt is not null && string.CompareOrdinal(gatheredAt, rotatedAt) > 0)
+                // That a file still names a place in a vault says nothing about the secret there.
+                if (f.Kind != CredentialKind.VaultReference && status == CredentialStatus.Rotated && rotatedAt is not null && string.CompareOrdinal(gatheredAt, rotatedAt) > 0)
                 {
                     SetStatusCore(credId.Value, CredentialStatus.NeedsRotation,
                         $"{StillPresent}{bundle.Host.MachineName} in {f.FilePath} (gathered {gatheredAt}) after being marked rotated {rotatedAt}", now);

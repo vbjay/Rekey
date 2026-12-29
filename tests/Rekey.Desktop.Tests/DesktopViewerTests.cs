@@ -499,6 +499,18 @@ public class DesktopViewerTests
         await Settle();
         await window.SelectCredentialAsync(linked.Id);
 
+        // Without the containers it says how to get them, and shows no error of its own.
+        Button Vault(string text) => window.GetVisualDescendants().OfType<Button>().Single(b => b.IsVisible && b.Content as string == text);
+        Vault("Pick the secret in a vault...").RaiseEvent(new(Button.ClickEvent));
+        await Settle();
+        window.GetVisualDescendants().OfType<TextBox>().Single(t => t.PlaceholderText == "Vault name").Text = "shop-prod";
+        Vault("List").RaiseEvent(new(Button.ClickEvent));
+        await Settle();
+        Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Only Rekey in Docker looks into vaults.");
+        Vault("Close").BringIntoView();
+        await Shot("desktop-vault.png");
+        Vault("Close").RaiseEvent(new(Button.ClickEvent));
+
         window.ShowMarkdown(true);
         await Shot("desktop-markdown.png");
         Assert.Contains(window.GetVisualDescendants().OfType<SelectableTextBlock>(), t => t.Inlines?.Text == "Where it was found:");

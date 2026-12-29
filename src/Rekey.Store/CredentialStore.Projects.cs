@@ -39,7 +39,7 @@ public sealed partial class CredentialStore
 
     // Parents before children, so foreign keys hold while copying; deletes run in reverse.
     private static readonly string[] ProjectTables =
-        ["hosts", "bundles", "files", "gather_errors", "link_groups", "credentials", "findings", "credential_links", "status_history", "dns_resolutions", "dns_suffixes"];
+        ["hosts", "bundles", "files", "gather_errors", "link_groups", "credentials", "findings", "credential_links", "status_history", "vault_links", "dns_resolutions", "dns_suffixes"];
 
     private string _loadedProject = "";
 

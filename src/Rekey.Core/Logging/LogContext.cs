@@ -8,7 +8,7 @@ namespace Rekey.Core.Logging;
 /// <summary>The parts of rekey, as every log entry names them.</summary>
 public static class Parts
 {
-    public const string Intake = "intake", Api = "API", WebViewer = "web viewer", DesktopViewer = "desktop viewer", Gatherer = "gatherer", CommandLine = "command line", Builder = "builder";
+    public const string Intake = "intake", Api = "API", WebViewer = "web viewer", DesktopViewer = "desktop viewer", Gatherer = "gatherer", CommandLine = "command line", Builder = "builder", Vaults = "vault lookup";
 }
 
 /// <summary>

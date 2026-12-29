@@ -27,6 +27,8 @@
     <ProjectReference Include="..\..\src\Analyzers\Rekey.Analyzers.XmlFiles\Rekey.Analyzers.XmlFiles.csproj" />
     <ProjectReference Include="..\..\src\Analyzers\Rekey.Analyzers.Yaml\Rekey.Analyzers.Yaml.csproj" />
     <ProjectReference Include="..\..\src\Analyzers\3rdParty\Acme.Analyzers\Acme.Analyzers.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\3rdParty\AwsVaults\AwsVaults.csproj" />
+    <ProjectReference Include="..\..\src\Analyzers\3rdParty\AzureVaults\AzureVaults.csproj" />
     <ProjectReference Include="..\..\src\Rekey.Store\Rekey.Store.csproj" />
     <ProjectReference Include="..\..\src\Rekey.Gatherer\Rekey.Gatherer.csproj" />
     <ProjectReference Include="..\..\src\Rekey.Tool\Rekey.Tool.csproj" />
