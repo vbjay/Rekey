@@ -39,7 +39,8 @@ networks:
     internal: true          # database <-> intake and API only; no route out
   viewers:                  # viewers -> API. Published on this computer only; without masquerading there is no way out
     driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
-  front: {}                 # gatherers reach the intake's published port. This one has a route out
+  front:                    # gatherers reach the intake's published port. It answers them, but without masquerading it has no way out itself
+    driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
   builds:
     internal: true          # intake, API and demo -> builder; no route out
   analyzers:
