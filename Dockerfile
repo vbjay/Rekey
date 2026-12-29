@@ -3,6 +3,7 @@
 #   intake   - rekey (the main tool; runs 'serve' in docker compose, also 'setup' and every other command), without the .NET SDK
 #   builder  - rekey with the .NET SDK and the gatherer's source: compiles gatherers for the others in docker compose, and is all of rekey for 'docker run'
 #   analyzers - the builder image with test packages, to build analyzers of your own (scripts/docker-up.sh --analyzers)
+#   azure, aws - Microsoft's and Amazon's command line tools with rekey, to list what is in vaults (scripts/docker-up.sh --azure, --aws)
 #   demo     - the intake image with python3, for 'rekey demo' (scripts/demo.sh)
 #   gatherer - rekey-scan (Linux container; on Windows/IIS servers use the single-file .exe instead, see README)
 #   desktop  - rekey-desktop for WSL and Linux desktops, shown in a window there (scripts/desktop-wsl.sh opens it)
@@ -38,6 +39,8 @@ RUN rm -rf src/Analyzers/3rdParty && cp -r /kit/src /tmp/warm && cd /tmp/warm &&
 # What the intake and the builder have in common.
 FROM build AS files
 COPY docker/first-run.sh docker/start.sh /files/app/
+COPY --chmod=755 docker/sign-in.sh /files/vaults/sign-in
+RUN cd /files/vaults && ln -s sign-in sign-out && ln -s sign-in signed-in && mv /files/vaults /vaults
 COPY --chmod=755 docker/rekey.sh /files/usr/local/bin/rekey
 COPY --chmod=755 docker/get-viewer.sh /files/usr/local/bin/get-viewer
 RUN cp -r /out/rekey/. /files/app/ && install -d -m 700 -o 1654 -g 1654 /files/deploy
@@ -86,6 +89,37 @@ COPY --from=analyzer-kit /kit/analyzer-packages/ /kit/analyzer-packages/
 # Other packages go to /tmp, for one build only: the container's own disk is read-only.
 ENV REKEY_ANALYZERS=/analyzers REKEY_CORE=/app/Rekey.Core.dll NUGET_FALLBACK_PACKAGES="/kit/analyzer-packages;/kit/packages"
 CMD ["analyzer-builder"]
+
+# The only two that look into vaults: names, versions and dates, never values. Each also runs as its own firewall, in another container ('rekey vault-gate').
+FROM mcr.microsoft.com/azure-cli:latest AS azure
+LABEL org.opencontainers.image.title="rekey Azure vaults" \
+      org.opencontainers.image.description="Lists names, versions and dates in Azure Key Vault for rekey"
+USER root
+COPY --from=intake /usr/share/dotnet/ /usr/share/dotnet/
+COPY --from=files /files/app/ /app/
+COPY --from=files /vaults/ /usr/local/bin/
+# Its settings and the sign-in are in memory only. It tells Microsoft nothing about how it is used.
+ENV REKEY_CLOUD=azure HOME=/tmp/home AZURE_CONFIG_DIR=/tmp/home/azure AZURE_CORE_COLLECT_TELEMETRY=0 AZURE_CORE_NO_COLOR=1 AZURE_CORE_LOGIN_EXPERIENCE_V2=off \
+    PATH=/usr/local/bin:/usr/bin:/bin:/usr/share/dotnet DOTNET_RUNNING_IN_CONTAINER=true DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 ASPNETCORE_HTTP_PORTS=
+WORKDIR /tmp
+USER 1654
+ENTRYPOINT ["dotnet", "/app/rekey.dll"]
+CMD ["vault-lookup", "azure"]
+
+FROM amazon/aws-cli:latest AS aws
+LABEL org.opencontainers.image.title="rekey AWS vaults" \
+      org.opencontainers.image.description="Lists names, versions and dates in AWS Secrets Manager and Parameter Store for rekey"
+USER root
+RUN ls /usr/lib64/libstdc++.so.6 >/dev/null 2>&1 || { yum install -y libstdc++ && yum clean all; }
+COPY --from=intake /usr/share/dotnet/ /usr/share/dotnet/
+COPY --from=files /files/app/ /app/
+COPY --from=files /vaults/ /usr/local/bin/
+ENV REKEY_CLOUD=aws HOME=/tmp/home AWS_PAGER= AWS_CLI_AUTO_PROMPT=off AWS_EC2_METADATA_DISABLED=true \
+    PATH=/usr/local/bin:/usr/bin:/bin:/usr/share/dotnet DOTNET_RUNNING_IN_CONTAINER=true DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 ASPNETCORE_HTTP_PORTS=
+WORKDIR /tmp
+USER 1654
+ENTRYPOINT ["dotnet", "/app/rekey.dll"]
+CMD ["vault-lookup", "aws"]
 
 # 'rekey demo' and its servers. They run the remediation scripts it makes, and those need python3.
 FROM intake AS demo

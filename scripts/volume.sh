@@ -7,12 +7,16 @@ env_value() { sed -n "s/^$1=//p" .env 2>/dev/null | tail -n 1; }
 has_volume() { docker volume inspect "$1" >/dev/null 2>&1; }
 
 # Once a day, gets the newest .NET images that the Dockerfile builds on, and Syft, which lists what is in an image: a build otherwise keeps using the ones that are here. (Compose does this for Seq and PostgreSQL.)
-newest_dotnet() {
-  local stamp="${XDG_STATE_HOME:-$HOME/.local/state}/rekey/dotnet-checked" image images
-  images="$(sed -n 's/^FROM \([^ ]*:[^ ]*\).*/\1/p' Dockerfile docker/sbom.Dockerfile | sort -u)"
+newest_dotnet() { newest .NET "$(sed -n 's/^FROM \([^ ]*:[^ ]*\).*/\1/p' Dockerfile docker/sbom.Dockerfile | grep -v '[-]cli:' | sort -u)"; }
+# Microsoft's or Amazon's command line tool. Only for who uses it: they are large.
+newest_cloud() { newest "$1" "$(sed -n "s/^FROM \([^ ]*:[^ ]*\) AS $1\$/\1/p" "$2/Dockerfile")"; }
+
+newest() { # name, images
+  local stamp images="$2" image
+  stamp="${XDG_STATE_HOME:-$HOME/.local/state}/rekey/$(tr -dc a-z <<< "${1,,}")-checked"
   # shellcheck disable=SC2086
   if [ -n "$(find "$stamp" -mmin -1440 2>/dev/null)" ] && docker image inspect $images >/dev/null 2>&1; then return 0; fi
-  echo "Looking for newer .NET images (once a day)..."
+  echo "Looking for newer $1 images (once a day)..."
   for image in $images; do
     docker pull -q "$image" >/dev/null || { echo "That didn't work (offline?). Going on with the images that are here; the next start tries again." >&2; return 0; }
   done

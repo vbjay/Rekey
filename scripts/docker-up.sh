@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # Rebuilds the image if the source changed, starts everything in the background, and shows the links of the web viewer and the log viewer.
 # The first time it also sets everything up with defaults and new keys, in the Docker volume rekey_config. REKEY_DIR=<folder> before it uses a folder instead.
-# Extra options go to 'docker compose up'. Once a day it looks for newer versions of Seq, PostgreSQL and the .NET images.
+# Extra options go to 'docker compose up'. Once a day it looks for newer versions of Seq, PostgreSQL and the .NET images, and of the Azure and AWS tools when you use those.
 # The sbom folder gets a list of every package in each image (scripts/sbom.sh).
 # Usage: scripts/docker-up.sh            start and show the links
 #        scripts/docker-up.sh --open     open them all: web viewer and log viewer in the browser, and the desktop viewer. Then show the links, with a new one for the web viewer
 #        scripts/docker-up.sh --prepare  only make the encrypted volumes, to put a backup in them ('Backup and restore' in docs/docker.md)
 #        scripts/docker-up.sh -i         (--interactive) then stay in this terminal, like 'rekey serve': shows what happens and takes commands; ? lists them
 #        scripts/docker-up.sh --analyzers  also start the container that builds analyzers of your own, from src/Analyzers/3rdParty or NuGet. Everything else starts first and doesn't wait for it
+#        scripts/docker-up.sh --azure, --aws  also start the container that looks up when secrets in Azure Key Vault, or AWS Secrets Manager and Parameter Store, changed. It lists names, versions and dates, never values
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source="$PWD"
-open=false; interactive=false; links_later=false; analyzers=false; prepare=""; args=()
+open=false; interactive=false; links_later=false; analyzers=false; clouds=(); prepare=""; args=()
 for a in "$@"; do
   case "$a" in
     --open) open=true ;;
@@ -19,6 +20,7 @@ for a in "$@"; do
     --no-links) links_later=true ;; # for scripts/demo.sh, which shows them itself
     -i | --interactive) interactive=true ;;
     --analyzers) analyzers=true ;;
+    --azure | --aws) clouds+=("${a#--}") ;;
     *) args+=("$a") ;;
   esac
 done
@@ -106,6 +108,19 @@ start_analyzers() { # nothing waits for it. It runs until the next 'docker compo
   fi
   echo "The analyzers container didn't start; the reason is above. Everything else goes on." >&2; return 1
 }
+start_cloud() { # azure or aws. Like the analyzers, nothing waits for it
+  local on="REKEY_${1^^}_ON"
+  echo "Starting the container that looks into vaults in $1..."
+  newest_cloud "$1" "$source"
+  if docker build -q --target "$1" -t "rekey/$1:latest" "$source" >/dev/null \
+    && env "$on=1" docker compose up -d --no-deps --wait "$1-gate" "$1"; then
+    echo "It is ready. Sign in there; you approve it in your own browser, and only that container has the login, until it stops:"
+    echo "  docker compose exec $1 sign-in"
+    return
+  fi
+  echo "The $1 container didn't start; the reason is above. Everything else goes on." >&2; return 1
+}
+start_clouds() { local c; for c in ${clouds[@]+"${clouds[@]}"}; do start_cloud "$c" < /dev/null || true; done; }
 add_analyzers() { docker compose exec -T api rekey analyzers add --all --dir / < /dev/null; }
 # shellcheck disable=SC2046
 bash "$source/scripts/sbom.sh" $(docker compose config --images | sort -u) mcr.microsoft.com/dotnet/sdk:10.0 mcr.microsoft.com/dotnet/aspnet:10.0 || true # only what is new; never keeps Rekey from starting
@@ -113,11 +128,14 @@ if [ -n "$earlier" ]; then echo; echo "$earlier"; fi
 echo
 if $links_later; then
   if $analyzers; then start_analyzers < /dev/null; fi # the demo needs it
+  start_clouds
   exit 0
 fi
-if $analyzers && ! $interactive; then
+if { $analyzers || [ "${#clouds[@]}" -gt 0 ]; } && ! $interactive; then
   docker compose exec -T intake get-viewer || true # these work already
-  echo; start_analyzers < /dev/null
+  echo
+  start_clouds
+  if $analyzers; then start_analyzers < /dev/null; fi
   if ! $open; then exit 0; fi
 fi
 if ! $open && ! $interactive; then exec docker compose exec -T intake get-viewer; fi
@@ -160,6 +178,8 @@ Commands:
   logs          open the log viewer in your browser
   analyzers     start the container that builds analyzers of your own
   analyzers add test and build the projects in src/Analyzers/3rdParty, for the gatherers built from now on. They run on every scanned computer: add only code you trust
+  azure, aws    start the container that looks into vaults there: names, versions and dates, never values
+  azure sign-in sign in to it, in your own browser. Also: aws sign-in, azure sign-out, aws sign-out
   api help      open a page about the API to try its calls, for developers
   ?             show this list
   exit          leave this window; everything goes on in the background
@@ -205,6 +225,7 @@ trap 'echo; echo "Stopping..."; leave; docker compose stop; echo "Stopped. Start
 docker compose logs -f --since "$started" intake api builder web < /dev/null &
 shown=$!
 if $analyzers; then start_analyzers < /dev/null & fi
+if [ "${#clouds[@]}" -gt 0 ]; then start_clouds & fi
 echo "Type ? for commands, such as 'gui' to open the viewer."
 while IFS= read -r line; do
   read -r -a words <<< "${line,,}" || true
@@ -216,6 +237,8 @@ while IFS= read -r line; do
     logs) open_link "log viewer" "Log viewer" ;;
     api | "api help") open_api_help ;;
     analyzers) start_analyzers < /dev/null & ;;
+    azure | aws) start_cloud "${words[0]}" < /dev/null & ;;
+    "azure sign-in" | "azure sign-out" | "aws sign-in" | "aws sign-out") docker compose exec "${words[@]}" || true ;;
     "analyzers add") add_analyzers || true ;;
     exit | quit) break ;;
     *) printf 'Unknown command: %q. Type ? for the list.\n' "$line" ;;
