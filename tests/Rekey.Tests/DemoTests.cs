@@ -28,6 +28,20 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         Assert.Equal(2, bundle.Findings.Where(f => f.Endpoint?.Login == "orders_app").Select(f => f.FilePath).Distinct().Count());
     }
 
+    private static Rekey.Core.Analyzers.AnalyzerRegistry WithExample() => TestHelpers.Analyzers().Register(new Acme.Analyzers.AcmeLoginAnalyzer());
+
+    [Fact]
+    public async Task Only_the_example_analyzer_finds_the_login_in_its_file()
+    {
+        using var dir = new TempDir();
+        var file = Path.Combine(DemoFiles.Write(dir.Path).Samples, DemoFiles.ForExample.File);
+        var options = new ScanOptions { Roots = [Path.GetDirectoryName(file)!], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off };
+        Assert.Empty((await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(options)).Findings);
+        var bundle = await new ConfigScanner(WithExample()).ScanAsync(options);
+        Assert.Equal(DemoFiles.ForExample.Analyzer, Assert.Single(bundle.Findings).Analyzer);
+        Assert.Equal("reader at archive.example.test has no password", Assert.Single(bundle.AnalyzerLog).Message);
+    }
+
     /// <summary>Folders that stand for the demo's servers, with a scan of each.</summary>
     private static (Dictionary<string, string> Folders, Func<Task> Scan) Servers(TempDir dir, CredentialStore store)
     {
@@ -41,7 +55,7 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
                 var link = dir.File("srv");
                 if (Path.Exists(link)) Directory.Delete(link);
                 Directory.CreateSymbolicLink(link, folder);
-                store.Ingest(await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [Path.Combine(link, "samples")], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off, MachineNameOverride = host }));
+                store.Ingest(await new ConfigScanner(WithExample()).ScanAsync(new ScanOptions { Roots = [Path.Combine(link, "samples")], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off, MachineNameOverride = host }));
             }
         });
     }
@@ -79,6 +93,7 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         Assert.All(store.ListCredentials(new() { Host = Demo.Alone }), c => Assert.Equal(CredentialStatus.NotExposed, c.Status));
         Assert.Equal(Demo.FarmHosts[1], Assert.Single(store.WithinReach()).Host);
         var plan = store.PlanRemediation(Demo.ToRotate(store), false);
+        Assert.Contains(plan.Edits, e => e.File.EndsWith(".acmelogin", StringComparison.Ordinal));
         var scripts = store.MakeRemediation(Demo.Entries(plan));
         Assert.Equal(Demo.FarmHosts, scripts.Select(s => s.Host).Order(StringComparer.Ordinal));
         foreach (var s in scripts)

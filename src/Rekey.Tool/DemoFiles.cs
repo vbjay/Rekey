@@ -20,6 +20,9 @@ internal static partial class DemoFiles
     /// <summary>What the server outside the farm has. Nothing on it is the same as on the others.</summary>
     internal static IReadOnlyList<(string File, string Analyzer, string Shows)> OnAlone => [.. AloneTexts.Select(t => (t.File, t.Analyzer, t.Shows))];
 
+    /// <summary>On the farm too, for the example of an analyzer of your own (the 'analyzers' folder). Without that one nothing is found in it.</summary>
+    internal static readonly (string File, string Analyzer, string Shows) ForExample = ("sync/nightly.acmelogin", "acme-login", "a made-up kind of file: only the example analyzer knows it (scripts/demo.sh --analyzers)");
+
     private const string Archive = "backup/old-site.zip", KeyFile = "home/deploy/.ssh/id_rsa";
 
     private const string Site = "intranet/web.config";
@@ -30,6 +33,11 @@ internal static partial class DemoFiles
     {
         var (samples, home) = (Path.Combine(folder, "samples"), Path.Combine(folder, "home"));
         foreach (var (file, _, _, text) in Texts) Save(Path.Combine(samples, file), text);
+        Save(Path.Combine(samples, ForExample.File), """
+            # server | user | password
+            files.example.test | nightly | Demo-Acme-93!
+            archive.example.test | reader |
+            """);
         MakeKey(samples, Demo.FarmHosts[0]);
         WriteArchive(samples, "Demo-Legacy-61!");
         // Where .NET keeps them: outside the project, so only the project file leads there.

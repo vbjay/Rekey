@@ -907,8 +907,9 @@ var demoUrl = new Option<string?>("--url") { Description = "Where the intake is.
 var demoMix = new Option<bool>("--mix") { Description = "Do it although the project already has findings of other computers." };
 var demoNoApprove = new Option<bool>("--no-approve") { Description = "Don't allow the demo's servers to send: wait until you do that in a viewer." };
 var demoYes = new Option<bool>("--yes", "-y") { Description = "Don't ask, do the whole round." };
-foreach (var o in new Option[] { demoUrl, demoMix, demoNoApprove, demoYes }) demo.Options.Add(o);
-demo.SetAction((p, ct) => Demo.RunAsync(p.GetValue(dirOpt)!, p.GetValue(demoUrl), p.GetValue(demoMix), !p.GetValue(demoNoApprove), p.GetValue(demoYes), ct));
+var demoAnalyzers = new Option<bool>("--analyzers") { Description = "Build the projects in the analyzers folder and put them in the demo's gatherer." };
+foreach (var o in new Option[] { demoUrl, demoMix, demoNoApprove, demoYes, demoAnalyzers }) demo.Options.Add(o);
+demo.SetAction((p, ct) => Demo.RunAsync(p.GetValue(dirOpt)!, p.GetValue(demoUrl), p.GetValue(demoMix), !p.GetValue(demoNoApprove), p.GetValue(demoYes), p.GetValue(demoAnalyzers), ct));
 root.Subcommands.Add(demo);
 
 var token = new Command("token", "List or revoke gatherer upload tokens.");

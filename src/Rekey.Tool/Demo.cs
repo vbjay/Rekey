@@ -19,7 +19,7 @@ internal static class Demo
     internal static readonly IReadOnlyList<string> Hosts = ["demo-1", "demo-2", "demo-3"], FarmHosts = ["demo-1", "demo-2"];
     internal const string Farm = "demo-farm", Alone = "demo-3", Compromised = "demo-1";
 
-    public static async Task<int> RunAsync(string dir, string? url, bool mix, bool approve, bool yes, CancellationToken ct)
+    public static async Task<int> RunAsync(string dir, string? url, bool mix, bool approve, bool yes, bool analyzers, CancellationToken ct)
     {
         var d = Setup.Existing(dir);
         var hosts = Hosts.Select(h => new DemoHost(h, Path.Combine(d.Data, "demo", h))).ToList();
@@ -29,6 +29,8 @@ internal static class Demo
         using (var store = Setup.OpenStore(d))
             if (!mix && Blocked(store.ListHosts().Select(h => h.MachineName)) is { } why) throw new InvalidOperationException(why);
 
+        // Those that were added before the demo stay. The others are in the demo's gatherer only.
+        var (packs, own) = (new AnalyzerPacks(d), new List<string>());
         var work = Directory.CreateTempSubdirectory("rekey-demo-").FullName;
         foreach (var h in hosts) h.Empty(); // from a demo that was cut off
         using var over = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -37,10 +39,18 @@ internal static class Demo
         {
             Console.WriteLine($"1. Three servers: {string.Join(" and ", FarmHosts)} run the same sites, as a web farm. {Alone} is separate, with sites and logins of its own. Every secret on them is made up.");
             DemoFiles.WriteAll(hosts.ToDictionary(h => h.Name, h => h.Folder));
-            Output.Table(["ANALYZER", "FILE", "ON", "WHAT IT SHOWS"], DemoFiles.OnFarm.OrderBy(f => f.Analyzer, StringComparer.Ordinal).Select(f => (f, On: string.Join(", ", FarmHosts)))
+            Output.Table(["ANALYZER", "FILE", "ON", "WHAT IT SHOWS"], DemoFiles.OnFarm.Append(DemoFiles.ForExample).OrderBy(f => f.Analyzer, StringComparer.Ordinal).Select(f => (f, On: string.Join(", ", FarmHosts)))
                 .Concat(DemoFiles.OnAlone.Select(f => (f, On: Alone))).Select(x => (IReadOnlyList<string?>)[x.f.Analyzer, x.f.File, x.On, x.f.Shows]));
 
             Console.WriteLine("\n2. A gatherer for them.");
+            if (analyzers)
+            {
+                var before = packs.List();
+                Console.WriteLine("Building the analyzers of your own first...");
+                var built = packs.AddAll();
+                own.AddRange(built.Select(p => p.Name).Where(n => before.All(b => b.Name != n)));
+                Console.WriteLine($"With analyzers of your own: {string.Join(", ", built.SelectMany(p => p.Analyzers))}.");
+            }
             const string runtime = "linux-x64"; // the image has the packages for that one
             CleanUp(d); // from a demo that was cut off
             if ((SetupDefaults.MakeConfig(d, Gatherer, _ => address.GetLeftPart(UriPartial.Authority), File.ReadAllText(d.CertificateHash).Trim(), null, [])
@@ -70,9 +80,11 @@ internal static class Demo
             await over.CancelAsync();
             await alive;
             CleanUp(d);
+            foreach (var n in own) packs.Undo(n);
             foreach (var left in GathererBuilder.Remove(work).Concat(hosts.SelectMany(h => h.Empty()))) Console.Error.WriteLine($"WARNING: could not delete {left}.");
             foreach (var h in hosts) h.Stop();
         }
+        if (own.Count > 0) Console.WriteLine($"\n{string.Join(", ", own)} was only in the demo's gatherer. To have it in yours, add it in a viewer: 'Get gatherer' > 'Extra analyzers'.");
         Console.WriteLine($"""
 
             Done. The viewers show it all under the hosts {string.Join(", ", Hosts)}, and the web farm '{Farm}'.
