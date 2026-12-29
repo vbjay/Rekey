@@ -2,6 +2,7 @@
 # Builds self-contained single-file programs: each has .NET, its DLLs and other files inside, and needs nothing beside it.
 # Always compiles everything again. Once all three programs are built, the dist folder is emptied, other platforms too, and they go in.
 # A folder elsewhere is not emptied: only the programs in it are replaced.
+# Beside each program goes its SBOM, the list of every package inside: rekey-scan.cdx.json and so on (CycloneDX).
 # Usage: scripts/publish.sh [win-x64|linux-x64|osx-arm64] [outdir]
 #   -> outdir/rekey-scan(.exe), outdir/rekey(.exe) and outdir/rekey-desktop(.exe)
 set -eu
@@ -15,6 +16,9 @@ for p in Gatherer Tool Desktop; do
   dotnet publish "src/Rekey.$p" -c Release -r "$RID" --self-contained \
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o "$fresh"
 done
+case "$RID" in win-*) x=.exe ;; *) x= ;; esac
+sbom() { dotnet run scripts/sbom.cs -- "src/Rekey.$1/obj/Release/net10.0/$RID/$2.deps.json" "$fresh/$2$x" "$fresh/$2.cdx.json"; }
+sbom Gatherer rekey-scan; sbom Tool rekey; sbom Desktop rekey-desktop
 case "$OUT" in
   *..*) ;;
   dist | dist/* | ./dist | ./dist/* | "$PWD"/dist | "$PWD"/dist/*)
@@ -31,8 +35,7 @@ case "$OUT" in
     rm -rf src/Rekey.Tool/obj/old-dist ;;
 esac
 mkdir -p "$OUT"
-case "$RID" in win-*) x=.exe ;; *) x= ;; esac
 set -- "rekey-scan$x" "rekey$x" "rekey-desktop$x"
-for f; do cp -f "$fresh/$f" "$OUT/$f"; done
+for f in "$@" rekey-scan.cdx.json rekey.cdx.json rekey-desktop.cdx.json; do cp -f "$fresh/$f" "$OUT/$f"; done
 rm -rf src/Rekey.Tool/obj/publish-all
 (cd "$OUT" && sha256sum "$@")

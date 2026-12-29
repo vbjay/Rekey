@@ -140,6 +140,9 @@ Docker is optional everywhere. `scripts/publish.ps1` (or `.sh`) builds self-cont
 `rekey` for Windows, Linux or macOS, so neither machine needs .NET installed. Each run compiles everything again, then empties `dist`, other
 platforms too; to keep several, give each its own folder outside `dist` (`-Out`, or the second argument of the `.sh`).
 
+Beside each program is its SBOM, for example `rekey-scan.cdx.json`: every package inside it with version and license, the .NET runtime included,
+and the program's SHA-256, as [CycloneDX](https://cyclonedx.org) JSON. The Docker scripts write one for [every image](docs/docker.md#whats-inside-the-images-sbom).
+
 ```sh
 rekey setup --dir C:\rekey --mode local --provider Sqlite --public-host intake.example.com
 #   Postgres/SqlServer you already run: --provider Postgres --postgres-connection-file pg.txt (or --sqlserver-connection-file)
