@@ -522,6 +522,7 @@ public sealed class FindingsViewer(CredentialStore store, Serilog.ILogger? audit
     {
         if (gatherers is null) return new(null, (await GathererAsync()).Unavailable!);
         using var step = Spans.Start("make gatherer").With("Gatherer", name).With("Runtime", runtime);
+        step?.SetBaggage("Viewer", who); // for the builder's log
         await Building.WaitAsync();
         try
         {

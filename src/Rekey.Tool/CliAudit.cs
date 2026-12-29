@@ -9,7 +9,7 @@ namespace Rekey.Tool;
 internal static class CliAudit
 {
     /// <summary>Those that log for themselves, or run where Seq can't be reached.</summary>
-    private static readonly HashSet<string> Not = ["rekey serve", "rekey api", "rekey web", "rekey api-help", "rekey seq-key", "rekey get-viewer", "rekey setup", "rekey keygen"];
+    private static readonly HashSet<string> Not = ["rekey serve", "rekey api", "rekey web", "rekey api-help", "rekey builder", "rekey setup-gatherer", "rekey seq-key", "rekey get-viewer", "rekey setup", "rekey keygen"];
 
     /// <summary>What is noted besides the command. Nothing else, because it could be a password or a path to one.</summary>
     private static readonly HashSet<string> Shown = ["hosts", "new-name", "id", "ids", "name", "status", "bundle", "group", "suffix", "target", "--name", "--status", "--group", "--host", "--dry-run", "--apply"];

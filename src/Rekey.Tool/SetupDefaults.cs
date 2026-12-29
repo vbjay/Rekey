@@ -76,7 +76,18 @@ internal static class SetupDefaults
         if (InContainer && !hostGiven && before is null) problem = "setup ran in a container and doesn't know this computer's name (add --public-host)";
         else
         {
-            try { problem = MakeConfig(d, before, before is null ? null : Setup.SavedFolders(d)) ?? GathererBuilder.Build(d, GathererName, source, null, null); }
+            // With compose the builder starts after setup, so 'rekey setup-gatherer' has it built then. An earlier one may have an old address inside.
+            var later = InContainer && options.Mode == "docker" && source is null;
+            try
+            {
+                problem = MakeConfig(d, before, before is null ? null : Setup.SavedFolders(d));
+                if (problem is null && later)
+                {
+                    foreach (var left in GathererBuilder.Remove(Path.Combine(d.Gatherers, GathererName))) Console.Error.WriteLine($"WARNING: could not delete {left}.");
+                    Console.WriteLine($"The gatherer '{GathererName}' is built once the builder container runs; that takes a minute or so.");
+                }
+                else problem ??= GathererBuilder.Build(d, GathererName, source, null, null);
+            }
             catch (InternetAddressException ex) { problem = ex.Message; }
         }
         if (problem is null) return 0;

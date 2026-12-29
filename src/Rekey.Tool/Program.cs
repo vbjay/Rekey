@@ -787,6 +787,17 @@ build.SetAction(p =>
 });
 root.Subcommands.Add(build);
 
+var builder = new Command("builder", "Used by docker-compose.yml: compiles gatherers for the API.") { Hidden = true };
+var builderConfig = new Option<string>("--config") { Description = "intake.json, for where the logs go.", DefaultValueFactory = _ => "/config/intake.json" };
+builder.Options.Add(builderConfig);
+builder.SetAction((p, ct) => BuilderService.RunAsync(IntakeConfig.Load(p.GetValue(builderConfig)!), Environment.GetEnvironmentVariable("REKEY_SOURCE") ?? "", f => LockedFile.Read(f), ct));
+root.Subcommands.Add(builder);
+
+var setupGatherer = new Command("setup-gatherer", "Used by docker-compose.yml: the last step of setup, which has the builder make the default gatherer.") { dirOpt };
+setupGatherer.Hidden = true;
+setupGatherer.SetAction(p => BuilderService.BuildFirst(Setup.Existing(p.GetValue(dirOpt)!)));
+root.Subcommands.Add(setupGatherer);
+
 var analyzers = new Command("analyzers", "Choose the analyzers built into rekey-scan: add some from a DLL or a NuGet package, or leave out ones it comes with. For the next gatherer that is built.");
 var anFrom = new Argument<string[]>("from") { Description = "DLL files (with the DLLs they need, in one command), one NuGet package name, or one of rekey-scan's own packs to put back.", Arity = ArgumentArity.OneOrMore };
 var anVersion = new Option<string?>("--version") { Description = "The exact version of the NuGet package." };

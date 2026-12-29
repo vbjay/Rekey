@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # Builds both programs from source. Targets:
-#   intake   - rekey (the main tool; runs 'serve' in docker compose, also 'setup' and every other command)
+#   intake   - rekey (the main tool; runs 'serve' in docker compose, also 'setup' and every other command), without the .NET SDK
+#   builder  - rekey with the .NET SDK and the gatherer's source: compiles gatherers for the others in docker compose, and is all of rekey for 'docker run'
 #   demo     - the intake image with python3, for 'rekey demo' (scripts/demo.sh)
 #   gatherer - rekey-scan (Linux container; on Windows/IIS servers use the single-file .exe instead, see README)
 #   desktop  - rekey-desktop for WSL and Linux desktops, shown in a window there (scripts/desktop-wsl.sh opens it)
@@ -20,7 +21,7 @@ RUN dotnet restore src/Rekey.Tool/Rekey.Tool.csproj \
 RUN dotnet publish src/Rekey.Tool/Rekey.Tool.csproj -c Release -o /out/rekey --no-restore \
  && dotnet publish src/Rekey.Gatherer/Rekey.Gatherer.csproj -c Release -o /out/rekey-scan --no-restore
 
-# Everything the intake needs to build gatherers without internet access: the gatherer's source, and every package a build uses.
+# Everything the builder needs to build gatherers without internet access: the gatherer's source, and every package a build uses.
 # Publishing once per system, with the same options as GathererBuilder.cs, is what fetches the packages.
 FROM build AS gatherer-kit
 WORKDIR /kit/src
@@ -33,26 +34,39 @@ RUN cp -r /kit/src /tmp/warm && cd /tmp/warm && for rid in win-x64 linux-x64; do
         -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o /tmp/out/$rid || exit 1; \
     done && chmod -R a+rX /kit
 
-# The .NET 10 SDK rather than the smaller runtime image: "Get gatherer" and 'rekey setup' compile a rekey-scan with its config inside.
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS intake
+# What the intake and the builder have in common.
+FROM build AS files
+COPY docker/first-run.sh docker/start.sh /files/app/
+COPY --chmod=755 docker/rekey.sh /files/usr/local/bin/rekey
+COPY --chmod=755 docker/get-viewer.sh /files/usr/local/bin/get-viewer
+RUN cp -r /out/rekey/. /files/app/ && install -d -m 700 -o 1654 -g 1654 /files/deploy
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS intake
 LABEL org.opencontainers.image.title="rekey intake" \
       org.opencontainers.image.description="Decrypts rekey-scan bundles and tracks credential rotation"
 WORKDIR /app
-COPY --from=build /out/rekey/ ./
-COPY --from=gatherer-kit /kit/ /kit/
-COPY docker/first-run.sh docker/start.sh ./
-COPY --chmod=755 docker/rekey.sh /usr/local/bin/rekey
-COPY --chmod=755 docker/get-viewer.sh /usr/local/bin/get-viewer
-# The container's own disk is read-only: builds work on a copy in /tmp.
-ENV REKEY_SOURCE=/kit/src NUGET_PACKAGES=/kit/packages NuGetAudit=false \
-    DOTNET_CLI_HOME=/tmp/dotnet HOME=/tmp DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+# With /deploy, where a new volume gets its owner from.
+COPY --from=files /files/ /
 # rekey serve binds its own HTTPS port; switch off the image's default HTTP listener.
-ENV ASPNETCORE_HTTP_PORTS=
-# The deployment when this image runs alone: docker run -v rekey:/deploy ... A new volume gets this owner.
-RUN install -d -m 700 -o 1654 -g 1654 /deploy
+ENV HOME=/tmp ASPNETCORE_HTTP_PORTS=
 # Non-root user that ships with the .NET images (compose overrides it with the owner of the files).
 USER 1654
 # Without arguments: sets up /deploy the first time, then serves. With arguments: that rekey command.
+ENTRYPOINT ["/bin/sh", "/app/start.sh"]
+CMD []
+
+# The only image with the .NET 10 SDK. In docker compose it runs 'rekey builder'. By itself (docker run -v rekey:/deploy ...) it does everything, like the intake
+# image, and compiles gatherers too.
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS builder
+LABEL org.opencontainers.image.title="rekey builder" \
+      org.opencontainers.image.description="rekey with all it needs to build gatherers offline"
+WORKDIR /app
+COPY --from=gatherer-kit /kit/ /kit/
+COPY --from=files /files/ /
+# The container's own disk is read-only: builds work on a copy in /tmp.
+ENV REKEY_SOURCE=/kit/src NUGET_PACKAGES=/kit/packages NuGetAudit=false \
+    DOTNET_CLI_HOME=/tmp/dotnet HOME=/tmp DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 ASPNETCORE_HTTP_PORTS=
+USER 1654
 ENTRYPOINT ["/bin/sh", "/app/start.sh"]
 CMD []
 

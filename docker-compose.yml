@@ -40,7 +40,9 @@ networks:
   viewers:                  # viewers -> API. Published on this computer only; without masquerading there is no way out
     driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
   front: {}                 # gatherers reach the intake's published port
-  logs:                     # intake and API -> Seq; Seq can't reach the database, and there is no way out
+  builds:
+    internal: true          # intake, API and demo -> builder; no route out
+  logs:                     # intake, API and builder -> Seq; Seq can't reach the database, and there is no way out
     driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
 
 volumes:
@@ -132,13 +134,15 @@ services:
     depends_on:
       setup: { condition: service_completed_successfully }
       db: { condition: service_healthy, required: false }   # not waited for when it is turned off
-      seq-key: { condition: service_completed_successfully, required: false }   # Seq takes no logs before. When this fails, the intake starts anyway
+      seq-key: { condition: service_completed_successfully }   # does nothing when Seq is turned off
+      builder: { condition: service_healthy }
     command: ["serve", "--config", "/config/intake.json", "--gui", "none", "--no-api"]
     ports:
       # Not 8443 on this computer: a rekey running without Docker uses those.
       - "${INTAKE_PORT:-8543}:8443"
     environment:
       REKEY_LOG_LEVEL: "${REKEY_LOG_LEVEL:-}"         # Debug or Verbose to see more in 'docker compose logs intake'; Seq always gets Debug
+      REKEY_BUILDER: "http://builder:8447"
       REKEY_LINK_FILE: /run/rekey/viewer-link   # get-viewer reads what the web viewer left there
       REKEY_HOST_USER: "${REKEY_HOST_USER:-}"         # who runs this and on which computer, for the records; docker-up.sh fills them in
       REKEY_HOST_NAME: "${REKEY_HOST_NAME:-}"
@@ -153,7 +157,7 @@ services:
       - { type: volume, source: config, target: /tls, read_only: true, volume: { subpath: tls, nocopy: true } }
       - { type: volume, source: config, target: /inbox, volume: { subpath: inbox, nocopy: true } }
       - { type: volume, source: config, target: /data, volume: { subpath: data, nocopy: true } }
-    networks: [backend, front, logs]
+    networks: [backend, front, logs, builds]
     restart: unless-stopped
     mem_limit: "${REKEY_MEMORY:-3g}"    # the most it may use, so nothing sent to it can take the whole computer down
     # Runs as the host user that owns these folders (setup writes the ids to .env): file secrets keep host permissions.
@@ -161,22 +165,24 @@ services:
     read_only: true
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
-    tmpfs: [/tmp, /run/secrets/seq-admin]   # 'rekey build-gatherer' compiles in the first. The second hides the key that manages Seq from the intake
+    tmpfs: [/tmp, /run/secrets/seq-admin]   # the second hides the key that manages Seq from the intake
 
   # What the viewers ask for the findings, on this computer only: https://127.0.0.1:8546. It answers only a viewer with a config that setup or
   # 'rekey viewer-config' made. It has the database, but not the keys that open bundles or stand for the intake.
   api:
     image: ${REKEY_IMAGE:-rekey/intake:latest}
     pull_policy: ${REKEY_PULL_POLICY:-never}
-    build: { context: ., target: intake }     # holds the .NET 10 SDK, to compile gatherers ("Get gatherer" in the viewers)
+    build: { context: ., target: intake }
     depends_on:
       setup: { condition: service_completed_successfully }
       db: { condition: service_healthy, required: false }
       intake: { condition: service_started }  # makes the tables in a new database, and has waited for Seq
+      builder: { condition: service_healthy } # compiles what "Get gatherer" in the viewers asks for
     command: ["api", "--config", "/config/intake.json", "--bind", "0.0.0.0"]
     ports:
       - "127.0.0.1:${API_PORT:-8546}:8445"
     environment:
+      REKEY_BUILDER: "http://builder:8447"
       REKEY_LOG_LEVEL: "${REKEY_LOG_LEVEL:-}"
       REKEY_HOST_USER: "${REKEY_HOST_USER:-}"
       REKEY_HOST_NAME: "${REKEY_HOST_NAME:-}"
@@ -195,14 +201,72 @@ services:
       - { type: volume, source: config, target: /gatherers, volume: { subpath: gatherers, nocopy: true } }      # finished gatherers
       - { type: volume, source: config, target: /inbox, volume: { subpath: inbox, nocopy: true } }              # uploads that were held back
       - { type: volume, source: config, target: /data, volume: { subpath: data, nocopy: true } }
-    networks: [backend, viewers, logs]
+    networks: [backend, viewers, logs, builds]
     restart: unless-stopped
     mem_limit: "${REKEY_MEMORY:-3g}"
     user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
     read_only: true
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
-    tmpfs: [/tmp]                   # gatherers are compiled here (about 500 MB of memory while building)
+    tmpfs: [/tmp]
+
+  # Compiles gatherers for the API: the only container with the .NET SDK. It gets a config that is already signed and sends the finished program back. It has no
+  # port on this computer, no way out, no database and none of the deployment's keys; of its secrets only those for Seq. The first start waits for setup, which makes that key.
+  builder:
+    image: ${REKEY_BUILDER_IMAGE:-rekey/builder:latest}
+    pull_policy: ${REKEY_PULL_POLICY:-never}
+    build: { context: ., target: builder }
+    depends_on:
+      setup: { condition: service_completed_successfully }
+      seq-key: { condition: service_completed_successfully }   # does nothing when Seq is turned off
+    command: ["builder"]
+    environment:
+      REKEY_LOG_LEVEL: "${REKEY_LOG_LEVEL:-}"
+      REKEY_HOST_USER: "${REKEY_HOST_USER:-}"         # in its log entries
+      REKEY_HOST_NAME: "${REKEY_HOST_NAME:-}"
+    volumes:
+      - { type: volume, source: config, target: /run/secrets/seq, read_only: true, volume: { subpath: secrets/seq, nocopy: true } }
+      - { type: volume, source: config, target: /config/intake.json, read_only: true, volume: { subpath: config/intake.json, nocopy: true } }   # where the logs go
+    networks: [builds, logs]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8447/"]
+      interval: 60s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 1s
+    restart: unless-stopped
+    mem_limit: "${REKEY_MEMORY:-3g}"    # about 500 MB while building
+    user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    tmpfs: [/tmp]                   # gatherers are compiled here, and deleted when they are sent
+
+  # The last step of setup, once the builder runs: has it make the default gatherer when there is none. Nothing waits for this. Then it stops.
+  setup-gatherer:
+    image: ${REKEY_IMAGE:-rekey/intake:latest}
+    pull_policy: ${REKEY_PULL_POLICY:-never}
+    build: { context: ., target: intake }
+    depends_on:
+      builder: { condition: service_healthy }
+    command: ["setup-gatherer", "--dir", "/"]
+    environment:
+      REKEY_BUILDER: "http://builder:8447"
+      REKEY_HOST_USER: "${REKEY_HOST_USER:-}"
+      REKEY_HOST_NAME: "${REKEY_HOST_NAME:-}"
+    volumes:
+      - { type: volume, source: config, target: /config, read_only: true, volume: { subpath: config, nocopy: true } }
+      - { type: volume, source: config, target: /keys/config-signing.key.pem, read_only: true, volume: { subpath: keys/config-signing.key.pem, nocopy: true } }
+      - { type: volume, source: config, target: /keys/config-signing.pub.pem, read_only: true, volume: { subpath: keys/config-signing.pub.pem, nocopy: true } }
+      - { type: volume, source: config, target: /gatherers, volume: { subpath: gatherers, nocopy: true } }
+    networks: [builds]
+    restart: "no"
+    mem_limit: "512m"
+    user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    tmpfs: [/tmp]
 
   # The web viewer. All it has is its own viewer config; everything else it asks the API for.
   # Its link works once. For a new one: docker compose exec intake get-viewer
@@ -317,18 +381,20 @@ services:
   # It has no Compose profile and no 'build': 'down -v' leaves alone what is in a profile, and 'up' would build the image.
   demo:
     scale: 0
-    image: rekey/demo:latest                  # holds the .NET 10 SDK, the gatherer's source, and python3 for the remediation scripts. The script builds and deletes it
+    image: rekey/demo:latest                  # the intake image with python3, for the remediation scripts. The script builds and deletes it
     pull_policy: never
     depends_on:
       setup: { condition: service_completed_successfully }
       db: { condition: service_healthy, required: false }
       intake: { condition: service_started }
+      builder: { condition: service_healthy }
       demo-1: { condition: service_started }
       demo-2: { condition: service_started }
       demo-3: { condition: service_started }
     entrypoint: ["dotnet", "/app/rekey.dll", "demo", "--dir", "/", "--url", "https://intake:8443"]
     command: []
     environment:
+      REKEY_BUILDER: "http://builder:8447"
       REKEY_HOST_USER: "${REKEY_HOST_USER:-}"
       REKEY_HOST_NAME: "${REKEY_HOST_NAME:-}"
     volumes:
@@ -344,14 +410,14 @@ services:
       - { type: volume, source: config, target: /gatherers, volume: { subpath: gatherers, nocopy: true } }
       - { type: volume, source: config, target: /data, volume: { subpath: data, nocopy: true } }
       - /etc/machine-id:/etc/machine-id:ro   # the intake wants to know which computer a bundle comes from
-    networks: [backend, logs]   # it reaches the intake through the database's network, so it has no way out
+    networks: [backend, logs, builds]   # it reaches the intake through the database's network, so it has no way out
     restart: "no"
     mem_limit: "${REKEY_MEMORY:-3g}"
     user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
     read_only: true
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
-    tmpfs: ["/tmp:exec"]        # the gatherer is built here
+    tmpfs: [/tmp]
 
   # The demo's servers. Each sees only its own folder and runs what the demo puts there: the gatherer, and the remediation script that was made for its name.
   # demo-1 and demo-2 are a web farm.

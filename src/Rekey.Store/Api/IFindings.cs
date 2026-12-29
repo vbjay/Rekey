@@ -208,7 +208,7 @@ public sealed record GathererInfo(string? Unavailable, string Address);
 /// <param name="Path">Where it is on the computer (or in the container) that built it.</param>
 public sealed record GathererMade(string? File, string Message, string? Path = null);
 
-/// <summary>Builds gatherers. Beside the API only: it has the deployment, the source code and the .NET SDK.</summary>
+/// <summary>Builds gatherers. Beside the API only: it has the deployment. In Docker the builder container compiles them.</summary>
 public interface IGatherers
 {
     GathererInfo Info { get; }

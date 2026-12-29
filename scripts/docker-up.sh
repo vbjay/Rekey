@@ -41,7 +41,7 @@ export REKEY_HOST_USER="${REKEY_HOST_USER:-$(id -un)}"
 export REKEY_HOST_NAME="${REKEY_HOST_NAME:-$(hostname -f 2>/dev/null || hostname)}"
 
 newest_dotnet
-docker compose build intake
+docker compose build intake builder
 # New keys can't read an earlier database, and its password is another one.
 old_database() { has_volume "$pgdata" && [ -n "$(docker run --rm --user 0 --network none -v "$pgdata:/v:ro" --entrypoint ls rekey/intake:latest -A /v)" ]; }
 earlier=""
@@ -91,7 +91,7 @@ if [ -z "$folder" ] && ! grep -qs '^REKEY_UID=' .env; then save_env; fi
 keep_unlock
 stop_all_with_down
 # shellcheck disable=SC2046
-bash "$source/scripts/sbom.sh" $(docker compose config --images | sort -u) mcr.microsoft.com/dotnet/sdk:10.0 || true # only what is new; never keeps Rekey from starting
+bash "$source/scripts/sbom.sh" $(docker compose config --images | sort -u) mcr.microsoft.com/dotnet/sdk:10.0 mcr.microsoft.com/dotnet/aspnet:10.0 || true # only what is new; never keeps Rekey from starting
 if [ -n "$earlier" ]; then echo; echo "$earlier"; fi
 echo
 if $links_later; then exit 0; fi
@@ -175,7 +175,7 @@ leave() {
 trap leave EXIT
 trap 'exit 1' TERM HUP
 trap 'echo; echo "Stopping..."; leave; docker compose stop; echo "Stopped. Start it again with scripts/docker-up.sh."; exit 0' INT
-docker compose logs -f --since "$started" intake api web < /dev/null &
+docker compose logs -f --since "$started" intake api builder web < /dev/null &
 shown=$!
 echo "Type ? for commands, such as 'gui' to open the viewer."
 while IFS= read -r line; do

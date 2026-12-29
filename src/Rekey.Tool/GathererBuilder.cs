@@ -10,7 +10,7 @@ using Rekey.Store;
 
 namespace Rekey.Tool;
 
-/// <summary>Builds a rekey-scan with a signed config inside, for 'rekey setup' and 'rekey build-gatherer'. Needs the .NET SDK and the source code.</summary>
+/// <summary>Builds a rekey-scan with a signed config inside, for 'rekey setup' and 'rekey build-gatherer'. Needs the .NET SDK and the source code; in Docker the builder container has those.</summary>
 internal static class GathererBuilder
 {
     private const string Project = "src/Rekey.Gatherer/Rekey.Gatherer.csproj", Marker = "Rekey.slnx";
@@ -40,7 +40,7 @@ internal static class GathererBuilder
     public static IReadOnlyList<string> Runtimes => [.. new[] { DefaultRuntime, "win-x64", "linux-x64" }.Distinct()];
     public static string DefaultRuntime => InContainer ? "win-x64" : RuntimeInformation.RuntimeIdentifier;
 
-    private static bool IsSource(string folder) => File.Exists(Path.Combine(folder, Marker)) && File.Exists(Path.Combine(folder, Project));
+    internal static bool IsSource(string folder) => File.Exists(Path.Combine(folder, Marker)) && File.Exists(Path.Combine(folder, Project));
 
     /// <summary>Builds gatherers/&lt;name&gt;/rekey-scan from gatherers/&lt;name&gt;.json. Returns what is missing or went wrong, or null when it worked.</summary>
     public static string? Build(Deployment d, string name, string? source, string? runtime, string? outFolder) => Spans.Run("build gatherer", span =>
@@ -55,51 +55,36 @@ internal static class GathererBuilder
     {
         if (source is not null && !IsSource(source)) return $"{source} is not the rekey source folder";
         runtime ??= DefaultRuntime;
-        if (!runtime.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.')) return $"'{runtime}' is not a system name such as win-x64";
+        if (!IsRuntime(runtime)) return $"'{runtime}' is not a system name such as win-x64";
+        var target = Path.GetFullPath(outFolder ?? Path.Combine(d.Gatherers, name));
+        var packs = new AnalyzerPacks(d);
+        var elsewhere = source is null ? BuilderService.Address : null;
         // The intake image says where its copy of the source is.
         var image = InContainer && source is null && Environment.GetEnvironmentVariable("REKEY_SOURCE") is { Length: > 0 } s && IsSource(s) ? s : null;
         var root = image ?? (source is null ? FindSource(AppContext.BaseDirectory) : Path.GetFullPath(source));
-        if (root is null) return "the source code isn't here (add --source with its folder)";
-        var target = Path.GetFullPath(outFolder ?? Path.Combine(d.Gatherers, name));
-        var signed = Path.Combine(d.Gatherers, $"{name}.signed.json");
-        var packs = new AnalyzerPacks(d);
-        var (added, packsFile) = (packs.List(), Path.Combine(d.Gatherers, $"{name}.analyzers.props"));
-        // The image's disk is read-only, so build in a copy.
-        var copy = image is null ? null : Path.Combine(Path.GetTempPath(), "rekey-build");
-        var project = Path.Combine(copy ?? root, Project);
-        if (ToolFinder.Dotnet("publish", project, "-c", "Release", "-r", runtime, "--self-contained", "-p:PublishSingleFile=true",
-                "-p:IncludeNativeLibrariesForSelfExtract=true", "-p:DebugType=none", "-nodeReuse:false", "-p:UseSharedCompilation=false", $"-p:BuiltInConfig={signed}", $"-p:BuiltInConfigKey={d.ConfigSigningPublicKey}", $"-p:AnalyzerPacks={(added.Count > 0 ? packsFile : "")}", "-o", target) is not { } psi)
-            return "the .NET SDK isn't installed";
-        FileStream one; // builds share folders in the source tree
-        var lockFile = copy is null ? Path.Combine(Path.GetDirectoryName(project)!, "obj", "builtin.lock") : copy + ".lock";
-        try { Directory.CreateDirectory(Path.GetDirectoryName(lockFile)!); one = new(lockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
-        catch (IOException) { return "another gatherer is being built; try again when it is done"; }
-        using var building = one;
+        if (elsewhere is null && root is null)
+            return InContainer ? $"this container can't compile. Run it in the API's: docker compose exec api rekey build-gatherer --name {name} --runtime {runtime} --current" : "the source code isn't here (add --source with its folder)";
+        var packsFile = Path.Combine(d.Gatherers, $"{name}.{Guid.NewGuid():N}.props"); // two builds can run at the same time
+        var signed = Path.ChangeExtension(packsFile, ".signed.json");
         try
         {
-            if (copy is not null) { Remove(copy); CopySource(root, copy); }
-            Setup.SignConfig(d.Dir, name);
-            packs.WriteBuildFile(packsFile);
-            if (added.Count > 0) Console.WriteLine($"Analyzer packs: {string.Join(", ", added.Select(a => (a.LeftOut ? "without " : "with ") + a.Name + (a.Version is null ? "" : " " + a.Version)))}");
+            var config = Setup.Signed(d, name);
+            if (packs.List() is { Count: > 0 } added) Console.WriteLine($"Analyzer packs: {AnalyzerPacks.Describe(added)}");
             if (GathererConfig.Load(Path.Combine(d.Gatherers, name + ".json")).Folders is { Count: > 0 } own) Console.WriteLine($"Also scans: {string.Join(", ", own.Select(ExtraFolders.Shown))}");
             Console.WriteLine($"Building rekey-scan with the config '{name}' inside. This can take a minute...");
-            using var p = System.Diagnostics.Process.Start(psi)!;
-            var (output, errors) = (p.StandardOutput.ReadToEndAsync(), p.StandardError.ReadToEndAsync());
-            if (!p.WaitForExit(TimeSpan.FromMinutes(10))) { p.Kill(entireProcessTree: true); return "the build took longer than 10 minutes"; }
-            if (p.ExitCode != 0)
+            string? problem;
+            if (elsewhere is not null)
+                problem = BuilderService.BuildAsync(elsewhere, new(name, AskedBy, runtime, config, File.ReadAllText(d.ConfigSigningPublicKey), packs.List(), packs.Dlls()),
+                    Path.Combine(target, ProgramName(runtime))).GetAwaiter().GetResult();
+            else
             {
-                var lines = (output.Result + "\n" + errors.Result).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                return "the build failed: " + (lines.FirstOrDefault(l => l.Contains("error", StringComparison.OrdinalIgnoreCase)) ?? lines.LastOrDefault() ?? $"exit code {p.ExitCode}");
+                Setup.WritePrivate(signed, config);
+                packs.WriteBuildFile(packsFile);
+                problem = Compile(root!, image is not null, runtime, signed, d.ConfigSigningPublicKey, packsFile, target);
             }
+            if (problem is not null) return problem;
         }
-        finally
-        {
-            Remove(packsFile);
-            var used = copy is not null ? [copy] : new[] { "obj", "bin" }.Select(x => Path.Combine(Path.GetDirectoryName(project)!, x, "builtin"));
-            foreach (var t in used.Prepend(signed))
-                foreach (var left in Remove(t))
-                    Console.Error.WriteLine($"WARNING: could not delete {left}. It may hold the upload token of '{name}': delete it yourself.");
-        }
+        finally { foreach (var f in new[] { signed, packsFile }) Warn(Remove(f)); }
         var exe = ProgramIn(target, runtime);
         if (exe is null) return $"the build left no rekey-scan in {target}";
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); // it holds the token
@@ -111,9 +96,78 @@ internal static class GathererBuilder
         return null;
     }
 
+    /// <summary>The viewer that asked the API, or who runs this command.</summary>
+    private static string AskedBy => System.Diagnostics.Activity.Current?.GetBaggageItem("Viewer") is { } viewer ? $"viewer {viewer}"
+        : Rekey.Core.Metadata.RunBy.Names(TimeSpan.FromSeconds(2)) is var by ? $"{by.User} on {by.Machine}" : "";
+
+    /// <summary>The upload token in a build request, to keep it out of the log.</summary>
+    internal static string? TokenIn(BuildRequest r) => SignedConfig.Read(r.SignedConfig, r.PublicKey).Config.UploadToken;
+
+    private static bool IsRuntime(string runtime) => runtime.Length is > 0 and <= 40 && runtime.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.');
+
+    /// <summary>The builder container's part: compiles what another container sent. The folder has everything of this build and is deleted afterwards.</summary>
+    internal static (string? File, string Folder, string? Problem) CompileFor(BuildRequest r, string source)
+    {
+        var folder = Directory.CreateTempSubdirectory("rekey-gatherer-").FullName;
+        try
+        {
+            if (!IsRuntime(r.Runtime)) return (null, folder, "that is not a system name such as win-x64");
+            SignedConfig.Read(r.SignedConfig, r.PublicKey); // never one that rekey-scan would refuse
+            var d = new Deployment(Path.Combine(folder, "deployment"));
+            var packs = new AnalyzerPacks(d);
+            packs.Restore(r.Packs, r.Dlls);
+            var (signed, key, packsFile, target) = (Path.Combine(folder, "config.signed.json"), Path.Combine(folder, "key.pem"), Path.Combine(folder, "analyzers.props"), Path.Combine(folder, "out"));
+            File.WriteAllText(signed, r.SignedConfig);
+            File.WriteAllText(key, r.PublicKey);
+            packs.WriteBuildFile(packsFile);
+            var problem = Compile(source, true, r.Runtime, signed, key, packsFile, target);
+            return (problem is null ? ProgramIn(target, r.Runtime) : null, folder, problem);
+        }
+        catch { Warn(Remove(folder)); throw; }
+    }
+
+    private static void Warn(List<string> left)
+    {
+        foreach (var file in left) Console.Error.WriteLine($"WARNING: could not delete {file}. It may hold an upload token: delete it yourself.");
+    }
+
+    /// <param name="inCopy">Builds in a copy of the source: the image's disk is read-only.</param>
+    private static string? Compile(string root, bool inCopy, string runtime, string signed, string publicKey, string packsFile, string target)
+    {
+        var copy = inCopy ? Path.Combine(Path.GetTempPath(), "rekey-build") : null;
+        var project = Path.Combine(copy ?? root, Project);
+        if (ToolFinder.Dotnet("publish", project, "-c", "Release", "-r", runtime, "--self-contained", "-p:PublishSingleFile=true",
+                "-p:IncludeNativeLibrariesForSelfExtract=true", "-p:DebugType=none", "-nodeReuse:false", "-p:UseSharedCompilation=false", $"-p:BuiltInConfig={signed}", $"-p:BuiltInConfigKey={publicKey}", $"-p:AnalyzerPacks={(File.Exists(packsFile) ? packsFile : "")}", "-o", target) is not { } psi)
+            return "the .NET SDK isn't installed";
+        FileStream one; // builds share folders in the source tree
+        var lockFile = copy is null ? Path.Combine(Path.GetDirectoryName(project)!, "obj", "builtin.lock") : copy + ".lock";
+        try { Directory.CreateDirectory(Path.GetDirectoryName(lockFile)!); one = new(lockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+        catch (IOException) { return "another gatherer is being built; try again when it is done"; }
+        using var building = one;
+        try
+        {
+            if (copy is not null) { Remove(copy); CopySource(root, copy); }
+            using var p = System.Diagnostics.Process.Start(psi)!;
+            var (output, errors) = (p.StandardOutput.ReadToEndAsync(), p.StandardError.ReadToEndAsync());
+            if (!p.WaitForExit(TimeSpan.FromMinutes(10))) { p.Kill(entireProcessTree: true); return "the build took longer than 10 minutes"; }
+            if (p.ExitCode != 0)
+            {
+                var lines = (output.Result + "\n" + errors.Result).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                return "the build failed: " + (lines.FirstOrDefault(l => l.Contains("error", StringComparison.OrdinalIgnoreCase)) ?? lines.LastOrDefault() ?? $"exit code {p.ExitCode}");
+            }
+        }
+        finally
+        {
+            foreach (var used in copy is not null ? [copy] : new[] { "obj", "bin" }.Select(x => Path.Combine(Path.GetDirectoryName(project)!, x, "builtin"))) Warn(Remove(used));
+        }
+        return null;
+    }
+
+    private static string ProgramName(string runtime) => runtime.StartsWith("win", StringComparison.OrdinalIgnoreCase) ? "rekey-scan.exe" : "rekey-scan";
+
     /// <summary>The finished program for a system in a folder, or null. A Windows and a Linux one can be side by side.</summary>
     internal static string? ProgramIn(string folder, string runtime) =>
-        Path.Combine(folder, runtime.StartsWith("win", StringComparison.OrdinalIgnoreCase) ? "rekey-scan.exe" : "rekey-scan") is var f && File.Exists(f) ? f : null;
+        Path.Combine(folder, ProgramName(runtime)) is var f && File.Exists(f) ? f : null;
 
     internal static void CopySource(string from, string to)
     {

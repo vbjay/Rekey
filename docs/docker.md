@@ -2,7 +2,7 @@
 
 Designed by [Jay Asbury](https://github.com/vbjay) with [Claude](https://claude.com/claude-code).
 
-One command builds everything, sets up a deployment and starts it. Nothing else has to be installed: the .NET SDK is inside the image.
+One command builds everything, sets up a deployment and starts it. Nothing else has to be installed: the .NET SDK is inside the builder's image.
 
 * [First start](#first-start)
 * [What runs](#what-runs)
@@ -117,7 +117,12 @@ flowchart LR
     end
     subgraph AC["api container<br/>image: rekey/intake"]
       A["API for the viewers<br/>port 8546"]
-      GB["Gatherer builder<br/>.NET 10 SDK"]
+    end
+    subgraph BC["builder container<br/>image: rekey/builder"]
+      GB["Gatherer builder<br/>.NET 10 SDK<br/>not reachable from outside"]
+    end
+    subgraph SG["setup-gatherer container<br/>image: rekey/intake"]
+      S2["last step of setup:<br/>the default gatherer,<br/>then stops"]
     end
     subgraph WC["web container<br/>image: rekey/intake"]
       W["Web viewer<br/>port 8544"]
@@ -144,19 +149,23 @@ flowchart LR
   DV -->|"HTTPS + token"| A
   DW -.->|"HTTPS + token,<br/>port 8546"| A
   A -->|"reads and changes<br/>findings (SQL)"| P
+  A <-->|"signed config in,<br/>finished gatherer back"| GB
+  S2 <-->|"the same, once"| GB
   I -->|"sends logs"| Q
   A -->|"sends logs"| Q
+  GB -->|"sends logs"| Q
   P ==>|"reads and writes<br/>/var/lib/postgresql"| PV
   Q ==>|"reads and writes<br/>/data"| SV
   S ==>|"makes keys and config"| CV
   I ==>|"keys, config, inbox"| CV
-  GB ==>|"finished gatherers"| CV
+  A ==>|"finished gatherers"| CV
+  S2 ==>|"the default gatherer"| CV
 
   classDef program fill:#1d4ed8,stroke:#93c5fd,color:#ffffff
   classDef viewer fill:#047857,stroke:#6ee7b7,color:#ffffff
   classDef storage fill:#b45309,stroke:#fcd34d,color:#ffffff
   classDef outside fill:#4b5563,stroke:#d1d5db,color:#ffffff
-  class S,I,A,GB,P,Q program
+  class S,S2,I,A,GB,P,Q program
   class W,DV,DW viewer
   class CV,PV,SV storage
   class G,B outside
@@ -167,21 +176,49 @@ Blue is a running program and green a viewer, each inside its container. Orange 
 **The database, step by step:** the image `postgres:19-alpine` holds only the PostgreSQL 19 program. The `db` container runs that program, which serves the database `rekey`. The intake and the API ask it over the network and never
 touch its files. The viewers never ask it: they ask the API. It keeps those files in the volume `rekey_pgdata`. So the image can be updated and the container removed, and the findings stay. Seq works the same way: program from the image `datalust/seq`, files in `rekey_seqdata`.
 
-Not drawn: `seq-key`, which gives Seq its API key once per start, and that `db`, `seq`, `seq-key`, `web` and `desktop` can read their own password or viewer config in `rekey_config`, and nothing else there.
+**What waits for what.** An arrow points to what starts next:
+
+```mermaid
+flowchart LR
+  setup["setup<br/>makes keys and config"] --> db["db"]
+  setup --> seqkey["seq-key<br/>gives Seq its key"]
+  setup --> seq["seq"]
+  seqkey --> builder["builder"]
+  builder -->|"ready"| first["setup-gatherer<br/>builds the default gatherer"]
+  builder -->|"ready"| intake["intake"]
+  db -->|"ready"| intake
+  intake --> api["api"]
+  builder -->|"ready"| api
+  api --> web["web"]
+
+  classDef once fill:#7e22ce,stroke:#d8b4fe,color:#ffffff
+  classDef program fill:#1d4ed8,stroke:#93c5fd,color:#ffffff
+  class setup,seqkey,first once
+  class db,seq,builder,intake,api,web program
+```
+
+Purple runs once and stops, blue keeps running. The builder comes after setup because it logs to Seq with the key that setup makes. That is why the default gatherer is setup's last step, in a container of its own. Nothing waits for that build, which takes a minute or two.
+These are plain `depends_on` lines in `docker-compose.yml`: when a part fails, what depends on it doesn't start, and `docker compose ps -a` shows which part it was.
+
+**How a gatherer is built:** the API signs the config and sends it to the builder, with the analyzers you added. The builder compiles a program with that inside, sends it back and deletes its copy. The API saves it in the volume. The builder does one build at a time; the next one waits.
+
+Not drawn: `seq-key`, and that `db`, `seq`, `seq-key`, `builder`, `web` and `desktop` can read their own password or viewer config in `rekey_config`, and nothing else there.
 
 | Service | Runs | What it does |
 | --- | --- | --- |
 | `setup` | first, then stops | Creates the deployment when there is none, otherwise checks it. Has no network. |
 | `intake` | always | Receives bundles over HTTPS, watches the inbox, decrypts and stores. Nobody can read findings through it. |
-| `api` | always | Gives the viewers the findings, over HTTPS, and builds gatherers for them. Answers only a viewer with a valid config. |
+| `api` | always | Gives the viewers the findings, over HTTPS, and has the builder make gatherers for them. Answers only a viewer with a valid config. |
+| `builder` | always | Compiles gatherers: the only container with the .NET SDK. It has no port on this computer and no way out. |
+| `setup-gatherer` | once per start | The last step of setup: has the builder make the default gatherer when there is none. |
 | `web` | always | The web viewer. It idles with `INTAKE_GUI=none`. |
 | `seq` | always, unless turned off | [Seq](https://datalust.co/seq), to search logs and traces. |
-| `seq-key` | once per start | Gives Seq the API key that setup made. That key can only add logs. Also makes sure that Seq refuses logs without a key, and that its login can only read. The intake, and after it the API and the web viewer, wait for this. With Seq turned off it does nothing. If it fails they start anyway, and logs are then only on the console. |
+| `seq-key` | once per start | Gives Seq the API key that setup made. That key can only add logs. Also makes sure that Seq refuses logs without a key, and that its login can only read. The builder and the intake, and after them the API and the web viewer, wait for this. With Seq turned off it does nothing. If it fails they start anyway, and logs are then only on the console. |
 | `db` | always, unless another database was chosen | PostgreSQL, for the findings. It can't reach the internet. |
 | `desktop` | when you ask for it | The desktop viewer, in a window: see [Viewers](#viewers). |
 | `gatherer` | when you ask for it | Scans a folder of this computer: see [Gatherers](#gatherers). |
 
-`setup` and `seq-key` showing as *exited (0)* is normal.
+`setup`, `seq-key` and `setup-gatherer` showing as *exited (0)* is normal.
 
 ## Ports and settings
 
@@ -202,10 +239,10 @@ Settings are variables. For the first run, put them in front of the command; aft
 | `REKEY_PUBLIC_HOST` | `localhost` | Name gatherers use for this computer. First run only. |
 | `REKEY_UID`, `REKEY_GID` | `1000` | The user the containers run as, who owns the files. |
 | `INTAKE_PORT`, `GUI_PORT`, `SEQ_PORT`, `API_PORT` | 8543, 8544, 8545, 8546 | Ports on this computer. |
-| `REKEY_IMAGE`, `REKEY_PULL_POLICY` | `rekey/intake:latest`, `never` | Use a [published image](#publishing-the-image) instead of building one: its name, and `missing`. |
+| `REKEY_IMAGE`, `REKEY_BUILDER_IMAGE`, `REKEY_PULL_POLICY` | `rekey/intake:latest`, `rekey/builder:latest`, `never` | Use [published images](#publishing-the-image) instead of building them: their names, and `missing`. |
 | `INTAKE_GUI` | `web` | `none` turns the web viewer off. |
 | `SEQ_REPLICAS`, `DB_REPLICAS` | `1` | Set by setup when Seq or PostgreSQL isn't wanted; don't change them by hand. |
-| `REKEY_MEMORY`, `REKEY_DB_MEMORY`, `REKEY_SEQ_MEMORY` | `3g`, `2g`, `2g` | The most memory the intake and the API (each), PostgreSQL and Seq may use. Building a gatherer needs most of the 3 GB. |
+| `REKEY_MEMORY`, `REKEY_DB_MEMORY`, `REKEY_SEQ_MEMORY` | `3g`, `2g`, `2g` | The most memory the intake, the API and the builder (each), PostgreSQL and Seq may use. |
 | `REKEY_LOCK` | (empty) | `off`: don't [encrypt the volumes](#encrypted-volumes) or lock the keys. |
 | `REKEY_DISK_SIZE` | `64G` | The most the encrypted disk may hold. First run only. |
 | `REKEY_UNLOCK` | set by `scripts/docker-up.sh` | Where the unlock key is in memory. |
@@ -224,10 +261,10 @@ docker compose up -d --force-recreate
 
 Gatherers have the intake's address and port inside. Build them again after changing either.
 
-To choose everything before the first run, build the image and run setup yourself:
+To choose everything before the first run, build the images and run setup yourself:
 
 ```sh
-docker compose build intake
+docker compose build intake builder
 scripts/setup.sh --provider Sqlite --public-host intake.example.com --dns-suffix corp.example.com
 docker compose up -d
 ```
@@ -275,10 +312,10 @@ again and keeps the old one as `docker-compose.yml.old`.
 ## Without compose: docker run
 
 The normal setup is compose: separate containers that each do one thing, with PostgreSQL for the findings and Seq for the logs. Use this instead when you want just the intake, as one container and one command. It then keeps the findings
-in an encrypted SQLite file in its volume, and its logs are in `docker logs rekey`. The first start sets up the volume with defaults and new keys; every later start uses them:
+in an encrypted SQLite file in its volume, and its logs are in `docker logs rekey`. It uses the builder's image, which has all of Rekey and the .NET SDK, so this one container also builds gatherers. The first start sets up the volume with defaults and new keys; every later start uses them:
 
 ```sh
-docker run -d --name rekey -p 8443:8443 -p 127.0.0.1:8444:8444 -p 127.0.0.1:8445:8445 -v rekey:/deploy rekey/intake
+docker run -d --name rekey -p 8443:8443 -p 127.0.0.1:8444:8444 -p 127.0.0.1:8445:8445 -v rekey:/deploy rekey/builder
 docker exec rekey get-viewer
 ```
 
@@ -289,7 +326,7 @@ flowchart LR
   B["Browser"]
 
   subgraph Docker
-    subgraph IC["rekey container<br/>image: rekey/intake"]
+    subgraph IC["rekey container<br/>image: rekey/builder"]
       I["Intake<br/>port 8443"]
       W["Web viewer<br/>port 8444"]
       A["API<br/>port 8445"]
@@ -320,8 +357,8 @@ You can still connect it to a PostgreSQL or Seq that runs elsewhere (below). The
 To choose for yourself, run setup first, or again later to change something. It takes every option of `rekey setup`:
 
 ```sh
-docker run --rm -v rekey:/deploy rekey/intake setup --public-host intake.example.com
-docker run --rm -v rekey:/deploy rekey/intake setup --help
+docker run --rm -v rekey:/deploy rekey/builder setup --public-host intake.example.com
+docker run --rm -v rekey:/deploy rekey/builder setup --help
 ```
 
 * Another port must be the same on both sides: `setup --port 9443 --gui-port 9444 --api-port 9445`, then `-p 9443:9443 -p 127.0.0.1:9444:9444 -p 127.0.0.1:9445:9445`. Port 8445 is only for a desktop viewer outside the container; leave it out if you don't use one.
@@ -336,24 +373,29 @@ Without a volume it doesn't start, since the keys would be lost with the contain
 
 An image never holds anything from a volume, so nobody gets your keys, config, gatherers or findings. Everyone's own volume starts empty, and their first start fills it with their own.
 
-| In the image | Not in it |
+There are two images. `rekey/intake` is the small one, about 320 MB: the intake, the API, the web viewer and setup run from it. `rekey/builder`, about 1.4 GB, is the same with the .NET SDK, and is only for the builder, or for `docker run`.
+
+| In the images | Not in them |
 | --- | --- |
 | rekey with the web viewer | keys, secrets, certificates, config, upload tokens |
-| the .NET SDK, the gatherer's source code and the packages it needs, to build gatherers offline | gatherers that were built, bundles, findings |
+| only in `rekey/builder`: the .NET SDK, the gatherer's source code and the packages it needs, to build gatherers offline | gatherers that were built, bundles, findings |
 | `docker-compose.yml`, as setup writes it into a folder | `.env`, the tests, git history |
 
-**Whoever gets the image can read the source code in it.** `.dockerignore` keeps local deployments out of the build.
+**Whoever gets the builder's image can read the source code in it.** `.dockerignore` keeps local deployments out of the build.
 
 ```sh
-docker compose build --pull intake   # on the newest .NET images
-docker tag rekey/intake:latest registry.example.com/rekey/intake:latest
-docker push registry.example.com/rekey/intake:latest
+docker compose build --pull intake builder   # on the newest .NET images
+for i in intake builder; do
+  docker tag rekey/$i:latest registry.example.com/rekey/$i:latest
+  docker push registry.example.com/rekey/$i:latest
+done
 ```
 
 Others then use `docker run` as above. For PostgreSQL and Seq too, they need only `docker-compose.yml`, with this `.env` beside it, and `docker compose up -d`:
 
 ```
 REKEY_IMAGE=registry.example.com/rekey/intake:latest
+REKEY_BUILDER_IMAGE=registry.example.com/rekey/builder:latest
 REKEY_PULL_POLICY=missing
 ```
 
@@ -390,7 +432,7 @@ Docker Desktop or a proxy it sees the forwarder's private address instead of the
 
 ## Gatherers
 
-Setup makes `rekey-scan.exe` with the config inside. Get it out of the volume, copy that one file to a server and run it as administrator:
+Setup makes `rekey-scan.exe` with the config inside, a minute or two after the first start. Get it out of the volume, copy that one file to a server and run it as administrator:
 
 ```sh
 docker compose cp intake:/gatherers/default/rekey-scan.exe .
@@ -405,7 +447,8 @@ docker compose exec intake rekey build-gatherer --name site-a --runtime win-x64 
 docker compose cp intake:/gatherers/site-a .
 ```
 
-It needs no internet access: the image holds the source and every package. The build works on a copy in memory (about 500 MB each), so the container's disk stays read-only. Only the config, its upload token and the finished program are written to the volume.
+The builder container compiles it. It needs no internet access: its image holds the source and every package. The build works on a copy in memory (about 500 MB), so the container's disk stays read-only. Only the config, its upload token and the finished program are written to the volume.
+The source in the image is from when the image was built: after changing code, run `scripts/docker-up.sh`, then build gatherers again.
 
 To scan folders of this Linux host in a container instead (it only sees `SCAN_PATH`, so it can't find websites by itself):
 
@@ -477,6 +520,7 @@ In WSL the desktop viewer runs in a container and shares only your home folder: 
 ```sh
 docker compose logs -f intake       # as they happen
 docker compose logs setup           # what the first run did
+docker compose logs builder         # gatherers that were built, and why one wasn't
 ```
 
 Seq has more: http://localhost:8545. `get-viewer` shows its **read-only** login: user `viewer`, with the password from `secrets/seq/admin_password.txt`.
@@ -495,7 +539,8 @@ through decrypting and storing to finding rotated secrets. Useful searches:
 | `Audit = true` | who did what: uploads, loaded and held bundles, new credentials, details opened, status and link changes, scripts, exports, gatherers, refusals |
 | `Audit = true and Viewer = 'laptop'` | what was done with one viewer config |
 | `Credentials[?] like '%sql01%'` | what was done with credentials of that name or server |
-| `Part = 'web viewer'` | one part: `intake`, `API`, `web viewer`, `desktop viewer` or `command line` |
+| `Part = 'web viewer'` | one part: `intake`, `API`, `builder`, `web viewer`, `desktop viewer` or `command line` |
+| `Action = 'Build'` | gatherers: who asked, for which system, how long it took, and why one failed |
 | `Analyzer = 'web.config'` | what one analyzer found or had trouble with, in loaded bundles |
 | `BundleId = '<id>'` | everything about one bundle |
 | `Outcome = 'Refused'` | uploads and connections that were turned away |
@@ -566,7 +611,7 @@ docker compose exec intake mv /inbox/site-a.part /inbox/site-a.credbundle
 
 ## Updating
 
-After getting new source code, run `scripts/docker-up.sh` again. It rebuilds the image and restarts what changed. By hand: `docker compose up -d --build`.
+After getting new source code, run `scripts/docker-up.sh` again. It rebuilds the images and restarts what changed. By hand: `docker compose up -d --build`.
 
 Newer versions of all the images are looked for once a day, when you start something:
 
@@ -587,7 +632,7 @@ never new keys or passwords for your data.
 
 ### What's inside the images (SBOM)
 
-An SBOM lists every package in an image with its version. When a vulnerability becomes known, search these files to see whether you have it. `docker-up.sh`, `desktop-wsl.sh` and `demo.sh` write one for each image they use to the `sbom` folder in the source folder, as CycloneDX JSON: Rekey's own images, and Seq, PostgreSQL and the .NET SDK. An image gets a new one only when it has changed. For all images on this computer at once:
+An SBOM lists every package in an image with its version. When a vulnerability becomes known, search these files to see whether you have it. `docker-up.sh`, `desktop-wsl.sh` and `demo.sh` write one for each image they use to the `sbom` folder in the source folder, as CycloneDX JSON: Rekey's own images, and Seq, PostgreSQL and the .NET images. An image gets a new one only when it has changed. For all images on this computer at once:
 
 ```sh
 scripts/sbom.sh
@@ -645,7 +690,7 @@ flowchart TB
 
   subgraph RUN["Containers: they see ordinary volumes"]
     APP["setup, intake, api<br/>(and demo while it runs)"]
-    WEB["web, desktop, seq-key"]
+    WEB["web, desktop, seq-key,<br/>builder, setup-gatherer"]
     DB["db"]
     SEQ["seq"]
   end
@@ -777,11 +822,13 @@ With `docker run`: `docker rm -f rekey && docker volume rm rekey`.
 
 ## How the containers are locked down
 
-* The intake, the API, the viewers, Seq and the gatherer run with a read-only disk, without extra rights, and can't gain any. All but the gatherer and `setup` run as your user, not root.
+* The intake, the API, the builder, the viewers, Seq and the gatherer run with a read-only disk, without extra rights, and can't gain any. All but the gatherer and `setup` run as your user, not root.
 * `setup` runs as root because Docker makes volumes and missing folders as root. It has no network, and hands what it makes to your user.
 * Only the intake can be reached from other computers, and it only takes in bundles. The web viewer, the API and Seq are published on 127.0.0.1 only. PostgreSQL isn't published at all.
 * The viewers' containers have their own viewer config and nothing else: no database password, no keys. The API has the database, but not the key that opens bundles, nor the intake's certificate.
 * Seq and PostgreSQL get only their own password from the volume with the keys, read-only.
+* The builder has no port on this computer, no way out, and nothing of the deployment but its config and Seq's secrets. It gets configs that are already signed: the key that signs them stays with the API. A config holds an upload token, which can send bundles and never read any; the builder deletes it after each build. The network between them is Docker's own and plain HTTP, like the one to Seq: it doesn't leave this computer.
+* The .NET SDK is only in the builder, so someone who gets into the intake or the API finds no compiler there.
 * The database has no way out to other computers, and Seq can't reach the database.
 * Passwords and keys are files, not variables, so `docker inspect` doesn't show them.
 
@@ -789,7 +836,7 @@ Anyone in the `docker` group can do whatever root can on this computer, includin
 
 ## When something goes wrong
 
-Start with `docker compose ps -a` and `docker compose logs setup intake api web`.
+Start with `docker compose ps -a` and `docker compose logs setup builder intake api web`.
 
 | What you see | What to do |
 | --- | --- |
@@ -799,6 +846,7 @@ Start with `docker compose ps -a` and `docker compose logs setup intake api web`
 | `The keys of this deployment are locked`, or `no such file` or `does not exist` for `/run/rekey-unlock-...` or `/var/lib/rekey/...` | The encrypted disk isn't open. Run `scripts/docker-up.sh`. `systemctl status rekey-unlock-rekey` says why its service didn't run. |
 | `port is already allocated` | Another program has it. Choose another port with `scripts/setup.sh`, see above. |
 | The viewer says 401 | The link was used already, is older than 15 minutes, or the viewer was started again. Get a new one with `docker compose exec intake get-viewer`. |
+| `No gatherer was built` | `docker compose logs builder` says why. If it isn't running: `docker compose up -d`. |
 | `The web viewer has not started` | It is still starting or has stopped: `docker compose logs web`. |
 | `The API at ... isn't answering` in a viewer | It is still starting or has stopped: `docker compose logs api`. The viewer goes on by itself when it is back. |
 | `unknown or revoked` in a viewer | Its config is from another deployment, or its token was revoked. Copy `viewers/desktop.json` again. |
@@ -810,7 +858,8 @@ Start with `docker compose ps -a` and `docker compose logs setup intake api web`
 | `password authentication failed for user "rekey"` | The volume `rekey_pgdata` is from another deployment: the same. |
 | `the keys would be lost with this container` | `docker run` needs `-v rekey:/deploy`. |
 | `Seq doesn't accept the password` | Seq still has data from an earlier setup. The message says which volume to remove. |
-| Logs only on the console | `docker compose logs seq seq-key`. The intake works without Seq. |
+| Logs only on the console | `docker compose logs seq seq-key`. Once running, the intake goes on when Seq stops. |
+| The intake, the API or the web viewer stays at *created* | Something they depend on failed: `docker compose ps -a`, then `docker compose logs <name>` for the one that restarts or exited with an error, often `seq-key` or `builder`. After a fix, run `scripts/docker-up.sh` again. |
 | `the certificate does not match` on a gatherer | It was built before the certificate changed (build it again), or antivirus on that computer opens HTTPS (exclude the intake there). |
 | `Also tried https://...` on a gatherer | It found no intake on either side: see [Intake and gatherer on different sides](#intake-and-gatherer-on-different-sides). |
 | `this computer isn't allowed yet` on a gatherer | Press **Add to allowed hosts** on its warning card, then run it again. Nothing was gathered. |

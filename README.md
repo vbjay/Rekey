@@ -481,7 +481,7 @@ rekey-scan --list-analyzers                                                 # wh
 * **They are compiled into the gatherer**, never picked up from a folder on the scanned server: someone who can put a DLL there gets nothing run.
 * **Add only what you trust.** An analyzer runs with the gatherer's rights on every server and sees the files it reads.
 * A DLL is copied to `config/analyzers` with its SHA-256; the build stops if it was changed since.
-* The gatherer config is signed, the added code is not. A NuGet package is downloaded from the sources set up for the computer that builds, so the intake container needs internet access for one; a DLL works offline.
+* The gatherer config is signed, the added code is not. A NuGet package is downloaded from the sources set up for the computer that builds. The builder container has no internet access, so in Docker use a DLL.
 
 For files over 10 MB to be given to it in pieces, an analyzer sets `ReadsPieces` to true. It then runs for several pieces at once, so it must not keep anything in fields.
 Use `FindingFactory`, `SettingList` (a list of settings) and `TextSecrets` (free text), so connection-string parsing, endpoint extraction, placeholder skipping and masking stay consistent.

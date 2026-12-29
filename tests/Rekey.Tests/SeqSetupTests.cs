@@ -224,7 +224,7 @@ public class SeqSetupTests
         Assert.Contains("tmpfs: [/tmp, /run/secrets/seq-admin]", all);
         // It also runs when Seq is turned off, and then does nothing.
         Assert.DoesNotContain("SEQ_REPLICAS", Assert.Single(compose.Split("\n\n"), service => service.Contains("\n  seq-key:\n")));
-        // Its first log lines would come before Seq knows the key. Not required, so trouble with Seq never stops the intake.
-        Assert.Contains("seq-key: { condition: service_completed_successfully, required: false }", all);
+        // Its first log lines would come before Seq knows the key.
+        Assert.Contains("seq-key: { condition: service_completed_successfully }", all);
     }
 }

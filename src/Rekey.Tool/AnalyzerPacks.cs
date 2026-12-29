@@ -50,6 +50,21 @@ internal sealed class AnalyzerPacks(Deployment d)
         File.WriteAllText(ListFile, JsonSerializer.Serialize(packs.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList(), IntakeConfig.Json));
     }
 
+    /// <summary>What differs from the analyzers that rekey-scan comes with, such as "with Acme.Packs 1.2.0, without web.config".</summary>
+    public static string Describe(IReadOnlyList<AnalyzerPack> packs) =>
+        string.Join(", ", packs.Select(p => (p.LeftOut ? "without " : "with ") + p.Name + (p.Version is null ? "" : " " + p.Version)));
+
+    /// <summary>The added files, to have the gatherer built in another container.</summary>
+    public IReadOnlyDictionary<string, byte[]> Dlls() => List().Where(p => p is { LeftOut: false, Version: null } && File.Exists(Dll(p.Name))).ToDictionary(p => p.Name, p => File.ReadAllBytes(Dll(p.Name)));
+
+    /// <summary>What <see cref="List"/> and <see cref="Dlls"/> gave there. Building checks each file's hash.</summary>
+    public void Restore(IReadOnlyList<AnalyzerPack> packs, IReadOnlyDictionary<string, byte[]> dlls)
+    {
+        if (packs.Any(p => p.Name is not { Length: > 0 and <= 200 } n || n is "." or ".." || n.IndexOfAny(['/', '\\', '\0']) >= 0)) throw new ArgumentException("an analyzer pack has no usable name");
+        Save(packs);
+        foreach (var p in packs) if (dlls.TryGetValue(p.Name, out var content)) File.WriteAllBytes(Dll(p.Name), content);
+    }
+
     /// <summary>Adds DLLs, together because one may need another. Loads them here to see which analyzers they have.</summary>
     public IReadOnlyList<AnalyzerPack> AddDlls(IReadOnlyCollection<string> files)
     {

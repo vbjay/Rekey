@@ -221,12 +221,13 @@ public class SetupDefaultsTests
         var root = AppContext.BaseDirectory;
         while (!File.Exists(Path.Combine(root, "Rekey.slnx"))) root = Path.GetDirectoryName(root)!;
         var docker = File.ReadAllText(Path.Combine(root, "Dockerfile"));
-        Assert.Contains("FROM mcr.microsoft.com/dotnet/sdk:10.0 AS intake", docker);
+        Assert.Contains("FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS intake", docker); // only the builder has the SDK
+        Assert.Contains("FROM mcr.microsoft.com/dotnet/sdk:10.0 AS builder", docker);
         Assert.Contains("REKEY_SOURCE=", docker);
         var compose = File.ReadAllText(Path.Combine(root, "docker-compose.yml"));
         // In the source folder everything is in a volume; in a deployment folder the same file uses that folder.
         Assert.Contains("source: config, target: /keys, read_only: true", compose);
-        Assert.DoesNotContain("target: /config, read_only", compose);
+        Assert.Contains("target: /config, volume: { subpath: config, nocopy: true } }            # written by commands", compose);
         var folder = Setup.ComposeForFolder(compose.ReplaceLineEndings("\n"));
         Assert.Contains("- ./gatherers:/gatherers", folder);
         Assert.Contains("- ./config:/config ", folder);

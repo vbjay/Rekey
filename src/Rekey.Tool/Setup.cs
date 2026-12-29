@@ -429,18 +429,29 @@ internal static class Setup
     public static int SignConfig(string dir, string name)
     {
         var d = Existing(dir);
+        var target = Path.Combine(d.Gatherers, $"{name}.signed.json");
+        WritePrivate(target, Signed(d, name));
+        Console.WriteLine($"Signed {target}");
+        return 0;
+    }
+
+    internal static void WritePrivate(string file, string text)
+    {
+        File.WriteAllText(file, text);
+        if (!OperatingSystem.IsWindows()) Restrict(file); // Windows: from its folder
+    }
+
+    /// <summary>gatherers/&lt;name&gt;.json, signed. Shows the id of the key.</summary>
+    internal static string Signed(Deployment d, string name)
+    {
         var source = Path.Combine(d.Gatherers, $"{name}.json");
         if (!File.Exists(source)) throw new FileNotFoundException($"There is no gatherer config named '{name}'. Make it first: rekey gatherer-config --dir {d.Dir} --name {name}", source);
         var json = File.ReadAllText(source);
         GathererConfig.Parse(json, source);
 
         using var key = ConfigSigningKey(d);
-        var target = Path.Combine(d.Gatherers, $"{name}.signed.json");
-        File.WriteAllText(target, SignedConfig.Sign(json, key));
-        if (!OperatingSystem.IsWindows()) Restrict(target);
-        Console.WriteLine($"Signed {target}");
         Console.WriteLine($"  Config key id:   {SignedConfig.KeyId(key)}");
-        return 0;
+        return SignedConfig.Sign(json, key);
     }
 
     /// <summary>The deployment's key for signing gatherer configs, made once. Its id stays the same however often rekey-scan is rebuilt.</summary>
