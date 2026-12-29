@@ -22,6 +22,12 @@ public sealed class FileAnalysisContext
     /// </summary>
     public Func<string, string?>? ReadUserSecretsViaCli { get; init; }
 
+    /// <summary>
+    /// For what someone should know about this file, such as a setting that isn't understood. Each entry already says which analyzer and file it is about. It is shown by the
+    /// gatherer and, from level Information up, sent along in the bundle: the intake puts it in the log viewer (Seq). Don't log a secret. Those found in the file are masked anyway.
+    /// </summary>
+    public Serilog.ILogger Log { get; init; } = Serilog.Core.Logger.None;
+
     /// <summary>The line of the file that <see cref="Content"/> starts at: more than 1 for a later piece of a large file.</summary>
     public int FirstLine { get; init; } = 1;
 
@@ -40,6 +46,7 @@ public sealed class FileAnalysisContext
         FilePath = path,
         Content = content,
         MachineName = MachineName,
+        Log = Log,
         ReadLinkedFile = ReadLinkedFile,
         ReadUserSecretsViaCli = ReadUserSecretsViaCli,
         LinkedFrom = FilePath,

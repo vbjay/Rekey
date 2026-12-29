@@ -75,6 +75,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         public List<ScannedFile> Files { get; } = [];
         public List<Finding> Findings { get; } = [];
         public List<GatherError> Errors { get; } = [];
+        public List<AnalyzerLogEntry> AnalyzerLog { get; } = [];
         /// <summary>Files read for an analyzer that knows their name, and those they link to.</summary>
         public HashSet<string> SeenFiles { get; } = new(SamePath);
         public List<string> Roots { get; } = [];
@@ -191,6 +192,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
                 .ToList(),
             DnsResolutions = dns,
             Errors = errors,
+            AnalyzerLog = scan.AnalyzerLog,
             Metadata = metadata,
         };
     }
@@ -297,6 +299,8 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
     private bool Analyze(string path, string content, long size, DateTimeOffset lastWrite, IReadOnlyList<IFileAnalyzer> analyzers, bool guessed, Scan scan, bool weigh = false)
     {
         var (options, understood) = (scan.Options, true);
+        var log = new AnalyzerLog();
+        var secrets = new List<Finding>();
         if (!guessed && !scan.InArchive && MachineKeyReader.Knows(path)) scan.MachineKeys.Add(path, content);
         foreach (var analyzer in analyzers)
         {
@@ -305,6 +309,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
                 FilePath = path,
                 Content = content,
                 MachineName = scan.Host.MachineName,
+                Log = log.For(analyzer.Name),
                 ReadUserSecretsViaCli = _useCli && !scan.InArchive ? id => UserSecretsLocator.ReadViaCli(id, TimeSpan.FromSeconds(30)) : null,
                 ReadLinkedFile = options.FollowLinkedFiles && !scan.InArchive
                     ? linked =>
@@ -321,7 +326,8 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
             using var step = Spans.Start("analyze").With("Path", path).With(LogContext.Analyzer, analyzer.Name);
             try
             {
-                var found = analyzer.Analyze(ctx).ToList();
+                var found = new List<Finding>();
+                foreach (var f in analyzer.Analyze(ctx)) { secrets.Add(f); found.Add(f); } // known as secrets even when it fails halfway
                 if (weigh) found = [.. found.Select(TextSecrets.Weigh).OfType<Finding>()];
                 found = [.. found.Select(f => SshFingerprint.Mark(f, pub => scan.InArchive || !File.Exists(pub) ? null : ReadText(pub, options, [], out _)))];
                 step.With("Findings", found.Count);
@@ -343,6 +349,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
                 Failed(options, analyzer, path, ex, step);
             }
         }
+        log.Release(path, secrets, options.Log, scan.AnalyzerLog);
         return understood;
     }
 
@@ -371,7 +378,9 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
     private static async Task ScanLargeAsync(string path, Stream file, long size, DateTimeOffset lastWrite, List<IFileAnalyzer> analyzers, bool guessed, Scan scan, CancellationToken ct)
     {
         scan.Options.Log?.Information("  reading {Path} in pieces ({Megabytes} MB)", path, size / (1024 * 1024));
-        var results = await LargeFileReader.ReadAsync(file, analyzers, new FileAnalysisContext { FilePath = path, Content = "", MachineName = scan.Host.MachineName }, ct);
+        var log = new AnalyzerLog();
+        var results = await LargeFileReader.ReadAsync(file, analyzers, new FileAnalysisContext { FilePath = path, Content = "", MachineName = scan.Host.MachineName, Log = log.All }, ct);
+        log.Release(path, results.SelectMany(r => r.Findings), scan.Options.Log, scan.AnalyzerLog);
         foreach (var (analyzer, found, binary, error) in results)
         {
             if (binary) { scan.Skipped.Add(path, SkippedFiles.NotText, size); continue; }

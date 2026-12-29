@@ -73,7 +73,7 @@ The computer's name, the time, and the ids of the bundle, key and token stay rea
 3. Arrival: the intake checks the token, SHA-256, key, signature and date before it takes the bundle.
 4. Load: the intake decrypts the bundle and checks that it really is about this computer, and that this computer may send to it. It loads the findings into an encrypted database,
    or holds the bundle until a person accepts it.
-5. Result: the gatherer waits up to 30 seconds and says whether the bundle was loaded, or held and why.
+5. Result: the gatherer waits 30 seconds, or longer while other bundles are ahead of it, and says whether the bundle was loaded, or held and why.
 
 Once the intake has loaded the bundle, its copy on this computer is deleted, unless --no-delete-after-upload is used. If it wasn't sent, or the
 intake holds it or hasn't said what became of it, the encrypted copy stays. "rekey-scan --resend" sends the copies in the "bundles" folder again,

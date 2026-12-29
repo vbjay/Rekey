@@ -97,7 +97,7 @@ public static class BundleSerializer
         using (var pieces = new EncryptingStream(to, key, SHA256.HashData(header), hash))
         {
             using (var zip = new GZipStream(pieces, CompressionLevel.SmallestSize, leaveOpen: true))
-                foreach (var part in parts.Prepend(new BundlePart { Head = head with { Files = [], Findings = [], DnsResolutions = [], Errors = [] } }))
+                foreach (var part in parts.Prepend(new BundlePart { Head = head with { Files = [], Findings = [], DnsResolutions = [], Errors = [], AnalyzerLog = [] } }))
                 {
                     JsonSerializer.Serialize(zip, part.Finding is { } f ? part with { Finding = hashes.Apply(f) } : part, JsonOptions);
                     zip.WriteByte((byte)'\n');

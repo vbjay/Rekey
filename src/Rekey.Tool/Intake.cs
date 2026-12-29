@@ -17,6 +17,7 @@ internal sealed class LoadedParts
     public int FindingsRead { get; private set; }
     public List<Finding> Findings { get; } = [];
     public List<GatherError> Errors { get; } = [];
+    public List<AnalyzerLogEntry> Log { get; } = [];
     public SortedDictionary<string, (int Findings, HashSet<int> Files)> Analyzers { get; } = new(StringComparer.Ordinal);
 
     public IEnumerable<BundlePart> Of(IEnumerable<BundlePart> parts)
@@ -25,6 +26,7 @@ internal sealed class LoadedParts
         {
             if (p.File is not null) FilesRead++;
             if (p.Error is { } e && Errors.Count < Most) Errors.Add(e);
+            if (p.Log is { } l && Log.Count < Most) Log.Add(l);
             if (p.Finding is { } f)
             {
                 FindingsRead++;
@@ -444,6 +446,7 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, Func<I
             about.ForContext(LogContext.Analyzer, analyzer).Information("{Analyzer} found {Findings} credential(s) in {Files} file(s) on {Host}", analyzer, findings, files.Count, r.Host);
         foreach (var f in parts.Findings)
             about.ForContext(LogContext.Analyzer, f.Analyzer).ForContext("Kind", f.Kind.ToString()).Debug("{Analyzer} found {Name} at {Location} in {Path} on {Host}", f.Analyzer, f.Name, f.Location, f.FilePath, r.Host);
+        foreach (var e in parts.Log) AnalyzerLog.Write(about, e);
         // The message can quote the file, so it stays in the viewers.
         foreach (var e in parts.Errors)
             about.Warning("{Analyzer} had a problem with {Path} on {Host}; the host's details say which", e.Analyzer ?? "the gatherer", e.Path, r.Host);
