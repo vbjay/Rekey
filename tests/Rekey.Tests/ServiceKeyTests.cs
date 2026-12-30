@@ -50,6 +50,26 @@ public class ServiceKeyTests
     }
 
     [Fact]
+    public void Every_container_has_the_same_limits()
+    {
+        var root = GathererBuilder.FindSource(AppContext.BaseDirectory)!;
+        var compose = File.ReadAllText(Path.Combine(root, "docker-compose.yml")).ReplaceLineEndings("\n");
+        var services = System.Text.RegularExpressions.Regex.Split(compose[compose.IndexOf("\nservices:\n", StringComparison.Ordinal)..], @"\n(?=  [a-z][a-z0-9-]*:\n)").Skip(1).ToList();
+        services.Add(compose[compose.IndexOf("x-demo-host:", StringComparison.Ordinal)..compose.IndexOf("\nnetworks:\n", StringComparison.Ordinal)]);
+        Assert.True(services.Count > 15);
+        string? Value(string s, string name) => System.Text.RegularExpressions.Regex.Match(s, $@"\n +{name}: (\S+)") is { Success: true } m ? m.Groups[1].Value : null;
+        foreach (var s in services.Where(s => !s.Contains("<<: *demo-host")))
+        {
+            Assert.Contains("<<: *limits", s); // no crash dumps, not too many processes
+            Assert.NotNull(Value(s, "mem_limit"));
+            Assert.Equal(Value(s, "mem_limit"), Value(s, "memswap_limit")); // no swap
+            foreach (var part in new[] { "read_only: true\n", "no-new-privileges:true", "cap_drop: [ALL]" }) Assert.Contains(part, s);
+        }
+        // Where this computer has no address, or for a network that isn't closed to the internet: no names are looked up unless that is needed.
+        foreach (var s in services.Where(s => s.Contains("networks: [viewers]") || s.Contains("seq-port]"))) Assert.Contains("dns: 127.0.0.1", s);
+    }
+
+    [Fact]
     public void Each_container_gets_only_the_keys_it_needs()
     {
         var root = GathererBuilder.FindSource(AppContext.BaseDirectory)!;

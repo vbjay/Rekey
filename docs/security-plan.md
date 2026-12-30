@@ -133,9 +133,9 @@ At the intake:
 | Database key | From a file, `REKEY_DB_KEY` or a prompt; never on a command line | `secrets/db_key.txt` |
 | Data key | Random 256-bit key wrapped under the database key; `rekey reset-db-key` wraps it again | `meta` table |
 | Hashes of secrets | PBKDF2 with 1,300,000 rounds, then AES-256-GCM, bound to their row | `credentials.secret_hash`, on every engine |
-| PostgreSQL, SQL Server | DBAs and backups see only ciphertext for the hashes of secrets. Host names, logins and paths are stored in clear. The PostgreSQL that Docker runs by default has no port, so other computers and Windows can't reach it, has a random password, and has no way out. | your server, or the volume `rekey_pgdata` |
+| PostgreSQL, SQL Server | DBAs and backups see only ciphertext for the hashes of secrets. Host names, logins and paths are stored in clear. The PostgreSQL that Docker runs by default has no port, so other computers and Windows can't reach it, has random passwords, and has no way out. | your server, or the volume `rekey_pgdata` |
 
-* **A login that only reads.** For looking into Docker's PostgreSQL with other programs there is a second login, `viewer`. It may read every table but `meta`, change nothing, and read no file of the server. Its password is in `secrets/postgres/viewer_password.txt`; `get-viewer` says how to show it, but doesn't show it. WSL or Linux on this computer can reach the database's container, so whoever can run Docker here can use it. They could read the same without it.
+* **A login that only reads.** For looking into Docker's PostgreSQL with other programs there is a login `viewer`. It may read every table but `meta`, change nothing, and read no file of the server. Its password is in `secrets/postgres/viewer_password.txt`; `get-viewer` says how to show it, but doesn't show it. WSL or Linux on this computer can reach the database's container, so whoever can run Docker here can use it. They could read the same without it.
 * **Folders.** Setup lets only you open the deployment's folders; on Windows also Administrators and SYSTEM. `rekey serve` warns when others can, and `rekey protect` fixes it.
 * **Never shown.** No viewer, command, export or API call can show a secret that was found, because none has it. They show its length. Remediation scripts recognize the old secret by its hash.
 * **File times are a hint.** The details show when a file was last changed, as that computer tells it. Anyone who can write the file can fake that, so nothing is decided by it: a secret counts as rotated only when its value changed.
@@ -179,6 +179,20 @@ Backups of single volumes are made while the disk is open, so they aren't encryp
 Those separate keys also limit a container that is taken over: it has the encryption keys of the files it needs and no others, so the rest of the volume stays closed to it. Only `setup` gets the unlock key. This doesn't protect against root or Docker access on the running computer, where every key can be taken from memory.
 
 Not encrypted this way: deployments in a folder, plain `docker run`, and volumes that `docker compose up` made without the script. [Encrypted volumes](docker.md#encrypted-volumes) has a diagram, and what `down -v` deletes.
+
+## A second barrier
+
+These don't stop a break-in. They limit what someone gets who is already in one container, or what is left behind when something goes wrong. All of them are for Docker, and the first also for the programs by themselves.
+
+| What | Protects against | How | What it doesn't cover |
+| --- | --- | --- | --- |
+| No crash dumps | A program that crashes leaves its memory, with keys or secrets, on a disk. In WSL that is the Windows disk, outside the encrypted one. | No container may write one. The gatherer, `rekey` and the desktop viewer ask the system for none, also without Docker. | A computer set to save dumps of every program may still do so. Dumps from before are still there: in WSL, look in `%LOCALAPPDATA%\Temp\wsl-crashes`. |
+| No swap | Linux moves memory with keys to a swap disk, which isn't encrypted | Containers may not swap. The unlock key and the lists of keys made from it are in memory that is never swapped. | Linux before 6.4 can't do the second part; the script says so. Programs outside Docker can be swapped, and hibernation saves all memory: encrypt the computer's own disk too. |
+| No looking up names | Data that is hidden in DNS questions. Those got out where connections couldn't. | The web and desktop viewers and Seq have no DNS server. The builder, the database and the containers behind the firewall only have networks from which Docker passes no questions on. | **The intake and the API still can**, because they compare senders with DNS. `REKEY_DNS` limits them to a server of yours, or turns it off. |
+| Closed networks | A container that reaches programs on the computer that runs Docker | The computer has no address in the networks of the builder, the logs, `analyzers`, `azure`, `aws` and the way to the firewall. | The networks with a published port, and the database's, which you use to look into it. The firewall itself also has a normal network. |
+| A locked-down database container | Someone who takes over PostgreSQL goes further from there | A user of its own, a read-only disk apart from the data, no extra rights and none to gain, like every other container | Its data, which it has to write |
+| A login for each part | Someone in the intake or the API uses the database's all-powerful login to run programs or read files there | The intake's login owns the tables. The API's can only change what is in them. Nobody can use `postgres` over the network. | Both can still read, change and delete findings: that is their work. On a database server of yours, both use the login you give. |
+| A limit on processes | One container that starts processes until the computer stops | 512 for each, 1024 where something is compiled | |
 
 ## New machine keys
 

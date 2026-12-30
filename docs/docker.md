@@ -27,7 +27,7 @@ One command builds everything, sets up a deployment and starts it. Nothing else 
 
 ## First start
 
-You need Docker Engine with the compose plugin, on Linux or in WSL. In an Ubuntu or Debian WSL without Docker, `scripts/setup-wsl-docker.sh` installs both from Docker's own
+You need Docker Engine 28 or newer with the compose plugin, on Linux or in WSL. In an Ubuntu or Debian WSL without Docker, `scripts/setup-wsl-docker.sh` installs both from Docker's own
 repository. It does nothing when they already work, and `--check` only reports. From Windows:
 
 ```powershell
@@ -347,6 +347,7 @@ Settings are variables. For the first run, put them in front of the command; aft
 | `REKEY_LOCK` | (empty) | `off`: don't [encrypt the volumes](#encrypted-volumes) or lock the keys. |
 | `REKEY_DISK_SIZE` | `64G` | The most the encrypted disk may hold. First run only. |
 | `REKEY_UNLOCK` | set by `scripts/docker-up.sh` | The folder in memory with the unlock key, and for each container [its own encryption keys](#who-can-open-which-key). |
+| `REKEY_DNS` | (empty) | The DNS server that the intake and the API ask, instead of this computer's. `127.0.0.1` turns looking up names off. |
 | `REKEY_LOG_LEVEL` | (empty) | `Debug` or `Verbose` shows more in `docker compose logs`. A deployment made before this setting needs setup run again once. |
 
 ```sh
@@ -1139,7 +1140,11 @@ With `docker run`: `docker rm -f rekey && docker volume rm rekey`.
 * The analyzers container runs only after `scripts/docker-up.sh --analyzers`. It has no port on this computer. It shares a network only with the API, the demo and `firewall`, and sees nothing but the folder with your analyzers, read-only, and its own key.
 * The `azure` and `aws` containers run only after `scripts/docker-up.sh --azure` or `--aws`. They have no port on this computer and no key but their own, and write only their log, in memory. Each shares one network with the API and one with `firewall`, and can't reach the other cloud. They accept a few fixed questions, all for names, versions and dates.
 * `firewall` is the only container with a normal way out. [It lets through](#the-firewall) a few named servers for each of those three, and refuses the rest. It has no port on this computer, no volume and no key, and mounts only its rules, read-only, and the file in memory for its log. `log-sender`, which reads that file, has no way out. Of the deployment it has only the key that can add logs to Seq. The API has no way out, so it can't contact a vault itself.
-* The intake answers computers on your network, and has no route out itself. Nor have the API, the viewers, the builder, Seq and the database. To use a database or Seq on another computer, the intake (network `front`) and the API (network `viewers`) need one: set `com.docker.network.bridge.enable_ip_masquerade: "true"` under `driver_opts` of both networks in a `docker-compose.override.yml`. That opens the internet to them too, so limit it in your firewall.
+* The intake answers computers on your network, and can't open a connection to the internet itself. Nor can the API, the viewers, the builder, Seq and the database. **Looking up names** is something else, because Docker passes that on: only the intake and the API can do it, to compare senders with DNS and for "live" lookups in the viewers. Someone who takes one of them over could hide data in such lookups. `REKEY_DNS=127.0.0.1` in `.env` turns them off, and the address of a DNS server of yours there makes them ask only that one.
+* **Closed networks.** The networks of the builder, the logs, `analyzers`, `azure`, `aws` and the way to `firewall` have no address of this computer in them, so a container that is only there can't reach what listens on WSL or Linux. The database's network does have one, because that is how you [look into it](#look-into-the-database). So do `front`, `viewers` and `seq-port`, which published ports need.
+* **No memory on a disk.** When a program crashes, Linux can save its memory, and WSL puts that file on the Windows disk, unencrypted. Containers write none. They don't swap either, and the unlock key and the lists made from it are in memory that is never swapped (Linux 6.4 or newer; WSL has it).
+* Each container has a limit on memory and on the number of processes, so one that runs wild doesn't take the computer down.
+* To use a database or Seq on another computer, the intake (network `front`) and the API (network `viewers`) need one: set `com.docker.network.bridge.enable_ip_masquerade: "true"` under `driver_opts` of both networks in a `docker-compose.override.yml`. That opens the internet to them too, so limit it in your firewall.
 * The .NET SDK is only in the builder and the analyzers container, so someone who gets into the intake or the API finds no compiler there.
 * The database has no way out to other computers, and Seq can't reach the database. It runs like the others, with a user of its own and a read-only disk apart from its data. PostgreSQL's `postgres` user, which may do everything, can't sign in over the network. The intake's login owns the tables, the API's can only change what is in them, and neither can run a program or read a file on the server.
 * Passwords and keys are files, not variables, so `docker inspect` doesn't show them.

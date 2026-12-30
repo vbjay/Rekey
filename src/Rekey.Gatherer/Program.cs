@@ -6,6 +6,8 @@ using Rekey.Core.Gathering;
 using Rekey.Core.Transport;
 using Rekey.Gatherer;
 
+Rekey.Core.CrashDumps.Off();
+
 var rootsOpt = new Option<string[]>("--root", "-r")
 {
     Description = "Folder or file to scan. Repeatable. Default on Windows: inetpub, IIS config, .NET Framework config, every IIS site path, and Apache, nginx, Tomcat, WampServer, XAMPP or Laragon if installed. Default on Linux: the configuration and sites of nginx, Apache, Caddy and Tomcat, and the folders of services; the current folder when there are none. Both also scan the folders named in the config.",

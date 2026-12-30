@@ -110,6 +110,8 @@ mv "$sealed.new" "$sealed"
   echo '#!/bin/sh'
   echo "# Written by scripts/seal.sh. The service $unit runs this."
   echo 'set -eu; umask 077'
+  # In memory of its own that is never swapped to a disk. Linux before 6.4 can't do that; there it stays in /run, as it was.
+  echo "mountpoint -q /run/$unit || { rm -f /run/$unit/*; mount -t tmpfs -o noswap,nosuid,nodev,noexec,size=1m,mode=700,uid=$user rekey /run/$unit 2>/dev/null || echo 'NOTE: this Linux can swap the unlock key to a disk.'; }"
   echo "key=/run/$unit/key; rm -f \$key"
   if [ "$windows" = - ]; then echo "systemd-creds decrypt --name=unlock $sealed \$key.new"
   else
@@ -133,7 +135,8 @@ WINDOWS
     echo 'fi'
   fi
 } > "$opener"
-stop=""; if [ "$what" != key ]; then stop="ExecStop=+/bin/sh -c \"umount $at && cryptsetup close $unit\""; fi
+stop="ExecStop=-+/bin/sh -c \"mountpoint -q /run/$unit && umount -l /run/$unit\""; if [ "$what" != key ]; then stop="$stop
+ExecStop=+/bin/sh -c \"umount $at && cryptsetup close $unit\""; fi
 cat > "$service" <<UNIT
 [Unit]
 Description=Unlocks the rekey deployment for Docker

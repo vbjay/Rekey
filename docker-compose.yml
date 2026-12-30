@@ -20,7 +20,15 @@ name: rekey
 
 # Each container gets only its own part of the volume: Seq and PostgreSQL see their own password and nothing else.
 
+# For every container. A crash writes no file with the program's memory: in WSL that would land on the Windows disk, unencrypted. 1 and not 0, because Linux
+# ignores 0 when a program collects the dumps, as in WSL. And one that starts processes without end can't take the computer down.
+# 'memswap_limit' beside each 'mem_limit' is the same number, which means no swap: keys in memory never get to a disk.
+x-limits: &limits
+  ulimits: { core: 1 }
+  pids_limit: 512
+
 x-demo-host: &demo-host
+  <<: *limits
   scale: ${DEMO_SERVERS:-0}   # none, until scripts/demo.sh asks for them
   image: rekey/demo:latest
   pull_policy: never
@@ -31,6 +39,7 @@ x-demo-host: &demo-host
   networks: [backend]         # the intake, and no way out
   restart: "no"
   mem_limit: 1g
+  memswap_limit: 1g
   user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
   read_only: true
   security_opt: ["no-new-privileges:true"]
@@ -38,29 +47,27 @@ x-demo-host: &demo-host
   tmpfs: [/tmp]
 
 networks:
+  # No route out, and this computer has no address in it either, so a container can't reach what listens here. Needs Docker 28.
+  builds: &closed           # intake, API, demo and setup-gatherer -> builder
+    internal: true
+    driver_opts: { com.docker.network.bridge.gateway_mode_ipv4: isolated }
+  logs: *closed             # intake, API, builder, seq-key, demo and log-sender -> Seq; Seq can't reach the database
+  analyzers: *closed        # API and demo -> analyzers
+  packages: *closed         # analyzers -> firewall
+  azure: *closed            # API -> azure
+  azure-out: *closed        # azure -> firewall
+  aws: *closed              # API -> aws
+  aws-out: *closed          # aws -> firewall
   backend:
-    internal: true          # database <-> intake and API only; no route out
-  viewers:                  # viewers -> API. Published on this computer only; without masquerading there is no way out
+    internal: true          # database <-> intake and API only; no route out. This computer has an address here, so you can look into the database from WSL
+  # A published port needs a network that isn't closed. Without masquerading there is no way out; 'dns' below closes looking up names, which Docker would still pass on.
+  viewers:                  # viewers -> API, on this computer only
     driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
-  front:                    # gatherers reach the intake's published port. It answers them, but without masquerading it has no way out itself
+  front:                    # gatherers reach the intake's published port. It answers them, but has no way out itself
     driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
-  builds:
-    internal: true          # intake, API and demo -> builder; no route out
-  analyzers:
-    internal: true          # API and demo -> analyzers; no route out
-  packages:
-    internal: true          # analyzers -> firewall; no route out
-  azure:
-    internal: true          # API -> azure; no route out
-  azure-out:
-    internal: true          # azure -> firewall; no route out
-  aws:
-    internal: true          # API -> aws; no route out
-  aws-out:
-    internal: true          # aws -> firewall; no route out
+  seq-port:                 # only Seq, for its port on this computer
+    driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
   internet: {}              # only for the firewall
-  logs:                     # intake, API, builder and log-sender -> Seq; Seq can't reach the database, and there is no way out
-    driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
 
 volumes:
   config: {}                # keys, secrets and settings; empty until setup fills it
@@ -83,6 +90,7 @@ volumes:
 services:
   # Turned off (DB_REPLICAS=0 in .env) when setup got another database: --provider Sqlite, SqlServer, or --postgres-connection-file.
   db:
+    <<: *limits
     # The major version stays fixed: a newer one can't open the data of an older one. To move, see 'A newer PostgreSQL' in docs/docker.md.
     image: postgres:19-alpine
     pull_policy: daily      # the newest 19.x
@@ -134,6 +142,7 @@ services:
       retries: 20
     restart: unless-stopped
     mem_limit: "${REKEY_DB_MEMORY:-2g}"
+    memswap_limit: "${REKEY_DB_MEMORY:-2g}"
     user: "70:70"             # the image's own user 'postgres'; setup gives it the volume
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -142,6 +151,7 @@ services:
 
   # Runs first and stops again: creates the deployment when there is none.
   setup:
+    <<: *limits
     image: ${REKEY_IMAGE:-rekey/intake:latest}
     pull_policy: ${REKEY_PULL_POLICY:-never}   # built here from source. For a published image, set both: its name, and missing
     build: { context: ., target: intake }
@@ -176,10 +186,12 @@ services:
     tmpfs: [/tmp]
     restart: "no"
     mem_limit: "${REKEY_MEMORY:-3g}"
+    memswap_limit: "${REKEY_MEMORY:-3g}"
 
   # PostgreSQL, Seq and Vector can't open a locked key file. This does it for them, into memory: a volume for each, that only that one reads. It has the encryption keys of
   # those files and no others, and no network. It keeps running, because after a restart of the computer the memory is empty.
   open-keys:
+    <<: *limits
     image: ${REKEY_IMAGE:-rekey/intake:latest}
     pull_policy: ${REKEY_PULL_POLICY:-never}
     build: { context: ., target: intake }
@@ -203,6 +215,7 @@ services:
       start_interval: 1s
     restart: unless-stopped
     mem_limit: 256m
+    memswap_limit: 256m
     user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -211,6 +224,7 @@ services:
 
   # Takes in bundles, over HTTPS from the private network. Nobody can read findings here.
   intake:
+    <<: *limits
     image: ${REKEY_IMAGE:-rekey/intake:latest}
     pull_policy: ${REKEY_PULL_POLICY:-never}
     build: { context: ., target: intake }
@@ -242,8 +256,10 @@ services:
       - { type: volume, source: config, target: /inbox, volume: { subpath: inbox, nocopy: true } }
       - { type: volume, source: config, target: /data, volume: { subpath: data, nocopy: true } }
     networks: [backend, front, logs, builds]
+    dns: "${REKEY_DNS:-}"     # it looks up the computers that send. Empty: what this computer uses. 127.0.0.1 turns it off
     restart: unless-stopped
     mem_limit: "${REKEY_MEMORY:-3g}"    # the most it may use, so nothing sent to it can take the whole computer down
+    memswap_limit: "${REKEY_MEMORY:-3g}"
     # Runs as the host user that owns these folders (setup writes the ids to .env): file secrets keep host permissions.
     user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
     read_only: true
@@ -254,6 +270,7 @@ services:
   # What the viewers ask for the findings, on this computer only: https://127.0.0.1:8546. It answers only a viewer with a config that setup or
   # 'rekey viewer-config' made. It has the database, with a login of its own, but not the keys that open bundles or stand for the intake.
   api:
+    <<: *limits
     image: ${REKEY_IMAGE:-rekey/intake:latest}
     pull_policy: ${REKEY_PULL_POLICY:-never}
     build: { context: ., target: intake }
@@ -297,8 +314,10 @@ services:
       analyzers: {}
       azure: {}
       aws: {}
+    dns: "${REKEY_DNS:-}"     # for "Look names up now" in the viewers
     restart: unless-stopped
     mem_limit: "${REKEY_MEMORY:-3g}"
+    memswap_limit: "${REKEY_MEMORY:-3g}"
     user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -308,6 +327,8 @@ services:
   # Compiles gatherers for the API: of what keeps running, the only container with the .NET SDK. It gets a config that is already signed and sends the finished program back. It has no
   # port on this computer, no way out, no database and none of the deployment's keys; of its secrets only those for Seq, and the key that others must send it. The first start waits for setup, which makes that key.
   builder:
+    <<: *limits
+    pids_limit: 1024          # compilers
     image: ${REKEY_BUILDER_IMAGE:-rekey/builder:latest}
     pull_policy: ${REKEY_PULL_POLICY:-never}
     build: { context: ., target: builder }
@@ -333,6 +354,7 @@ services:
       start_interval: 1s
     restart: unless-stopped
     mem_limit: "${REKEY_MEMORY:-3g}"    # about 500 MB while building
+    memswap_limit: "${REKEY_MEMORY:-3g}"
     user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -343,6 +365,7 @@ services:
   # else. What containers say to each other doesn't pass through here. 'docker compose logs firewall' shows what was let through (TCP_TUNNEL) and refused (TCP_DENIED).
   # It runs only with one of those three. The tag 'latest' of this image is an old version; this one gets updates.
   firewall:
+    <<: *limits
     scale: ${REKEY_FIREWALL_ON:-0}
     image: ubuntu/squid:7.2-26.04
     pull_policy: ${REKEY_FIREWALL_PULL:-never}         # docker-up.sh makes it daily when the firewall is needed, so nobody else downloads it
@@ -368,6 +391,7 @@ services:
       start_interval: 1s
     restart: unless-stopped
     mem_limit: 256m
+    memswap_limit: 256m
     user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -377,6 +401,7 @@ services:
   # Sends the logs of the firewall, 'analyzers', 'azure' and 'aws' to Seq: Vector, with docker/firewall/vector.yaml. It runs only with those, and with the Seq here. Each writes to a file
   # in memory and this only reads them. So none of them has a network with Seq or its key, and they go on when this one or Seq doesn't run.
   log-sender:
+    <<: *limits
     scale: ${REKEY_LOG_SENDER_ON:-0}
     image: timberio/vector:latest-distroless-static
     pull_policy: ${REKEY_FIREWALL_PULL:-never}
@@ -395,6 +420,7 @@ services:
     networks: [logs]
     restart: unless-stopped
     mem_limit: 256m
+    memswap_limit: 256m
     user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -405,6 +431,8 @@ services:
   # Nothing waits for it. It runs only when you start it with scripts/docker-up.sh --analyzers, which builds its image too.
   # Its only way out is the firewall. Of the deployment it has only the key that others must send it: no data, no database. Nothing outside reaches it.
   analyzers:
+    <<: *limits
+    pids_limit: 1024          # compilers
     scale: ${REKEY_ANALYZERS_ON:-0}
     image: ${REKEY_ANALYZERS_IMAGE:-rekey/analyzers:latest}
     pull_policy: ${REKEY_PULL_POLICY:-never}
@@ -434,6 +462,7 @@ services:
       start_interval: 1s
     restart: unless-stopped
     mem_limit: "${REKEY_MEMORY:-3g}"
+    memswap_limit: "${REKEY_MEMORY:-3g}"
     user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -445,6 +474,7 @@ services:
   # Nothing waits for it. It runs only when you start it with scripts/docker-up.sh --azure, which builds its image too.
   # Its only way out is the firewall. Of the deployment it has only the key that the API must send it: no data, no database. Only the API reaches it.
   azure:
+    <<: *limits
     scale: ${REKEY_AZURE_ON:-0}
     image: ${REKEY_AZURE_IMAGE:-rekey/azure:latest}
     pull_policy: ${REKEY_PULL_POLICY:-never}
@@ -470,6 +500,7 @@ services:
       start_interval: 1s
     restart: unless-stopped
     mem_limit: 1g
+    memswap_limit: 1g
     user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -481,6 +512,7 @@ services:
   # Nothing waits for it. It runs only when you start it with scripts/docker-up.sh --aws, which builds its image too.
   # Its only way out is the firewall. Of the deployment it has only the key that the API must send it: no data, no database. Only the API reaches it.
   aws:
+    <<: *limits
     scale: ${REKEY_AWS_ON:-0}
     image: ${REKEY_AWS_IMAGE:-rekey/aws:latest}
     pull_policy: ${REKEY_PULL_POLICY:-never}
@@ -506,6 +538,7 @@ services:
       start_interval: 1s
     restart: unless-stopped
     mem_limit: 1g
+    memswap_limit: 1g
     user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -514,6 +547,7 @@ services:
 
   # The last step of setup, once the builder runs: has it make the default gatherer when there is none. Nothing waits for this. Then it stops.
   setup-gatherer:
+    <<: *limits
     image: ${REKEY_IMAGE:-rekey/intake:latest}
     pull_policy: ${REKEY_PULL_POLICY:-never}
     build: { context: ., target: intake }
@@ -534,6 +568,7 @@ services:
     networks: [builds]
     restart: "no"
     mem_limit: "512m"
+    memswap_limit: "512m"
     user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -543,6 +578,7 @@ services:
   # The web viewer. All it has is its own viewer config; everything else it asks the API for.
   # Its link works once. For a new one: docker compose exec intake get-viewer
   web:
+    <<: *limits
     image: ${REKEY_IMAGE:-rekey/intake:latest}
     pull_policy: ${REKEY_PULL_POLICY:-never}
     build: { context: ., target: intake }
@@ -563,8 +599,10 @@ services:
       - { type: volume, source: config, target: /viewers/web.json, read_only: true, volume: { subpath: viewers/web.json, nocopy: true } }
       - { type: volume, source: config, target: /run/rekey, volume: { subpath: run, nocopy: true } }        # its link, for get-viewer
     networks: [viewers]
+    dns: 127.0.0.1            # nobody: it only needs the API, whose name Docker knows
     restart: unless-stopped
     mem_limit: "1g"
+    memswap_limit: "1g"
     user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -575,6 +613,7 @@ services:
   # Uploads and the viewer work without it. Turn it off with 'rekey setup --no-seq' (scripts/setup.sh <folder> --no-seq).
   # ACCEPT_EULA accepts Seq's license, https://datalust.co/doc/eula-current.pdf (the free one is for one user).
   seq:
+    <<: *limits
     image: datalust/seq:latest
     pull_policy: daily
     scale: ${SEQ_REPLICAS:-1}
@@ -591,12 +630,14 @@ services:
     ports:
       # Not Seq's usual 5341: a Seq installed on this computer uses that.
       - "127.0.0.1:${SEQ_PORT:-8545}:80"
+    dns: 127.0.0.1            # nobody: it has nothing to look up
     volumes:
       - open-seq:/run/secrets:ro
       - { type: volume, source: seqdata, target: /data, volume: { nocopy: true } }
-    networks: [logs]
+    networks: [logs, seq-port]
     restart: unless-stopped
     mem_limit: "${REKEY_SEQ_MEMORY:-2g}"
+    memswap_limit: "${REKEY_SEQ_MEMORY:-2g}"
     user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -608,6 +649,7 @@ services:
   # With Seq turned off it has nothing to do, and says so.
   # To change things in Seq, until the next 'up':  docker compose run --rm seq-key seq-key --login admin
   seq-key:
+    <<: *limits
     image: ${REKEY_IMAGE:-rekey/intake:latest}
     pull_policy: ${REKEY_PULL_POLICY:-never}
     build: { context: ., target: intake }
@@ -622,6 +664,7 @@ services:
     networks: [logs]
     restart: "no"
     mem_limit: "512m"
+    memswap_limit: "512m"
     user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -629,6 +672,7 @@ services:
     tmpfs: [/tmp]
 
   gatherer:
+    <<: *limits
     profiles: [gather]
     image: rekey/gatherer:latest
     pull_policy: never
@@ -645,6 +689,8 @@ services:
       - ${GATHER_OUT:-./outbox}:/out
     # Host networking: server names resolve as the host resolves them, and the intake URL is reached as from the host.
     network_mode: host
+    mem_limit: "${REKEY_MEMORY:-3g}"
+    memswap_limit: "${REKEY_MEMORY:-3g}"
     read_only: true
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
@@ -655,6 +701,7 @@ services:
   # On three made-up servers with made-up credentials: builds the Linux gatherer, scans, makes remediation scripts, runs them and scans again. 'up' never starts it.
   # It has no Compose profile and no 'build': 'down -v' leaves alone what is in a profile, and 'up' would build the image.
   demo:
+    <<: *limits
     scale: 0
     image: rekey/demo:latest                  # the intake image with python3, for the remediation scripts. The script builds and deletes it
     pull_policy: never
@@ -691,6 +738,7 @@ services:
     networks: [backend, logs, builds, analyzers]   # it reaches the intake through the database's network, so it has no way out
     restart: "no"
     mem_limit: "${REKEY_MEMORY:-3g}"
+    memswap_limit: "${REKEY_MEMORY:-3g}"
     user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -723,6 +771,7 @@ services:
 
   # The desktop viewer, in a window of this computer (WSL or a Linux desktop). scripts/desktop-wsl.sh opens it. It has only its viewer config, and asks the API.
   desktop:
+    <<: *limits
     scale: 0                    # 'up' never starts it, and 'down' closes it
     image: rekey/desktop:latest # the script builds it
     pull_policy: never
@@ -738,7 +787,10 @@ services:
       - /tmp/.X11-unix:/tmp/.X11-unix
       - ${HOME:-/tmp}:${HOME:-/tmp}
     networks: [viewers]
+    dns: 127.0.0.1
     restart: "no"
+    mem_limit: 2g
+    memswap_limit: 2g
     user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
     read_only: true
     security_opt: ["no-new-privileges:true"]

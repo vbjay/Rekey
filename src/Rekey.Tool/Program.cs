@@ -5,6 +5,8 @@ using Rekey.Core.Bundles;
 using Rekey.Store;
 using Rekey.Tool;
 
+Rekey.Core.CrashDumps.Off();
+
 // ------------------------------------------------------------------ shared options
 var dbOpt = new Option<string>("--db", "-d")
 {

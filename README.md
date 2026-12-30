@@ -116,7 +116,7 @@ scripts/docker-reset.sh              # Docker: deletes all of that again, keys a
 rekey setup --dir C:\rekey       # no Docker: then 'rekey serve --config C:\rekey\config\intake.json'
 ```
 
-`docker-up.sh` asks for `sudo` once and needs `cryptsetup` (`sudo apt install cryptsetup-bin`), for the [encrypted volumes](docs/docker.md#encrypted-volumes).
+`docker-up.sh` needs Docker 28 or newer, asks for `sudo` once and needs `cryptsetup` (`sudo apt install cryptsetup-bin`), for the [encrypted volumes](docs/docker.md#encrypted-volumes).
 Run it as yourself, not with `sudo`.
 
 The database is SQLite, or with Docker a PostgreSQL container that comes along. It can also be a PostgreSQL or SQL Server you already run: see [Choosing a database](docs/docker.md#choosing-a-database).

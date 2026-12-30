@@ -35,6 +35,8 @@ browse() { # name, address. Fails when no browser opened.
   fi
   echo "Couldn't open a browser for the $1. Open its link yourself." >&2; return 1
 }
+engine="$(docker version --format '{{.Server.Version}}')"
+if [ "${engine%%.*}" -lt 28 ]; then echo "error: this needs Docker 28 or newer, and here it is $engine. Older ones can't close the containers' networks to this computer." >&2; exit 1; fi
 . scripts/volume.sh
 . scripts/unlock.sh
 folder="${REKEY_DIR:-}"

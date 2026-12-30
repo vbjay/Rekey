@@ -12,6 +12,7 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        Rekey.Core.CrashDumps.Off();
         var configOpt = new Option<string?>("--config", "-c") { Description = "A viewer config: viewers/desktop.json of a deployment, or one made with 'rekey viewer-config'. Also REKEY_VIEWER_CONFIG. Default: desktop.json beside this program." };
         var root = new RootCommand("rekey-desktop: inspect credential findings and track rotation. 'rekey serve --gui desktop' opens it with the right config.") { configOpt };
 
