@@ -5,7 +5,6 @@ It only reads from Docker and the list of mounted disks. Docker doesn't know the
 container for a moment, which can't write to them and has no network (--no-sizes skips it). It leaves environment variables and other settings out, because those can hold secrets. The one it looks at is the address of a proxy, and only to find the container with that name.
 """
 import argparse
-import base64
 import glob
 import json
 import os
@@ -18,7 +17,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # For the networks: easy to tell apart, on a light and a dark page.
 COLORS = ["#3b82f6", "#ef4444", "#a855f7", "#f97316", "#16a34a", "#ec4899", "#65a30d", "#b4703a", "#7c8798", "#d946ef", "#0d9488", "#6d7cff"]
-IMAGES, FILES, MAKES, LEGEND = "#06b6d4", "#fbbf24", "#f8a5c2", "#94a3b8"  # lines that aren't of a network, so no network has a color like these
+IMAGES, FILES, MAKES, OPENS, LEGEND = "#06b6d4", "#fbbf24", "#f8a5c2", "#a3e635", "#94a3b8"  # lines that aren't of a network, so no network has a color like these
 SOLID, THICK, DASHED, DOTTED = "stroke-width:2px", "stroke-width:5px", "stroke-width:2px,stroke-dasharray:12 6", "stroke-width:3px,stroke-dasharray:3 4"
 
 # Which service of Rekey calls which, and for what. Docker doesn't know this. Keep it the same as the diagram in 'What runs' in docs/docker.md.
@@ -50,8 +49,9 @@ KEYS = [
     ("API certificate", "proves to viewers that this is the API", ["tls/api.pfx", "secrets/api_tls_password.txt"]),
     ("web viewer token", "lets the web viewer ask the API", ["viewers/web.json"]),
     ("desktop viewer token", "lets the desktop viewer ask the API", ["viewers/desktop.json"]),
-    ("database login", "reads and writes the database", ["secrets/db_connection.txt"]),
-    ("database password", "the same login, for PostgreSQL itself", ["secrets/postgres/password.txt"]),
+    ("database login", "the intake's, which makes the tables", ["secrets/db_connection.txt"]),
+    ("API's database login", "changes what is in the tables, and nothing else", ["secrets/api_db_connection.txt"]),
+    ("database password", "the same two logins, for PostgreSQL itself", ["secrets/postgres/password.txt", "secrets/postgres/api_password.txt"]),
     ("read-only database password", "for looking at the database yourself", ["secrets/postgres/viewer_password.txt"]),
     ("log key", "adds logs to Seq, and nothing else", ["secrets/seq/api_key.txt"]),
     ("Seq password", "for reading logs in Seq", ["secrets/seq/admin_password.txt"]),
@@ -62,10 +62,32 @@ KEYS = [
     ("aws key", "the same for the aws container", ["secrets/services/aws.txt"]),
 ]
 
-# A network socket (RJ45), for ports and for addresses in a network: two lights, the opening with its notch, and eight pins.
-SOCKET = "data:image/svg+xml;base64," + base64.b64encode(b"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 60">\
-<rect width="64" height="60" rx="6" fill="#cbd5e1"/><path d="M6 8h10" stroke="#2c5" stroke-width="5"/><path d="M48 8h10" stroke="#f90" stroke-width="5"/>\
-<path d="M8 14H56V44H44V49H39V54H25V49H20V44H8Z" fill="#123"/><path d="M14 20h38" stroke="#fb2" stroke-width="11" stroke-dasharray="2.5"/></svg>""").decode()
+def picture(shapes):
+    """Written like this and not in base64, because Mermaid only takes so much text and some are there many times."""
+    svg = f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 60' fill='none' stroke-width='5'>{shapes}</svg>"
+    return "data:image/svg+xml," + "".join({"<": "%3C", ">": "%3E", "'": "%27", "#": "%23"}.get(ch, ch) for ch in svg)
+
+
+# A network socket (RJ45), for ports and for addresses in a network: two lights, the opening with its notch, and its pins.
+SOCKET = picture("<path d='M0 0h64v60H0' fill='#ccd'/><path d='M6 8h10' stroke='#2c5'/><path d='M48 8h10' stroke='#f90'/>"
+                 "<path d='M8 14H56V44H44V54H20V44H8' fill='#123'/><path d='M14 20h38' stroke='#fb2' stroke-width='11' stroke-dasharray='2.5'/>")
+# A safe with a key on its door, for where keys are kept.
+SAFE = picture("<path d='M2 2h60v52h-8v6H44v-6H20v6H10v-6H2' fill='#678'/><path d='M9 9h46v38H9' fill='#123'/><path d='M30 28H50M39 28v9M47 28v9M16 28a7 7 0 1 0 14 0 7 7 0 1 0-14 0' stroke='#fb2'/>")
+
+# The looks of what is in a box. Mermaid leaves all of it out when it has a < or >, and reads '#abc;' as a character.
+CSS = """.nk{display:flex;align-items:center;gap:10px} .nk img{max-width:34px;margin:auto}
+.pk{display:flex;align-items:center;width:max-content} .pk div{flex:none}
+.pc,.po{max-width:330px;padding:12px;border:2px solid rgb(56,189,248);background:rgb(30,41,59)} .po{border-style:dashed;background:rgb(241,245,249);color:rgb(30,41,59)}
+.pl{width:30px;border-top:4px solid rgb(163,230,53)} .pm{border-color:rgb(248,165,194)}
+.ps{padding:10px;border:2px solid rgb(163,230,53);background:rgb(247,254,231);color:rgb(54,83,20);text-align:left;white-space:nowrap}
+.ps img{width:40px;margin:auto} .pn{text-align:center} .pw{width:900px;columns:2;white-space:normal}""".replace("\n", " ")
+
+
+def with_keys(name, text, lines, look="pc", link="pl", about="", wide=False):
+    """The text of a container with its own key store beside it. In one box, because Mermaid can't be told to put two beside each other."""
+    store = "<br/>".join(f"\N{KEY} {line}" for line in lines)
+    return (f"<div class='pk'><div class='{look}'>{text}</div><div class='{link}'></div><div class='ps'><div class='pn'><div style='width:40px;margin:auto'><img src='{SAFE}'/></div>"
+            f"<b>{name}-KeyStore</b>{about}</div>{f"<div class='pw'>{store}</div>" if wide else store}</div></div>")
 
 
 def socket(node, text, size=64):
@@ -74,7 +96,7 @@ def socket(node, text, size=64):
 
 def plugged_in(ip, lines):
     """The text of a container with its network socket beside it, and its address there below that."""
-    return (f"<div style='display:flex;align-items:center;gap:10px'><div><img src='{SOCKET}' style='max-width:34px;margin:auto'/>"
+    return (f"<div class='nk'><div><img src='{SOCKET}' style='max-width:34px;margin:auto'/>"
             f"{esc(ip) if ip else 'no address'}</div><div>{'<br/>'.join(lines)}</div></div>")
 
 
@@ -238,7 +260,7 @@ def kept_by(c):
 
 
 # Volumes in memory that 'open-keys' fills, and the key files in them.
-OPENED = {"open-db": ["secrets/postgres/password.txt", "secrets/postgres/viewer_password.txt"], "open-seq": ["secrets/seq/admin_password.txt"], "open-logs": ["secrets/seq/api_key.txt"]}
+OPENED = {"open-db": ["secrets/postgres/password.txt", "secrets/postgres/api_password.txt", "secrets/postgres/viewer_password.txt"], "open-seq": ["secrets/seq/admin_password.txt"], "open-logs": ["secrets/seq/api_key.txt"]}
 
 
 def unlocks(source):
@@ -249,6 +271,11 @@ def unlocks(source):
             return {name for line in f if line.split()[:1] == [who] for name in line.split()[1:]}
     except OSError:
         return None
+
+
+def handed(c):
+    """The volume in memory where 'open-keys' puts the opened keys of a container that can't open them itself. None for the others."""
+    return next((m["Name"] for m in c.get("Mounts") or [] if m["Type"] == "volume" and not m.get("RW") and (m.get("Name") or "").endswith(tuple("_" + name for name in OPENED))), None)
 
 
 def keys_of(c):
@@ -327,7 +354,8 @@ def about(network):
     """Its type, address range, and whether it has a way out: 'bridge, 172.18.0.0/16, internal'."""
     ranges = [r["Subnet"] for r in (network.get("IPAM") or {}).get("Config") or [] if r.get("Subnet")]
     no_nat = (network.get("Options") or {}).get("com.docker.network.bridge.enable_ip_masquerade") == "false"
-    return ", ".join([network["Driver"], *ranges, *(["internal"] if network["Internal"] else ["no NAT"] if no_nat else [])])
+    isolated = (network.get("Options") or {}).get("com.docker.network.bridge.gateway_mode_ipv4") == "isolated"
+    return ", ".join([network["Driver"], *ranges, *(["internal, isolated"] if isolated else ["internal"] if network["Internal"] else ["no NAT"] if no_nat else [])])
 
 
 def in_wsl():
@@ -350,6 +378,16 @@ def ports_of(c, networks):
             else:
                 found.add((f"{b['HostIp']}:{b['HostPort']}", "only on this address", port))
     return min(ways, key=lambda n: (-(joined[n].get("GwPriority") or 0), n)), sorted(found)  # like Docker chooses the default route
+
+
+def where_kept(containers, rekey):
+    """The volume or folder with the key files."""
+    for c in containers:
+        if label(c, "project") in rekey:
+            for m in c.get("Mounts") or []:
+                if m["Type"] == "volume" and (m.get("Name") or "").endswith("_config"):
+                    return f"the volume {m['Name']}"
+    return "the folder of this deployment"
 
 
 def is_intake(c):
@@ -377,7 +415,7 @@ def calls_of(containers, rekey):
 def draw(containers, volumes=True, direction="TD", rekey=(), finished=(), with_images=True, sizes=True, others=False):
     out = [
         # Without the margin the title of a box covers what is in it. And Mermaid 12 makes a dashed line solid where it hops over another.
-        '%%{init: {"flowchart": {"wrappingWidth": 330, "subGraphTitleMargin": {"top": 6, "bottom": 48}}, "elk": {"lineHops": false}}}%%',
+        '%%{init: {"themeCSS": "' + CSS + '", "flowchart": {"wrappingWidth": 330, "subGraphTitleMargin": {"top": 6, "bottom": 48}}, "elk": {"lineHops": false}}}%%',
         "flowchart " + direction,
         "  classDef container fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc;",
         "  classDef again fill:#f1f5f9,stroke:#38bdf8,stroke-dasharray:4 3,color:#1e293b;",
@@ -385,6 +423,7 @@ def draw(containers, volumes=True, direction="TD", rekey=(), finished=(), with_i
         f"  classDef image fill:#0e7490,stroke:{IMAGES},stroke-width:2px,color:#ffffff;",
         f"  classDef base fill:#cffafe,stroke:{IMAGES},stroke-width:1.5px,color:#164e63;",
         "  classDef internet fill:#fee2e2,stroke:#dc2626,stroke-width:3px,color:#7f1d1d;",
+        "  classDef pair fill:#0000,stroke:#94a3b8,color:#f8fafc;",
         "  classDef disk fill:#dcfce7,stroke:#16a34a,stroke-width:2px,color:#14532d;",
     ]
     if not containers:
@@ -444,8 +483,6 @@ def draw(containers, volumes=True, direction="TD", rekey=(), finished=(), with_i
                 if label(c, "project") in rekey and label(c, "service") in ROLES:
                     lines.insert(1, f"<b>{ROLES[label(c, 'service')]}</b>")
                 seen = drawn[i].keys() | {source for *who, source in passed if i in who}
-                if keys[i]:
-                    lines.append("\N{KEY} " + esc(", ".join(keys[i])))
                 lines += [f"{kind}: {esc(name)}" for kind, name, _ in sorted(kept[i].keys() - seen, key=str)]
                 for source, to in sorted(drawn[i].items(), key=str):  # one line, however many places it has in the container
                     if source not in nodes:
@@ -453,7 +490,10 @@ def draw(containers, volumes=True, direction="TD", rekey=(), finished=(), with_i
                         disks.setdefault(source[2], []).append(f'{nodes[source]}[("{source[0]}<br/>{esc(source[1])}{"<br/>" + volume_sizes[source[1]] if volume_sizes.get(source[1]) else ""}")]:::volume')
                     arrow = "<-.->" if any(write for _, write in to) else "-.->"  # from the volume, so it comes above who uses it
                     links.append((FILES, DASHED, f'  {nodes[source]} {arrow}|"{access(to)}"| n{n}c{i}'))
-            out.append(f'    n{n}c{i}["{plugged_in(ip, lines) if net else "<br/>".join(lines)}"]:::{"container" if main[i] == net else "again"}')
+            text, look = plugged_in(ip, lines) if net else "<br/>".join(lines), "container" if main[i] == net else "again"
+            if look == "container" and keys[i]:
+                text, look = with_keys(esc(name_of(c)), text, map(esc, keys[i]), about="<br/>in memory" * bool(handed(c))), "pair"
+            out.append(f'    n{n}c{i}["{text}"]:::{look}')
         with_lines = [i for i in members if main[i] == net and drawn[i]]
         out += [f"    n{n}c{i} ~~~ n{n}c{with_lines[0]}" for i in members if with_lines and main[i] != net and (i, net) not in linked]
         out.append("  end")
@@ -495,8 +535,9 @@ def draw(containers, volumes=True, direction="TD", rekey=(), finished=(), with_i
         out += [f'  subgraph here ["This computer{": Windows and WSL" if in_wsl() else ""}"]', *doors, "  end"]
     links += [(number[net], DOTTED, f'  n{number[net]}c{i} -.->|"{esc(what)}"| n{number[net]}c{j}') for i, net, j, what in calls]
     links += [(number[net], DOTTED, f'  n{number[net]}c{i} -.->|"goes out through"| n{number[net]}c{j}') for i, net, j in out_through]
-    links += [(FILES, DASHED, f'  n{number[main[i]]}c{i} -.->|"its keys, opened, in memory"| n{number[main[j]]}c{j}' if name.endswith(tuple(OPENED))
-               else f'  n{number[main[i]]}c{i} -.->|"logs, in memory"| n{number[main[j]]}c{j}' if label(containers[j], "service") == "log-sender"
+    links += [(MAKES, THICK, f'  n{number[main[i]]}c{i} ==>|"opens its keys, in memory"| n{number[main[j]]}c{j}') for i, j, (_, name, _) in passed if name.endswith(tuple(OPENED))]
+    passed = [p for p in passed if not p[2][1].endswith(tuple(OPENED))]
+    links += [(FILES, DASHED, f'  n{number[main[i]]}c{i} -.->|"logs, in memory"| n{number[main[j]]}c{j}' if label(containers[j], "service") == "log-sender"
                else f'  n{number[main[i]]}c{i} -.->|"{esc(name)}, in memory"| n{number[main[j]]}c{j}') for i, j, (_, name, _) in passed]
     links += [(number[net], DOTTED, f"  n{number[net]}c{j} -.-> n{number[main[j]]}c{j}") for j, net in sorted(serves) if main[j] != net]
     ends = [j for j in sorted({j for j, _ in serves}) if main[j] and not networks[main[j]]["Internal"]]
@@ -505,28 +546,26 @@ def draw(containers, volumes=True, direction="TD", rekey=(), finished=(), with_i
         links += [(number[main[j]], DOTTED, f"  n{number[main[j]]}c{j} -.->" + ('|"only allowed addresses"|' if label(containers[j], "project") in rekey else "") + " outside") for j in ends]
     held = [keys_of(c) if label(c, "project") in rekey else [] for c in finished]
     used = [(name, purpose) for name, purpose, _ in KEYS if any(name in has for has in keys + held)]
+    what_for = [f"<b>{esc(name)}</b>: {esc(purpose)}" for name, purpose in used]
     if finished:
         out.append('  subgraph finished ["Ran once and stopped"]')
         for k, c in enumerate(finished):
             ours, service, code = label(c, "project") in rekey, label(c, "service"), c["State"]["ExitCode"]
             makes = ours and service == "setup"
             lines = [f"<b>{esc(name_of(c))}</b>"] + [f"<i>{esc(c['Config']['Image'])}</i>"] * (not with_images) + [f"failed: exit code {code}"] * (code != 0)
+            text, look = "<br/>".join(lines + ["makes all keys, the first time"] * (makes and bool(used))), "again"
             if makes and used:
-                lines.append("makes all keys, the first time")
-                links.append((MAKES, THICK, f'  f{k} ==>|"makes"| keys'))
+                text, look = with_keys(esc(name_of(c)), text, what_for, "po", "pl pm", "<br/>all of them, in " + esc(where_kept([*containers, *finished], rekey)), len(used) > 6), "pair"
             elif held[k]:
-                lines.append("\N{KEY} " + esc(", ".join(held[k])))
-            out.append(f'    f{k}["{"<br/>".join(lines)}"]:::again')
+                text, look = with_keys(esc(name_of(c)), text, map(esc, held[k]), "po"), "pair"
+            out.append(f'    f{k}["{text}"]:::{look}')
             for i, other in enumerate(containers):  # what it did for one that runs
                 if ours and label(other, "project") == label(c, "project") and (did := CALLS.get(service, {}).get(label(other, "service"))):
                     net = next((net for net in joined[i] if net in (c["NetworkSettings"].get("Networks") or {})), main[i])
                     links.append((number[net], DOTTED, f'  f{k} -.->|"{esc(did)}"| n{number[net]}c{i}'))
         out.append("  end")
-    if used:
-        out.append('  subgraph keys ["Keys: each container names those that it can read"]')
-        for k in range(0, len(used), 5):
-            out.append(f'    k{k}["<div style=\'text-align:left\'>{"<br/>".join(f"\N{KEY} <b>{esc(name)}</b>: {esc(purpose)}" for name, purpose in used[k:k + 5])}</div>"]:::again')
-        out.append("  end")
+    if used and not any(label(c, "project") in rekey and label(c, "service") == "setup" for c in finished):
+        out.append(f"""  keys["<div style='text-align:left'>{"<br/>".join(f"{chr(0x1F511)} {line}" for line in what_for)}</div>"]:::again""")
 
     # The legend: only what this diagram has.
     out += ['  subgraph legend ["Legend"]', f'    lc["{plugged_in("address", ["<b>A container</b>", "with its details, in a network"])}"]:::container']
@@ -539,6 +578,12 @@ def draw(containers, volumes=True, direction="TD", rekey=(), finished=(), with_i
     if nodes:
         out.append('    lv[("A volume")]:::volume')
         links.append((FILES, DASHED, '  lv <-.->|"<b>Dashed</b>: files.<br/>One arrow: only reads them.<br/>Two arrows: writes them too"| lc'))
+    if used:
+        out.append(f'    lk["{with_keys("container", "<b>container</b>", ["The keys that it can open"], about="<br/>belongs to the container beside it")}"]:::pair')
+        out.append("    lc ~~~ lk")
+        if any(label(c, "service") == "open-keys" for c in containers):
+            out.append('    lw["A container that opens<br/>keys for another"]:::container')
+            links.append((MAKES, THICK, '  lw ==>|"<b>Thick, pink</b>:<br/>puts keys in its store"| lk'))
     if passed:
         out.append('    lm["<b>Another container</b>"]:::container')
         links.append((FILES, DASHED, '  lc -.->|"<b>Dashed</b>, between containers:<br/>passed on in memory"| lm'))
@@ -566,7 +611,10 @@ def draw(containers, volumes=True, direction="TD", rekey=(), finished=(), with_i
     out += [f"  style n{n} stroke:{color[n]},stroke-width:3px" for n in range(len(nets))]
     first = sum(" ~~~ " in line for line in out)  # Mermaid colors lines by their number, and counts the invisible ones too
     out += [line for *_, line in links]
-    return out + [f"  linkStyle {first + k} stroke:{color.get(which, which)},{look}" for k, (which, look, _) in enumerate(links)]  # a network, or a color
+    alike = {}  # one line for all that look the same, since Mermaid only takes so much text
+    for k, (which, look, _) in enumerate(links):  # a network, or a color
+        alike.setdefault(f"stroke:{color.get(which, which)},{look}", []).append(str(first + k))
+    return out + [f"  linkStyle {','.join(those)} {style}" for style, those in alike.items()]
 
 
 def main():
@@ -595,6 +643,7 @@ def main():
     text = "\n".join(lines)
     if len(text) > 50_000:  # more than Mermaid takes: without the pictures of sockets
         text = re.sub(r'(\w+)@\{ img: .*? label: "(.*)" \}', '\\1["\N{ELECTRIC PLUG} \\2"]:::again', text)
+        text = re.sub(f"<div [^>]*><img src='{re.escape(SAFE)}'/></div>", "\N{CLOSED LOCK WITH KEY}<br/>", text)
         text = re.sub(r"<img .*?/>", "\N{ELECTRIC PLUG}<br/>", text)
     print(text if args.plain else f"```mermaid\n{text}\n```")
 
