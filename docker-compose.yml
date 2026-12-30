@@ -97,7 +97,24 @@ services:
             exit 1
           fi
         done
-        until [ -s /run/secrets/password.txt ]; do sleep 1; done   # after a restart of the computer 'open-keys' may be later
+        set -e
+        for f in password.txt api_password.txt viewer_password.txt; do until [ -s /run/secrets/$$f ]; do sleep 1; done; done   # after a restart of the computer 'open-keys' may be later
+        # Runs once, in a new database. 'postgres', which may do everything, gets no password, so it can't sign in over the network.
+        cat > /docker-entrypoint-initdb.d/logins.sql <<'SQL'
+        \set intake `cat /run/secrets/password.txt`
+        \set api `cat /run/secrets/api_password.txt`
+        \set viewer `cat /run/secrets/viewer_password.txt`
+        CREATE ROLE rekey LOGIN PASSWORD :'intake';
+        CREATE ROLE api LOGIN PASSWORD :'api';
+        CREATE ROLE viewer LOGIN PASSWORD :'viewer';
+        ALTER ROLE viewer SET default_transaction_read_only = on;
+        ALTER ROLE viewer SET idle_in_transaction_session_timeout = '10min';
+        ALTER DATABASE rekey OWNER TO rekey;
+        REVOKE ALL ON DATABASE rekey, postgres, template1 FROM PUBLIC;
+        GRANT CONNECT ON DATABASE rekey TO api, viewer;
+        ALTER ROLE postgres PASSWORD NULL;
+        SQL
+        export POSTGRES_PASSWORD="$$(head -c 32 /dev/urandom | base64)"   # the image wants one; the last line above takes it away
         exec docker-entrypoint.sh postgres
     scale: ${DB_REPLICAS:-1}
     depends_on:
@@ -105,8 +122,7 @@ services:
       open-keys: { condition: service_healthy }                # and this opens it
     environment:
       POSTGRES_DB: rekey
-      POSTGRES_USER: rekey
-      POSTGRES_PASSWORD_FILE: /run/secrets/password.txt
+      POSTGRES_USER: postgres      # the others: 'rekey' for the intake, which makes the tables, 'api', which can only change what is in them, and 'viewer', which reads
     volumes:
       - open-db:/run/secrets:ro
       - pgdata:/var/lib/postgresql
@@ -118,6 +134,11 @@ services:
       retries: 20
     restart: unless-stopped
     mem_limit: "${REKEY_DB_MEMORY:-2g}"
+    user: "70:70"             # the image's own user 'postgres'; setup gives it the volume
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    tmpfs: [/tmp, "/var/run/postgresql:uid=70,gid=70", "/docker-entrypoint-initdb.d:uid=70,gid=70,mode=700"]
 
   # Runs first and stops again: creates the deployment when there is none.
   setup:
@@ -144,7 +165,7 @@ services:
     volumes:
       - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}${REKEY_UNLOCK:+/key}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }   # the unlock key, in memory. Empty when the keys are not locked (scripts/unlock.sh). The others get a list with only the keys of the files they need (scripts/seal.sh)
       - { type: volume, source: config, target: /deploy, volume: { nocopy: true } }
-      - pgdata:/pgdata:ro       # only to see whether there is a database from an earlier setup
+      - pgdata:/pgdata          # to see whether there is a database from an earlier setup, and to hand it to PostgreSQL's user
       - seqdata:/seqdata        # only to hand it to REKEY_UID
     network_mode: none
     user: "0:0"               # Docker makes missing folders as root; this hands them to REKEY_UID
@@ -231,7 +252,7 @@ services:
     tmpfs: [/tmp, /run/secrets/seq-admin, "/run/secrets/services:mode=755"]   # these hide the key that manages Seq, and those of containers it has nothing to ask
 
   # What the viewers ask for the findings, on this computer only: https://127.0.0.1:8546. It answers only a viewer with a config that setup or
-  # 'rekey viewer-config' made. It has the database, but not the keys that open bundles or stand for the intake.
+  # 'rekey viewer-config' made. It has the database, with a login of its own, but not the keys that open bundles or stand for the intake.
   api:
     image: ${REKEY_IMAGE:-rekey/intake:latest}
     pull_policy: ${REKEY_PULL_POLICY:-never}
@@ -255,7 +276,7 @@ services:
     volumes:
       - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}${REKEY_UNLOCK:+/api}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
       - { type: volume, source: config, target: /run/secrets/db_key.txt, read_only: true, volume: { subpath: secrets/db_key.txt, nocopy: true } }
-      - { type: volume, source: config, target: /run/secrets/db_connection.txt, read_only: true, volume: { subpath: secrets/db_connection.txt, nocopy: true } }
+      - { type: volume, source: config, target: /run/secrets/api_db_connection.txt, read_only: true, volume: { subpath: secrets/api_db_connection.txt, nocopy: true } }
       - { type: volume, source: config, target: /run/secrets/api_tls_password.txt, read_only: true, volume: { subpath: secrets/api_tls_password.txt, nocopy: true } }
       - { type: volume, source: config, target: /run/secrets/services, read_only: true, volume: { subpath: secrets/services, nocopy: true } }   # what builder, analyzers, azure and aws ask for
       - { type: volume, source: config, target: /run/secrets/seq, read_only: true, volume: { subpath: secrets/seq, nocopy: true } }

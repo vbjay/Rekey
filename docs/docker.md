@@ -766,7 +766,7 @@ docker compose exec db cat /run/secrets/viewer_password.txt
 * **The database has no port on this computer.** Only WSL or Linux itself reaches the address of its container. So in VS Code, connect from a WSL window (**WSL: Connect to WSL**). From Windows, or with Docker Desktop, it can't be reached.
 * The address can change when the containers start again. `get-viewer` shows the new one.
 * Without another program: `docker compose exec db psql -U viewer rekey`
-* The intake makes this login each time it starts, and only in the PostgreSQL that runs here, never on a server of yours.
+* The database makes this login when it is new, and the intake sets what it may read each time it starts. Rekey does this only in the PostgreSQL that runs here, never on a server of yours.
 
 ## Logs and traces
 
@@ -1036,15 +1036,15 @@ Each key file in `rekey_config` is encrypted with a key of its own, made from th
 
 | Container | Can open |
 | --- | --- |
-| `intake` | database key and login, the password of the key that opens bundles, its certificate's password, the key that signs gatherer configs, the list of upload tokens, the builder's key, the log key, and for `get-viewer` the two passwords that only read |
-| `api` | database key and login, its certificate's password, the key that signs gatherer configs, the list of upload tokens, the keys of `builder`, `analyzers`, `azure` and `aws`, the log key |
+| `intake` | database key and its own login, the password of the key that opens bundles, its certificate's password, the key that signs gatherer configs, the list of upload tokens, the builder's key, the log key, and for `get-viewer` Seq's password, which only reads |
+| `api` | database key and its own login, its certificate's password, the key that signs gatherer configs, the list of upload tokens, the keys of `builder`, `analyzers`, `azure` and `aws`, the log key |
 | `builder` | its own key, the log key |
 | `analyzers`, `azure`, `aws` | its own key |
 | `web`, `desktop` | its own viewer config |
 | `setup-gatherer` | the key that signs gatherer configs, the builder's key |
 | `seq-key` | the log key, Seq's password, the key that manages Seq |
-| `open-keys` | the two passwords of PostgreSQL, Seq's password, the log key |
-| `demo`, while it runs | database key and login, the key that signs gatherer configs, the list of upload tokens, the keys of `builder` and `analyzers`, the log key |
+| `open-keys` | the three passwords of PostgreSQL, Seq's password, the log key |
+| `demo`, while it runs | database key and the intake's login, the key that signs gatherer configs, the list of upload tokens, the keys of `builder` and `analyzers`, the log key |
 | `db`, `seq`, `log-sender`, `firewall`, `gatherer` | nothing |
 
 * The list is in `scripts/seal.sh`. The disk's service makes the encryption keys from it when the computer starts, in `/run/rekey-unlock-rekey`, in memory. They can't be turned back into the unlock key.
@@ -1131,7 +1131,7 @@ With `docker run`: `docker rm -f rekey && docker volume rm rekey`.
 * The intake, the API, the builder, the analyzers container, the viewers, Seq and the gatherer run with a read-only disk, without extra rights, and can't gain any. All but the gatherer and `setup` run as your user, not root.
 * `setup` runs as root because Docker makes volumes and missing folders as root. It has no network, and hands what it makes to your user.
 * Only the intake can be reached from other computers, and it only takes in bundles. The web viewer, the API and Seq are published on 127.0.0.1 only. PostgreSQL isn't published at all.
-* The viewers' containers have their own viewer config and nothing else: no database password, no keys. The API has the database, but not the key that opens bundles, nor the intake's certificate.
+* The viewers' containers have their own viewer config and nothing else: no database password, no keys. The API has the database, with a login that can only change what is in the tables, but not the key that opens bundles, nor the intake's certificate.
 * Every key file is encrypted with a key of its own, and a container has only the encryption keys of [the files it needs](#who-can-open-which-key). Seeing another file is not enough to read it.
 * Seq, PostgreSQL and Vector don't see the volume with the keys. `open-keys` gives each only its own password or key, in memory.
 * `builder`, `analyzers`, `azure` and `aws` each answer only who has their key, so a container that ends up on their network can't use them. Setup makes a key for each, in `secrets/services`. The API has all four, the intake only the builder's, and none of the four has another's. A request without the right key is refused and logged. This doesn't stop someone with Docker access, who can take the keys from a running container.
@@ -1141,7 +1141,7 @@ With `docker run`: `docker rm -f rekey && docker volume rm rekey`.
 * `firewall` is the only container with a normal way out. [It lets through](#the-firewall) a few named servers for each of those three, and refuses the rest. It has no port on this computer, no volume and no key, and mounts only its rules, read-only, and the file in memory for its log. `log-sender`, which reads that file, has no way out. Of the deployment it has only the key that can add logs to Seq. The API has no way out, so it can't contact a vault itself.
 * The intake answers computers on your network, and has no route out itself. Nor have the API, the viewers, the builder, Seq and the database. To use a database or Seq on another computer, the intake (network `front`) and the API (network `viewers`) need one: set `com.docker.network.bridge.enable_ip_masquerade: "true"` under `driver_opts` of both networks in a `docker-compose.override.yml`. That opens the internet to them too, so limit it in your firewall.
 * The .NET SDK is only in the builder and the analyzers container, so someone who gets into the intake or the API finds no compiler there.
-* The database has no way out to other computers, and Seq can't reach the database.
+* The database has no way out to other computers, and Seq can't reach the database. It runs like the others, with a user of its own and a read-only disk apart from its data. PostgreSQL's `postgres` user, which may do everything, can't sign in over the network. The intake's login owns the tables, the API's can only change what is in them, and neither can run a program or read a file on the server.
 * Passwords and keys are files, not variables, so `docker inspect` doesn't show them.
 
 Anyone in the `docker` group can do whatever root can on this computer, including reading that volume and the unlock key while it runs. The [security plan](security-plan.md) covers the rest.

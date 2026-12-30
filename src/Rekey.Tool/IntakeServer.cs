@@ -68,7 +68,7 @@ internal static class IntakeServer
     /// <summary>'rekey api': only the API, as in Docker, where each part has its own container and gets only the keys it needs.</summary>
     public static async Task<int> RunApiAsync(IntakeConfig cfg, IPAddress bind, Deployment deployment, Func<string, string> readSecretFile, CancellationToken ct)
     {
-        var (dbKey, dbTarget) = (readSecretFile(cfg.DatabaseKeyFile), DatabaseTarget.Read(cfg.Database));
+        var (dbKey, dbTarget) = (readSecretFile(cfg.DatabaseKeyFile), DatabaseTarget.Read(cfg.ApiDatabase ?? cfg.Database));
         var secrets = new KnownSecrets().Add(dbKey);
         if (cfg.Provider != StoreProvider.Sqlite) secrets.AddConnectionString(dbTarget);
         using var certificate = ApiCertificateOf(cfg, readSecretFile, secrets);
@@ -150,12 +150,7 @@ internal static class IntakeServer
         if (cfg.Provider != StoreProvider.Sqlite) secrets.AddConnectionString(dbTarget);
         await using var log = SeqLogs.Create("rekey", secrets, cfg.SeqUrl, () => cfg.SeqApiKeyFile is { } f ? readSecretFile(f) : null, level: cfg.LogLevel, consoleLevel: cfg.ConsoleLogLevel);
         using var spans = WebSpans.Listen(log);
-        if (ViewerLink.DatabasePassword() is { } readerPassword && DatabaseLogin.IsOwn(cfg.Provider, dbTarget))
-        {
-            secrets.Add(readerPassword);
-            try { DatabaseLogin.Ensure(dbTarget, readerPassword); }
-            catch (Npgsql.NpgsqlException ex) { log.Warning("The read-only login to the database could not be made: {Error}", ex.Message); } // only for looking around
-        }
+        if (DatabaseLogin.IsOwn(cfg.Provider, dbTarget)) DatabaseLogin.Grant(dbTarget);
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.Logging.AddSerilog(log);

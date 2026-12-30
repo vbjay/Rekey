@@ -12,6 +12,8 @@ public sealed record IntakeConfig
     public StoreProvider Provider { get; init; } = StoreProvider.Sqlite;
     /// <summary>File path (SQLite) or connection string; "file:" and "env:" prefixes as on the command line.</summary>
     public required string Database { get; init; }
+    /// <summary>The same database with the login of the API, when that runs by itself. Null: <see cref="Database"/>.</summary>
+    public string? ApiDatabase { get; init; }
     public required string DatabaseKeyFile { get; init; }
     public required string PrivateKey { get; init; }
     public required string PrivateKeyPasswordFile { get; init; }

@@ -27,6 +27,10 @@ lock() { dotnet /app/rekey.dll lock --dir "$d" ${REKEY_LOCK_NEW:+--new} "$@"; ha
 setup() { dotnet /app/rekey.dll setup --dir "$d" --mode docker "$@"; }
 
 if [ -d /seqdata ] && [ "$(stat -c %u /seqdata)" != "$uid" ]; then chown -R "$uid:$gid" /seqdata; fi # Seq isn't root and owns its data
+if [ -f "$info" ] && [ "${DB_REPLICAS:-0}" = 1 ] && [ ! -f "$d/secrets/postgres/api_password.txt" ]; then
+  die "the database in Docker was set up by an earlier version of Rekey, without a login for each container. Start over: 'docker compose down -v' deletes the deployment, then run scripts/docker-up.sh."
+fi
+if [ -d /pgdata ] && [ "$(stat -c %u /pgdata)" != 70 ]; then chown -R 70:70 /pgdata; fi # nor is PostgreSQL
 
 # New keys can't read an earlier database, and its password is another one. Never touch it: say so.
 if [ ! -f "$info" ] && [ ! -f "$d/secrets/postgres/password.txt" ] && [ "${DB_REPLICAS:-1}" = 1 ] && [ -d /pgdata ] && [ -n "$(ls -A /pgdata)" ]; then
@@ -48,7 +52,7 @@ if [ -f "$info" ]; then
   port="$(sed -n 's/^ *"port": *\([0-9][0-9]*\).*/\1/p' "$info")"
   [ "$port" = "$INTAKE_PORT" ] || die "$here was set up for port $port, not $INTAKE_PORT. $fix"
   # A folder has its own compose file, which can be from an earlier version.
-  if ! grep -q '^ *"seq": *"' "$info" || [ "${REKEY_IN_VOLUME:-}" != 1 ] && ! grep -qs '^ *- \./secrets:/run/secrets:ro' "$d/docker-compose.yml" || [ ! -d "$d/secrets/seq-admin" ] || [ ! -d "$d/secrets/services" ] || { [ "${DB_REPLICAS:-0}" = 1 ] && [ ! -f "$d/secrets/postgres/viewer_password.txt" ]; }; then
+  if ! grep -q '^ *"seq": *"' "$info" || [ "${REKEY_IN_VOLUME:-}" != 1 ] && ! grep -qs '^ *- \./secrets:/run/secrets:ro' "$d/docker-compose.yml" || [ ! -d "$d/secrets/seq-admin" ] || [ ! -d "$d/secrets/services" ] || [ ! -f "$d/secrets/api_db_connection.txt" ]; then
     echo "Bringing the deployment in $here up to date. Its ports, database, addresses and tokens stay."
     trap hand_over EXIT
     setup --no-gatherer

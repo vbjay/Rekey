@@ -218,6 +218,12 @@ internal static class Setup
         // Also when the connection was kept from before.
         var ownPostgres = o.Mode == "docker" && DatabaseLogin.IsOwn(provider, dbConnection);
         if (ownPostgres) { PostgresPassword(); PostgresPassword(DatabaseLogin.PasswordFile); }
+        if (o.Mode == "docker") // the API has its own container there, and with our own PostgreSQL its own login
+        {
+            File.WriteAllText(d.Secret("api_db_connection"), !ownPostgres ? dbConnection
+                : new Npgsql.NpgsqlConnectionStringBuilder(dbConnection) { Username = DatabaseLogin.ApiUser, Password = PostgresPassword(DatabaseLogin.ApiPasswordFile) }.ToString());
+            Restrict(d.Secret("api_db_connection"));
+        }
 
         // Bundle key pair.
         string keyId;
@@ -261,6 +267,7 @@ internal static class Setup
         {
             Provider = provider,
             Database = "file:" + P("/run/secrets/db_connection.txt", d.Secret("db_connection")),
+            ApiDatabase = o.Mode == "docker" ? "file:/run/secrets/api_db_connection.txt" : null,
             DatabaseKeyFile = P("/run/secrets/db_key.txt", d.Secret("db_key")),
             PrivateKey = P("/keys/rekey.key.pem", d.PrivateKey),
             PrivateKeyPasswordFile = P("/run/secrets/key_password.txt", d.Secret("key_password")),
@@ -278,7 +285,7 @@ internal static class Setup
         // Everything setup doesn't decide (size limit, automatic linking, ...) stays as it was.
         var saved = before is null ? fresh : before with
         {
-            Provider = fresh.Provider, Database = fresh.Database, DatabaseKeyFile = fresh.DatabaseKeyFile, PrivateKey = fresh.PrivateKey,
+            Provider = fresh.Provider, Database = fresh.Database, ApiDatabase = fresh.ApiDatabase, DatabaseKeyFile = fresh.DatabaseKeyFile, PrivateKey = fresh.PrivateKey,
             PrivateKeyPasswordFile = fresh.PrivateKeyPasswordFile, PublicKey = fresh.PublicKey, Inbox = fresh.Inbox, Port = fresh.Port, GuiPort = fresh.GuiPort, ApiPort = fresh.ApiPort, ApiLocalPort = fresh.ApiLocalPort,
             ApiCertificate = fresh.ApiCertificate, ApiCertificatePasswordFile = fresh.ApiCertificatePasswordFile,
             TlsCertificate = fresh.TlsCertificate, TlsCertificatePasswordFile = fresh.TlsCertificatePasswordFile, UploadTokensFile = fresh.UploadTokensFile,

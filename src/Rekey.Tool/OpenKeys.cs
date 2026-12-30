@@ -12,6 +12,7 @@ internal static class OpenKeys
     internal static readonly IReadOnlyList<(string For, string File, string Name)> Files =
     [
         ("db", "postgres/password.txt", "password.txt"),
+        ("db", "postgres/" + DatabaseLogin.ApiPasswordFile, DatabaseLogin.ApiPasswordFile),
         ("db", "postgres/" + DatabaseLogin.PasswordFile, DatabaseLogin.PasswordFile),
         ("seq", "seq/admin_password.txt", "admin_password.txt"),
         ("logs", "seq/api_key.txt", "api_key.txt"),
@@ -23,7 +24,10 @@ internal static class OpenKeys
         foreach (var (who, file, name) in Files)
         {
             var from = Path.Combine(secrets, file);
-            if (File.Exists(from)) LockedFile.Write(Path.Combine(to, who, name), LockedFile.Read(from, keyFile));
+            if (!File.Exists(from)) continue;
+            LockedFile.Write(Path.Combine(to, who, name), LockedFile.Read(from, keyFile));
+            // PostgreSQL has a user of its own. No other container sees this volume.
+            if (who == "db" && !OperatingSystem.IsWindows()) File.SetUnixFileMode(Path.Combine(to, who, name), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
         }
         Console.WriteLine("The keys for PostgreSQL, Seq and Vector are ready, in memory.");
     }
