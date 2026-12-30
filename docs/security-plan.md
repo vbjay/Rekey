@@ -128,6 +128,7 @@ At the intake:
 | Item | Protection | Where |
 | --- | --- | --- |
 | Bundle private key | RSA-4096, PKCS#8, AES-256, PBKDF2-SHA256 with 600,000 rounds | `keys/rekey.key.pem` |
+| All keys in Docker | Each file is encrypted once more, with a key of its own made from the [unlock key](docker.md#encrypted-volumes). A container has only the encryption keys of the files it needs | [who can open which](docker.md#who-can-open-which-key) |
 | Config signing key | ECDSA P-256, readable by its owner only | `keys/config-signing.key.pem` |
 | Database key | From a file, `REKEY_DB_KEY` or a prompt; never on a command line | `secrets/db_key.txt` |
 | Data key | Random 256-bit key wrapped under the database key; `rekey reset-db-key` wraps it again | `meta` table |
@@ -173,7 +174,9 @@ With Docker, `scripts/docker-up.sh` puts all volumes of a new deployment on an e
 
 It doesn't protect the **running computer**. The disk has to be open for the containers to work, with the key in memory, so root, Docker access or your Windows account can read it. A Linux computer without a TPM keeps what unseals the key on its own disk, so encrypt that disk as well.
 
-Backups of single volumes are made while the disk is open, so they aren't encrypted by it. The two files that open the hashes and the bundles, `db_key.txt` and `key_password.txt`, are therefore locked a second time with the same key; host names, logins and paths in such a backup can be read.
+Backups of single volumes are made while the disk is open, so they aren't encrypted by it. Every key file is therefore encrypted a second time, each with a key of its own made from the unlock key; host names, logins and paths in such a backup can be read, and so can the upload tokens in `gatherers/`.
+
+Those separate keys also limit a container that is taken over: it has the encryption keys of the files it needs and no others, so the rest of the volume stays closed to it. Only `setup` gets the unlock key. This doesn't protect against root or Docker access on the running computer, where every key can be taken from memory.
 
 Not encrypted this way: deployments in a folder, plain `docker run`, and volumes that `docker compose up` made without the script. [Encrypted volumes](docker.md#encrypted-volumes) has a diagram, and what `down -v` deletes.
 

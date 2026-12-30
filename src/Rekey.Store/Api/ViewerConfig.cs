@@ -20,7 +20,7 @@ public sealed record ViewerConfig
     public static ViewerConfig Load(string path)
     {
         ViewerConfig? c = null;
-        try { c = JsonSerializer.Deserialize<ViewerConfig>(File.ReadAllText(path), IntakeConfig.Json); }
+        try { c = JsonSerializer.Deserialize<ViewerConfig>(LockedFile.Read(path), IntakeConfig.Json); }
         catch (JsonException) { }
         if (c is null || string.IsNullOrWhiteSpace(c.Token) || string.IsNullOrWhiteSpace(c.ApiUrl))
             throw new InvalidDataException($"{path} isn't a viewer config. Use viewers/desktop.json of the deployment, or make one with 'rekey viewer-config'.");

@@ -76,7 +76,7 @@ public static class SeqLogs
     {
         var cfg = IntakeConfig.Load(configPath);
         return Create(program, secrets, IntakeConfigHost.InContainer ? cfg.SeqUrl : cfg.SeqLocalUrl ?? cfg.SeqUrl,
-            () => cfg.SeqApiKeyFile is { } f ? File.ReadAllText(IntakeConfigHost.MapPath(configPath, f)).Trim() : null, level: cfg.LogLevel, consoleLevel: Serilog.Events.LogEventLevel.Error, part: part);
+            () => cfg.SeqApiKeyFile is { } f ? LockedFile.Read(IntakeConfigHost.MapPath(configPath, f)) : null, level: cfg.LogLevel, consoleLevel: Serilog.Events.LogEventLevel.Error, part: part);
     }
 
     public static void CheckUrl(string url)

@@ -106,14 +106,9 @@ public sealed record UploadToken
     public static string NewToken() => "crt_" + Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     public static List<UploadToken> Load(string path) =>
-        File.Exists(path) ? JsonSerializer.Deserialize<List<UploadToken>>(File.ReadAllText(path), IntakeConfig.Json) ?? [] : [];
+        File.Exists(path) ? JsonSerializer.Deserialize<List<UploadToken>>(LockedFile.Read(path), IntakeConfig.Json) ?? [] : [];
 
-    public static void Save(string path, List<UploadToken> tokens)
-    {
-        var tmp = path + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(tokens, IntakeConfig.Json));
-        File.Move(tmp, path, overwrite: true);
-    }
+    public static void Save(string path, List<UploadToken> tokens) => LockedFile.Write(path, JsonSerializer.Serialize(tokens, IntakeConfig.Json));
 
     /// <summary>Returns the live token matching <paramref name="presented"/>, or null.</summary>
     public static UploadToken? Match(IEnumerable<UploadToken> tokens, string presented)

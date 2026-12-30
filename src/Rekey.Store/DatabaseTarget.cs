@@ -10,7 +10,7 @@ public static class DatabaseTarget
     public static string Read(string setting, Func<string, string>? mapPath = null)
     {
         if (setting.StartsWith("file:", StringComparison.Ordinal))
-            return File.ReadAllText(mapPath is null ? setting[5..] : mapPath(setting[5..])).Trim();
+            return LockedFile.Read(mapPath is null ? setting[5..] : mapPath(setting[5..]));
         if (!setting.StartsWith("env:", StringComparison.Ordinal)) return setting;
         // Never carry on with an empty name: SQLite would open a temporary database and lose what is stored in it.
         return Environment.GetEnvironmentVariable(setting[4..]) is { Length: > 0 } value ? value

@@ -711,7 +711,7 @@ root.Subcommands.Add(apiHelp);
 
 var viewerConfig = new Command("viewer-config", "Make a config for one more viewer: the API's address, its certificate and a new API token. With it a viewer opens every finding.") { dirOpt };
 var vcName = new Option<string>("--name", "-n") { Description = "Label for this config and its token: a person or computer.", Required = true };
-var vcOut = new Option<string?>("--out", "-o") { Description = "Output file. Default: viewers/<name>.json in the deployment." };
+var vcOut = new Option<string?>("--out", "-o") { Description = "Output file, or - to show it. Default: viewers/<name>.json in the deployment." };
 viewerConfig.Options.Add(vcName); viewerConfig.Options.Add(vcOut);
 viewerConfig.SetAction(p => Viewers.Add(p.GetValue(dirOpt)!, p.GetValue(vcName)!, p.GetValue(vcOut)));
 root.Subcommands.Add(viewerConfig);
@@ -750,17 +750,24 @@ seqKey.Options.Add(seqLogin);
 seqKey.SetAction((p, ct) => SeqKey.RunAsync(p.GetValue(seqConfig)!, p.GetValue(seqPassword)!, p.GetValue(seqManagement)!, p.GetValue(seqLogin) == "admin", ct));
 root.Subcommands.Add(seqKey);
 
-var lockKeys = new Command("lock", "Used by docker compose: locks the files that open the findings and the bundles with this computer's unlock key.") { Hidden = true };
+var lockKeys = new Command("lock", "Used by docker compose: locks every key of the deployment, each with an encryption key of its own, made from this computer's unlock key.") { Hidden = true };
 var lockFirst = new Option<bool>("--new") { Description = "Also when nothing is locked yet." };
-lockKeys.Options.Add(dirOpt); lockKeys.Options.Add(lockFirst);
+var lockOwnDb = new Option<bool>("--own-database") { Description = "Fail when the deployment uses another database than the one in Docker." };
+lockKeys.Options.Add(dirOpt); lockKeys.Options.Add(lockFirst); lockKeys.Options.Add(lockOwnDb);
 lockKeys.SetAction(p =>
 {
     var d = Setup.Existing(p.GetValue(dirOpt)!);
-    var (changed, locked) = LockedFile.Lock([d.Secret("db_key"), d.Secret("key_password")], p.GetValue(lockFirst));
+    var (changed, locked) = LockedFile.Lock([.. d.KeyFiles], p.GetValue(lockFirst));
+    if (p.GetValue(lockOwnDb) && !DatabaseLogin.IsOwn(IntakeConfig.Load(d.IntakeConfig).Provider, LockedFile.Read(d.Secret("db_connection"))))
+        throw new InvalidOperationException("This deployment was set up with another database than the bundled PostgreSQL.");
     if (locked) Console.WriteLine(changed > 0 ? "The keys are now locked to this computer." : "The keys are locked, and this computer can open them.");
     return 0;
 });
 root.Subcommands.Add(lockKeys);
+
+var openFor = new Command("open-keys", "Used by docker compose: writes the keys that PostgreSQL, Seq and Vector need into memory, since those programs can't open a locked file.") { Hidden = true };
+openFor.SetAction(_ => { OpenKeys.Run(); return 0; });
+root.Subcommands.Add(openFor);
 
 var gcfg = new Command("gatherer-config", "Make a gatherer.json: public key, intake URL, pinned intake certificate and a new upload-only token.");
 var gName = new Option<string>("--name", "-n") { Description = "Label for this config and its token (engagement, batch, site...).", DefaultValueFactory = _ => "default" };

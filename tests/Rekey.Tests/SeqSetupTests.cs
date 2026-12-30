@@ -265,7 +265,8 @@ public class SeqSetupTests
         var sender = Assert.Single(services, s => s.Contains("\n  log-sender:\n"));
         Assert.Contains("networks: [logs]", sender);
         Assert.Contains("log-firewall:/logs/firewall:ro", sender);
-        Assert.Contains("secrets/seq/api_key.txt", Assert.Single(sender.Split('\n'), l => l.Contains("source: config"))); // not Seq's password
+        Assert.DoesNotContain("source: config", sender);
+        Assert.Contains("open-logs:/run/secrets/seq:ro", sender); // only the key that adds logs, not Seq's password
         // Its entries are what the filter in Seq looks for.
         Assert.Contains($".Part = \"{Rekey.Core.Logging.Parts.Firewall}\"", File.ReadAllText(Path.Combine(root, "docker", "firewall", "vector.yaml")));
     }

@@ -233,7 +233,7 @@ public class SetupDefaultsTests
         Assert.Contains("- ./config:/config ", folder);
         Assert.Contains("- ./keys:/keys:ro", folder);
         Assert.Contains("- ./:/deploy", folder);
-        Assert.Contains("- ./secrets/seq:/run/secrets:ro", folder);
+        Assert.Contains("- ./secrets/seq:/run/secrets/seq:ro", folder);
         Assert.Contains("- ./gatherers/${GATHER_NAME:-default}.json:/config/gatherer.json:ro", folder);
         foreach (var host in Demo.Hosts) // each of the demo's servers sees its own folder, and setup makes that
         {

@@ -31,7 +31,7 @@ internal static class ViewerLink
     internal static string? DatabasePassword(string folder = "/run/secrets/postgres")
     {
         var file = Path.Combine(folder, DatabaseLogin.PasswordFile);
-        return File.Exists(file) ? File.ReadAllText(file).Trim() : null;
+        return File.Exists(file) ? LockedFile.Read(file) : null;
     }
 
     /// <summary>How to look into the database with another program, or null when it isn't the one in Docker. Says how to get the password, and doesn't show it.</summary>
@@ -64,8 +64,8 @@ internal static class ViewerLink
 
     private static string Password(string file)
     {
-        try { return File.ReadAllText(file).Trim(); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return "in secrets/seq/admin_password.txt of the deployment (it can't be read from here)"; }
+        try { return LockedFile.Read(file); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) { return "in secrets/seq/admin_password.txt of the deployment (it can't be read from here)"; }
     }
 
     /// <summary>The link of an earlier start.</summary>

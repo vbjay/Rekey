@@ -38,6 +38,11 @@ internal sealed class Deployment(string dir)
     public string Tokens => Path.Combine(Config, "upload-tokens.json");
     public string ApiTokens => Path.Combine(Config, "api-tokens.json");
     public string Info => Path.Combine(Config, "deployment.json");
+    /// <summary>The files that 'rekey lock' encrypts. The private keys in the other .pem and .pfx files are encrypted with passwords, which are among these.</summary>
+    public IEnumerable<string> KeyFiles =>
+        new[] { ConfigSigningKey, Tokens }.Where(File.Exists)
+            .Concat(Directory.Exists(Secrets) ? Directory.EnumerateFiles(Secrets, "*.txt", SearchOption.AllDirectories) : [])
+            .Concat(Directory.Exists(Viewers) ? Directory.EnumerateFiles(Viewers, "*.json") : []);
     public string[] Folders => [Secrets, Keys, Tls, Config, Inbox, Data, Gatherers, Viewers];
 
     /// <summary>True when the folder holds a deployment and nothing else, so its own permissions can be changed too. Never for a source tree or a drive.</summary>
@@ -153,7 +158,7 @@ internal static class Setup
                 Restrict(path);
                 created.Add($"secrets/postgres/{name}");
             }
-            return File.ReadAllText(path).Trim();
+            return LockedFile.Read(path);
         }
 
         var ownSeqFolder = Path.Combine(d.Secrets, "seq"); // on its own, so Seq's container gets these and no other secret
@@ -198,14 +203,14 @@ internal static class Setup
             && SetupDefaults.Before(d) is { } was && (was.Provider, was.Mode) == (provider, o.Mode);
         var dbConnection = provider switch
         {
-            _ when keepConnection => File.ReadAllText(d.Secret("db_connection")).Trim(),
+            _ when keepConnection => LockedFile.Read(d.Secret("db_connection")),
             StoreProvider.Sqlite => o.Mode == "docker" ? "/data/findings.db" : Path.Combine(d.Data, "findings.db"),
             StoreProvider.Postgres when o.PostgresConnectionFile is not null => File.ReadAllText(o.PostgresConnectionFile).Trim(),
             StoreProvider.Postgres => o.Mode == "docker"
                 ? $"Host={IntakeConfig.DockerDatabaseHost};Database=rekey;Username=rekey;Password={PostgresPassword()};Gss Encryption Mode=Disable"
                 : $"Host=localhost;Database=rekey;Username=rekey;Password={PostgresPassword()};Gss Encryption Mode=Disable",
             _ => o.SqlServerConnectionFile is not null ? File.ReadAllText(o.SqlServerConnectionFile).Trim()
-                : File.Exists(d.Secret("db_connection")) ? File.ReadAllText(d.Secret("db_connection")).Trim()
+                : File.Exists(d.Secret("db_connection")) ? LockedFile.Read(d.Secret("db_connection"))
                 : Secrets.Prompt("SQL Server connection string: "),
         };
         File.WriteAllText(d.Secret("db_connection"), dbConnection);
@@ -466,7 +471,7 @@ internal static class Setup
     private static ECDsa ConfigSigningKey(Deployment d)
     {
         var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        if (File.Exists(d.ConfigSigningKey)) key.ImportFromPem(File.ReadAllText(d.ConfigSigningKey));
+        if (File.Exists(d.ConfigSigningKey)) key.ImportFromPem(LockedFile.Read(d.ConfigSigningKey));
         else
         {
             File.WriteAllText(d.ConfigSigningKey, key.ExportPkcs8PrivateKeyPem());

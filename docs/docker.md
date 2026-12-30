@@ -65,7 +65,7 @@ Use `docker compose` for everything else, such as `docker compose stop` and `doc
 | | `scripts/docker-up.sh` | `docker compose up -d` |
 |---|---|---|
 | Encrypts the volumes of a new deployment | yes | **no**, and they can't be encrypted afterwards |
-| Opens the encrypted disk and gives setup the unlock key | yes | no: after a restart of the computer or WSL it works only when the disk's own service has opened it |
+| Opens the encrypted disk, and gives each container the keys it needs | yes | no: after a restart of the computer or WSL it works only when the disk's own service has opened it |
 | Builds the images again when Rekey's source changed | yes | no: it goes on with the old ones. `--build` does this part |
 | Looks for newer Seq and PostgreSQL, once a day | yes | yes: these two run as they are, so Compose can see to them |
 | Looks for newer .NET images, once a day, and builds on them | yes | **no**: Compose doesn't look at what your own images are built on, so they miss security fixes |
@@ -238,10 +238,11 @@ touch its files. The viewers never ask it: they ask the API. It keeps those file
 
 ```mermaid
 flowchart LR
-  setup["setup<br/>makes keys and config"] --> db["db"]
+  setup["setup<br/>makes keys and config"] --> open["open-keys<br/>opens the passwords of<br/>db, seq and log-sender"]
+  open -->|"ready"| db["db"]
+  open -->|"ready"| seq
   setup --> seqkey["seq-key<br/>gives Seq its key"]
-  setup --> seq["seq"]
-  seq -.->|"waits until<br/>it answers"| seqkey
+  seq["seq"] -.->|"waits until<br/>it answers"| seqkey
   seqkey --> builder["builder"]
   builder -->|"ready"| first["setup-gatherer<br/>builds the default gatherer"]
   builder -->|"ready"| intake["intake"]
@@ -253,7 +254,7 @@ flowchart LR
   classDef once fill:#7e22ce,stroke:#d8b4fe,color:#ffffff
   classDef program fill:#1d4ed8,stroke:#93c5fd,color:#ffffff
   class setup,seqkey,first once
-  class db,seq,builder,intake,api,web program
+  class open,db,seq,builder,intake,api,web program
 ```
 
 Purple runs once and stops, blue keeps running. The dotted arrow isn't a dependency: `seq-key` itself waits up to 90 seconds for Seq. Not drawn: what follows from other arrows, and `analyzers`, `azure` and `aws`, which wait for `setup` and `firewall` and which no other container waits for. The builder comes after setup because it logs to Seq with the key that setup makes. That is why the default gatherer is setup's last step, in a container of its own. Nothing waits for that build, which takes a minute or two.
@@ -261,11 +262,12 @@ These are plain `depends_on` lines in `docker-compose.yml`: when a part fails, w
 
 **How a gatherer is built:** the API signs the config and sends it to the builder, with the DLLs of the analyzers you added. The builder compiles a program with that inside, sends it back and deletes its copy. The API saves it in the volume. The builder does one build at a time; the next one waits.
 
-Not drawn: `seq-key`, which keys and settings each part reads, and that `db`, `seq`, `seq-key`, `builder`, `analyzers`, `azure`, `aws`, `web` and `desktop` can read their own password, key or viewer config in `rekey_config`, and nothing else there.
+Not drawn: `seq-key`, `open-keys`, and which keys each part reads: see [Who can open which key](#who-can-open-which-key).
 
 | Service | Runs | What it does |
 | --- | --- | --- |
 | `setup` | first, then stops | Creates the deployment when there is none, otherwise checks it. Has no network. |
+| `open-keys` | always | Opens the locked passwords of `db`, `seq` and `log-sender` for them, into memory: those programs [can't do that themselves](#who-can-open-which-key). Has no network. |
 | `intake` | always | Receives bundles over HTTPS, watches the inbox, decrypts and stores. Nobody can read findings through it. |
 | `api` | always | Gives the viewers the findings, over HTTPS, and has the builder make gatherers for them. Answers only a viewer with a valid config. |
 | `builder` | always | Compiles gatherers: of the containers that keep running, the only one with the .NET SDK. It has no port on this computer and no way out. |
@@ -302,7 +304,7 @@ python3 scripts/docker-mermaid.py > now.md                # in a file, for a Mar
 * At the top are the volumes, below them the ports of "This computer" that lead into the containers, also drawn as network sockets, with who uses them. In WSL they work from Windows too, as `localhost`. "On all addresses of WSL" is for gatherers on other computers, which also need Windows to [pass the port on](#letting-other-servers-send-bundles).
 * A container in several networks is drawn in each. It is dark once, with the lines to its image and volumes, in the network where it does its work: where others call it or its port comes in. In the others it has a dashed border.
 * A yellow line with long dashes goes to a volume. It names the parts of it that the container gets, and whether it can write them: `reads secrets/seq` is only that folder.
-* A line with 🔑 in a container names the keys it can read, worked out from the parts of the config volume it gets. The box "Keys" says what each is for. Only names are shown: the script never opens a key. The unlock key is what opens the [locked ones](#encrypted-volumes).
+* A line with 🔑 in a container names the keys it can read, worked out from the parts of the config volume it gets and [the encryption keys it has](#who-can-open-which-key). The box "Keys" says what each is for. Only names are shown: the script never opens a key.
 * A dotted line goes from a container to one it calls, in the network it uses for that and in its color, and says what for. Docker doesn't know who calls whom, so for Rekey this is a list in the script (`CALLS`): change it together with the diagram above. Who goes out through the firewall is read from the containers, and the globe is where the firewall lets them out: only to the [addresses you allow](#the-firewall). Nothing comes in from the internet there. For other Compose projects, "needs" is what Compose says one service needs of another (`depends_on`).
 * Run it in WSL or Linux. It needs Python 3, which Ubuntu has.
 * A name is that of the service (`api`) or of the container (`rekey-api-1`). `--project <name>` draws another Compose project.
@@ -344,7 +346,7 @@ Settings are variables. For the first run, put them in front of the command; aft
 | `REKEY_MEMORY`, `REKEY_DB_MEMORY`, `REKEY_SEQ_MEMORY` | `3g`, `2g`, `2g` | The most memory the intake, the API and the builder (each), PostgreSQL and Seq may use. |
 | `REKEY_LOCK` | (empty) | `off`: don't [encrypt the volumes](#encrypted-volumes) or lock the keys. |
 | `REKEY_DISK_SIZE` | `64G` | The most the encrypted disk may hold. First run only. |
-| `REKEY_UNLOCK` | set by `scripts/docker-up.sh` | Where the unlock key is in memory. |
+| `REKEY_UNLOCK` | set by `scripts/docker-up.sh` | The folder in memory with the unlock key, and for each container [its own encryption keys](#who-can-open-which-key). |
 | `REKEY_LOG_LEVEL` | (empty) | `Debug` or `Verbose` shows more in `docker compose logs`. A deployment made before this setting needs setup run again once. |
 
 ```sh
@@ -726,17 +728,16 @@ Setup makes two, `viewers/web.json` for the web viewer and `viewers/desktop.json
 
 ```sh
 # in WSL, from the source folder; scripts/publish.ps1 has built dist/win-x64
-docker compose cp intake:/viewers/desktop.json dist/win-x64/
+docker compose exec -T intake rekey viewer-config --name windows --out - > dist/win-x64/desktop.json
 dist/win-x64/rekey-desktop.exe
 ```
 
-That config opens every finding. Keep it in a folder only you can read; it stays valid when the containers are updated. Beside `rekey-desktop.exe` it is found without `--config`, so you can also start that from Explorer. Publishing again empties `dist`: copy the config again then. When the containers aren't running, the viewer says so and waits.
+`viewers/desktop.json` itself is locked, so this makes a config of its own for Windows, and saves it only there. That config opens every finding. Keep it in a folder only you can read; it stays valid when the containers are updated. Beside `rekey-desktop.exe` it is found without `--config`, so you can also start that from Explorer. Publishing again empties `dist`: make the config again then, after `docker compose exec intake rekey api-token revoke windows`. When the containers aren't running, the viewer says so and waits.
 
 One more viewer, for another person on this computer, gets its own config, which can be taken back without the others noticing:
 
 ```sh
-docker compose exec intake rekey viewer-config --name laptop    # writes viewers/laptop.json
-docker compose cp intake:/viewers/laptop.json .
+docker compose exec -T intake rekey viewer-config --name laptop --out - > laptop.json    # shown once, and not kept in the volume
 docker compose exec intake rekey api-token list
 docker compose exec intake rekey api-token revoke laptop        # works at once
 ```
@@ -954,17 +955,19 @@ flowchart TB
     SVC["Service rekey-unlock-rekey<br/>unseals the key with systemd-creds"]
     WIN["Windows DPAPI (only in WSL)<br/>opens only for your Windows account"]
     KEY["Unlock key, only in memory<br/>/run/rekey-unlock-rekey/key"]
+    LISTS["A list for each container, in memory:<br/>the encryption keys of the files it needs"]
   end
 
   subgraph LUKS["Encrypted disk (LUKS): /var/lib/rekey/rekey-unlock-rekey.img"]
-    CV[("Volume rekey_config<br/>keys, config, inbox, gatherers<br/><br/>db_key.txt and key_password.txt<br/>are locked once more")]
+    CV[("Volume rekey_config<br/>keys, config, inbox, gatherers<br/><br/>every key file is encrypted<br/>once more, each with its own key")]
     PV[("Volume rekey_pgdata<br/>findings")]
     SV[("Volume rekey_seqdata<br/>logs")]
   end
 
   subgraph RUN["Containers: they see ordinary volumes"]
-    APP["setup, intake, api<br/>(and demo while it runs)"]
-    WEB["web, desktop, seq-key,<br/>builder, setup-gatherer"]
+    SETUP["setup<br/>makes and encrypts the keys, then stops"]
+    APP["intake, api, builder, web, desktop,<br/>analyzers, azure, aws, seq-key,<br/>setup-gatherer, demo"]
+    OPEN["open-keys"]
     DB["db"]
     SEQ["seq"]
   end
@@ -975,9 +978,15 @@ flowchart TB
   SVC <--> WIN
   SVC --> KEY
   KEY ==>|"opens the disk"| LUKS
-  KEY -->|"opens the two locked files"| APP
-  CV <==> APP
-  CV <==>|"only their own part"| WEB
+  KEY --> LISTS
+  KEY -->|"the unlock key"| SETUP
+  LISTS -->|"each its own"| APP
+  LISTS -->|"its own"| OPEN
+  CV <==> SETUP
+  CV <==>|"only their own part"| APP
+  CV ==>|"4 passwords and keys"| OPEN
+  OPEN -->|"opened, in memory"| DB
+  OPEN -->|"opened, in memory"| SEQ
   PV <==> DB
   SV <==> SEQ
   WIPE -.->|"after down -v"| LUKS
@@ -986,18 +995,18 @@ flowchart TB
   classDef storage fill:#b45309,stroke:#fcd34d,color:#ffffff
   classDef key fill:#047857,stroke:#6ee7b7,color:#ffffff
   classDef service fill:#7e22ce,stroke:#d8b4fe,color:#ffffff
-  class APP,WEB,DB,SEQ program
+  class SETUP,APP,OPEN,DB,SEQ program
   class CV,PV,SV storage
-  class CRED,KEY,WIN key
+  class CRED,KEY,LISTS,WIN key
   class SVC,WIPE service
 ```
 
-Blue is a container, orange is stored data, green belongs to the unlock key, and purple is a service of Linux itself, outside Docker. Not drawn: `db` and `seq` read their own password in `rekey_config`, and nothing else there.
+Blue is a container, orange is stored data, green belongs to the unlock key, and purple is a service of Linux itself, outside Docker. Not drawn: `log-sender`, which gets its key from `open-keys` too.
 
 * **The unlock key** is random. `systemd-creds` seals it to the computer: with its TPM chip if it has one, otherwise with a key file that only root can read.
 * **In WSL only**, which has no TPM, Windows encrypts it first (DPAPI). Only your Windows account on this computer can undo that.
 * **A service**, `rekey-unlock-rekey`, unseals it into memory and opens the disk whenever Linux starts, before Docker. There is nothing to type after `wsl --shutdown` or a restart of Windows.
-* **Two files are locked once more** with the same key: the database key (`db_key.txt`) and the password of the key that opens bundles (`key_password.txt`). So a backup of the volumes is of no use without it either.
+* **Every key in the volume is encrypted once more**, and each container can open only those it needs: see [below](#who-can-open-which-key). So a backup of the volumes is of no use without the unlock key either.
 
 It needs systemd and `cryptsetup` (`sudo apt install cryptsetup-bin`), and asks for `sudo` once. The image grows with what is in it, up to 64 GB; `REKEY_DISK_SIZE=200G` before the first run allows more. `REKEY_LOCK=off` goes on without encryption.
 
@@ -1009,17 +1018,40 @@ cat /run/rekey-unlock-rekey/key
 
 | Someone has | Can they read the deployment? |
 | --- | --- |
-| a backup of the volumes, made as below | Not the hashes of the secrets that were found, or the bundles. Host names, logins, paths and tokens, yes |
+| a backup of the volumes, made as below | Not the hashes of the secrets that were found, the bundles, or any key or password in `secrets/`. Host names, logins and paths, yes, and the upload tokens in `gatherers/` |
 | a copy of the WSL disk, such as from `wsl --export`, on another computer or Windows account | no |
 | the disk of a Linux computer with a TPM | no, only in that computer |
 | the disk of a Linux computer without a TPM | yes: the key file is on it. Encrypt that disk |
 | your Windows account, root, or Docker access on the running computer | yes |
 
-Volumes from before, and those that `docker compose up` makes without the script, are not encrypted, and can't be where they are; the script then locks only the two files. To change that, start over with `scripts/docker-reset.sh`, or [move them](#backup-and-restore). A deployment in a
+Volumes from before, and those that `docker compose up` makes without the script, are not encrypted, and can't be where they are; the script then encrypts only the key files. To change that, start over with `scripts/docker-reset.sh`, or [move them](#backup-and-restore). A deployment in a
 folder (`REKEY_DIR`) and one with plain `docker run` are not encrypted.
 
 `docker compose down -v` deletes the data here too. Docker itself would leave it on the disk, so a second service, `rekey-unlock-rekey-wipe`, deletes a volume's files as soon as Docker deletes the volume. The empty disk and its unlock key stay for the next deployment; `scripts/docker-reset.sh` deletes those as well. If the volumes
 are gone but their files aren't, such as after a new installation of Docker, `scripts/docker-up.sh` asks: `delete` (recommended) starts empty, `keep` brings the old findings back.
+
+### Who can open which key
+
+Each key file in `rekey_config` is encrypted with a key of its own, made from the unlock key. The unlock key itself goes only to `setup`, which makes the files and then stops. Every other container gets a list with the encryption keys of the files below, and can't open any other file, even when it sees it:
+
+| Container | Can open |
+| --- | --- |
+| `intake` | database key and login, the password of the key that opens bundles, its certificate's password, the key that signs gatherer configs, the list of upload tokens, the builder's key, the log key, and for `get-viewer` the two passwords that only read |
+| `api` | database key and login, its certificate's password, the key that signs gatherer configs, the list of upload tokens, the keys of `builder`, `analyzers`, `azure` and `aws`, the log key |
+| `builder` | its own key, the log key |
+| `analyzers`, `azure`, `aws` | its own key |
+| `web`, `desktop` | its own viewer config |
+| `setup-gatherer` | the key that signs gatherer configs, the builder's key |
+| `seq-key` | the log key, Seq's password, the key that manages Seq |
+| `open-keys` | the two passwords of PostgreSQL, Seq's password, the log key |
+| `demo`, while it runs | database key and login, the key that signs gatherer configs, the list of upload tokens, the keys of `builder` and `analyzers`, the log key |
+| `db`, `seq`, `log-sender`, `firewall`, `gatherer` | nothing |
+
+* The list is in `scripts/seal.sh`. The disk's service makes the encryption keys from it when the computer starts, in `/run/rekey-unlock-rekey`, in memory. They can't be turned back into the unlock key.
+* **PostgreSQL, Seq and Vector** can't open an encrypted file. `open-keys` does it for them, into memory, one volume for each, which only that one reads. It keeps running because that memory is empty after a restart of the computer.
+* **Not encrypted once more:** the private key that opens bundles and the two certificates, which are encrypted already, with passwords from `secrets/`; the finished gatherers and their configs in `gatherers/`, which are made to be copied to servers and hold an upload token; the hashes of the viewers' tokens; and what isn't secret.
+* After an update that changes the list, `scripts/docker-up.sh` asks for `sudo` once.
+* With `REKEY_LOCK=off`, for a deployment in a folder and with plain `docker run`, the key files aren't encrypted. Each container then still gets only its own part of the volume.
 
 ## Backup and restore
 
@@ -1075,7 +1107,7 @@ docker compose cp intake:/gatherers ./new-gatherers           # to copy to your 
 * In PowerShell, `<` doesn't work: use `cmd /c "docker compose run --rm -T intake script < known-good.sh"`. It is a `.sh` on Windows too, because it runs inside the container. A deployment [without Docker](../README.md#projects-new-export-and-import) on Windows gets a PowerShell script.
 * The script is a list of `rekey` commands without keys, passwords, tokens or findings. It does name your hosts and folders.
 * **Setup makes new keys**, so gatherers from before stop working and earlier bundles can't be opened. To keep keys and findings, use a [backup](#backup-and-restore) instead.
-* The API gets a new certificate and token too, so a desktop viewer on Windows needs the new [`desktop.json`](#how-viewers-get-the-findings).
+* The API gets a new certificate and token too, so a desktop viewer on Windows needs a new [`desktop.json`](#how-viewers-get-the-findings).
 * `docker compose run` also works without `docker-up.sh` before it, and sets up what is missing. The new volumes are then **not encrypted**, so run `scripts/docker-up.sh` first.
 * Web farms aren't in it, because they need hosts that have reported. Neither are your own analyzer packs, viewer configs or tokens.
 * It only adds. On a deployment that isn't empty, hosts and folders that aren't in the script stay.
@@ -1100,11 +1132,12 @@ With `docker run`: `docker rm -f rekey && docker volume rm rekey`.
 * `setup` runs as root because Docker makes volumes and missing folders as root. It has no network, and hands what it makes to your user.
 * Only the intake can be reached from other computers, and it only takes in bundles. The web viewer, the API and Seq are published on 127.0.0.1 only. PostgreSQL isn't published at all.
 * The viewers' containers have their own viewer config and nothing else: no database password, no keys. The API has the database, but not the key that opens bundles, nor the intake's certificate.
-* Seq and PostgreSQL get only their own password from the volume with the keys, read-only.
-* `builder`, `analyzers`, `azure` and `aws` each answer only who has their key, so a container that ends up on their network can't use them. Setup makes a key for each, in `secrets/services`. The API has all four, the intake only the builder's, and none of the four has another's. A request without the right key is refused and logged. This doesn't stop someone with Docker access: they can read the keys.
+* Every key file is encrypted with a key of its own, and a container has only the encryption keys of [the files it needs](#who-can-open-which-key). Seeing another file is not enough to read it.
+* Seq, PostgreSQL and Vector don't see the volume with the keys. `open-keys` gives each only its own password or key, in memory.
+* `builder`, `analyzers`, `azure` and `aws` each answer only who has their key, so a container that ends up on their network can't use them. Setup makes a key for each, in `secrets/services`. The API has all four, the intake only the builder's, and none of the four has another's. A request without the right key is refused and logged. This doesn't stop someone with Docker access, who can take the keys from a running container.
 * The builder has no port on this computer, no way out, and nothing of the deployment but its config, Seq's secrets and its own key. It gets configs that are already signed: the key that signs them stays with the API. A config holds an upload token, which can send bundles and never read any; the builder deletes it after each build. The network between them is Docker's own and plain HTTP, like the one to Seq: it doesn't leave this computer.
-* The analyzers container runs only after `scripts/docker-up.sh --analyzers`. It has no port on this computer. It shares a network only with the API, the demo and `firewall`, and mounts nothing but the folder with your analyzers, read-only.
-* The `azure` and `aws` containers run only after `scripts/docker-up.sh --azure` or `--aws`. They have no port on this computer and no key, and their one volume is their log, in memory. Each shares one network with the API and one with `firewall`, and can't reach the other cloud. They accept a few fixed questions, all for names, versions and dates.
+* The analyzers container runs only after `scripts/docker-up.sh --analyzers`. It has no port on this computer. It shares a network only with the API, the demo and `firewall`, and sees nothing but the folder with your analyzers, read-only, and its own key.
+* The `azure` and `aws` containers run only after `scripts/docker-up.sh --azure` or `--aws`. They have no port on this computer and no key but their own, and write only their log, in memory. Each shares one network with the API and one with `firewall`, and can't reach the other cloud. They accept a few fixed questions, all for names, versions and dates.
 * `firewall` is the only container with a normal way out. [It lets through](#the-firewall) a few named servers for each of those three, and refuses the rest. It has no port on this computer, no volume and no key, and mounts only its rules, read-only, and the file in memory for its log. `log-sender`, which reads that file, has no way out. Of the deployment it has only the key that can add logs to Seq. The API has no way out, so it can't contact a vault itself.
 * The intake answers computers on your network, and has no route out itself. Nor have the API, the viewers, the builder, Seq and the database. To use a database or Seq on another computer, the intake (network `front`) and the API (network `viewers`) need one: set `com.docker.network.bridge.enable_ip_masquerade: "true"` under `driver_opts` of both networks in a `docker-compose.override.yml`. That opens the internet to them too, so limit it in your firewall.
 * The .NET SDK is only in the builder and the analyzers container, so someone who gets into the intake or the API finds no compiler there.
@@ -1123,6 +1156,8 @@ Start with `docker compose ps -a` and `docker compose logs setup builder intake 
 | `was set up for port X, not Y` | `.env` has other settings than the deployment. Delete it and run `scripts/docker-up.sh`, which writes it again. For a folder, run compose in that folder. |
 | `is on a Windows drive` | Leave `REKEY_DIR` out, or choose a folder inside WSL. File permissions don't protect the keys on `/mnt/c`. |
 | `The keys of this deployment are locked`, or `no such file` or `does not exist` for `/run/rekey-unlock-...` or `/var/lib/rekey/...` | The encrypted disk isn't open. Run `scripts/docker-up.sh`. `systemctl status rekey-unlock-rekey` says why its service didn't run. |
+| `is locked, and this container didn't get the key for it` | That container isn't meant to read that file: see [Who can open which key](#who-can-open-which-key). |
+| `was locked by an earlier version of Rekey` | Start over: `docker compose down -v` deletes the deployment, then `scripts/docker-up.sh`. |
 | `port is already allocated` | Another program has it. Choose another port with `scripts/setup.sh`, see above. |
 | The viewer says 401 | The link was used already, is older than 15 minutes, or the viewer was started again. Get a new one with `docker compose exec intake get-viewer`. |
 | `No gatherer was built` | `docker compose logs builder` says why. If it isn't running: `scripts/docker-up.sh`. |
@@ -1130,7 +1165,7 @@ Start with `docker compose ps -a` and `docker compose logs setup builder intake 
 | `The azure container isn't running` | `scripts/docker-up.sh --azure`, or `--aws`. |
 | `The web viewer has not started` | It is still starting or has stopped: `docker compose logs web`. |
 | `The API at ... isn't answering` in a viewer | It is still starting or has stopped: `docker compose logs api`. The viewer goes on by itself when it is back. |
-| `unknown or revoked` in a viewer | Its config is from another deployment, or its token was revoked. Copy `viewers/desktop.json` again. |
+| `unknown or revoked` in a viewer | Its config is from another deployment, or its token was revoked. [Make one again](#how-viewers-get-the-findings). |
 | `has another certificate than this viewer config names` | Another program has that port, the config is from another deployment, or something replaces the certificate that this computer doesn't know. |
 | `from different versions of rekey` in a viewer | Update both: `scripts/docker-up.sh`, and the desktop viewer in Windows. |
 | `external volume "rekey_pgdata" not found` | Only with a deployment in a folder: the database's volume was deleted. `scripts/docker-up.sh` makes an empty one; or restore a [backup](#backup-and-restore). |

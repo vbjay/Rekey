@@ -74,6 +74,11 @@ volumes:
   log-analyzers: *log-in-memory
   log-azure: *log-in-memory
   log-aws: *log-in-memory
+  # In memory, for the programs that can't open a locked key file themselves: what 'open-keys' opened for them.
+  open-db: &open-in-memory
+    driver_opts: { type: tmpfs, device: tmpfs, o: "size=1m,mode=1777,noexec,nosuid,nodev" }
+  open-seq: *open-in-memory
+  open-logs: *open-in-memory
 
 services:
   # Turned off (DB_REPLICAS=0 in .env) when setup got another database: --provider Sqlite, SqlServer, or --postgres-connection-file.
@@ -92,16 +97,18 @@ services:
             exit 1
           fi
         done
+        until [ -s /run/secrets/password.txt ]; do sleep 1; done   # after a restart of the computer 'open-keys' may be later
         exec docker-entrypoint.sh postgres
     scale: ${DB_REPLICAS:-1}
     depends_on:
       setup: { condition: service_completed_successfully }   # makes the password
+      open-keys: { condition: service_healthy }                # and this opens it
     environment:
       POSTGRES_DB: rekey
       POSTGRES_USER: rekey
       POSTGRES_PASSWORD_FILE: /run/secrets/password.txt
     volumes:
-      - { type: volume, source: config, target: /run/secrets, read_only: true, volume: { subpath: secrets/postgres, nocopy: true } }
+      - open-db:/run/secrets:ro
       - pgdata:/var/lib/postgresql
     networks: [backend]
     healthcheck:
@@ -135,7 +142,7 @@ services:
       REKEY_HOST_USER: "${REKEY_HOST_USER:-}"         # who runs this and on which computer, for the records; docker-up.sh fills them in
       REKEY_HOST_NAME: "${REKEY_HOST_NAME:-}"
     volumes:
-      - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }   # the unlock key, in memory; empty when the keys are not locked (scripts/unlock.sh)
+      - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}${REKEY_UNLOCK:+/key}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }   # the unlock key, in memory. Empty when the keys are not locked (scripts/unlock.sh). The others get a list with only the keys of the files they need (scripts/seal.sh)
       - { type: volume, source: config, target: /deploy, volume: { nocopy: true } }
       - pgdata:/pgdata:ro       # only to see whether there is a database from an earlier setup
       - seqdata:/seqdata        # only to hand it to REKEY_UID
@@ -148,6 +155,38 @@ services:
     tmpfs: [/tmp]
     restart: "no"
     mem_limit: "${REKEY_MEMORY:-3g}"
+
+  # PostgreSQL, Seq and Vector can't open a locked key file. This does it for them, into memory: a volume for each, that only that one reads. It has the encryption keys of
+  # those files and no others, and no network. It keeps running, because after a restart of the computer the memory is empty.
+  open-keys:
+    image: ${REKEY_IMAGE:-rekey/intake:latest}
+    pull_policy: ${REKEY_PULL_POLICY:-never}
+    build: { context: ., target: intake }
+    depends_on:
+      setup: { condition: service_completed_successfully }
+    entrypoint: ["/bin/sh", "-c", "dotnet /app/rekey.dll open-keys && touch /tmp/ready && exec sleep infinity"]
+    init: true
+    volumes:
+      - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}${REKEY_UNLOCK:+/open-keys}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
+      - { type: volume, source: config, target: /run/secrets/postgres, read_only: true, volume: { subpath: secrets/postgres, nocopy: true } }
+      - { type: volume, source: config, target: /run/secrets/seq, read_only: true, volume: { subpath: secrets/seq, nocopy: true } }
+      - open-db:/open/db
+      - open-seq:/open/seq
+      - open-logs:/open/logs
+    network_mode: none
+    healthcheck:
+      test: ["CMD", "test", "-e", "/tmp/ready"]
+      interval: 60s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 1s
+    restart: unless-stopped
+    mem_limit: 256m
+    user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    tmpfs: [/tmp]
 
   # Takes in bundles, over HTTPS from the private network. Nobody can read findings here.
   intake:
@@ -170,7 +209,7 @@ services:
       REKEY_HOST_USER: "${REKEY_HOST_USER:-}"         # who runs this and on which computer, for the records; docker-up.sh fills them in
       REKEY_HOST_NAME: "${REKEY_HOST_NAME:-}"
     volumes:
-      - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}${REKEY_UNLOCK:+/intake}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
       - { type: volume, source: config, target: /run/secrets, read_only: true, volume: { subpath: secrets, nocopy: true } }
       - { type: volume, source: config, target: /run/secrets/services/builder.txt, read_only: true, volume: { subpath: secrets/services/builder.txt, nocopy: true } }   # the only one of those keys it gets
       - { type: volume, source: config, target: /config, volume: { subpath: config, nocopy: true } }            # written by commands such as 'rekey gatherer-config' and 'token revoke'
@@ -214,7 +253,7 @@ services:
       REKEY_HOST_USER: "${REKEY_HOST_USER:-}"
       REKEY_HOST_NAME: "${REKEY_HOST_NAME:-}"
     volumes:
-      - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}${REKEY_UNLOCK:+/api}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
       - { type: volume, source: config, target: /run/secrets/db_key.txt, read_only: true, volume: { subpath: secrets/db_key.txt, nocopy: true } }
       - { type: volume, source: config, target: /run/secrets/db_connection.txt, read_only: true, volume: { subpath: secrets/db_connection.txt, nocopy: true } }
       - { type: volume, source: config, target: /run/secrets/api_tls_password.txt, read_only: true, volume: { subpath: secrets/api_tls_password.txt, nocopy: true } }
@@ -260,6 +299,7 @@ services:
       REKEY_HOST_USER: "${REKEY_HOST_USER:-}"         # in its log entries
       REKEY_HOST_NAME: "${REKEY_HOST_NAME:-}"
     volumes:
+      - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}${REKEY_UNLOCK:+/builder}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
       - { type: volume, source: config, target: /run/secrets/seq, read_only: true, volume: { subpath: secrets/seq, nocopy: true } }
       - { type: volume, source: config, target: /config/intake.json, read_only: true, volume: { subpath: config/intake.json, nocopy: true } }   # where the logs go
       - { type: volume, source: config, target: /run/secrets/services/builder.txt, read_only: true, volume: { subpath: secrets/services/builder.txt, nocopy: true } }
@@ -320,6 +360,8 @@ services:
     image: timberio/vector:latest-distroless-static
     pull_policy: ${REKEY_FIREWALL_PULL:-never}
     command: ["--config", "/firewall/vector.yaml"]
+    depends_on:
+      open-keys: { condition: service_healthy }
     environment:
       VECTOR_LOG: warn
     volumes:
@@ -328,7 +370,7 @@ services:
       - log-analyzers:/logs/analyzers:ro
       - log-azure:/logs/azure:ro
       - log-aws:/logs/aws:ro
-      - { type: volume, source: config, target: /run/secrets/seq/api_key.txt, read_only: true, volume: { subpath: secrets/seq/api_key.txt, nocopy: true } }   # can only add logs
+      - open-logs:/run/secrets/seq:ro   # the key that can only add logs. Without it Vector stops, and Docker starts it again
     networks: [logs]
     restart: unless-stopped
     mem_limit: 256m
@@ -358,6 +400,7 @@ services:
       REKEY_LOG_FILE: /log/log.clef
       DOTNET_EnableDiagnostics: "0"                   # the code it tests can't look into the program that has the logins
     volumes:
+      - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}${REKEY_UNLOCK:+/analyzers}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
       - "${REKEY_ANALYZERS:-./src/Analyzers/3rdParty}:/analyzers:ro"
       - log-analyzers:/log                            # for log-sender
       - { type: volume, source: config, target: /run/secrets/services/analyzers.txt, read_only: true, volume: { subpath: secrets/services/analyzers.txt, nocopy: true } }
@@ -394,6 +437,7 @@ services:
       HTTPS_PROXY: "http://azure-firewall:3128"
       NO_PROXY: "127.0.0.1,localhost"
     volumes:
+      - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}${REKEY_UNLOCK:+/azure}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
       - log-azure:/log             # for log-sender
       - { type: volume, source: config, target: /run/secrets/services/azure.txt, read_only: true, volume: { subpath: secrets/services/azure.txt, nocopy: true } }
     networks: [azure, azure-out]
@@ -429,6 +473,7 @@ services:
       HTTPS_PROXY: "http://aws-firewall:3128"
       NO_PROXY: "127.0.0.1,localhost"
     volumes:
+      - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}${REKEY_UNLOCK:+/aws}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
       - log-aws:/log             # for log-sender
       - { type: volume, source: config, target: /run/secrets/services/aws.txt, read_only: true, volume: { subpath: secrets/services/aws.txt, nocopy: true } }
     networks: [aws, aws-out]
@@ -459,6 +504,7 @@ services:
       REKEY_HOST_USER: "${REKEY_HOST_USER:-}"
       REKEY_HOST_NAME: "${REKEY_HOST_NAME:-}"
     volumes:
+      - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}${REKEY_UNLOCK:+/setup-gatherer}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
       - { type: volume, source: config, target: /run/secrets/services/builder.txt, read_only: true, volume: { subpath: secrets/services/builder.txt, nocopy: true } }
       - { type: volume, source: config, target: /config, read_only: true, volume: { subpath: config, nocopy: true } }
       - { type: volume, source: config, target: /keys/config-signing.key.pem, read_only: true, volume: { subpath: keys/config-signing.key.pem, nocopy: true } }
@@ -492,6 +538,7 @@ services:
       REKEY_LINK_FILE: /run/rekey/viewer-link
       REKEY_GUI_PUBLISHED_PORT: "${GUI_PORT:-8544}"   # only used to print the right viewer link
     volumes:
+      - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}${REKEY_UNLOCK:+/web}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
       - { type: volume, source: config, target: /viewers/web.json, read_only: true, volume: { subpath: viewers/web.json, nocopy: true } }
       - { type: volume, source: config, target: /run/rekey, volume: { subpath: run, nocopy: true } }        # its link, for get-viewer
     networks: [viewers]
@@ -512,8 +559,9 @@ services:
     scale: ${SEQ_REPLICAS:-1}
     depends_on:
       setup: { condition: service_completed_successfully }
+      open-keys: { condition: service_healthy }   # its password
     # Seq only takes the password from a variable. This gives it a hash, so the password itself isn't in 'docker inspect'.
-    entrypoint: ["/bin/bash", "-c", "set -eo pipefail; hash=\"$$(seqsvr config hash < /run/secrets/admin_password.txt)\"; export SEQ_FIRSTRUN_ADMINPASSWORDHASH=\"$$hash\"; exec seqentry"]
+    entrypoint: ["/bin/bash", "-c", "set -eo pipefail; until [ -s /run/secrets/admin_password.txt ]; do sleep 1; done; hash=\"$$(seqsvr config hash < /run/secrets/admin_password.txt)\"; export SEQ_FIRSTRUN_ADMINPASSWORDHASH=\"$$hash\"; exec seqentry"]
     environment:
       ACCEPT_EULA: "Y"
       SEQ_FIRSTRUN_REQUIREAUTHENTICATIONFORHTTPINGESTION: "true"
@@ -523,7 +571,7 @@ services:
       # Not Seq's usual 5341: a Seq installed on this computer uses that.
       - "127.0.0.1:${SEQ_PORT:-8545}:80"
     volumes:
-      - { type: volume, source: config, target: /run/secrets, read_only: true, volume: { subpath: secrets/seq, nocopy: true } }
+      - open-seq:/run/secrets:ro
       - { type: volume, source: seqdata, target: /data, volume: { nocopy: true } }
     networks: [logs]
     restart: unless-stopped
@@ -546,6 +594,7 @@ services:
       setup: { condition: service_completed_successfully }
     command: ["seq-key"]
     volumes:
+      - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}${REKEY_UNLOCK:+/seq-key}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
       - { type: volume, source: config, target: /run/secrets/seq, read_only: true, volume: { subpath: secrets/seq, nocopy: true } }
       - { type: volume, source: config, target: /run/secrets/seq-admin, read_only: true, volume: { subpath: secrets/seq-admin, nocopy: true } }   # what manages Seq; no other container sees it
       - { type: volume, source: config, target: /config/intake.json, read_only: true, volume: { subpath: config/intake.json, nocopy: true } }
@@ -604,7 +653,7 @@ services:
       REKEY_HOST_USER: "${REKEY_HOST_USER:-}"
       REKEY_HOST_NAME: "${REKEY_HOST_NAME:-}"
     volumes:
-      - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}${REKEY_UNLOCK:+/demo}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
       - { type: volume, source: config, target: /run/secrets/db_key.txt, read_only: true, volume: { subpath: secrets/db_key.txt, nocopy: true } }
       - { type: volume, source: config, target: /run/secrets/db_connection.txt, read_only: true, volume: { subpath: secrets/db_connection.txt, nocopy: true } }
       - { type: volume, source: config, target: /run/secrets/seq, read_only: true, volume: { subpath: secrets/seq, nocopy: true } }
@@ -663,6 +712,7 @@ services:
       XAUTHORITY: "${XAUTHORITY:-}"
       HOME: "${HOME:-/tmp}"           # where dialogs start, for saving scripts and reports
     volumes:
+      - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}${REKEY_UNLOCK:+/desktop}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
       - { type: volume, source: config, target: /viewers/desktop.json, read_only: true, volume: { subpath: viewers/desktop.json, nocopy: true } }
       - /tmp/.X11-unix:/tmp/.X11-unix
       - ${HOME:-/tmp}:${HOME:-/tmp}

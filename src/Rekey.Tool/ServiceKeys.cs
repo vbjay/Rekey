@@ -29,7 +29,7 @@ internal static class ServiceKeys
     {
         var file = Path.Combine(folder, service + ".txt");
         string key;
-        try { key = File.ReadAllText(file).Trim(); }
+        try { key = Rekey.Store.LockedFile.Read(file); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new InvalidOperationException($"The key of the '{service}' container can't be read from {file}. 'docker compose up -d' makes it when it is missing."); }
         return key.Length >= 32 ? key : throw new InvalidOperationException($"The key of the '{service}' container in {file} is too short.");
     }

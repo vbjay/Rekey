@@ -16,13 +16,14 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 hand_over() {
   if [ -d "$d/data" ]; then mkdir -p "$d/data/demo/demo-1" "$d/data/demo/demo-2" "$d/data/demo/demo-3"; fi # what the demo's servers see (scripts/demo.sh); Docker can't make these
+  if [ -d "$d/secrets" ]; then mkdir -p "$d/secrets/postgres" "$d/secrets/seq"; fi # 'open-keys' looks there, also when PostgreSQL or Seq is turned off
   for x in secrets keys tls config inbox data gatherers viewers run docker-compose.yml docker-compose.yml.old .env; do
     if [ -e "$d/$x" ]; then chown -R "$uid:$gid" "$d/$x"; fi
   done
   if [ "$(stat -c %u "$d")" = 0 ]; then chown "$uid:$gid" "$d"; fi
 }
 # With the unlock key from scripts/docker-up.sh. Without one it only checks that nothing is locked.
-lock() { dotnet /app/rekey.dll lock --dir "$d" ${REKEY_LOCK_NEW:+--new}; hand_over; }
+lock() { dotnet /app/rekey.dll lock --dir "$d" ${REKEY_LOCK_NEW:+--new} "$@"; hand_over; }
 setup() { dotnet /app/rekey.dll setup --dir "$d" --mode docker "$@"; }
 
 if [ -d /seqdata ] && [ "$(stat -c %u /seqdata)" != "$uid" ]; then chown -R "$uid:$gid" /seqdata; fi # Seq isn't root and owns its data
@@ -59,11 +60,8 @@ if [ -f "$info" ]; then
     grep -q '^ *"seq": *"docker"' "$info" || die "$here was set up without the bundled Seq. $fix"
     grep -q "\"seqLocalUrl\": *\"http://localhost:$SEQ_PORT\"" "$d/config/intake.json" || die "$here was set up with another port for Seq than $SEQ_PORT. $fix"
   fi
-  if [ "${DB_REPLICAS:-0}" = 1 ]; then # not set by a compose file from before PostgreSQL was the default
-    grep -q "Host=db;" "$d/secrets/db_connection.txt" || die "$here was set up with another database than the bundled PostgreSQL. $fix"
-  fi
   grep -q "^ *\"apiLocalPort\": *$API_PORT,*\$" "$d/config/intake.json" || die "$here was set up with another port for the API than $API_PORT. $fix"
-  lock
+  if [ "${DB_REPLICAS:-0}" = 1 ]; then lock --own-database || die "$here can't be used as it is; the reason is above. $fix"; else lock; fi
   echo "Already set up in $here."
   exit 0
 fi

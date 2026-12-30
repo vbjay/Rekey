@@ -42,8 +42,7 @@ internal static class SeqKey
         {
             BaseAddress = new Uri(cfg.SeqUrl), Timeout = TimeSpan.FromSeconds(15),
         };
-        async Task<string> Read(string file) => (await File.ReadAllTextAsync(file, ct)).Trim();
-        var keys = new Keys(await Read(passwordFile), await Read(IntakeConfigHost.MapPath(configPath, cfg.SeqApiKeyFile)), await Read(managementFile));
+        var keys = new Keys(LockedFile.Read(passwordFile), LockedFile.Read(IntakeConfigHost.MapPath(configPath, cfg.SeqApiKeyFile)), LockedFile.Read(managementFile));
         Console.WriteLine(await RegisterAsync(http, keys, admin, TimeSpan.FromSeconds(90), ct) /* the intake waits for this */);
         return 0;
     }

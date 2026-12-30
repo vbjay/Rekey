@@ -1,9 +1,10 @@
-# For docker-up.sh and docker-reset.sh, which read this in after volume.sh. A new deployment's volumes are on an encrypted disk (LUKS, a file in /var/lib/rekey), and the two
-# files that open the findings and the bundles (db_key.txt and key_password.txt) are locked with the same key, so a backup of the volumes is of no use without it either.
+# For docker-up.sh and docker-reset.sh, which read this in after volume.sh. A new deployment's volumes are on an encrypted disk (LUKS, a file in /var/lib/rekey). Every key file
+# in them is encrypted as well, with keys made from the same unlock key, so a backup of the volumes is of no use without it either. Each container only gets the encryption keys
+# of the files it needs: the list is in seal.sh.
 # The unlock key is random. systemd-creds seals it to this computer, with its TPM chip if it has one, and a service opens everything when the computer starts, before Docker.
 # In WSL only, Windows encrypts it as well (DPAPI): see seal.sh.
 unlock_unit="rekey-unlock-$project"
-unlock_key="/run/$unlock_unit/key"
+unlock_dir="/run/$unlock_unit"; unlock_key="$unlock_dir/key"
 unlock_disk="/var/lib/rekey/$unlock_unit.img"
 seqvol="${project}_seqdata"
 sealer="$PWD/scripts/seal.sh"
@@ -28,11 +29,20 @@ can_seal() { # says why not
 
 lock_state() { # locked, open, or nothing when there are no keys yet
   docker run --rm --user 0 --network none -v "$configvol:/v:ro" --entrypoint sh "$(intake_image)" -c \
-    'cd /v/secrets 2>/dev/null && [ -f db_key.txt ] || exit 0; if grep -qs "^rekey-locked:" db_key.txt key_password.txt; then echo locked; else echo open; fi'
+    'cd /v/secrets 2>/dev/null && [ -f db_key.txt ] || exit 0; if grep -qs "^rekey-locked:" db_key.txt; then echo locked; else echo open; fi'
 }
 opens() { # the key on its input opens this deployment
   docker run --rm -i --user 0 --network none --tmpfs /tmp -v "$configvol:/deploy:ro" -e REKEY_UNLOCK_FILE=/tmp/key --entrypoint sh "$(intake_image)" -c \
     'umask 077; cat > /tmp/key; exec dotnet /app/rekey.dll lock --dir /deploy' >/dev/null
+}
+# The containers get the folder with the lists of keys. A computer that was set up with other lists makes them again, which leaves the unlock key and the disk as they are.
+use_key() {
+  if [ "$(cat "$unlock_dir/names" 2>/dev/null)" != "$(sh "$sealer" list)" ]; then
+    local why; why="$(can_seal)" || no "the lists of which container may open which key must be made again: $why."
+    echo "Giving each container the keys that it needs. This needs sudo, once."
+    if [ -e "$unlock_disk" ]; then seal open < "$unlock_key"; else seal key < "$unlock_key"; fi
+  fi
+  export REKEY_UNLOCK="$unlock_dir" REKEY_LOCK_NEW=1
 }
 new_key() { head -c 32 /dev/urandom | base64 -w 0; }
 ask_key() { # sets key
@@ -69,8 +79,7 @@ prepare_unlock() {
     if [ "$off" = off ] && [ ! -e "$unlock_disk" ]; then return 0; fi
     if [ -e "$unlock_disk" ] && disk_is_empty; then empty=true; fi
     if $empty && [ "${1:-}" != prepare ]; then # after 'docker compose down -v': the open disk is used again, which doesn't need sudo
-      encrypted_volumes
-      export REKEY_UNLOCK="$unlock_key" REKEY_LOCK_NEW=1
+      use_key; encrypted_volumes
       return 0
     fi
     why="$(can_seal disk)" || no "the Docker volumes can't be encrypted: $why. To go on without: REKEY_LOCK=off scripts/docker-up.sh"
@@ -84,8 +93,7 @@ prepare_unlock() {
       if [ "$answer" = keep ]; then
         try_again
         if [ ! -s "$unlock_key" ]; then ask_key; printf %s "$key" | seal open; fi
-        encrypted_volumes
-        export REKEY_UNLOCK="$unlock_key" REKEY_LOCK_NEW=1
+        use_key; encrypted_volumes
         return 0
       fi
     fi
@@ -95,8 +103,8 @@ prepare_unlock() {
     key="${key:-$(new_key)}"
     printf %s "$key" | seal new "${REKEY_DISK_SIZE:-64G}"
     [ "$(cat "$unlock_key")" = "$key" ] || no "the unlock key could not be read back, so nothing was set up."
-    encrypted_volumes
-    export REKEY_UNLOCK="$unlock_key" REKEY_LOCK_NEW=1; tell_key=true
+    use_key; encrypted_volumes
+    tell_key=true
     return 0
   fi
 
@@ -106,7 +114,7 @@ prepare_unlock() {
       echo "The encrypted disk with the Docker volumes isn't open. 'systemctl status $unlock_unit' says why. If this computer can't unseal its key any more, give it here." >&2
       if why="$(can_seal disk)"; then ask_key; printf %s "$key" | seal open; else no "$why"; fi
     fi
-    export REKEY_UNLOCK="$unlock_key" REKEY_LOCK_NEW=1
+    use_key
     return 0
   fi
 
@@ -121,7 +129,7 @@ prepare_unlock() {
       printf %s "$key" | opens || exit 1
       printf %s "$key" | seal key
     fi
-    export REKEY_UNLOCK="$unlock_key"
+    use_key
     return 0
   fi
   if [ "$off" = off ]; then return 0; fi
@@ -132,7 +140,7 @@ prepare_unlock() {
   if ! printf %s "$key" | seal key || [ "$(cat "$unlock_key" 2>/dev/null)" != "$key" ]; then
     echo "NOTE: that didn't work, so the keys stay as they were, not locked. The reason is above. To stop asking: REKEY_LOCK=off in .env." >&2; return 0
   fi
-  export REKEY_UNLOCK="$unlock_key" REKEY_LOCK_NEW=1; tell_key=true
+  use_key; tell_key=true
 }
 tell_key=false
 

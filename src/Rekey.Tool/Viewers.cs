@@ -22,7 +22,7 @@ internal static class Viewers
             return file;
         }
         foreach (var lost in tokens.Where(t => t.Name == name && t.RevokedAtUtc is null)) lost.RevokedAtUtc = DateTimeOffset.UtcNow;
-        Make(d, name, url, file, tokens);
+        Write(d, file, New(d, name, url, tokens));
         return file;
     }
 
@@ -34,9 +34,19 @@ internal static class Viewers
         var tokens = UploadToken.Load(d.ApiTokens);
         if (tokens.Any(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase) && t.RevokedAtUtc is null))
             throw new ArgumentException($"A live API token named '{name}' exists. Pick another --name, or 'rekey api-token revoke {name}' first.");
+        var url = UrlOf(IntakeConfig.Load(d.IntakeConfig));
+        if (outPath == "-") // for another place than the deployment, where nothing should be lying around unlocked
+        {
+            var config = New(d, name, url, tokens);
+            Console.WriteLine(config.ToJson());
+            Console.Error.WriteLine($"It opens every finding: keep it as private as a password. Revoke it with 'rekey api-token revoke {name}'.");
+            return 0;
+        }
+        if (outPath is null && LockedFile.IsLocked(d.Tokens))
+            throw new ArgumentException($"The keys here are locked, so this doesn't leave one that isn't. Save it where the viewer is: docker compose exec -T intake rekey viewer-config --name {name} --out - > {name}.json");
         var file = Path.GetFullPath(outPath ?? FileOf(d, name));
         if (outPath is not null && File.Exists(file)) throw new ArgumentException($"{file} already exists; not overwriting it.");
-        Make(d, name, UrlOf(IntakeConfig.Load(d.IntakeConfig)), file, tokens);
+        Write(d, file, New(d, name, url, tokens));
         if (outPath is not null && OperatingSystem.IsWindows()) FolderAccess.LockFile(file);
         Console.WriteLine($"Wrote {file}");
         Console.WriteLine($"  For a viewer on this computer: rekey-desktop --config {file}");
@@ -49,17 +59,17 @@ internal static class Viewers
 
     private static string CertificateOf(Deployment d) => File.ReadAllText(d.ApiCertificateHash).Trim();
 
-    private static void Make(Deployment d, string name, string url, string file, List<UploadToken> tokens)
+    private static ViewerConfig New(Deployment d, string name, string url, List<UploadToken> tokens)
     {
         var token = ViewerConfig.NewToken();
         tokens.Add(new UploadToken { Name = name, Sha256 = UploadToken.Hash(token) });
         UploadToken.Save(d.ApiTokens, tokens);
-        Write(d, file, new ViewerConfig { Name = name, ApiUrl = url, CertificateSha256 = CertificateOf(d), Token = token });
+        return new ViewerConfig { Name = name, ApiUrl = url, CertificateSha256 = CertificateOf(d), Token = token };
     }
 
     private static ViewerConfig? Read(string file)
     {
-        try { return System.Text.Json.JsonSerializer.Deserialize<ViewerConfig>(File.ReadAllText(file), IntakeConfig.Json); }
+        try { return System.Text.Json.JsonSerializer.Deserialize<ViewerConfig>(LockedFile.Read(file), IntakeConfig.Json); }
         catch (System.Text.Json.JsonException) { return null; }
     }
 
