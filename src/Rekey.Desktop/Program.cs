@@ -57,10 +57,12 @@ public static class Program
         return File.Exists(file) ? file : throw new FileNotFoundException($"There is no viewer config {file}. Give one with --config: 'rekey setup' makes viewers/desktop.json in its folder. Or start this viewer with 'rekey serve --gui desktop'.");
     }
 
+    // Tooltips and menus are drawn inside the window in WSL. As windows of their own they are windows for Windows too, and when a refresh replaces what is under a resting
+    // mouse, its tooltip opens anew: that could take the focus from the program someone is working in.
 #pragma warning disable AVALONIA_X11_CSD // Marked experimental: try the title bar's buttons in WSL after updating Avalonia.
     public static AppBuilder BuildAvaloniaApp()
     {
-        var app = AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont().LogToTrace().With(new X11PlatformOptions { EnableDrawnDecorations = TitleBar.Own });
+        var app = AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont().LogToTrace().With(new X11PlatformOptions { EnableDrawnDecorations = TitleBar.Own, OverlayPopups = TitleBar.Own });
         return InContainer && OperatingSystem.IsLinux() ? app.UseManagedSystemDialogs() : app; // no desktop around it whose file dialogs it could use
     }
 #pragma warning restore AVALONIA_X11_CSD
