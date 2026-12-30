@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shows what Rekey does, on three made-up servers with made-up credentials: demo-1 and demo-2 are a web farm, demo-3 is on its own. It starts everything,
 # opens the desktop viewer, shows the links of the web viewer and the log viewer, builds a gatherer and scans all three at once. Then it makes new values
-# and a remediation script for each server, runs those, and scans again. It asks before each of the last steps.
+# and a remediation script for each server, runs those, and scans again. It asks before each of the last steps. At the end it shows the links once more, to look around.
 # The findings go in this deployment, so it stops when there are findings of other computers already.
 # Usage: scripts/demo.sh                 REKEY_DIR=<folder> before it for a deployment in a folder
 #        scripts/demo.sh --no-approve    wait until you allow the demo's servers in a viewer
@@ -58,3 +58,6 @@ echo
 echo "The demo's servers and its image are deleted. Its findings stay in the viewers, and the next demo adds to them. To delete ALL data of this deployment (findings, keys and"
 echo "logs, with everything that still runs), so that the next start has an empty database:"
 if [ -n "${REKEY_DIR:-}" ]; then echo "  REKEY_DIR=$REKEY_DIR $source/scripts/docker-reset.sh"; else echo "  cd $source && docker compose down -v"; fi
+echo
+echo "Look around in what it found:"
+docker compose exec -T intake get-viewer < /dev/null || echo "The links can't be shown; the reason is above." >&2 # asked again: the link to the web viewer from the start may be used up
