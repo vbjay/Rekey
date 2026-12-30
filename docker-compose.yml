@@ -59,7 +59,7 @@ networks:
   aws-out:
     internal: true          # aws -> firewall; no route out
   internet: {}              # only for the firewall
-  logs:                     # intake, API and builder -> Seq; Seq can't reach the database, and there is no way out
+  logs:                     # intake, API, builder and log-sender -> Seq; Seq can't reach the database, and there is no way out
     driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
 
 volumes:
@@ -68,6 +68,12 @@ volumes:
     name: "${COMPOSE_PROJECT_NAME:-rekey}_pgdata"
     external: ${DB_VOLUME_EXTERNAL:-false}   # true only for a deployment in a folder: its keys outlive 'down -v', so its findings do too
   seqdata: {}               # logs only; 'down -v' deletes them
+  # In memory, at most 4 MB each: the logs of the containers that have no network with Seq, on their way there.
+  log-firewall: &log-in-memory
+    driver_opts: { type: tmpfs, device: tmpfs, o: "size=4m,mode=1777,noexec,nosuid,nodev" }
+  log-analyzers: *log-in-memory
+  log-azure: *log-in-memory
+  log-aws: *log-in-memory
 
 services:
   # Turned off (DB_REPLICAS=0 in .env) when setup got another database: --provider Sqlite, SqlServer, or --postgres-connection-file.
@@ -276,17 +282,44 @@ services:
       REKEY_AWS_REGIONS: "${REKEY_AWS_REGIONS:-}"     # only these regions; empty is any
     volumes:
       - "${REKEY_FIREWALL:-./docker/firewall}:/firewall:ro"
+      - log-firewall:/log                             # for log-sender. Nothing depends on anybody reading it
     networks:
       packages: { aliases: [nuget-firewall] }         # each list answers on its own network only
       azure-out: { aliases: [azure-firewall] }
       aws-out: { aliases: [aws-firewall] }
       internet: {}
     healthcheck:
-      test: ["CMD", "squid-gnutls", "-f", "/firewall/squid.conf", "-k", "check"]
+      # Also empties the log for Seq when it is over 1 MB; long before that, log-sender has read it.
+      test: ["CMD-SHELL", "if tail -c +1000001 /log/firewall.log 2>/dev/null | grep -q .; then : > /log/firewall.log; fi; exec squid-gnutls -f /firewall/squid.conf -k check"]
       interval: 60s
       timeout: 5s
       start_period: 60s
       start_interval: 1s
+    restart: unless-stopped
+    mem_limit: 256m
+    user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    tmpfs: [/tmp]
+
+  # Sends the logs of the firewall, 'analyzers', 'azure' and 'aws' to Seq: Vector, with docker/firewall/vector.yaml. It runs only with those, and with the Seq here. Each writes to a file
+  # in memory and this only reads them. So none of them has a network with Seq or its key, and they go on when this one or Seq doesn't run.
+  log-sender:
+    scale: ${REKEY_LOG_SENDER_ON:-0}
+    image: timberio/vector:latest-distroless-static
+    pull_policy: ${REKEY_FIREWALL_PULL:-never}
+    command: ["--config", "/firewall/vector.yaml"]
+    environment:
+      VECTOR_LOG: warn
+    volumes:
+      - "${REKEY_FIREWALL:-./docker/firewall}:/firewall:ro"
+      - log-firewall:/logs/firewall:ro
+      - log-analyzers:/logs/analyzers:ro
+      - log-azure:/logs/azure:ro
+      - log-aws:/logs/aws:ro
+      - { type: volume, source: config, target: /run/secrets/seq/api_key.txt, read_only: true, volume: { subpath: secrets/seq/api_key.txt, nocopy: true } }   # can only add logs
+    networks: [logs]
     restart: unless-stopped
     mem_limit: 256m
     user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
@@ -311,9 +344,11 @@ services:
       http_proxy: "http://nuget-firewall:3128"
       https_proxy: "http://nuget-firewall:3128"
       no_proxy: "127.0.0.1,localhost"
+      REKEY_LOG_FILE: /log/log.clef
       DOTNET_EnableDiagnostics: "0"                   # the code it tests can't look into the program that has the logins
     volumes:
       - "${REKEY_ANALYZERS:-./src/Analyzers/3rdParty}:/analyzers:ro"
+      - log-analyzers:/log                            # for log-sender
     networks: [analyzers, packages]
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8448/"]
@@ -342,8 +377,11 @@ services:
     depends_on:
       firewall: { condition: service_healthy }
     environment:
+      REKEY_LOG_FILE: /log/log.clef
       HTTPS_PROXY: "http://azure-firewall:3128"
       NO_PROXY: "127.0.0.1,localhost"
+    volumes:
+      - log-azure:/log             # for log-sender
     networks: [azure, azure-out]
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8450"]
@@ -372,8 +410,11 @@ services:
     depends_on:
       firewall: { condition: service_healthy }
     environment:
+      REKEY_LOG_FILE: /log/log.clef
       HTTPS_PROXY: "http://aws-firewall:3128"
       NO_PROXY: "127.0.0.1,localhost"
+    volumes:
+      - log-aws:/log             # for log-sender
     networks: [aws, aws-out]
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8450"]

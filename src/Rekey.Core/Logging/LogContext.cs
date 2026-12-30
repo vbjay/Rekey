@@ -8,7 +8,8 @@ namespace Rekey.Core.Logging;
 /// <summary>The parts of rekey, as every log entry names them.</summary>
 public static class Parts
 {
-    public const string Intake = "intake", Api = "API", WebViewer = "web viewer", DesktopViewer = "desktop viewer", Gatherer = "gatherer", CommandLine = "command line", Builder = "builder", Vaults = "vault lookup";
+    public const string Intake = "intake", Api = "API", WebViewer = "web viewer", DesktopViewer = "desktop viewer", Gatherer = "gatherer", CommandLine = "command line", Builder = "builder", Vaults = "vault lookup", AnalyzerBuilder = "analyzer builder",
+        Firewall = "firewall"; // docker/firewall/vector.yaml writes the name on the entries of these three
 }
 
 /// <summary>
@@ -18,6 +19,9 @@ public static class Parts
 public static class LogContext
 {
     public const string Part = "Part", Analyzer = "Analyzer";
+
+    /// <summary>On what the intake logs from a bundle: "gatherer". The intake wrote the entry, but this is where it comes from.</summary>
+    public const string From = "From";
 
     private static readonly AsyncLocal<string?> CurrentPart = new(), CurrentAnalyzer = new();
 

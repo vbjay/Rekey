@@ -46,7 +46,7 @@ networks="$(docker network ls -q --filter "label=com.docker.compose.project=$pro
 volumes="$(docker volume ls -q --filter "label=com.docker.compose.project=$project")"
 if ! grep -qx "$pgdata" <<< "$volumes" && has_volume "$pgdata"; then volumes="$volumes${volumes:+ }$pgdata"; fi # made without Compose's label
 images=""
-for i in rekey/demo:latest rekey/desktop:latest rekey/intake:latest rekey/builder:latest rekey/analyzers:latest rekey/azure:latest rekey/aws:latest rekey/gatherer:latest datalust/seq:latest ubuntu/squid:7.2-26.04; do
+for i in rekey/demo:latest rekey/desktop:latest rekey/intake:latest rekey/builder:latest rekey/analyzers:latest rekey/azure:latest rekey/aws:latest rekey/gatherer:latest datalust/seq:latest ubuntu/squid:7.2-26.04 timberio/vector:latest-distroless-static; do
   if docker image inspect "$i" >/dev/null 2>&1; then images="$images${images:+ }$i"; fi
 done
 viewer="${XDG_DATA_HOME:-$HOME/.local/share}/rekey" # the desktop viewer's log, or an earlier version of it

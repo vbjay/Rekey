@@ -5,14 +5,15 @@ set -euo pipefail
 cd "$(dirname "$0")"
 image="$(sed -n 's/^ *image: \(ubuntu\/squid:.*\)$/\1/p' ../../docker-compose.yml)"
 
-id="rekey-firewall-test-$$"; bad=0
-clean() { docker rm -f "$id" "$id-ask" "$id-feed" >/dev/null 2>&1 || true; for n in nuget azure aws out; do docker network rm "$id-$n" >/dev/null 2>&1 || true; done; }
+vector="$(sed -n 's/^ *image: \(timberio\/vector:.*\)$/\1/p' ../../docker-compose.yml)"
+id="rekey-firewall-test-$$"; bad=0; key="$(mktemp -d)"; echo made-up > "$key/api_key.txt"
+clean() { rm -rf -- "${key:?}"; docker rm -f "$id" "$id-ask" "$id-feed" >/dev/null 2>&1 || true; for n in nuget azure aws out; do docker network rm "$id-$n" >/dev/null 2>&1 || true; done; }
 trap clean EXIT
 for n in nuget azure aws; do docker network create --internal "$id-$n" >/dev/null; done
 docker network create "$id-out" >/dev/null
 start() { # settings
   docker rm -f "$id" >/dev/null 2>&1 || true
-  docker create --name "$id" --network "$id-out" --user 1000:1000 --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true -v "$PWD:/firewall:ro" \
+  docker create --name "$id" --network "$id-out" --user 1000:1000 --read-only --tmpfs /tmp --tmpfs /log:mode=1777 --cap-drop ALL --security-opt no-new-privileges:true -v "$PWD:/firewall:ro" \
     "$@" --entrypoint /bin/sh "$image" /firewall/start.sh >/dev/null
   for n in nuget azure aws; do docker network connect --alias "$n-firewall" "$id-$n" "$id"; done
   docker start "$id" >/dev/null
@@ -59,4 +60,6 @@ echo "Settings that are wrong or would open too much:"
 for s in 'REKEY_NUGET_HOSTS=*' 'REKEY_NUGET_HOSTS=*.com' 'REKEY_NUGET_HOSTS=https://a.example' 'REKEY_NUGET_HOSTS=a:0' 'REKEY_AWS_REGIONS=.*' 'REKEY_AZURE_VAULTS=a|b' $'REKEY_AWS_REGIONS=a\nhttp_access allow all'; do
   if docker run --rm --name "$id-ask" --network none --user 1000:1000 --read-only --tmpfs /tmp -v "$PWD:/firewall:ro" -e "$s" --entrypoint /bin/sh "$image" /firewall/start.sh >/dev/null 2>&1; then echo "WRONG  accepted ${s@Q}"; bad=1; else echo "ok     refused ${s@Q}"; fi
 done
+echo "What Seq gets of each line in the log:"
+docker run --rm --name "$id-ask" --network none --read-only --tmpfs /tmp -v "$key:/run/secrets/seq:ro" -v "$PWD:/firewall:ro" --entrypoint /usr/local/bin/vector "$vector" test /firewall/vector.yaml /firewall/vector.tests.yaml || bad=1
 if [ $bad = 0 ]; then echo "All as expected."; else echo "Something is let through that must not be, or the other way round." >&2; exit 1; fi

@@ -94,7 +94,7 @@ internal static class AnalyzerBuilder
         // The code it tests runs as the same user: that could otherwise read the logins of feeds from this program's memory and variables.
         if (OperatingSystem.IsLinux() && prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) throw new InvalidOperationException("The logins of NuGet feeds can't be protected here.");
         var secrets = new KnownSecrets().Add(Logins.Values);
-        await using var log = SeqLogs.Create("rekey-analyzers", secrets, null, () => null, part: Parts.Builder); // it gets no key for Seq
+        await using var log = SeqLogs.Create("rekey-analyzers", secrets, null, () => null, part: Parts.AnalyzerBuilder); // it gets no key for Seq; docker-compose.yml has the container 'log-sender' pass on what it logs
         await using var app = Create(r => BuildHere(r, folder), () => ProjectsIn(folder), log, k => k.Listen(IPAddress.Any, Port, l => l.OnlyPrivateNetworks(log)));
         await app.StartAsync(ct);
         log.Information("ready to build analyzers; projects in the folder: {Projects}", ProjectsIn(folder).Select(p => p.Name));

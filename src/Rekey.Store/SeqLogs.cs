@@ -19,7 +19,11 @@ public static class SeqLogs
         LogEventLevel level = LogEventLevel.Debug, LogEventLevel consoleLevel = LogEventLevel.Information, string part = Parts.Intake)
     {
         consoleLevel = Logs.ConsoleLevel(consoleLevel);
-        var console = Logs.Create(program, secrets, to => Logs.ToConsole(to, consoleLevel), consoleLevel, part);
+        var console = Logs.Create(program, secrets, to =>
+        {
+            Logs.ToConsole(to, consoleLevel);
+            if (Environment.GetEnvironmentVariable(LogFile.Variable) is { Length: > 0 } file) to.Sink(new LogFile(file), LogEventLevel.Information);
+        }, consoleLevel, part);
         if (string.IsNullOrWhiteSpace(url)) return console;
         string? key;
         try

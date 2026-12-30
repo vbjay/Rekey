@@ -24,7 +24,7 @@ internal static class VaultService
     public static async Task<int> RunAsync(string cloud, CancellationToken ct)
     {
         if (!GathererBuilder.InContainer || cloud is not (VaultLookup.Azure or VaultLookup.Aws)) throw new InvalidOperationException("This is for the 'azure' and 'aws' containers.");
-        await using var log = SeqLogs.Create("rekey-" + cloud, new KnownSecrets(), null, () => null, part: Parts.Vaults); // it gets no key for Seq; the API logs who asked for what
+        await using var log = SeqLogs.Create("rekey-" + cloud, new KnownSecrets(), null, () => null, part: Parts.Vaults); // it gets no key for Seq; the container 'log-sender' passes on what it logs, and the API logs who asked for what
         await using var app = Create(new VaultLookup(cloud, VaultLookup.Runner(cloud)), log, k => k.Listen(IPAddress.Any, Port, l => l.OnlyPrivateNetworks(log)));
         await app.StartAsync(ct);
         log.Information("ready to look up names, versions and dates; sign in with: {Command}", VaultLookup.SignIn(cloud));

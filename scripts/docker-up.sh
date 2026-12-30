@@ -113,8 +113,13 @@ start_optional() ( # its variable, then its name. Starts the firewall with it. O
   export REKEY_FIREWALL_ON=1 REKEY_FIREWALL_PULL=daily "$1=1"; shift
   REKEY_NUGET_HOSTS="$(nuget_hosts)"; export REKEY_NUGET_HOSTS # always, or the firewall would start again with other rules
   docker compose up -d --no-deps --wait firewall "$1" || docker compose up -d --no-deps --wait --pull never firewall "$1" || exit 1
+  local seq="${SEQ_REPLICAS:-$(env_value SEQ_REPLICAS)}"
+  if [ "$seq" != 0 ]; then # nothing waits for it: without it these logs are only in 'docker compose logs <name>'
+    export REKEY_LOG_SENDER_ON=1
+    docker compose up -d --no-deps log-sender || docker compose up -d --no-deps --pull never log-sender || echo "The logs of the firewall and $1 don't go to Seq; the reason is above." >&2
+  fi
   # shellcheck disable=SC2046
-  bash "$source/scripts/sbom.sh" $(docker compose config --images firewall "$1" | sort -u) || true
+  bash "$source/scripts/sbom.sh" $(docker compose config --images firewall log-sender "$1" | sort -u) || true
 )
 start_analyzers() { # nothing waits for it. It runs until the next 'docker compose up' without --analyzers
   echo "Starting the container that builds analyzers, for the projects in $REKEY_ANALYZERS..."
