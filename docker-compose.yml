@@ -172,6 +172,7 @@ services:
     volumes:
       - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
       - { type: volume, source: config, target: /run/secrets, read_only: true, volume: { subpath: secrets, nocopy: true } }
+      - { type: volume, source: config, target: /run/secrets/services/builder.txt, read_only: true, volume: { subpath: secrets/services/builder.txt, nocopy: true } }   # the only one of those keys it gets
       - { type: volume, source: config, target: /config, volume: { subpath: config, nocopy: true } }            # written by commands such as 'rekey gatherer-config' and 'token revoke'
       - { type: volume, source: config, target: /gatherers, volume: { subpath: gatherers, nocopy: true } }
       - { type: volume, source: config, target: /viewers, volume: { subpath: viewers, nocopy: true } }          # for 'rekey viewer-config'
@@ -188,7 +189,7 @@ services:
     read_only: true
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
-    tmpfs: [/tmp, /run/secrets/seq-admin]   # the second hides the key that manages Seq from the intake
+    tmpfs: [/tmp, /run/secrets/seq-admin, "/run/secrets/services:mode=755"]   # these hide the key that manages Seq, and those of containers it has nothing to ask
 
   # What the viewers ask for the findings, on this computer only: https://127.0.0.1:8546. It answers only a viewer with a config that setup or
   # 'rekey viewer-config' made. It has the database, but not the keys that open bundles or stand for the intake.
@@ -217,6 +218,7 @@ services:
       - { type: volume, source: config, target: /run/secrets/db_key.txt, read_only: true, volume: { subpath: secrets/db_key.txt, nocopy: true } }
       - { type: volume, source: config, target: /run/secrets/db_connection.txt, read_only: true, volume: { subpath: secrets/db_connection.txt, nocopy: true } }
       - { type: volume, source: config, target: /run/secrets/api_tls_password.txt, read_only: true, volume: { subpath: secrets/api_tls_password.txt, nocopy: true } }
+      - { type: volume, source: config, target: /run/secrets/services, read_only: true, volume: { subpath: secrets/services, nocopy: true } }   # what builder, analyzers, azure and aws ask for
       - { type: volume, source: config, target: /run/secrets/seq, read_only: true, volume: { subpath: secrets/seq, nocopy: true } }
       - { type: volume, source: config, target: /tls/api.pfx, read_only: true, volume: { subpath: tls/api.pfx, nocopy: true } }
       - { type: volume, source: config, target: /tls/intake.sha256, read_only: true, volume: { subpath: tls/intake.sha256, nocopy: true } }
@@ -244,7 +246,7 @@ services:
     tmpfs: [/tmp]
 
   # Compiles gatherers for the API: of what keeps running, the only container with the .NET SDK. It gets a config that is already signed and sends the finished program back. It has no
-  # port on this computer, no way out, no database and none of the deployment's keys; of its secrets only those for Seq. The first start waits for setup, which makes that key.
+  # port on this computer, no way out, no database and none of the deployment's keys; of its secrets only those for Seq, and the key that others must send it. The first start waits for setup, which makes that key.
   builder:
     image: ${REKEY_BUILDER_IMAGE:-rekey/builder:latest}
     pull_policy: ${REKEY_PULL_POLICY:-never}
@@ -260,9 +262,10 @@ services:
     volumes:
       - { type: volume, source: config, target: /run/secrets/seq, read_only: true, volume: { subpath: secrets/seq, nocopy: true } }
       - { type: volume, source: config, target: /config/intake.json, read_only: true, volume: { subpath: config/intake.json, nocopy: true } }   # where the logs go
+      - { type: volume, source: config, target: /run/secrets/services/builder.txt, read_only: true, volume: { subpath: secrets/services/builder.txt, nocopy: true } }
     networks: [builds, logs]
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8447/"]
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8447/ready"]
       interval: 60s
       timeout: 5s
       start_period: 60s
@@ -337,13 +340,14 @@ services:
 
   # Builds analyzers of your own when the API asks for it: tests and compiles a project in src/Analyzers/3rdParty, or downloads a NuGet package, and sends the DLLs back.
   # Nothing waits for it. It runs only when you start it with scripts/docker-up.sh --analyzers, which builds its image too.
-  # Its only way out is the firewall. It has nothing of the deployment: no key, no data, no database. Its one volume is its log, in memory. Nothing outside reaches it.
+  # Its only way out is the firewall. Of the deployment it has only the key that others must send it: no data, no database. Nothing outside reaches it.
   analyzers:
     scale: ${REKEY_ANALYZERS_ON:-0}
     image: ${REKEY_ANALYZERS_IMAGE:-rekey/analyzers:latest}
     pull_policy: ${REKEY_PULL_POLICY:-never}
     command: ["analyzer-builder"]
     depends_on:
+      setup: { condition: service_completed_successfully }   # makes its key
       firewall: { condition: service_healthy }
     environment:
       REKEY_NUGET_HOSTS: "${REKEY_NUGET_HOSTS:-}"     # only to say so at once when it is 'none'; the firewall decides
@@ -356,9 +360,10 @@ services:
     volumes:
       - "${REKEY_ANALYZERS:-./src/Analyzers/3rdParty}:/analyzers:ro"
       - log-analyzers:/log                            # for log-sender
+      - { type: volume, source: config, target: /run/secrets/services/analyzers.txt, read_only: true, volume: { subpath: secrets/services/analyzers.txt, nocopy: true } }
     networks: [analyzers, packages]
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8448/"]
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8448/ready"]
       interval: 60s
       timeout: 5s
       start_period: 60s
@@ -374,7 +379,7 @@ services:
   # Looks into Azure Key Vault when the API asks for it: names, versions and dates, never a value. The only container that has your Azure sign-in, in memory only:
   #   docker compose exec azure sign-in      docker compose exec azure sign-out
   # Nothing waits for it. It runs only when you start it with scripts/docker-up.sh --azure, which builds its image too.
-  # Its only way out is the firewall. It has nothing of the deployment: no key, no data, no database. Its one volume is its log, in memory. Only the API reaches it.
+  # Its only way out is the firewall. Of the deployment it has only the key that the API must send it: no data, no database. Only the API reaches it.
   azure:
     scale: ${REKEY_AZURE_ON:-0}
     image: ${REKEY_AZURE_IMAGE:-rekey/azure:latest}
@@ -382,6 +387,7 @@ services:
     command: ["vault-lookup", "azure"]
     init: true
     depends_on:
+      setup: { condition: service_completed_successfully }   # makes its key
       firewall: { condition: service_healthy }
     environment:
       REKEY_LOG_FILE: /log/log.clef
@@ -389,6 +395,7 @@ services:
       NO_PROXY: "127.0.0.1,localhost"
     volumes:
       - log-azure:/log             # for log-sender
+      - { type: volume, source: config, target: /run/secrets/services/azure.txt, read_only: true, volume: { subpath: secrets/services/azure.txt, nocopy: true } }
     networks: [azure, azure-out]
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8450"]
@@ -407,7 +414,7 @@ services:
   # Looks into AWS Secrets Manager and Parameter Store when the API asks for it: names, versions and dates, never a value. The only container that has your AWS sign-in, in memory only:
   #   docker compose exec aws sign-in      docker compose exec aws sign-out
   # Nothing waits for it. It runs only when you start it with scripts/docker-up.sh --aws, which builds its image too.
-  # Its only way out is the firewall. It has nothing of the deployment: no key, no data, no database. Its one volume is its log, in memory. Only the API reaches it.
+  # Its only way out is the firewall. Of the deployment it has only the key that the API must send it: no data, no database. Only the API reaches it.
   aws:
     scale: ${REKEY_AWS_ON:-0}
     image: ${REKEY_AWS_IMAGE:-rekey/aws:latest}
@@ -415,6 +422,7 @@ services:
     command: ["vault-lookup", "aws"]
     init: true
     depends_on:
+      setup: { condition: service_completed_successfully }   # makes its key
       firewall: { condition: service_healthy }
     environment:
       REKEY_LOG_FILE: /log/log.clef
@@ -422,6 +430,7 @@ services:
       NO_PROXY: "127.0.0.1,localhost"
     volumes:
       - log-aws:/log             # for log-sender
+      - { type: volume, source: config, target: /run/secrets/services/aws.txt, read_only: true, volume: { subpath: secrets/services/aws.txt, nocopy: true } }
     networks: [aws, aws-out]
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8450"]
@@ -450,6 +459,7 @@ services:
       REKEY_HOST_USER: "${REKEY_HOST_USER:-}"
       REKEY_HOST_NAME: "${REKEY_HOST_NAME:-}"
     volumes:
+      - { type: volume, source: config, target: /run/secrets/services/builder.txt, read_only: true, volume: { subpath: secrets/services/builder.txt, nocopy: true } }
       - { type: volume, source: config, target: /config, read_only: true, volume: { subpath: config, nocopy: true } }
       - { type: volume, source: config, target: /keys/config-signing.key.pem, read_only: true, volume: { subpath: keys/config-signing.key.pem, nocopy: true } }
       - { type: volume, source: config, target: /keys/config-signing.pub.pem, read_only: true, volume: { subpath: keys/config-signing.pub.pem, nocopy: true } }
@@ -605,6 +615,8 @@ services:
       - { type: volume, source: config, target: /config, volume: { subpath: config, nocopy: true } }            # the demo's upload token, gone when it ends
       - { type: volume, source: config, target: /gatherers, volume: { subpath: gatherers, nocopy: true } }
       - { type: volume, source: config, target: /data, volume: { subpath: data, nocopy: true } }
+      - { type: volume, source: config, target: /run/secrets/services/builder.txt, read_only: true, volume: { subpath: secrets/services/builder.txt, nocopy: true } }
+      - { type: volume, source: config, target: /run/secrets/services/analyzers.txt, read_only: true, volume: { subpath: secrets/services/analyzers.txt, nocopy: true } }
       - /etc/machine-id:/etc/machine-id:ro   # the intake wants to know which computer a bundle comes from
     networks: [backend, logs, builds, analyzers]   # it reaches the intake through the database's network, so it has no way out
     restart: "no"

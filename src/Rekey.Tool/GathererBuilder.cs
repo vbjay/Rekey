@@ -74,7 +74,7 @@ internal static class GathererBuilder
             Console.WriteLine($"Building rekey-scan with the config '{name}' inside. This can take a minute...");
             string? problem;
             if (elsewhere is not null)
-                problem = BuilderService.BuildAsync(elsewhere, new(name, AskedBy, runtime, config, File.ReadAllText(d.ConfigSigningPublicKey), packs.List(), packs.Dlls()),
+                problem = BuilderService.BuildAsync(elsewhere, ServiceKeys.Read(ServiceKeys.Builder), new(name, AskedBy, runtime, config, File.ReadAllText(d.ConfigSigningPublicKey), packs.List(), packs.Dlls()),
                     Path.Combine(target, ProgramName(runtime))).GetAwaiter().GetResult();
             else
             {

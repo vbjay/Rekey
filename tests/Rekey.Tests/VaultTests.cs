@@ -103,12 +103,12 @@ public class VaultTests
     public async Task The_API_asks_the_container_and_has_no_other_way()
     {
         await using var app = VaultService.Create(new VaultLookup(VaultLookup.Azure, (_, _) => Task.FromResult((0, """[{"id":"https://shop-prod.vault.azure.net/secrets/Mail--Password/v2","changed":"2026-03-01T00:00:00+00:00"}]""", ""))),
-            Serilog.Core.Logger.None, k => k.ListenLocalhost(FreePort));
+            "key-of-azure", Serilog.Core.Logger.None, k => k.ListenLocalhost(FreePort));
         await app.StartAsync();
-        var client = new VaultClient(cloud => cloud == VaultLookup.Azure ? $"http://localhost:{FreePort}" : null, () => new HttpClientHandler());
+        var client = new VaultClient(cloud => cloud == VaultLookup.Azure ? $"http://localhost:{FreePort}" : null, cloud => "key-of-" + cloud, () => new HttpClientHandler());
         Assert.Equal("v2", Assert.Single(await client.LookUpAsync(Mail)).Version);
         // The container checks again: it doesn't trust the API either.
-        using var http = new HttpClient();
+        using var http = new HttpClient().With("key-of-azure");
         using var bad = await http.PostAsync($"http://localhost:{FreePort}", new StringContent("""{"service":"azure-key-vault","where":"--help"}"""));
         Assert.Equal(System.Net.HttpStatusCode.UnprocessableEntity, bad.StatusCode);
         Assert.Contains("docker-up.sh --aws", (await Assert.ThrowsAsync<InvalidOperationException>(() => client.LookUpAsync(new(Parameters, "eu-west-1")))).Message);
@@ -222,7 +222,7 @@ public class VaultTests
         using var db = new TestDb(StoreProvider.Sqlite);
         using var s = db.Open();
         s.Ingest(B(DateTimeOffset.UtcNow, "WEB01", Reference(Mail)));
-        using var viewer = new FindingsViewer(s, vaults: new VaultClient(_ => null));
+        using var viewer = new FindingsViewer(s, vaults: new VaultClient(_ => null, _ => ""));
         Assert.Contains("docker-up.sh --azure", (await Assert.ThrowsAsync<InvalidOperationException>(() => viewer.CheckVaultAsync(s.ListCredentials()[0].Id))).Message);
     }
 }

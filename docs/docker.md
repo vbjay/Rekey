@@ -153,7 +153,7 @@ flowchart LR
       GB["Gatherer builder<br/>.NET 10 SDK<br/>not reachable from outside"]
     end
     subgraph XC["analyzers container<br/>image: rekey/analyzers"]
-      X["Analyzer builder (optional)<br/>tests and builds your own<br/>no keys, no data<br/>not reachable from outside"]
+      X["Analyzer builder (optional)<br/>tests and builds your own<br/>only its own key, no data<br/>not reachable from outside"]
     end
     subgraph FC["firewall container<br/>image: ubuntu/squid"]
       FW["Firewall (optional)<br/>one list of allowed servers<br/>for each of the three;<br/>refuses everything else"]
@@ -162,10 +162,10 @@ flowchart LR
       FL["Vector: sends the logs of the firewall,<br/>analyzers, azure and aws<br/>to Seq (optional)<br/>no way out"]
     end
     subgraph ZC["azure container<br/>image: rekey/azure"]
-      Z["Azure lookup (optional)<br/>names, versions, dates<br/>has your sign-in,<br/>no keys, no data"]
+      Z["Azure lookup (optional)<br/>names, versions, dates<br/>has your sign-in,<br/>only its own key, no data"]
     end
     subgraph MC["aws container<br/>image: rekey/aws"]
-      M["AWS lookup (optional)<br/>names, versions, dates<br/>has your sign-in,<br/>no keys, no data"]
+      M["AWS lookup (optional)<br/>names, versions, dates<br/>has your sign-in,<br/>only its own key, no data"]
     end
     subgraph SG["setup-gatherer container<br/>image: rekey/intake"]
       S2["last step of setup:<br/>the default gatherer,<br/>then stops"]
@@ -256,12 +256,12 @@ flowchart LR
   class db,seq,builder,intake,api,web program
 ```
 
-Purple runs once and stops, blue keeps running. The dotted arrow isn't a dependency: `seq-key` itself waits up to 90 seconds for Seq. Not drawn: what follows from other arrows, and `analyzers`, `azure` and `aws`, which wait for `firewall` and which no other container waits for. The builder comes after setup because it logs to Seq with the key that setup makes. That is why the default gatherer is setup's last step, in a container of its own. Nothing waits for that build, which takes a minute or two.
+Purple runs once and stops, blue keeps running. The dotted arrow isn't a dependency: `seq-key` itself waits up to 90 seconds for Seq. Not drawn: what follows from other arrows, and `analyzers`, `azure` and `aws`, which wait for `setup` and `firewall` and which no other container waits for. The builder comes after setup because it logs to Seq with the key that setup makes. That is why the default gatherer is setup's last step, in a container of its own. Nothing waits for that build, which takes a minute or two.
 These are plain `depends_on` lines in `docker-compose.yml`: when a part fails, what depends on it doesn't start, and `docker compose ps -a` shows which part it was.
 
 **How a gatherer is built:** the API signs the config and sends it to the builder, with the DLLs of the analyzers you added. The builder compiles a program with that inside, sends it back and deletes its copy. The API saves it in the volume. The builder does one build at a time; the next one waits.
 
-Not drawn: `seq-key`, which keys and settings each part reads, and that `db`, `seq`, `seq-key`, `builder`, `web` and `desktop` can read their own password or viewer config in `rekey_config`, and nothing else there.
+Not drawn: `seq-key`, which keys and settings each part reads, and that `db`, `seq`, `seq-key`, `builder`, `analyzers`, `azure`, `aws`, `web` and `desktop` can read their own password, key or viewer config in `rekey_config`, and nothing else there.
 
 | Service | Runs | What it does |
 | --- | --- | --- |
@@ -269,10 +269,10 @@ Not drawn: `seq-key`, which keys and settings each part reads, and that `db`, `s
 | `intake` | always | Receives bundles over HTTPS, watches the inbox, decrypts and stores. Nobody can read findings through it. |
 | `api` | always | Gives the viewers the findings, over HTTPS, and has the builder make gatherers for them. Answers only a viewer with a valid config. |
 | `builder` | always | Compiles gatherers: of the containers that keep running, the only one with the .NET SDK. It has no port on this computer and no way out. |
-| `analyzers` | when you ask for it | Tests and builds [analyzers of your own](#your-own-analyzers) when the API asks. Nothing waits for it. It has nothing of the deployment: no key, no data, no database. Its only way out is `firewall`. |
+| `analyzers` | when you ask for it | Tests and builds [analyzers of your own](#your-own-analyzers) when the API asks. Nothing waits for it. Of the deployment it has only [its own key](#how-the-containers-are-locked-down): no data, no database. Its only way out is `firewall`. |
 | `firewall` | with `analyzers`, `azure` or `aws` | [The only way out](#the-firewall) for those three: [Squid](https://www.squid-cache.org), with a list of allowed servers for each. It refuses everything else. |
 | `log-sender` | with `analyzers`, `azure` or `aws`, unless Seq is off | [Vector](https://vector.dev). It sends their logs and those of the firewall to Seq. Nothing waits for it. |
-| `azure`, `aws` | when you ask for it | Look up names, versions and dates in [cloud vaults](#secrets-in-cloud-vaults) when the API asks, never a value. The only containers with your sign-in there. They have nothing of the deployment. |
+| `azure`, `aws` | when you ask for it | Look up names, versions and dates in [cloud vaults](#secrets-in-cloud-vaults) when the API asks, never a value. The only containers with your sign-in there. Of the deployment each has only [its own key](#how-the-containers-are-locked-down). |
 | `setup-gatherer` | once per start | The last step of setup: has the builder make the default gatherer when there is none. |
 | `web` | always | The web viewer. It idles with `INTAKE_GUI=none`. |
 | `seq` | always, unless turned off | [Seq](https://datalust.co/seq), to search logs and traces. |
@@ -386,7 +386,7 @@ So `down` is safe, and `down -v` deletes everything: make a [backup](#backup-and
 
 | Folder | Holds | In the intake |
 | --- | --- | --- |
-| `secrets/` | database key, key and certificate passwords, the passwords of PostgreSQL and Seq | read-only |
+| `secrets/` | database key, key and certificate passwords, the passwords of PostgreSQL and Seq, and the keys of `builder`, `analyzers`, `azure` and `aws` | read-only |
 | `keys/` | the private key that opens bundles, and the key that signs gatherer configs | read-only |
 | `tls/` | the certificates of the intake and the API | read-only |
 | `config/` | `intake.json`, upload and API tokens (only their hashes) and `analyzers/` (the DLLs you added) | writable |
@@ -1100,7 +1100,8 @@ With `docker run`: `docker rm -f rekey && docker volume rm rekey`.
 * Only the intake can be reached from other computers, and it only takes in bundles. The web viewer, the API and Seq are published on 127.0.0.1 only. PostgreSQL isn't published at all.
 * The viewers' containers have their own viewer config and nothing else: no database password, no keys. The API has the database, but not the key that opens bundles, nor the intake's certificate.
 * Seq and PostgreSQL get only their own password from the volume with the keys, read-only.
-* The builder has no port on this computer, no way out, and nothing of the deployment but its config and Seq's secrets. It gets configs that are already signed: the key that signs them stays with the API. A config holds an upload token, which can send bundles and never read any; the builder deletes it after each build. The network between them is Docker's own and plain HTTP, like the one to Seq: it doesn't leave this computer.
+* `builder`, `analyzers`, `azure` and `aws` each answer only who has their key, so a container that ends up on their network can't use them. Setup makes a key for each, in `secrets/services`. The API has all four, the intake only the builder's, and none of the four has another's. A request without the right key is refused and logged. This doesn't stop someone with Docker access: they can read the keys.
+* The builder has no port on this computer, no way out, and nothing of the deployment but its config, Seq's secrets and its own key. It gets configs that are already signed: the key that signs them stays with the API. A config holds an upload token, which can send bundles and never read any; the builder deletes it after each build. The network between them is Docker's own and plain HTTP, like the one to Seq: it doesn't leave this computer.
 * The analyzers container runs only after `scripts/docker-up.sh --analyzers`. It has no port on this computer. It shares a network only with the API, the demo and `firewall`, and mounts nothing but the folder with your analyzers, read-only.
 * The `azure` and `aws` containers run only after `scripts/docker-up.sh --azure` or `--aws`. They have no port on this computer and no key, and their one volume is their log, in memory. Each shares one network with the API and one with `firewall`, and can't reach the other cloud. They accept a few fixed questions, all for names, versions and dates.
 * `firewall` is the only container with a normal way out. [It lets through](#the-firewall) a few named servers for each of those three, and refuses the rest. It has no port on this computer, no volume and no key, and mounts only its rules, read-only, and the file in memory for its log. `log-sender`, which reads that file, has no way out. Of the deployment it has only the key that can add logs to Seq. The API has no way out, so it can't contact a vault itself.

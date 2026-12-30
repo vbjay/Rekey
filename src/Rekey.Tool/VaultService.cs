@@ -15,7 +15,7 @@ namespace Rekey.Tool;
 
 /// <summary>
 /// Vaults are looked into by two containers only: 'azure' and 'aws' ('rekey vault-lookup'). Each has its cloud's own command line tool and sign-in, a list of its own in the firewall (docker/firewall), so it reaches
-/// that cloud and nothing else, and none of the deployment's keys and data. The API asks them over a Docker network without a way out, and never contacts a cloud itself.
+/// that cloud and nothing else, and nothing of the deployment but the key that the API must send (<see cref="ServiceKeys"/>). The API asks them over a Docker network without a way out, and never contacts a cloud itself.
 /// </summary>
 internal static class VaultService
 {
@@ -24,8 +24,9 @@ internal static class VaultService
     public static async Task<int> RunAsync(string cloud, CancellationToken ct)
     {
         if (!GathererBuilder.InContainer || cloud is not (VaultLookup.Azure or VaultLookup.Aws)) throw new InvalidOperationException("This is for the 'azure' and 'aws' containers.");
-        await using var log = SeqLogs.Create("rekey-" + cloud, new KnownSecrets(), null, () => null, part: Parts.Vaults); // it gets no key for Seq; the container 'log-sender' passes on what it logs, and the API logs who asked for what
-        await using var app = Create(new VaultLookup(cloud, VaultLookup.Runner(cloud)), log, k => k.Listen(IPAddress.Any, Port, l => l.OnlyPrivateNetworks(log)));
+        var key = ServiceKeys.Read(cloud);
+        await using var log = SeqLogs.Create("rekey-" + cloud, new KnownSecrets().Add(key), null, () => null, part: Parts.Vaults); // it gets no key for Seq; the container 'log-sender' passes on what it logs, and the API logs who asked for what
+        await using var app = Create(new VaultLookup(cloud, VaultLookup.Runner(cloud)), key, log, k => k.Listen(IPAddress.Any, Port, l => l.OnlyPrivateNetworks(log)));
         await app.StartAsync(ct);
         log.Information("ready to look up names, versions and dates; sign in with: {Command}", VaultLookup.SignIn(cloud));
         try { await Task.Delay(Timeout.Infinite, ct); } catch (OperationCanceledException) { }
@@ -33,14 +34,14 @@ internal static class VaultService
         return 0;
     }
 
-    internal static WebApplication Create(IVaults vaults, Serilog.ILogger log, Action<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions> listen)
+    internal static WebApplication Create(IVaults vaults, string key, Serilog.ILogger log, Action<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions> listen)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(k => { k.AddServerHeader = false; k.Limits.MaxRequestBodySize = 16 * 1024; listen(k); });
         var app = builder.Build();
         var few = new SemaphoreSlim(2); // the tools take a lot of memory
-        app.MapGet("/", () => "ready");
+        app.RequireKey(key, log);
         app.MapPost("/", async ctx =>
         {
             VaultPlace? place = null;
@@ -68,11 +69,12 @@ internal static class VaultService
     }
 }
 
-/// <summary>Asks the containers. This has only their two addresses on the Docker network.</summary>
+/// <summary>Asks the containers. This has only their two addresses on the Docker network, and their keys.</summary>
 /// <param name="address">By cloud. Null without Docker.</param>
-internal sealed class VaultClient(Func<string, string?> address, Func<HttpMessageHandler>? handler = null) : IVaults
+/// <param name="key">By cloud: what the container asks for.</param>
+internal sealed class VaultClient(Func<string, string?> address, Func<string, string> key, Func<HttpMessageHandler>? handler = null) : IVaults
 {
-    public static VaultClient FromEnvironment() => new(cloud => Environment.GetEnvironmentVariable("REKEY_VAULTS_" + cloud.ToUpperInvariant()));
+    public static VaultClient FromEnvironment() => new(cloud => Environment.GetEnvironmentVariable("REKEY_VAULTS_" + cloud.ToUpperInvariant()), cloud => ServiceKeys.Read(cloud));
 
     public async Task<IReadOnlyList<VaultItem>> LookUpAsync(VaultPlace place, CancellationToken ct = default)
     {
@@ -80,7 +82,7 @@ internal sealed class VaultClient(Func<string, string?> address, Func<HttpMessag
         var cloud = VaultLookup.CloudOf(place.Service);
         var start = $"scripts/docker-up.sh --{cloud}";
         if (address(cloud) is not { Length: > 0 } url) throw new InvalidOperationException($"Only the '{cloud}' container looks into vaults, so this needs Rekey in Docker. Start it there with '{start}'.");
-        using var http = new HttpClient(handler?.Invoke() ?? PrivateNetwork.CreateHandler()) { Timeout = TimeSpan.FromMinutes(5), MaxResponseContentBufferSize = 64 * 1024 * 1024 };
+        using var http = new HttpClient(handler?.Invoke() ?? PrivateNetwork.CreateHandler()) { Timeout = TimeSpan.FromMinutes(5), MaxResponseContentBufferSize = 64 * 1024 * 1024 }.With(key(cloud));
         try
         {
             using var answer = await http.PostAsJsonAsync(url, place, IntakeConfig.Json, ct);

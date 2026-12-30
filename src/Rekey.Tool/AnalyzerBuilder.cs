@@ -28,7 +28,7 @@ internal sealed record AnalyzerBuild(IReadOnlyList<byte[]> Dlls, string? Sha256)
 
 /// <summary>
 /// Makes DLLs of analyzers of your own: tests and compiles a project in src/Analyzers/3rdParty, or downloads a NuGet package. In Docker the 'analyzers' container does it
-/// ('rekey analyzer-builder'), which reaches only the NuGet servers that the firewall allows, and none of the deployment's keys and data. Without Docker rekey does it here.
+/// ('rekey analyzer-builder'), which reaches only the NuGet servers that the firewall allows, and has nothing of the deployment but the key that others must send (<see cref="ServiceKeys"/>). Without Docker rekey does it here.
 /// </summary>
 internal static class AnalyzerBuilder
 {
@@ -63,7 +63,7 @@ internal static class AnalyzerBuilder
         IReadOnlyList<AnalyzerProject> found = [];
         try
         {
-            using var http = new HttpClient(PrivateNetwork.CreateHandler()) { Timeout = TimeSpan.FromSeconds(2) };
+            using var http = new HttpClient(PrivateNetwork.CreateHandler()) { Timeout = TimeSpan.FromSeconds(2) }.With(ServiceKeys.Read(ServiceKeys.Analyzers));
             found = http.GetFromJsonAsync<List<AnalyzerProject>>(address, IntakeConfig.Json).GetAwaiter().GetResult() ?? [];
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException) { }
@@ -75,7 +75,7 @@ internal static class AnalyzerBuilder
     public static AnalyzerBuild Build(AnalyzerRequest request)
     {
         if (Address is not { } address) return BuildHere(request, Folder);
-        using var http = new HttpClient(PrivateNetwork.CreateHandler()) { Timeout = TimeSpan.FromMinutes(20), MaxResponseContentBufferSize = MostAnswer };
+        using var http = new HttpClient(PrivateNetwork.CreateHandler()) { Timeout = TimeSpan.FromMinutes(20), MaxResponseContentBufferSize = MostAnswer }.With(ServiceKeys.Read(ServiceKeys.Analyzers));
         try
         {
             using var answer = http.PostAsJsonAsync(address, request, IntakeConfig.Json).GetAwaiter().GetResult();
@@ -93,9 +93,10 @@ internal static class AnalyzerBuilder
         if (!GathererBuilder.InContainer || Folder is not { } folder) throw new InvalidOperationException("This is for the 'analyzers' container. Without Docker, 'rekey analyzers add' builds by itself.");
         // The code it tests runs as the same user: that could otherwise read the logins of feeds from this program's memory and variables.
         if (OperatingSystem.IsLinux() && prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) throw new InvalidOperationException("The logins of NuGet feeds can't be protected here.");
-        var secrets = new KnownSecrets().Add(Logins.Values);
+        var key = ServiceKeys.Read(ServiceKeys.Analyzers); // the code it tests could read this file too, but the key opens nothing else than this container
+        var secrets = new KnownSecrets().Add(Logins.Values).Add(key);
         await using var log = SeqLogs.Create("rekey-analyzers", secrets, null, () => null, part: Parts.AnalyzerBuilder); // it gets no key for Seq; docker-compose.yml has the container 'log-sender' pass on what it logs
-        await using var app = Create(r => BuildHere(r, folder), () => ProjectsIn(folder), log, k => k.Listen(IPAddress.Any, Port, l => l.OnlyPrivateNetworks(log)));
+        await using var app = Create(r => BuildHere(r, folder), () => ProjectsIn(folder), key, log, k => k.Listen(IPAddress.Any, Port, l => l.OnlyPrivateNetworks(log)));
         await app.StartAsync(ct);
         log.Information("ready to build analyzers; projects in the folder: {Projects}", ProjectsIn(folder).Select(p => p.Name));
         try { await Task.Delay(Timeout.Infinite, ct); } catch (OperationCanceledException) { }
@@ -103,7 +104,7 @@ internal static class AnalyzerBuilder
         return 0;
     }
 
-    internal static WebApplication Create(Func<AnalyzerRequest, AnalyzerBuild> build, Func<IReadOnlyList<AnalyzerProject>> projects, Serilog.ILogger log,
+    internal static WebApplication Create(Func<AnalyzerRequest, AnalyzerBuild> build, Func<IReadOnlyList<AnalyzerProject>> projects, string key, Serilog.ILogger log,
         Action<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions> listen)
     {
         var builder = WebApplication.CreateSlimBuilder();
@@ -111,6 +112,7 @@ internal static class AnalyzerBuilder
         builder.WebHost.ConfigureKestrel(k => { k.AddServerHeader = false; k.Limits.MaxRequestBodySize = 16 * 1024; listen(k); });
         var app = builder.Build();
         var one = new SemaphoreSlim(1);
+        app.RequireKey(key, log);
         app.MapGet("/", ctx => ctx.Response.WriteAsJsonAsync(projects(), IntakeConfig.Json));
         app.MapPost("/", async ctx =>
         {

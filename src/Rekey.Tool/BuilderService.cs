@@ -34,8 +34,10 @@ internal static class BuilderService
         if (!GathererBuilder.IsSource(source)) throw new ArgumentException("REKEY_SOURCE must be the rekey source folder.");
         var secrets = new KnownSecrets();
         await using var log = SeqLogs.Create("rekey-builder", secrets, cfg.SeqUrl, () => cfg.SeqApiKeyFile is { } f ? readSecretFile(f) : null, level: cfg.LogLevel, consoleLevel: cfg.ConsoleLogLevel, part: Parts.Builder);
+        var key = ServiceKeys.Read(ServiceKeys.Builder);
+        secrets.Add(key);
         using var spans = Spans.Listen(log); // not every web request: Docker asks each minute whether it still runs
-        await using var app = Create(r => GathererBuilder.CompileFor(r, source), log, secrets, k => k.Listen(IPAddress.Any, Port, l => l.OnlyPrivateNetworks(log)));
+        await using var app = Create(r => GathererBuilder.CompileFor(r, source), key, log, secrets, k => k.Listen(IPAddress.Any, Port, l => l.OnlyPrivateNetworks(log)));
         await app.StartAsync(ct);
         log.Information("ready to build gatherers");
         try { await Task.Delay(Timeout.Infinite, ct); } catch (OperationCanceledException) { }
@@ -44,7 +46,7 @@ internal static class BuilderService
     }
 
     /// <param name="compile">Gives the finished program and the folder to delete after it was sent, or what went wrong.</param>
-    internal static WebApplication Create(Func<BuildRequest, (string? File, string Folder, string? Problem)> compile, Serilog.ILogger log, KnownSecrets secrets,
+    internal static WebApplication Create(Func<BuildRequest, (string? File, string Folder, string? Problem)> compile, string key, Serilog.ILogger log, KnownSecrets secrets,
         Action<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions> listen)
     {
         var builder = WebApplication.CreateSlimBuilder();
@@ -57,7 +59,7 @@ internal static class BuilderService
         });
         var app = builder.Build();
         var one = new SemaphoreSlim(1); // builds share folders; the next one waits
-        app.MapGet("/", () => "ready");
+        app.RequireKey(key, log);
         app.MapPost("/", async ctx =>
         {
             BuildRequest? request = null;
@@ -116,9 +118,9 @@ internal static class BuilderService
     }
 
     /// <summary>Has a gatherer compiled and saves it as the file. Returns what went wrong, or null.</summary>
-    public static async Task<string?> BuildAsync(string address, BuildRequest request, string file)
+    public static async Task<string?> BuildAsync(string address, string key, BuildRequest request, string file)
     {
-        using var http = new HttpClient(PrivateNetwork.CreateHandler()) { Timeout = TimeSpan.FromMinutes(20) }; // another build can be ahead of this one
+        using var http = new HttpClient(PrivateNetwork.CreateHandler()) { Timeout = TimeSpan.FromMinutes(20) }.With(key); // another build can be ahead of this one
         var partial = $"{file}.{Guid.NewGuid():N}";
         try
         {

@@ -23,11 +23,13 @@ public class BuilderTests
         return new(name, "viewer web", runtime, SignedConfig.Sign(config, key), key.ExportSubjectPublicKeyInfoPem(), [], new Dictionary<string, byte[]>());
     }
 
+    private const string ServiceKey = "made-up-key-of-the-builder-container-1";
+
     private static async Task<(WebApplication App, string Address)> StartAsync(Func<BuildRequest, (string?, string, string?)> compile, TestLog log, KnownSecrets? secrets = null)
     {
         int port;
         using (var free = new TcpListener(IPAddress.Loopback, 0)) { free.Start(); port = ((IPEndPoint)free.LocalEndpoint).Port; }
-        var app = BuilderService.Create(compile, log.Logger, secrets ?? new(), k => k.Listen(IPAddress.Loopback, port));
+        var app = BuilderService.Create(compile, ServiceKey, log.Logger, secrets ?? new(), k => k.Listen(IPAddress.Loopback, port));
         await app.StartAsync();
         return (app, $"http://127.0.0.1:{port}");
     }
@@ -48,7 +50,7 @@ public class BuilderTests
 
         var request = Request() with { Packs = [new() { Name = "Acme.dll" }], Dlls = new Dictionary<string, byte[]> { ["Acme.dll"] = [1, 2, 3] } };
         var file = dir.File("gatherers/site-a/rekey-scan");
-        Assert.Null(await BuilderService.BuildAsync(address, request, file));
+        Assert.Null(await BuilderService.BuildAsync(address, ServiceKey, request, file));
 
         Assert.Equal("program", File.ReadAllText(file));
         Assert.Equal([file], Directory.GetFiles(Path.GetDirectoryName(file)!));
@@ -73,7 +75,7 @@ public class BuilderTests
         var (app, address) = await StartAsync(r => (null, "", $"error CS1: {Token}"), log, secrets);
         await using var _ = app;
 
-        var problem = await BuilderService.BuildAsync(address, Request(), dir.File("out/rekey-scan"));
+        var problem = await BuilderService.BuildAsync(address, ServiceKey, Request(), dir.File("out/rekey-scan"));
         Assert.StartsWith("error CS1", problem);
         Assert.False(File.Exists(dir.File("out/rekey-scan")));
         Assert.Contains(log.Lines, l => l.EndsWith("extra analyzers: none", StringComparison.Ordinal));
@@ -98,7 +100,7 @@ public class BuilderTests
         await using var _ = app;
 
         var names = new[] { "a", "b", "c" };
-        Assert.All(await Task.WhenAll(names.Select(n => BuilderService.BuildAsync(address, Request(n), dir.File("out/" + n)))), Assert.Null);
+        Assert.All(await Task.WhenAll(names.Select(n => BuilderService.BuildAsync(address, ServiceKey, Request(n), dir.File("out/" + n)))), Assert.Null);
         Assert.Equal(1, most);
         Assert.All(names, n => Assert.Equal(n, File.ReadAllText(dir.File("out/" + n))));
     }
@@ -107,7 +109,7 @@ public class BuilderTests
     public async Task Without_a_builder_the_reason_is_given()
     {
         using var dir = new TempDir();
-        var problem = await BuilderService.BuildAsync("http://127.0.0.1:1", Request(), dir.File("x/rekey-scan"));
+        var problem = await BuilderService.BuildAsync("http://127.0.0.1:1", ServiceKey, Request(), dir.File("x/rekey-scan"));
         Assert.Contains("docker compose logs builder", problem);
     }
 

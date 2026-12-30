@@ -185,6 +185,14 @@ internal static class Setup
 
         if (o.Mode == "docker") foreach (var f in new[] { ownSeqFolder, seqAdminFolder }) { Directory.CreateDirectory(f); Restrict(f, directory: true); } // compose mounts them, with or without Seq
 
+        if (o.Mode == "docker")
+        {
+            var folder = Path.Combine(d.Secrets, ServiceKeys.Folder); // each of those containers gets its own key and no other secret
+            Directory.CreateDirectory(folder);
+            Restrict(folder, directory: true);
+            foreach (var service in ServiceKeys.All) EnsureSecret($"{ServiceKeys.Folder}/{service}", RandomSecret);
+        }
+
         // Run again without a connection file: keep the one given before.
         var keepConnection = !o.Force && o.PostgresConnectionFile is null && provider == StoreProvider.Postgres && File.Exists(d.Secret("db_connection"))
             && SetupDefaults.Before(d) is { } was && (was.Provider, was.Mode) == (provider, o.Mode);

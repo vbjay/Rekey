@@ -279,7 +279,7 @@ public class SeqSetupTests
         Assert.Single(compose.Split('\n'), l => l.Contains("subpath: secrets/seq-admin"));
         // The intake gets the folder above it, so that has to be covered there.
         var all = Assert.Single(compose.Split("\n\n"), service => service.Contains("subpath: secrets,"));
-        Assert.Contains("tmpfs: [/tmp, /run/secrets/seq-admin]", all);
+        Assert.Contains("tmpfs: [/tmp, /run/secrets/seq-admin, \"/run/secrets/services:mode=755\"]", all);
         // It also runs when Seq is turned off, and then does nothing.
         Assert.DoesNotContain("SEQ_REPLICAS", Assert.Single(compose.Split("\n\n"), service => service.Contains("\n  seq-key:\n")));
         // Its first log lines would come before Seq knows the key.

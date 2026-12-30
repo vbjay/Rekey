@@ -155,9 +155,9 @@ public class ExtraAnalyzerTests
     public async Task The_container_answers_with_the_DLLs_or_with_what_went_wrong()
     {
         var log = new TestLog();
-        await using var app = AnalyzerBuilder.Create(r => r.Name == "bad" ? throw new InvalidDataException("the tests of bad failed") : Built("s", [1, 2, 3]), () => [new("Acme.Packs", "s")], log.Logger, k => k.Listen(System.Net.IPAddress.Loopback, 0));
+        await using var app = AnalyzerBuilder.Create(r => r.Name == "bad" ? throw new InvalidDataException("the tests of bad failed") : Built("s", [1, 2, 3]), () => [new("Acme.Packs", "s")], "key-of-analyzers", log.Logger, k => k.Listen(System.Net.IPAddress.Loopback, 0));
         await app.StartAsync();
-        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.First()) }.With("key-of-analyzers");
         Assert.Contains("Acme.Packs", await http.GetStringAsync("/"));
         using var good = await http.PostAsync("/", new StringContent("""{"name":"Acme.Packs"}"""));
         Assert.Equal([1, 2, 3], System.Text.Json.JsonSerializer.Deserialize<AnalyzerBuild>(await good.Content.ReadAsStringAsync(), IntakeConfig.Json)!.Dlls[0]);
