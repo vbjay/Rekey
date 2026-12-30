@@ -50,6 +50,7 @@ transforms:
       }
       .Part = "firewall"
       .Program = "rekey-firewall"
+      ."@ra" = { "service": { "name": .Part } }
   # What Rekey's own programs there say. 'analyzers' also runs the code of projects, so an entry can't choose which part it is from, or pass for an audited one.
   entries:
     type: remap
@@ -75,6 +76,7 @@ transforms:
       .Part = if at.container == "analyzers" { "analyzer builder" } else { "vault lookup" }
       .Container = at.container
       .Program = "rekey-" + at.container
+      ."@ra" = { "service": { "name": .Part } }     # Seq's name for where an entry is from
   # One container can't flood Seq, or hide what another one does. The rest is only in 'docker compose logs <name>'.
   not_too_many:
     type: throttle

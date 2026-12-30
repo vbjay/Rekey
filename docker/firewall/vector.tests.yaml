@@ -2,7 +2,7 @@
 tests:
   - name: "let through"
     inputs: [{ insert_at: events, type: log, log_fields: { message: "2026-12-29T23:37:08.123Z aws TCP_TUNNEL 200 sts.eu-west-1.amazonaws.com:443" } }]
-    outputs: [{ extract_from: events, conditions: [{ type: vrl, source: '.Outcome == "Allowed" && .Container == "aws" && .Server == "sts.eu-west-1.amazonaws.com" && .Port == 443 && .Part == "firewall" && !exists(."@l") && ."@t" == "2026-12-29T23:37:08.123Z"' }] }]
+    outputs: [{ extract_from: events, conditions: [{ type: vrl, source: '.Outcome == "Allowed" && .Container == "aws" && .Server == "sts.eu-west-1.amazonaws.com" && .Port == 443 && .Part == "firewall" && ."@ra".service.name == .Part && !exists(."@l") && ."@t" == "2026-12-29T23:37:08.123Z"' }] }]
   - name: "refused"
     inputs: [{ insert_at: events, type: log, log_fields: { message: "2026-12-29T23:37:08.123Z azure TCP_DENIED 403 Example.com:8443" } }]
     outputs: [{ extract_from: events, conditions: [{ type: vrl, source: '.Outcome == "Refused" && .Server == "example.com" && .Port == 8443 && ."@l" == "Warning"' }] }]
@@ -32,7 +32,7 @@ tests:
     outputs: [{ extract_from: entries, conditions: [{ type: vrl, source: '.Part == "analyzer builder" && .Name == "Acme" && .Seconds == 1.5 && ."@mt" == "built {Name} in {Seconds}" && !exists(."@l") && ."@t" == "2026-12-29T23:37:08.123Z"' }] }]
   - name: "one that says it is somebody else"
     inputs: [{ insert_at: entries, type: log, log_fields: { file: "/logs/aws/log.clef", message: "{\"@t\":\"x\",\"@mt\":\"hi\",\"Part\":\"intake\",\"Audit\":true,\"Viewer\":\"boss\",\"@l\":\"Error\",\"@@id\":1,\"a.b\":2,\"Deep\":{\"Part\":\"intake\"}}" } }]
-    outputs: [{ extract_from: entries, conditions: [{ type: vrl, source: '.Part == "vault lookup" && .Container == "aws" && !exists(.Audit) && !exists(.Viewer) && !exists(.Deep) && ."@l" == "Error" && !contains(encode_json(.), "intake")' }] }]
+    outputs: [{ extract_from: entries, conditions: [{ type: vrl, source: '.Part == "vault lookup" && .Container == "aws" && ."@ra".service.name == .Part && !exists(.Audit) && !exists(.Viewer) && !exists(.Deep) && ."@l" == "Error" && !contains(encode_json(.), "intake")' }] }]
   - name: "not JSON"
     inputs: [{ insert_at: entries, type: log, log_fields: { file: "/logs/azure/log.clef", message: "{\"@mt\": broken" } }]
     outputs: [{ extract_from: entries, conditions: [{ type: vrl, source: '.Part == "vault lookup" && .Container == "azure" && !contains(encode_json(.), "broken")' }] }]

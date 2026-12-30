@@ -110,6 +110,7 @@ public class TracingTests(MemoryIntakeFixture intake) : IClassFixture<MemoryInta
             Assert.Equal((string?)outer["@sp"], (string?)inner["@ps"]);
             Assert.Equal((string?)outer["@tr"], (string?)Named("a detail")["@tr"]);
             Assert.Equal("***", (string?)outer["Key"]);
+            Assert.All(events, e => Assert.Equal(Parts.Intake, (string?)e["@ra"]!["service"]!["name"])); // otherwise Seq says "unknown_service"
         }
         else Assert.Empty(events);
         Assert.DoesNotContain("regular refresh", string.Join("\n", sent)); // level Verbose only

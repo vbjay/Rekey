@@ -51,8 +51,24 @@ public static class SeqLogs
             Logs.ToConsole(to, consoleLevel);
             var handler = PrivateNetwork.CreateHandler(); // logs name hosts and accounts, so they stay on the private network too
             handler.ActivityHeadersPropagator = null; // sending logs must not be logged itself
-            to.Seq(url, restrictedToMinimumLevel: level, apiKey: key, messageHandler: connection ?? handler);
+            to.Seq(url, restrictedToMinimumLevel: level, apiKey: key, messageHandler: connection ?? handler, payloadFormatter: new WithService());
         }, level < consoleLevel ? level : consoleLevel, part);
+    }
+
+    /// <summary>Seq groups the steps of a trace by service, and calls it "unknown_service" when an entry names none. The sink has no setting for it, so the part of rekey is added here.</summary>
+    private sealed class WithService : Serilog.Formatting.ITextFormatter
+    {
+        private readonly Serilog.Sinks.Seq.SeqCompactJsonFormatter _usual = new();
+
+        public void Format(LogEvent e, TextWriter output)
+        {
+            using var text = new StringWriter();
+            _usual.Format(e, text);
+            var json = text.ToString();
+            if (json.StartsWith('{') && e.Properties.TryGetValue(LogContext.Part, out var p) && p is ScalarValue { Value: string part })
+                json = $$$"""{"@ra":{"service":{"name":{{{System.Text.Json.JsonSerializer.Serialize(part)}}}}},{{{json[1..]}}}""";
+            output.Write(json);
+        }
     }
 
     /// <summary>For a command run beside the intake: the address and key file of <paramref name="configPath"/> as seen from here.</summary>
