@@ -41,7 +41,7 @@ ROLES = {"log-sender": "Vector: passes logs on to Seq", "firewall": "Squid: the 
 UNLOCK_KEY = "/run/unlock.key"
 # The keys of Rekey: their name, what they are for, and where setup puts them. Only names: this never opens one.
 KEYS = [
-    ("unlock key", "opens the two keys that are locked on the disk: database key and bundle key", [UNLOCK_KEY]),
+    ("unlock key", "the others are encrypted, each with a key made from this one. It is kept outside the volume", [UNLOCK_KEY]),
     ("database key", "encrypts the hashes of secrets in the database", ["secrets/db_key.txt"]),
     ("bundle key", "opens the bundles that gatherers send", ["keys/rekey.key.pem", "secrets/key_password.txt"]),
     ("config signing key", "signs gatherers' configs, so nobody can change them", ["keys/config-signing.key.pem"]),
@@ -237,21 +237,43 @@ def kept_by(c):
     return found
 
 
+# Volumes in memory that 'open-keys' fills, and the key files in them.
+OPENED = {"open-db": ["secrets/postgres/password.txt", "secrets/postgres/viewer_password.txt"], "open-seq": ["secrets/seq/admin_password.txt"], "open-logs": ["secrets/seq/api_key.txt"]}
+
+
+def unlocks(source):
+    """The files that a container's list has encryption keys for: from 'names' beside it, which has no keys. None when that can't be read."""
+    folder, who = os.path.split(source)
+    try:
+        with open(os.path.join(folder, "names"), encoding="utf-8") as f:
+            return {name for line in f if line.split()[:1] == [who] for name in line.split()[1:]}
+    except OSError:
+        return None
+
+
 def keys_of(c):
-    """The names of Rekey's keys that a container can read: those in the parts of the config volume, or folder, that it gets."""
+    """The names of Rekey's keys that a container can read: those in the parts of the config volume, or folder, that it gets, and that it has the encryption key for."""
     folder = label(c, "project.working_dir") or "/none"
     parts = {m["Target"]: (m.get("VolumeOptions") or {}).get("Subpath") or "" for m in c["HostConfig"].get("Mounts") or []}
+    mine, opened = None, set()
     seen = {path: None for path in c["HostConfig"].get("Tmpfs") or {}}  # where in the container -> which part. An empty folder in memory hides what is below it
     for m in c.get("Mounts") or []:
         to, source = m["Destination"], m.get("Source") or ""
         if to == UNLOCK_KEY:
-            seen[to] = UNLOCK_KEY if source != "/dev/null" else None  # that is: nothing is locked
+            seen[to] = UNLOCK_KEY if os.path.basename(source) == "key" else None
+            if source != "/dev/null" and not seen[to]:  # with /dev/null nothing is locked
+                mine = unlocks(source)
         elif m["Type"] == "volume":
+            opened.update(*(paths for name, paths in OPENED.items() if (m.get("Name") or "").endswith("_" + name) and not m.get("RW")))
             seen[to] = parts.get(to, "") if (m.get("Name") or "").endswith("_config") else None
         else:
             seen[to] = os.path.relpath(source, folder) if source.startswith(folder + "/") else None
 
     def readable(path):
+        if path in opened:
+            return True
+        if mine is not None and path not in mine and (path.startswith(("secrets/", "viewers/")) or path == "keys/config-signing.key.pem"):
+            return False
         for to, part in seen.items():
             if part is None or not (part in ("", path) or path.startswith(part + "/")):
                 continue
@@ -367,6 +389,8 @@ def draw(containers, volumes=True, direction="TD", rekey=(), finished=(), with_i
     ]
     if not containers:
         return out + ['  empty["No running containers"]']
+    for c in [*containers, *finished]:
+        (c["NetworkSettings"].get("Networks") or {}).pop("none", None)  # Docker's name for having no network
     joined = [c["NetworkSettings"].get("Networks") or {"": {}} for c in containers]
     kept = [kept_by(c) for c in containers]
     passed = handed_over(kept)
@@ -404,7 +428,7 @@ def draw(containers, volumes=True, direction="TD", rekey=(), finished=(), with_i
     ways_out = {net for _, net, _ in out_through} | {main[j] for _, _, j in out_through}
     uses = {disk: disk_use(device) for device, disk in encrypted_disks().items()} if sizes else {}
     for n, (net, members) in enumerate(nets.items()):
-        out.append(f'  subgraph n{n} ["{"Network: " + esc(net) + "<br/>" + esc(about(networks[net])) if net else "No network of its own"}"]')
+        out.append(f'  subgraph n{n} ["{"Network: " + esc(net) + "<br/>" + esc(about(networks[net])) if net else "No network" if all(containers[i]["HostConfig"].get("NetworkMode") == "none" for i in members) else "No network of its own"}"]')
         if any((i, net) in linked for i in members):
             out.append("    direction TB")
         elif net not in ways_out and not any(drawn[i] for i in members if main[i] == net):
@@ -471,7 +495,8 @@ def draw(containers, volumes=True, direction="TD", rekey=(), finished=(), with_i
         out += [f'  subgraph here ["This computer{": Windows and WSL" if in_wsl() else ""}"]', *doors, "  end"]
     links += [(number[net], DOTTED, f'  n{number[net]}c{i} -.->|"{esc(what)}"| n{number[net]}c{j}') for i, net, j, what in calls]
     links += [(number[net], DOTTED, f'  n{number[net]}c{i} -.->|"goes out through"| n{number[net]}c{j}') for i, net, j in out_through]
-    links += [(FILES, DASHED, f'  n{number[main[i]]}c{i} -.->|"logs, in memory"| n{number[main[j]]}c{j}' if label(containers[j], "service") == "log-sender"
+    links += [(FILES, DASHED, f'  n{number[main[i]]}c{i} -.->|"its keys, opened, in memory"| n{number[main[j]]}c{j}' if name.endswith(tuple(OPENED))
+               else f'  n{number[main[i]]}c{i} -.->|"logs, in memory"| n{number[main[j]]}c{j}' if label(containers[j], "service") == "log-sender"
                else f'  n{number[main[i]]}c{i} -.->|"{esc(name)}, in memory"| n{number[main[j]]}c{j}') for i, j, (_, name, _) in passed]
     links += [(number[net], DOTTED, f"  n{number[net]}c{j} -.-> n{number[main[j]]}c{j}") for j, net in sorted(serves) if main[j] != net]
     ends = [j for j in sorted({j for j, _ in serves}) if main[j] and not networks[main[j]]["Internal"]]
