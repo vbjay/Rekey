@@ -225,4 +225,60 @@ public class ExtraAnalyzerTests
         Assert.Equal(AnalyzerLog.MostEntries + 1, bundle.AnalyzerLog.Count);
         Assert.Contains("left out", bundle.AnalyzerLog[^1].Message);
     }
+
+    [Fact]
+    public void What_the_gatherer_says_goes_along_without_secrets()
+    {
+        var said = new GathererLog();
+        using (var log = Logs.ForGatherer(quiet: true, kept: said))
+        {
+            log.Information("Scanning {Root}", "/srv/app");
+            log.Debug("only with --verbose");
+            log.Warning(new IOException("quotes made-up-1"), "Could not read {Path}: {Error}", "/srv/b", "near made-up-1");
+            log.Information("{Analyzer}: {AnalyzerMessage} ({Path})", "chatty", "is in the bundle already", "/srv/c");
+        }
+        var entries = said.Take([new Finding { Analyzer = "t", FilePath = "/srv/b", Location = "l", Name = "n", Kind = CredentialKind.Password, Value = "made-up-1" }]);
+        Assert.Equal([("Information", "Scanning /srv/app"), ("Warning", "Could not read /srv/b: near *** (IOException)")], entries.Select(e => (e.Level, e.Message)));
+
+        var bundle = new GatherBundle { Host = new HostInfo { MachineName = "WEB01" }, GathererLog = entries };
+        Assert.Equal(2, BundlePart.Of(bundle).Count(p => p.Said is not null));
+
+        var intake = new TestLog();
+        GathererLog.Write(intake.Logger, entries[1] with { Message = "two\nlines {Part}" }, "WEB01");
+        var e = Assert.Single(intake.Events);
+        Assert.Equal(Serilog.Events.LogEventLevel.Warning, e.Level);
+        Assert.DoesNotContain("\n", e.RenderMessage());
+        Assert.Contains("WEB01", e.RenderMessage());
+    }
+
+    [Fact]
+    public void A_chatty_gatherer_does_not_fill_the_bundle()
+    {
+        var said = new GathererLog();
+        using (var log = Logs.ForGatherer(quiet: true, kept: said)) for (var i = 0; i < GathererLog.MostEntries + 5; i++) log.Information("line {Number}", i);
+        var entries = said.Take([]);
+        Assert.Equal(GathererLog.MostEntries + 1, entries.Count);
+        Assert.Contains("5 more", entries[^1].Message);
+    }
+
+    [Fact]
+    public void A_container_without_Seq_writes_its_log_to_a_file_and_goes_on_when_it_can_not()
+    {
+        using var dir = new TempDir();
+        var file = dir.File("log.clef");
+        using (var log = Logs.Create("rekey-aws", new KnownSecrets().Add("made-up-secret"), to => to.Sink(new Rekey.Store.LogFile(file)), part: Parts.Vaults))
+        {
+            log.Warning("looked up {Place} in {Seconds}", "x made-up-secret", 1.5);
+            log.Information("two\nlines");
+        }
+        var lines = File.ReadAllLines(file);
+        Assert.Equal(2, lines.Length);
+        var first = System.Text.Json.Nodes.JsonNode.Parse(lines[0])!;
+        Assert.Equal(("looked up {Place} in {Seconds}", "Warning", "x ***", 1.5), ((string?)first["@mt"], (string?)first["@l"], (string?)first["Place"], (double)first["Seconds"]!));
+
+        File.WriteAllText(file, new string('x', 2 << 20));
+        using (var log = Logs.Create("t", new KnownSecrets(), to => to.Sink(new Rekey.Store.LogFile(file)))) log.Information("after");
+        Assert.Contains("after", Assert.Single(File.ReadAllLines(file)));
+        using (var log = Logs.Create("t", new KnownSecrets(), to => to.Sink(new Rekey.Store.LogFile(dir.File("no/such/folder"))))) log.Information("lost");
+    }
 }

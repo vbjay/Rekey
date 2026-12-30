@@ -93,7 +93,7 @@ public sealed class BundleReader : IDisposable
     private BundlePart Parse(ReadOnlySpan<byte> line)
     {
         var part = JsonSerializer.Deserialize<BundlePart>(line, BundleSerializer.StrictOptions);
-        var things = new object?[] { part?.Head, part?.File, part?.Error, part?.Log, part?.Dns, part?.Finding }.Count(x => x is not null);
+        var things = new object?[] { part?.Head, part?.File, part?.Error, part?.Log, part?.Said, part?.Dns, part?.Finding }.Count(x => x is not null);
         if (things != 1) throw new InvalidDataException("An entry of the bundle is empty or unknown.");
         if (part!.Finding is { } f && (f.Hash is null ? f.Length is not null : f.Length is not >= 0 || !_hashes.Made(f.Hash)))
             throw new InvalidDataException("The hash of a secret in the bundle wasn't made for this intake's key.");

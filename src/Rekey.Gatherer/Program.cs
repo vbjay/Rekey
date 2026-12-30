@@ -152,7 +152,8 @@ cmd.SetAction(async (parse, ct) =>
     if (only.Length > 0) registry = registry.Only(only);
 
     var quiet = parse.GetValue(quietOpt);
-    using var log = Rekey.Core.Logging.Logs.ForGatherer(quiet, parse.GetValue(verboseOpt));
+    var said = new Rekey.Core.Logging.GathererLog();
+    using var log = Rekey.Core.Logging.Logs.ForGatherer(quiet, parse.GetValue(verboseOpt), said);
     using var spans = parse.GetValue(verboseOpt) ? Rekey.Core.Logging.Spans.Listen(log) : null;
 
     var roots = (parse.GetValue(rootsOpt) ?? []).ToList();
@@ -209,6 +210,7 @@ cmd.SetAction(async (parse, ct) =>
     await using var skippedList = parse.GetValue(skippedOpt) is { } skippedPath ? new StreamWriter(skippedPath) : null;
     options.SkippedList = skippedList;
     var bundle = await new ConfigScanner(registry).ScanAsync(options, ct) with { BundleId = bundleId, StartedAtUtc = started, StartTimestamp = startTimestamp };
+    bundle = bundle with { GathererLog = said.Take(bundle.Findings) };
 
     var outPath = parse.GetValue(outOpt)
                   ?? Path.Combine("bundles", $"rekey-scan-{bundle.Host.MachineName}-{bundle.GatheredAtUtc:yyyyMMddTHHmmssZ}-{bundle.BundleId}.credbundle");

@@ -18,6 +18,8 @@ public sealed class AnalyzerLog : ILogEventSink
     /// <summary>What a bundle holds at most, so that a chatty analyzer doesn't fill the logs.</summary>
     public const int MostEntries = 1000, MostText = 2000, MostProperties = 20;
 
+    internal const string MessageProperty = "AnalyzerMessage";
+
     private readonly ConcurrentQueue<LogEvent> _held = new();
     public AnalyzerLog() => All = new LoggerConfiguration().MinimumLevel.Debug().WriteTo.Sink(this).CreateLogger();
 
@@ -35,13 +37,7 @@ public sealed class AnalyzerLog : ILogEventSink
     {
         if (_held.IsEmpty) return;
         var secrets = new KnownSecrets().Add(found.Select(f => f.Value));
-        string Clean(string text)
-        {
-            text = secrets.Mask(text);
-            var any = new TextSecrets("log", new FileAnalysisContext { FilePath = path, Content = text });
-            any.AddNamed();
-            return PlainText.OneLine(Cut(new KnownSecrets().Add(any.AddTheRest().Select(f => f.Value)).Mask(text)));
-        }
+        string Clean(string text) => AnalyzerLog.Clean(text, secrets, path);
         while (_held.TryDequeue(out var e))
         {
             var entry = new AnalyzerLogEntry
@@ -61,23 +57,35 @@ public sealed class AnalyzerLog : ILogEventSink
         }
     }
 
+    /// <summary>Without the secrets that are known, and without what can be recognized as one.</summary>
+    internal static string Clean(string text, KnownSecrets secrets, string path)
+    {
+        text = secrets.Mask(text);
+        var any = new TextSecrets("log", new FileAnalysisContext { FilePath = path, Content = text });
+        any.AddNamed();
+        return PlainText.OneLine(Cut(new KnownSecrets().Add(any.AddTheRest().Select(f => f.Value)).Mask(text)));
+    }
+
+    /// <summary>The level that another computer gave an entry. Whatever isn't trouble is information.</summary>
+    internal static LogEventLevel LevelOf(string level) =>
+        Enum.TryParse<LogEventLevel>(level, out var l) && l is LogEventLevel.Warning or LogEventLevel.Error ? l : level == nameof(LogEventLevel.Fatal) ? LogEventLevel.Error : LogEventLevel.Information;
+
     private static readonly MessageTemplateTextFormatter Plain = new("{Message:lj}", CultureInfo.InvariantCulture); // without quotes around each text
 
-    private static string Text(LogEvent e)
+    internal static string Text(LogEvent e)
     {
         using var text = new StringWriter();
         Plain.Format(e, text);
         return text.ToString();
     }
 
-    private static string Cut(string text) => text.Length <= MostText ? text : text[..MostText] + "...";
+    internal static string Cut(string text) => text.Length <= MostText ? text : text[..MostText] + "...";
 
     /// <summary>In the intake. The entry comes from another computer, so nothing in it can pass for something the intake itself says: its properties stay together in one.</summary>
     public static void Write(ILogger log, AnalyzerLogEntry e)
     {
-        var level = Enum.TryParse<LogEventLevel>(e.Level, out var l) && l is LogEventLevel.Warning or LogEventLevel.Error ? l : e.Level == nameof(LogEventLevel.Fatal) ? LogEventLevel.Error : LogEventLevel.Information;
         log.ForContext(LogContext.Analyzer, Cut(e.Analyzer)).ForContext("LoggedAtUtc", e.AtUtc)
             .ForContext("AnalyzerProperties", e.Properties.Take(MostProperties).ToDictionary(p => Cut(p.Key), p => Cut(p.Value)))
-            .Write(level, "{Analyzer} says about {Path}: {AnalyzerMessage}", Cut(e.Analyzer), Cut(e.Path), PlainText.OneLine(Cut(e.Message)));
+            .Write(LevelOf(e.Level), "{Analyzer} says about {Path}: {AnalyzerMessage}", Cut(e.Analyzer), Cut(e.Path), PlainText.OneLine(Cut(e.Message)));
     }
 }

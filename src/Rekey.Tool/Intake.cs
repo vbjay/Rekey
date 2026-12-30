@@ -18,6 +18,7 @@ internal sealed class LoadedParts
     public List<Finding> Findings { get; } = [];
     public List<GatherError> Errors { get; } = [];
     public List<AnalyzerLogEntry> Log { get; } = [];
+    public List<GathererLogEntry> Said { get; } = [];
     public SortedDictionary<string, (int Findings, HashSet<int> Files)> Analyzers { get; } = new(StringComparer.Ordinal);
 
     public IEnumerable<BundlePart> Of(IEnumerable<BundlePart> parts)
@@ -27,6 +28,7 @@ internal sealed class LoadedParts
             if (p.File is not null) FilesRead++;
             if (p.Error is { } e && Errors.Count < Most) Errors.Add(e);
             if (p.Log is { } l && Log.Count < Most) Log.Add(l);
+            if (p.Said is { } s && Said.Count < Most) Said.Add(s);
             if (p.Finding is { } f)
             {
                 FindingsRead++;
@@ -442,14 +444,16 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, Func<I
     {
         if (r.AlreadyIngested) return;
         var about = log.ForContext("BundleId", r.BundleId).ForContext("Host", r.Host);
+        var gathered = about.ForContext(LogContext.From, Parts.Gatherer);
+        foreach (var e in parts.Said) GathererLog.Write(gathered, e, r.Host);
         foreach (var (analyzer, (findings, files)) in parts.Analyzers)
-            about.ForContext(LogContext.Analyzer, analyzer).Information("{Analyzer} found {Findings} credential(s) in {Files} file(s) on {Host}", analyzer, findings, files.Count, r.Host);
+            gathered.ForContext(LogContext.Analyzer, analyzer).Information("{Analyzer} found {Findings} credential(s) in {Files} file(s) on {Host}", analyzer, findings, files.Count, r.Host);
         foreach (var f in parts.Findings)
-            about.ForContext(LogContext.Analyzer, f.Analyzer).ForContext("Kind", f.Kind.ToString()).Debug("{Analyzer} found {Name} at {Location} in {Path} on {Host}", f.Analyzer, f.Name, f.Location, f.FilePath, r.Host);
-        foreach (var e in parts.Log) AnalyzerLog.Write(about, e);
+            gathered.ForContext(LogContext.Analyzer, f.Analyzer).ForContext("Kind", f.Kind.ToString()).Debug("{Analyzer} found {Name} at {Location} in {Path} on {Host}", f.Analyzer, f.Name, f.Location, f.FilePath, r.Host);
+        foreach (var e in parts.Log) AnalyzerLog.Write(gathered, e);
         // The message can quote the file, so it stays in the viewers.
         foreach (var e in parts.Errors)
-            about.Warning("{Analyzer} had a problem with {Path} on {Host}; the host's details say which", e.Analyzer ?? "the gatherer", e.Path, r.Host);
+            gathered.Warning("{Analyzer} had a problem with {Path} on {Host}; the host's details say which", e.Analyzer ?? "the gatherer", e.Path, r.Host);
         var names = store.CredentialNames(r.Changes.Select(c => c.CredentialId).Distinct().Take(LoadedParts.Most));
         foreach (var c in r.Changes.Take(LoadedParts.Most))
             if (c.From is null) about.Audit("NewCredential").Information("new credential #{CredentialId} {Name} on {Host}", c.CredentialId, names.GetValueOrDefault(c.CredentialId), r.Host);

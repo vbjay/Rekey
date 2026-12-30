@@ -13,9 +13,11 @@ namespace Rekey.Core.Logging;
 /// </summary>
 public static class Logs
 {
-    /// <summary>The gatherer's log: the console only. It runs on servers that may be compromised, so it never learns where the logs are kept.</summary>
-    public static Logger ForGatherer(bool quiet, bool verbose = false) => Create("rekey-scan", new KnownSecrets(), to =>
+    /// <summary>The gatherer's log: the console, and its bundle. It runs on servers that may be compromised, so it never learns where the logs are kept.</summary>
+    /// <param name="kept">Gets what is said too, for the bundle.</param>
+    public static Logger ForGatherer(bool quiet, bool verbose = false, GathererLog? kept = null) => Create("rekey-scan", new KnownSecrets(), to =>
     {
+        if (kept is not null) to.Sink(kept);
         if (verbose) to.Console(new OneLine(), standardErrorFromLevel: LogEventLevel.Verbose);
         else if (!quiet) to.Console(new OneLine(timestamps: false), standardErrorFromLevel: LogEventLevel.Verbose);
     }, verbose ? LogEventLevel.Debug : LogEventLevel.Information, Parts.Gatherer);

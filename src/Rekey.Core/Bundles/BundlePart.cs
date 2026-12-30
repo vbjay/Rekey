@@ -10,6 +10,7 @@ public sealed record BundlePart
     public ScannedFile? File { get; init; }
     public GatherError? Error { get; init; }
     public AnalyzerLogEntry? Log { get; init; }
+    public GathererLogEntry? Said { get; init; }
     public DnsResolution? Dns { get; init; }
     public Finding? Finding { get; init; }
 
@@ -18,6 +19,7 @@ public sealed record BundlePart
         b.Files.Select(x => new BundlePart { File = x })
             .Concat(b.Errors.Select(x => new BundlePart { Error = x }))
             .Concat(b.AnalyzerLog.Select(x => new BundlePart { Log = x }))
+            .Concat(b.GathererLog.Select(x => new BundlePart { Said = x }))
             .Concat(b.DnsResolutions.Select(x => new BundlePart { Dns = x }))
             .Concat(b.Findings.Select(x => new BundlePart { Finding = x }));
 }

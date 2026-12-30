@@ -195,6 +195,15 @@ public sealed record AnalyzerLogEntry
     public Dictionary<string, string> Properties { get; init; } = [];
 }
 
+/// <summary>Something the gatherer itself said while it ran, for the intake to put in its log. Secrets are masked before it gets here.</summary>
+public sealed record GathererLogEntry
+{
+    public DateTimeOffset AtUtc { get; init; }
+    /// <summary>Information, Warning, Error or Fatal.</summary>
+    public required string Level { get; init; }
+    public required string Message { get; init; }
+}
+
 /// <summary>A DNS lookup done on the gathered machine, so later linking uses that machine's view of DNS.</summary>
 public sealed record DnsResolution
 {
@@ -224,6 +233,7 @@ public sealed record GatherBundle
     public List<DnsResolution> DnsResolutions { get; init; } = [];
     public List<GatherError> Errors { get; init; } = [];
     public List<AnalyzerLogEntry> AnalyzerLog { get; init; } = [];
+    public List<GathererLogEntry> GathererLog { get; init; } = [];
     /// <summary>Facts about the machine and the run, one section per metadata provider (system, network, gatherer...).</summary>
     public System.Text.Json.Nodes.JsonObject? Metadata { get; init; }
 }
