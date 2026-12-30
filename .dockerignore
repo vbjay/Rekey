@@ -15,6 +15,7 @@ data/
 gatherers/
 **/.env
 **/desktop.json
+demo-diagram.md
 known-good*.sh
 known-good*.ps1
 new-gatherers/

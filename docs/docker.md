@@ -113,6 +113,8 @@ This starts everything, opens the desktop viewer, and shows the links of the web
 | `--full` | Everything on: the same as `--analyzers --azure --aws`. It still asks before each step; add `--yes` for no questions. |
 | `--mix` | Runs even when the project has findings of other computers. |
 
+While the servers run, it also [draws all containers](#draw-what-runs-now) and adds that diagram to `demo-diagram.md`, in the folder of the source code, with the date and a few words about what it shows. Each demo adds one below the last. Git leaves the file out. This needs Python 3; without it there is no diagram.
+
 While it waits for your answer, you can look at the files on a server from another window:
 
 ```sh

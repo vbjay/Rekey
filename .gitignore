@@ -24,6 +24,7 @@ gatherers/
 /dist
 /sbom/
 /credential-report*.md
+/demo-diagram.md
 
 # Windows ignores case, so the folder names above also match these source folders.
 !/src/**/Bundles/
