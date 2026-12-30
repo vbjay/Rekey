@@ -107,6 +107,8 @@ public class SeqSetupTests
         public int Unhealthy { get; set; }
         public bool RequiresKey { get; set; } = true;
         public List<string> Asked { get; } = [];
+        public List<JsonObject> Signals { get; } = [];
+        public bool BreaksOnSignals { get; init; }
 
         public HttpClient Client() => new(new FakeConnection((r, body) =>
         {
@@ -143,6 +145,14 @@ public class SeqSetupTests
                         Keys[(string)made["Token"]!] = [.. made["AssignedPermissions"]!.AsArray().Select(p => (string)p!)];
                         return Say(HttpStatusCode.Created);
                     });
+                case "api/signals/template": return If("Read", () => Say(HttpStatusCode.OK, """{"Title":"New Signal","Filters":[],"Grouping":"Inferred","ExplicitGroupName":null,"OwnerId":null}"""));
+                case "api/signals":
+                    return BreaksOnSignals ? Say(HttpStatusCode.InternalServerError) : If(changes ? "Write" : "Read", () =>
+                    {
+                        if (!changes) return Say(HttpStatusCode.OK, new JsonArray([.. Signals.Select(s => s.DeepClone())]).ToJsonString());
+                        Signals.Add(JsonNode.Parse(body)!.AsObject());
+                        return Say(HttpStatusCode.Created);
+                    });
                 default: return Say(HttpStatusCode.NotFound);
             }
         })) { BaseAddress = new Uri("http://seq") };
@@ -165,6 +175,36 @@ public class SeqSetupTests
         await Register(http, Made with { Password = "changed since" });
         Assert.DoesNotContain("api/users/login", seq.Asked);
         Assert.DoesNotContain("api/apikeys", seq.Asked);
+    }
+
+    [Fact]
+    public async Task Seq_gets_a_filter_for_each_part_once()
+    {
+        var seq = new Seq("fake-pw");
+        using var http = seq.Client();
+        seq.Signals.Add(new JsonObject { ["Title"] = "API", ["ExplicitGroupName"] = "mine" });
+        await Register(http);
+        string Filter(string title) => (string)Assert.Single(seq.Signals, s => (string?)s["Title"] == title && (string?)s["ExplicitGroupName"] == SeqKey.FilterGroup)["Filters"]![0]!["Filter"]!;
+        Assert.Equal("Part = 'API'", Filter("API"));
+        Assert.Equal("Part = 'desktop viewer'", Filter("desktop viewer"));
+        Assert.Equal("Part = 'firewall'", Filter("firewall"));
+        Assert.Equal("From = 'gatherer'", Filter("gatherer"));
+
+        // What somebody changed stays, and one that is gone comes back.
+        var count = seq.Signals.Count;
+        seq.Signals.Single(s => (string?)s["Title"] == "intake")["Filters"]![0]!["Filter"] = "changed";
+        seq.Signals.RemoveAll(s => (string?)s["Title"] == "builder");
+        await Register(http);
+        Assert.Equal(("changed", "Part = 'builder'", count), (Filter("intake"), Filter("builder"), seq.Signals.Count));
+    }
+
+    [Fact]
+    public async Task Rekey_starts_when_the_filters_can_not_be_saved()
+    {
+        using var http = new Seq("fake-pw") { BreaksOnSignals = true }.Client();
+        var said = await Register(http);
+        Assert.Contains("can only read", said);
+        Assert.Contains("could not be saved", said);
     }
 
     [Fact]
@@ -210,6 +250,24 @@ public class SeqSetupTests
         Assert.All(new[] { wrong, lost }, m => Assert.DoesNotContain("fake-", m));
         using var down = new Seq("x") { Unhealthy = 99 }.Client();
         Assert.Contains("didn't start", await Fails(down));
+    }
+
+    [Fact]
+    public void The_container_with_a_way_out_stays_away_from_Seq()
+    {
+        var root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "Rekey.slnx"))) root = Path.GetDirectoryName(root)!;
+        var services = File.ReadAllText(Path.Combine(root, "docker-compose.yml")).ReplaceLineEndings("\n").Split("\n\n");
+        var firewall = Assert.Single(services, s => s.Contains("\n  firewall:\n"));
+        Assert.Contains("internet: {}", firewall);
+        Assert.DoesNotContain("logs: {}", firewall);
+        Assert.DoesNotContain("source: config", firewall);
+        var sender = Assert.Single(services, s => s.Contains("\n  log-sender:\n"));
+        Assert.Contains("networks: [logs]", sender);
+        Assert.Contains("log-firewall:/logs/firewall:ro", sender);
+        Assert.Contains("secrets/seq/api_key.txt", Assert.Single(sender.Split('\n'), l => l.Contains("source: config"))); // not Seq's password
+        // Its entries are what the filter in Seq looks for.
+        Assert.Contains($".Part = \"{Rekey.Core.Logging.Parts.Firewall}\"", File.ReadAllText(Path.Combine(root, "docker", "firewall", "vector.yaml")));
     }
 
     [Fact]

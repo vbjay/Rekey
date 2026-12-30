@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
+using Rekey.Core.Logging;
 using Rekey.Core.Transport;
 using Rekey.Store;
 
@@ -20,6 +21,16 @@ internal static class SeqKey
     /// <summary>What Seq's one user is called. It starts as "admin", but that isn't what it is any more.</summary>
     public const string User = "viewer";
     public const string AdminCommand = "docker compose run --rm seq-key seq-key --login admin";
+    /// <summary>What Seq shows them under, in its list of signals. Of one group you can choose several: Seq then shows the entries of each.</summary>
+    internal const string FilterGroup = "Rekey";
+
+    /// <summary>Saved filters ("signals") for each part that logs to Seq. The gatherer never does itself: that one shows what came in its bundles.</summary>
+    internal static readonly IReadOnlyList<(string Title, string Filter)> Filters =
+    [
+        .. new[] { Parts.Intake, Parts.Api, Parts.WebViewer, Parts.DesktopViewer, Parts.Builder, Parts.CommandLine, Parts.AnalyzerBuilder, Parts.Vaults, Parts.Firewall }.Select(p => (p, $"{LogContext.Part} = '{p}'")),
+        (Parts.Gatherer, $"{LogContext.From} = '{Parts.Gatherer}'"),
+    ];
+
     private const string RequireKey = "api/settings/setting-requireapikeyforwritingevents", Login = "api/users/user-admin";
     private const string StartEmpty = "To start Seq empty: docker compose rm -sf seq seq-key setup && docker volume rm rekey_seqdata, then docker compose up -d.";
 
@@ -75,7 +86,34 @@ internal static class SeqKey
             if (!IsRight(await ReadAsync(await SendAsync(HttpMethod.Get, Login)))) throw new InvalidOperationException("Seq didn't change what its login may do. See 'docker compose logs seq'.");
         }
         said.Add(admin ? $"Its login '{User}' can now change everything in Seq, until 'docker compose up -d' or scripts/docker-up.sh runs again." : $"Its login '{User}' can only read.");
+        try { said.Add(await SaveFiltersAsync() is > 0 and var n ? $"Added {n} filter(s) to Seq, one for each part of rekey. They are under Signals." : "Its filters for each part of rekey are there."); }
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or System.Text.Json.JsonException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+        {
+            said.Add("Its filters for each part of rekey could not be saved; everything else works. " + ex.Message); // a convenience: other containers wait for this one
+        }
         return string.Join(Environment.NewLine, said);
+
+        // One that is there is left alone, whatever somebody made of it.
+        async Task<int> SaveFiltersAsync()
+        {
+            using var answer = await SendAsync(HttpMethod.Get, "api/signals?shared=true");
+            if (!answer.IsSuccessStatusCode) throw new InvalidOperationException($"Seq answered {(int)answer.StatusCode}.");
+            var there = (JsonNode.Parse(await answer.Content.ReadAsStringAsync(ct)) as JsonArray ?? []).OfType<JsonObject>()
+                .Where(s => (string?)s["ExplicitGroupName"] == FilterGroup).Select(s => (string?)s["Title"]).ToHashSet();
+            var missing = Filters.Where(f => !there.Contains(f.Title)).ToList();
+            foreach (var (title, filter) in missing)
+            {
+                var signal = await ReadAsync(await SendAsync(HttpMethod.Get, "api/signals/template"));
+                signal["Title"] = title;
+                signal["Description"] = "Made by rekey";
+                signal["Filters"] = new JsonArray(new JsonObject { ["Filter"] = filter });
+                signal["Grouping"] = "Explicit";
+                signal["ExplicitGroupName"] = FilterGroup;
+                signal["OwnerId"] = null; // for every login
+                await ReadAsync(await SendAsync(HttpMethod.Post, "api/signals/", signal));
+            }
+            return missing.Count;
+        }
 
         bool IsRight(JsonObject u) => (string?)u["Username"] == User && u["RoleIds"] is JsonArray { Count: 1 } roles && (string?)roles[0] == role;
 
