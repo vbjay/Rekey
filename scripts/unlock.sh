@@ -63,18 +63,18 @@ try_again() {
 
 # Before 'docker compose up'. The setup container locks the two files itself, once this has made sure that the key is kept. With 'prepare': a key from a backup can be given.
 prepare_unlock() {
-  local key="" why="" answer="" off="${REKEY_LOCK:-$(env_value REKEY_LOCK)}" v some=false
+  local key="" why="" answer="" empty=false off="${REKEY_LOCK:-$(env_value REKEY_LOCK)}" v some=false
   for v in "$configvol" "$pgdata" "$seqvol"; do if has_volume "$v"; then some=true; fi; done
   if ! $some; then
     if [ "$off" = off ] && [ ! -e "$unlock_disk" ]; then return 0; fi
+    if [ -e "$unlock_disk" ] && disk_is_empty; then empty=true; fi
+    if $empty && [ "${1:-}" != prepare ]; then # after 'docker compose down -v': the open disk is used again, which doesn't need sudo
+      encrypted_volumes
+      export REKEY_UNLOCK="$unlock_key" REKEY_LOCK_NEW=1
+      return 0
+    fi
     why="$(can_seal disk)" || no "the Docker volumes can't be encrypted: $why. To go on without: REKEY_LOCK=off scripts/docker-up.sh"
-    if [ -e "$unlock_disk" ] && disk_is_empty; then # after 'docker compose down -v'
-      if [ "${1:-}" != prepare ]; then
-        encrypted_volumes
-        export REKEY_UNLOCK="$unlock_key" REKEY_LOCK_NEW=1
-        return 0
-      fi
-    elif [ -e "$unlock_disk" ]; then # the volumes went some other way, such as with Docker itself: that may not have been meant
+    if [ -e "$unlock_disk" ] && ! $empty; then # the volumes went some other way, such as with Docker itself: that may not have been meant
       [ -t 0 ] || no "the Docker volumes are gone, but the encrypted disk they were on is still there. Run this in a terminal to choose, or delete it with scripts/docker-reset.sh."
       echo
       echo "The Docker volumes are gone, but their data is NOT: the keys, findings and logs of the earlier deployment are still on its encrypted disk, $unlock_disk"
