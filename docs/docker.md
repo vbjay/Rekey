@@ -151,19 +151,19 @@ flowchart LR
       GB["Gatherer builder<br/>.NET 10 SDK<br/>not reachable from outside"]
     end
     subgraph XC["analyzers container<br/>image: rekey/analyzers"]
-      X["Analyzer builder (optional)<br/>tests and builds your own<br/>no keys, no volume<br/>not reachable from outside"]
+      X["Analyzer builder (optional)<br/>tests and builds your own<br/>no keys, no data<br/>not reachable from outside"]
     end
     subgraph FC["firewall container<br/>image: ubuntu/squid"]
       FW["Firewall (optional)<br/>one list of allowed servers<br/>for each of the three;<br/>refuses everything else"]
     end
     subgraph LC["log-sender container<br/>image: timberio/vector"]
-      FL["Sends the logs of the firewall,<br/>analyzers, azure and aws<br/>to Seq (optional)<br/>no way out"]
+      FL["Vector: sends the logs of the firewall,<br/>analyzers, azure and aws<br/>to Seq (optional)<br/>no way out"]
     end
     subgraph ZC["azure container<br/>image: rekey/azure"]
-      Z["Azure lookup (optional)<br/>names, versions, dates<br/>has your sign-in,<br/>no keys, no volume"]
+      Z["Azure lookup (optional)<br/>names, versions, dates<br/>has your sign-in,<br/>no keys, no data"]
     end
     subgraph MC["aws container<br/>image: rekey/aws"]
-      M["AWS lookup (optional)<br/>names, versions, dates<br/>has your sign-in,<br/>no keys, no volume"]
+      M["AWS lookup (optional)<br/>names, versions, dates<br/>has your sign-in,<br/>no keys, no data"]
     end
     subgraph SG["setup-gatherer container<br/>image: rekey/intake"]
       S2["last step of setup:<br/>the default gatherer,<br/>then stops"]
@@ -267,7 +267,7 @@ Not drawn: `seq-key`, which keys and settings each part reads, and that `db`, `s
 | `intake` | always | Receives bundles over HTTPS, watches the inbox, decrypts and stores. Nobody can read findings through it. |
 | `api` | always | Gives the viewers the findings, over HTTPS, and has the builder make gatherers for them. Answers only a viewer with a valid config. |
 | `builder` | always | Compiles gatherers: of the containers that keep running, the only one with the .NET SDK. It has no port on this computer and no way out. |
-| `analyzers` | when you ask for it | Tests and builds [analyzers of your own](#your-own-analyzers) when the API asks. Nothing waits for it. It has nothing of the deployment: no key, no volume, no database. Its only way out is `firewall`. |
+| `analyzers` | when you ask for it | Tests and builds [analyzers of your own](#your-own-analyzers) when the API asks. Nothing waits for it. It has nothing of the deployment: no key, no data, no database. Its only way out is `firewall`. |
 | `firewall` | with `analyzers`, `azure` or `aws` | [The only way out](#the-firewall) for those three: [Squid](https://www.squid-cache.org), with a list of allowed servers for each. It refuses everything else. |
 | `log-sender` | with `analyzers`, `azure` or `aws`, unless Seq is off | [Vector](https://vector.dev). It sends their logs and those of the firewall to Seq. Nothing waits for it. |
 | `azure`, `aws` | when you ask for it | Look up names, versions and dates in [cloud vaults](#secrets-in-cloud-vaults) when the API asks, never a value. The only containers with your sign-in there. They have nothing of the deployment. |
@@ -280,6 +280,35 @@ Not drawn: `seq-key`, which keys and settings each part reads, and that `db`, `s
 | `gatherer` | when you ask for it | Scans a folder of this computer: see [Gatherers](#gatherers). |
 
 `setup`, `seq-key` and `setup-gatherer` showing as *exited (0)* is normal.
+
+### Draw what runs now
+
+The diagram above is drawn by hand and explains the parts. This one is made from the containers that run at that moment, with their images, ports, addresses, networks and volumes, and how big those images and volumes are:
+
+```sh
+python3 scripts/docker-mermaid.py                         # this deployment
+python3 scripts/docker-mermaid.py api                     # only one container; several names work too
+python3 scripts/docker-mermaid.py --no-volumes            # without the volumes
+python3 scripts/docker-mermaid.py --direction LR          # from left to right instead of top to bottom (TD)
+python3 scripts/docker-mermaid.py --all                   # everything that runs in Docker on this computer, and the images that nothing uses or is built on
+python3 scripts/docker-mermaid.py --no-images             # without the images; --no-sizes leaves out only the sizes
+python3 scripts/docker-mermaid.py > now.md                # in a file, for a Markdown preview
+```
+
+* The legend shows what each kind of box and line means. The rest of this list says more.
+* Each network is a box in its own color with the containers in it, so containers in the same box can reach each other. Beside each container is a network socket with its address in that network. Its title has the type (`bridge`) and the address range. `internal` means that it has no way out, and `no NAT` that its containers can't get out by themselves but can have a port on this computer.
+* At the top are the volumes, below them the ports of "This computer" that lead into the containers, also drawn as network sockets, with who uses them. In WSL they work from Windows too, as `localhost`. "On all addresses of WSL" is for gatherers on other computers, which also need Windows to [pass the port on](#letting-other-servers-send-bundles).
+* A container in several networks is drawn in each. It is dark once, with the lines to its image and volumes, in the network where it does its work: where others call it or its port comes in. In the others it has a dashed border.
+* A yellow line with long dashes goes to a volume. It names the parts of it that the container gets, and whether it can write them: `reads secrets/seq` is only that folder. "Has the unlock key" marks who can open the [locked keys](#encrypted-volumes) in the config volume.
+* A dotted line goes from a container to one it calls, in the network it uses for that and in its color, and says what for. Docker doesn't know who calls whom, so for Rekey this is a list in the script (`CALLS`): change it together with the diagram above. Who goes out through the firewall is read from the containers, and the globe is where the firewall lets them out: only to the [addresses you allow](#the-firewall). Nothing comes in from the internet there. For other Compose projects, "needs" is what Compose says one service needs of another (`depends_on`).
+* Run it in WSL or Linux. It needs Python 3, which Ubuntu has.
+* A name is that of the service (`api`) or of the container (`rekey-api-1`). `--project <name>` draws another Compose project.
+* It prints a Mermaid code block, ready to paste in a Markdown file. `--plain` leaves those lines out, for [mermaid.live](https://mermaid.live) for example. That is a website, so look at what you paste there. The program that shows it needs Mermaid 11.3 or newer. A very large drawing has a plug instead of the pictures of sockets, because Mermaid only takes 50,000 characters.
+* Volumes on an [encrypted disk](#encrypted-volumes) are together in one green box. It looks at where each volume really is, so without such a disk there is no box. With Docker Desktop the volumes are out of its sight, and it draws them all as ordinary volumes. Folders of this computer are text in the container. A volume that is only in memory is a yellow line with long dashes from who writes it to who reads it: that is how Vector, in `log-sender`, gets the logs of the firewall, `analyzers`, `azure` and `aws`, which have no network with Seq.
+* Containers that did their work and stopped, such as `setup`, are only named. The [demo's](#try-it-with-made-up-credentials) servers are there only while a demo runs.
+* At the top, next to the volumes, are the images that the containers run, drawn as stacks, because an image is a stack of layers. Each is there once, however many containers use it. In a lighter color are the images that those are built on, such as the .NET SDK. Don't add up their sizes: images share layers, and Docker keeps those only once. A thick solid line goes from an image to one that is built on it, with how much that adds: `rekey/builder` is the .NET SDK "plus 497 MB", and `rekey/analyzers` is that and a little more. A thin one goes to each container that runs it. These lines are cyan, which no network is. An image that you deleted from this computer isn't drawn there, though its layers are still in use. "Older build, still in use" means that the container started before the image was built again.
+* Docker doesn't know the size of volumes on an encrypted disk. For those the script starts a container for a moment, from an image that is in use already. It can only read the volumes, has no network, and is gone right after. `--no-sizes` skips it.
+* It changes nothing. Environment variables are left out, because they can hold secrets: it only looks up which container a proxy address belongs to. And your home folder is shown as `~`. The diagram does have names, ports and private addresses: remove what others shouldn't see before you share it.
 
 ## Ports and settings
 
@@ -676,7 +705,7 @@ Only three containers may reach anything outside Docker: `analyzers`, `azure` an
 ## Viewers
 
 ```sh
-docker compose exec intake get-viewer     # links of the web viewer and Seq, and Seq's password
+docker compose exec intake get-viewer     # links of the web viewer and Seq, Seq's password, and how to look into the database
 scripts/desktop-wsl.sh                    # desktop viewer in WSL or on a Linux desktop
 ```
 
@@ -720,6 +749,20 @@ The web viewer runs in Docker, and its link also works in a browser in Windows.
 In WSL the desktop viewer runs in a container and shares only your home folder: save files there. Its "Open its folder" buttons then open that folder in Windows Explorer, or in the file manager of a Linux desktop.
 
 `scripts/docker-up.sh --open` opens all three, then shows what `get-viewer` shows. The browser has used up its link by then, so the one you see is a new one that still works. When one can't open, the others still do, and the script ends with exit code 1.
+
+### Look into the database
+
+The viewers show everything there is, but any program for PostgreSQL can look too, such as the PostgreSQL extension of VS Code. `get-viewer` shows what to fill in: the address, port 5432, database `rekey` and user `viewer`. This shows the password:
+
+```sh
+docker compose exec db cat /run/secrets/viewer_password.txt
+```
+
+* **That login can only read.** It can't change anything, and doesn't see the table `meta`, which has the locked key of the hashes. There are no secrets in the database, only their hashes, and those are encrypted.
+* **The database has no port on this computer.** Only WSL or Linux itself reaches the address of its container. So in VS Code, connect from a WSL window (**WSL: Connect to WSL**). From Windows, or with Docker Desktop, it can't be reached.
+* The address can change when the containers start again. `get-viewer` shows the new one.
+* Without another program: `docker compose exec db psql -U viewer rekey`
+* The intake makes this login each time it starts, and only in the PostgreSQL that runs here, never on a server of yours.
 
 ## Logs and traces
 
@@ -1057,7 +1100,7 @@ With `docker run`: `docker rm -f rekey && docker volume rm rekey`.
 * Seq and PostgreSQL get only their own password from the volume with the keys, read-only.
 * The builder has no port on this computer, no way out, and nothing of the deployment but its config and Seq's secrets. It gets configs that are already signed: the key that signs them stays with the API. A config holds an upload token, which can send bundles and never read any; the builder deletes it after each build. The network between them is Docker's own and plain HTTP, like the one to Seq: it doesn't leave this computer.
 * The analyzers container runs only after `scripts/docker-up.sh --analyzers`. It has no port on this computer. It shares a network only with the API, the demo and `firewall`, and mounts nothing but the folder with your analyzers, read-only.
-* The `azure` and `aws` containers run only after `scripts/docker-up.sh --azure` or `--aws`. They have no port on this computer, no volume and no key. Each shares one network with the API and one with `firewall`, and can't reach the other cloud. They accept a few fixed questions, all for names, versions and dates.
+* The `azure` and `aws` containers run only after `scripts/docker-up.sh --azure` or `--aws`. They have no port on this computer and no key, and their one volume is their log, in memory. Each shares one network with the API and one with `firewall`, and can't reach the other cloud. They accept a few fixed questions, all for names, versions and dates.
 * `firewall` is the only container with a normal way out. [It lets through](#the-firewall) a few named servers for each of those three, and refuses the rest. It has no port on this computer, no volume and no key, and mounts only its rules, read-only, and the file in memory for its log. `log-sender`, which reads that file, has no way out. Of the deployment it has only the key that can add logs to Seq. The API has no way out, so it can't contact a vault itself.
 * The intake answers computers on your network, and has no route out itself. Nor have the API, the viewers, the builder, Seq and the database. To use a database or Seq on another computer, the intake (network `front`) and the API (network `viewers`) need one: set `com.docker.network.bridge.enable_ip_masquerade: "true"` under `driver_opts` of both networks in a `docker-compose.override.yml`. That opens the internet to them too, so limit it in your firewall.
 * The .NET SDK is only in the builder and the analyzers container, so someone who gets into the intake or the API finds no compiler there.

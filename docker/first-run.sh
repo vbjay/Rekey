@@ -47,7 +47,7 @@ if [ -f "$info" ]; then
   port="$(sed -n 's/^ *"port": *\([0-9][0-9]*\).*/\1/p' "$info")"
   [ "$port" = "$INTAKE_PORT" ] || die "$here was set up for port $port, not $INTAKE_PORT. $fix"
   # A folder has its own compose file, which can be from an earlier version.
-  if ! grep -q '^ *"seq": *"' "$info" || [ "${REKEY_IN_VOLUME:-}" != 1 ] && ! grep -qs '^ *- \./secrets:/run/secrets:ro' "$d/docker-compose.yml" || [ ! -d "$d/secrets/seq-admin" ]; then
+  if ! grep -q '^ *"seq": *"' "$info" || [ "${REKEY_IN_VOLUME:-}" != 1 ] && ! grep -qs '^ *- \./secrets:/run/secrets:ro' "$d/docker-compose.yml" || [ ! -d "$d/secrets/seq-admin" ] || { [ "${DB_REPLICAS:-0}" = 1 ] && [ ! -f "$d/secrets/postgres/viewer_password.txt" ]; }; then
     echo "Bringing the deployment in $here up to date. Its ports, database, addresses and tokens stay."
     trap hand_over EXIT
     setup --no-gatherer

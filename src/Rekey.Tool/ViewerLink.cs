@@ -27,6 +27,28 @@ internal static class ViewerLink
         : cfg.SeqUrl != IntakeConfig.DockerSeqUrl ? $"Log viewer:\n  {cfg.SeqLocalUrl ?? cfg.SeqUrl}"
         : $"Log viewer (Seq):\n  {cfg.SeqLocalUrl}\n  User:     {SeqKey.User}\n  Password: {Password(passwordFile)}\n  This login can only read. To change things in Seq for a while:\n    {SeqKey.AdminCommand}";
 
+    /// <summary>The password of the read-only login to the database that runs in Docker, or null when there is none.</summary>
+    internal static string? DatabasePassword(string folder = "/run/secrets/postgres")
+    {
+        var file = Path.Combine(folder, DatabaseLogin.PasswordFile);
+        return File.Exists(file) ? File.ReadAllText(file).Trim() : null;
+    }
+
+    /// <summary>How to look into the database with another program, or null when it isn't the one in Docker. Says how to get the password, and doesn't show it.</summary>
+    /// <param name="address">The container's own: the database has no port on this computer.</param>
+    public static string? Database(IntakeConfig cfg, string? address, string folder = "/run/secrets/postgres") =>
+        DatabasePassword(folder) is null || !DatabaseLogin.IsOwn(cfg.Provider, DatabaseTarget.Read(cfg.Database)) ? null
+        : $"""
+        Database (PostgreSQL), with a login that can only read:
+          Address:  {address ?? "not known, because the database doesn't run"}
+          Port:     5432
+          Database: rekey
+          User:     {DatabaseLogin.User}
+          Password: this shows it:
+            docker compose exec db cat /run/secrets/{DatabaseLogin.PasswordFile}
+          Only WSL or Linux on this computer reaches that address, so in VS Code connect from its WSL window. It can change when the containers start again.
+        """;
+
     /// <summary>'logs' in the window of 'rekey serve': opens Seq, and says where it is and who can sign in.</summary>
     /// <param name="secrets">The secrets folder of the deployment.</param>
     /// <param name="open">Null when browsers aren't to be opened.</param>

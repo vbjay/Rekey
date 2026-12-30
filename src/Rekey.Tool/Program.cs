@@ -716,14 +716,22 @@ viewerConfig.Options.Add(vcName); viewerConfig.Options.Add(vcOut);
 viewerConfig.SetAction(p => Viewers.Add(p.GetValue(dirOpt)!, p.GetValue(vcName)!, p.GetValue(vcOut)));
 root.Subcommands.Add(viewerConfig);
 
-var getViewer = new Command("get-viewer", "In the intake container: show the web viewer's current link, the log viewer, and how to run the desktop viewer in WSL (docker compose exec intake get-viewer).");
+var getViewer = new Command("get-viewer", "In the intake container: show the web viewer's current link, the log viewer, how to look into the database, and how to run the desktop viewer in WSL (docker compose exec intake get-viewer).");
 getViewer.SetAction(async (_, ct) =>
 {
     var rc = 0;
     try { Console.WriteLine("Web viewer:\n  " + await ViewerLink.ReadAsync(ViewerLink.DefaultFile, TimeSpan.FromMinutes(GathererBuilder.InContainer ? 3 : 0.5), ct)
         + $"\n  This link works once, for a few minutes. For a new one, run this again:\n    {ViewerLink.Command}"); } // the first start with 'docker run' builds a gatherer first
     catch (InvalidOperationException ex) { Console.Error.WriteLine("error: " + ex.Message); rc = 1; }
-    if (File.Exists("/config/intake.json") && ViewerLink.LogViewer(IntakeConfig.Load("/config/intake.json")) is { } logs) Console.WriteLine(logs);
+    if (File.Exists("/config/intake.json"))
+    {
+        var cfg = IntakeConfig.Load("/config/intake.json");
+        if (ViewerLink.LogViewer(cfg) is { } logs) Console.WriteLine(logs);
+        string? address = null;
+        try { address = (await System.Net.Dns.GetHostAddressesAsync(IntakeConfig.DockerDatabaseHost, ct)).FirstOrDefault()?.ToString(); }
+        catch (System.Net.Sockets.SocketException) { }
+        if (ViewerLink.Database(cfg, address) is { } database) Console.WriteLine(database);
+    }
     if (GathererBuilder.InContainer && !GathererBuilder.Alone) Console.WriteLine(ViewerLink.DesktopHelp);
     return rc;
 });

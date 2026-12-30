@@ -132,8 +132,9 @@ At the intake:
 | Database key | From a file, `REKEY_DB_KEY` or a prompt; never on a command line | `secrets/db_key.txt` |
 | Data key | Random 256-bit key wrapped under the database key; `rekey reset-db-key` wraps it again | `meta` table |
 | Hashes of secrets | PBKDF2 with 1,300,000 rounds, then AES-256-GCM, bound to their row | `credentials.secret_hash`, on every engine |
-| PostgreSQL, SQL Server | DBAs and backups see only ciphertext for the hashes of secrets. Host names, logins and paths are stored in clear. The PostgreSQL that Docker runs by default can only be reached by the intake and the API, has a random password, and has no way out. | your server, or the volume `rekey_pgdata` |
+| PostgreSQL, SQL Server | DBAs and backups see only ciphertext for the hashes of secrets. Host names, logins and paths are stored in clear. The PostgreSQL that Docker runs by default has no port, so other computers and Windows can't reach it, has a random password, and has no way out. | your server, or the volume `rekey_pgdata` |
 
+* **A login that only reads.** For looking into Docker's PostgreSQL with other programs there is a second login, `viewer`. It may read every table but `meta`, change nothing, and read no file of the server. Its password is in `secrets/postgres/viewer_password.txt`; `get-viewer` says how to show it, but doesn't show it. WSL or Linux on this computer can reach the database's container, so whoever can run Docker here can use it. They could read the same without it.
 * **Folders.** Setup lets only you open the deployment's folders; on Windows also Administrators and SYSTEM. `rekey serve` warns when others can, and `rekey protect` fixes it.
 * **Never shown.** No viewer, command, export or API call can show a secret that was found, because none has it. They show its length. Remediation scripts recognize the old secret by its hash.
 * **File times are a hint.** The details show when a file was last changed, as that computer tells it. Anyone who can write the file can fake that, so nothing is decided by it: a secret counts as rotated only when its value changed.

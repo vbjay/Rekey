@@ -227,7 +227,14 @@ services:
       - { type: volume, source: config, target: /gatherers, volume: { subpath: gatherers, nocopy: true } }      # finished gatherers
       - { type: volume, source: config, target: /inbox, volume: { subpath: inbox, nocopy: true } }              # uploads that were held back
       - { type: volume, source: config, target: /data, volume: { subpath: data, nocopy: true } }
-    networks: [backend, viewers, logs, builds, analyzers, azure, aws]
+    networks:
+      viewers: { gw_priority: 1 }   # its port on this computer comes in here. Without this Docker takes the first by name, which is 'logs'
+      backend: {}
+      logs: {}
+      builds: {}
+      analyzers: {}
+      azure: {}
+      aws: {}
     restart: unless-stopped
     mem_limit: "${REKEY_MEMORY:-3g}"
     user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
@@ -330,7 +337,7 @@ services:
 
   # Builds analyzers of your own when the API asks for it: tests and compiles a project in src/Analyzers/3rdParty, or downloads a NuGet package, and sends the DLLs back.
   # Nothing waits for it. It runs only when you start it with scripts/docker-up.sh --analyzers, which builds its image too.
-  # Its only way out is the firewall. It has nothing of the deployment: no key, no volume, no database. Nothing outside reaches it.
+  # Its only way out is the firewall. It has nothing of the deployment: no key, no data, no database. Its one volume is its log, in memory. Nothing outside reaches it.
   analyzers:
     scale: ${REKEY_ANALYZERS_ON:-0}
     image: ${REKEY_ANALYZERS_IMAGE:-rekey/analyzers:latest}
@@ -367,7 +374,7 @@ services:
   # Looks into Azure Key Vault when the API asks for it: names, versions and dates, never a value. The only container that has your Azure sign-in, in memory only:
   #   docker compose exec azure sign-in      docker compose exec azure sign-out
   # Nothing waits for it. It runs only when you start it with scripts/docker-up.sh --azure, which builds its image too.
-  # Its only way out is the firewall. It has nothing of the deployment: no key, no volume, no database. Only the API reaches it.
+  # Its only way out is the firewall. It has nothing of the deployment: no key, no data, no database. Its one volume is its log, in memory. Only the API reaches it.
   azure:
     scale: ${REKEY_AZURE_ON:-0}
     image: ${REKEY_AZURE_IMAGE:-rekey/azure:latest}
@@ -400,7 +407,7 @@ services:
   # Looks into AWS Secrets Manager and Parameter Store when the API asks for it: names, versions and dates, never a value. The only container that has your AWS sign-in, in memory only:
   #   docker compose exec aws sign-in      docker compose exec aws sign-out
   # Nothing waits for it. It runs only when you start it with scripts/docker-up.sh --aws, which builds its image too.
-  # Its only way out is the firewall. It has nothing of the deployment: no key, no volume, no database. Only the API reaches it.
+  # Its only way out is the firewall. It has nothing of the deployment: no key, no data, no database. Its one volume is its log, in memory. Only the API reaches it.
   aws:
     scale: ${REKEY_AWS_ON:-0}
     image: ${REKEY_AWS_IMAGE:-rekey/aws:latest}

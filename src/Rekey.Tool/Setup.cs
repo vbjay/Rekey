@@ -141,17 +141,17 @@ internal static class Setup
         var tlsPassword = EnsureSecret("tls_password", RandomSecret);
 
         // On its own like Seq's, so PostgreSQL's container gets this and no other secret. Kept with --force too: the database has it in its data, where setup can't change it.
-        string PostgresPassword()
+        string PostgresPassword(string name = "password.txt")
         {
-            var path = Path.Combine(d.Secrets, "postgres", "password.txt");
+            var path = Path.Combine(d.Secrets, "postgres", name);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             Restrict(Path.GetDirectoryName(path)!, directory: true);
             if (!File.Exists(path))
             {
                 var earlier = d.Secret("postgres_password"); // where it was before it got its own folder
-                File.WriteAllText(path, File.Exists(earlier) ? File.ReadAllText(earlier).Trim() : RandomSecret());
+                File.WriteAllText(path, name == "password.txt" && File.Exists(earlier) ? File.ReadAllText(earlier).Trim() : RandomSecret());
                 Restrict(path);
-                created.Add("secrets/postgres/password.txt");
+                created.Add($"secrets/postgres/{name}");
             }
             return File.ReadAllText(path).Trim();
         }
@@ -203,8 +203,8 @@ internal static class Setup
         File.WriteAllText(d.Secret("db_connection"), dbConnection);
         Restrict(d.Secret("db_connection"));
         // Also when the connection was kept from before.
-        var ownPostgres = o.Mode == "docker" && provider == StoreProvider.Postgres && new Npgsql.NpgsqlConnectionStringBuilder(dbConnection).Host == IntakeConfig.DockerDatabaseHost;
-        if (ownPostgres) PostgresPassword();
+        var ownPostgres = o.Mode == "docker" && DatabaseLogin.IsOwn(provider, dbConnection);
+        if (ownPostgres) { PostgresPassword(); PostgresPassword(DatabaseLogin.PasswordFile); }
 
         // Bundle key pair.
         string keyId;
@@ -330,7 +330,7 @@ internal static class Setup
 
         Console.WriteLine($"Deployment ready in {(InVolume && docker ? "the Docker volume" : d.Dir)}");
         Console.WriteLine($"  Database:        {provider}{(provider == StoreProvider.Sqlite ? " (SQLCipher file)" : "")}; hashes of secrets also encrypted by rekey");
-        if (ownPostgres) Console.WriteLine("                   PostgreSQL runs in Docker; nothing outside Docker can reach it");
+        if (ownPostgres) Console.WriteLine("                   PostgreSQL runs in Docker; it has no port on this computer");
         Console.WriteLine($"  Bundle key id:   {keyId}");
         Console.WriteLine($"  Config key id:   {signingId}  (a rekey-scan with its config built in must show this id when it starts)");
         Console.WriteLine($"  Intake TLS:      {string.Join(", ", hosts)} port {o.Port}, certificate sha256 {certHash}");

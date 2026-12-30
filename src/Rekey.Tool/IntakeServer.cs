@@ -150,6 +150,12 @@ internal static class IntakeServer
         if (cfg.Provider != StoreProvider.Sqlite) secrets.AddConnectionString(dbTarget);
         await using var log = SeqLogs.Create("rekey", secrets, cfg.SeqUrl, () => cfg.SeqApiKeyFile is { } f ? readSecretFile(f) : null, level: cfg.LogLevel, consoleLevel: cfg.ConsoleLogLevel);
         using var spans = WebSpans.Listen(log);
+        if (ViewerLink.DatabasePassword() is { } readerPassword && DatabaseLogin.IsOwn(cfg.Provider, dbTarget))
+        {
+            secrets.Add(readerPassword);
+            try { DatabaseLogin.Ensure(dbTarget, readerPassword); }
+            catch (Npgsql.NpgsqlException ex) { log.Warning("The read-only login to the database could not be made: {Error}", ex.Message); } // only for looking around
+        }
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.Logging.AddSerilog(log);
