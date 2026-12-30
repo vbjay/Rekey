@@ -18,7 +18,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # For the networks: easy to tell apart, on a light and a dark page.
 COLORS = ["#3b82f6", "#ef4444", "#a855f7", "#f97316", "#16a34a", "#ec4899", "#65a30d", "#b4703a", "#7c8798", "#d946ef", "#0d9488", "#6d7cff"]
-IMAGES, FILES, LEGEND = "#06b6d4", "#fbbf24", "#94a3b8"  # lines that aren't of a network, so no network has a color like these
+IMAGES, FILES, MAKES, LEGEND = "#06b6d4", "#fbbf24", "#f8a5c2", "#94a3b8"  # lines that aren't of a network, so no network has a color like these
 SOLID, THICK, DASHED, DOTTED = "stroke-width:2px", "stroke-width:5px", "stroke-width:2px,stroke-dasharray:12 6", "stroke-width:3px,stroke-dasharray:3 4"
 
 # Which service of Rekey calls which, and for what. Docker doesn't know this. Keep it the same as the diagram in 'What runs' in docs/docker.md.
@@ -30,8 +30,8 @@ CALLS = {
     "desktop": {"api": "findings"},
     "builder": {"seq": "logs"},
     "log-sender": {"seq": "logs"},
-    "seq-key": {"seq": "makes its key"},
-    "setup-gatherer": {"builder": "builds"},
+    "seq-key": {"seq": "gives it the log key"},
+    "setup-gatherer": {"builder": "the default gatherer"},
     "demo": {"db": "findings", "builder": "builds", "seq": "logs", "analyzers": "builds"},
     "demo-1": {"intake": "bundles"}, "demo-2": {"intake": "bundles"}, "demo-3": {"intake": "bundles"},
 }
@@ -39,6 +39,28 @@ PORT_USERS = {"intake": "gatherers", "api": "a desktop viewer outside Docker", "
 ROLES = {"log-sender": "Vector: passes logs on to Seq", "firewall": "Squid: the only way out", "demo": "Leads the demo",
          "demo-1": "Made-up server, web farm", "demo-2": "Made-up server, web farm", "demo-3": "Made-up server, on its own"}
 UNLOCK_KEY = "/run/unlock.key"
+# The keys of Rekey: their name, what they are for, and where setup puts them. Only names: this never opens one.
+KEYS = [
+    ("unlock key", "opens the two keys that are locked on the disk: database key and bundle key", [UNLOCK_KEY]),
+    ("database key", "encrypts the hashes of secrets in the database", ["secrets/db_key.txt"]),
+    ("bundle key", "opens the bundles that gatherers send", ["keys/rekey.key.pem", "secrets/key_password.txt"]),
+    ("config signing key", "signs gatherers' configs, so nobody can change them", ["keys/config-signing.key.pem"]),
+    ("upload tokens", "let gatherers send bundles, and nothing else", ["gatherers"]),
+    ("intake certificate", "proves to gatherers that this is the intake", ["tls/intake.pfx", "secrets/tls_password.txt"]),
+    ("API certificate", "proves to viewers that this is the API", ["tls/api.pfx", "secrets/api_tls_password.txt"]),
+    ("web viewer token", "lets the web viewer ask the API", ["viewers/web.json"]),
+    ("desktop viewer token", "lets the desktop viewer ask the API", ["viewers/desktop.json"]),
+    ("database login", "reads and writes the database", ["secrets/db_connection.txt"]),
+    ("database password", "the same login, for PostgreSQL itself", ["secrets/postgres/password.txt"]),
+    ("read-only database password", "for looking at the database yourself", ["secrets/postgres/viewer_password.txt"]),
+    ("log key", "adds logs to Seq, and nothing else", ["secrets/seq/api_key.txt"]),
+    ("Seq password", "for reading logs in Seq", ["secrets/seq/admin_password.txt"]),
+    ("Seq management key", "sets Seq up", ["secrets/seq-admin/management_key.txt"]),
+    ("builder key", "the builder only works for who has it", ["secrets/services/builder.txt"]),
+    ("analyzers key", "the same for the analyzers container", ["secrets/services/analyzers.txt"]),
+    ("azure key", "the same for the azure container", ["secrets/services/azure.txt"]),
+    ("aws key", "the same for the aws container", ["secrets/services/aws.txt"]),
+]
 
 # A network socket (RJ45), for ports and for addresses in a network: two lights, the opening with its notch, and eight pins.
 SOCKET = "data:image/svg+xml;base64," + base64.b64encode(b"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 60">\
@@ -206,15 +228,39 @@ def kept_by(c):
     parts = {m["Target"]: (m.get("VolumeOptions") or {}).get("Subpath") for m in c["HostConfig"].get("Mounts") or []}
     for m in c.get("Mounts") or []:
         kind, disk = "From this computer", None
-        if m["Destination"] == UNLOCK_KEY:
-            if m.get("Source") == "/dev/null":  # the keys aren't locked
-                continue
-            kind = "<b>Has the unlock key</b>"
+        if m["Destination"] == UNLOCK_KEY:  # in keys_of
+            continue
         if m["Type"] == "volume":
             system, device = stored_on(m.get("Source") or "", here)
             kind, disk = "In memory" if system == "tmpfs" else "Volume", disks.get(device)
         found.setdefault((kind, m.get("Name") or place(m.get("Source") or ""), disk), []).append((parts.get(m["Destination"]), bool(m.get("RW"))))
     return found
+
+
+def keys_of(c):
+    """The names of Rekey's keys that a container can read: those in the parts of the config volume, or folder, that it gets."""
+    folder = label(c, "project.working_dir") or "/none"
+    parts = {m["Target"]: (m.get("VolumeOptions") or {}).get("Subpath") or "" for m in c["HostConfig"].get("Mounts") or []}
+    seen = {path: None for path in c["HostConfig"].get("Tmpfs") or {}}  # where in the container -> which part. An empty folder in memory hides what is below it
+    for m in c.get("Mounts") or []:
+        to, source = m["Destination"], m.get("Source") or ""
+        if to == UNLOCK_KEY:
+            seen[to] = UNLOCK_KEY if source != "/dev/null" else None  # that is: nothing is locked
+        elif m["Type"] == "volume":
+            seen[to] = parts.get(to, "") if (m.get("Name") or "").endswith("_config") else None
+        else:
+            seen[to] = os.path.relpath(source, folder) if source.startswith(folder + "/") else None
+
+    def readable(path):
+        for to, part in seen.items():
+            if part is None or not (part in ("", path) or path.startswith(part + "/")):
+                continue
+            at = os.path.normpath(os.path.join(to, os.path.relpath(path, part or ".") if path != part else "."))
+            if max((other for other in seen if at == other or at.startswith(other.rstrip("/") + "/")), key=len) == to:
+                return True
+        return False
+
+    return [name for name, _, paths in KEYS if all(map(readable, paths))]
 
 
 def access(parts):
@@ -324,6 +370,7 @@ def draw(containers, volumes=True, direction="TD", rekey=(), finished=(), with_i
     joined = [c["NetworkSettings"].get("Networks") or {"": {}} for c in containers]
     kept = [kept_by(c) for c in containers]
     passed = handed_over(kept)
+    keys = [keys_of(c) if label(c, "project") in rekey else [] for c in containers]
     if not volumes:
         kept = [{} for _ in containers]
     nets = {net: [i for i, has in enumerate(joined) if net in has] for net in sorted({net for has in joined for net in has})}
@@ -373,7 +420,9 @@ def draw(containers, volumes=True, direction="TD", rekey=(), finished=(), with_i
                 if label(c, "project") in rekey and label(c, "service") in ROLES:
                     lines.insert(1, f"<b>{ROLES[label(c, 'service')]}</b>")
                 seen = drawn[i].keys() | {source for *who, source in passed if i in who}
-                lines += [kind if kind.startswith("<b>") else f"{kind}: {esc(name)}" for kind, name, _ in sorted(kept[i].keys() - seen, key=str)]
+                if keys[i]:
+                    lines.append("\N{KEY} " + esc(", ".join(keys[i])))
+                lines += [f"{kind}: {esc(name)}" for kind, name, _ in sorted(kept[i].keys() - seen, key=str)]
                 for source, to in sorted(drawn[i].items(), key=str):  # one line, however many places it has in the container
                     if source not in nodes:
                         nodes[source] = f"v{len(nodes)}"
@@ -384,12 +433,14 @@ def draw(containers, volumes=True, direction="TD", rekey=(), finished=(), with_i
         with_lines = [i for i in members if main[i] == net and drawn[i]]
         out += [f"    n{n}c{i} ~~~ n{n}c{with_lines[0]}" for i in members if with_lines and main[i] != net and (i, net) not in linked]
         out.append("  end")
+    if with_images:
+        links += [(IMAGES, SOLID, f"  {pictures.setdefault(c['Image'], f'i{len(pictures)}')} --> f{k}") for k, c in enumerate(finished)]
     layered, bases = built_on(list(pictures)) if pictures else ([], {})
     if pictures:
         out.append('  subgraph images ["Images they run, and what those are built on"]')
         for picture, node in list(pictures.items()):
             size, names = images.get(picture, (None, []))
-            asked = next(c["Config"]["Image"] for c in containers if c["Image"] == picture)
+            asked = next(c["Config"]["Image"] for c in [*containers, *finished] if c["Image"] == picture)
             full = asked if ":" in asked.rsplit("/", 1)[-1] or "@" in asked else asked + ":latest"
             old = picture in images and "@" not in full and full not in names  # a newer one has the name now
             out.append(f'    {node}@{{ shape: st-rect, label: "<b>{esc(asked)}</b>{"<br/>older build, still in use" if old else ""}{"<br/>" + size if sizes and size else ""}" }}\n    class {node} image')
@@ -400,7 +451,7 @@ def draw(containers, volumes=True, direction="TD", rekey=(), finished=(), with_i
         out += ["  end"]
         links += [(IMAGES, THICK, f'  {pictures[j]} ==>{f'|"plus {human(more)}"|' if sizes else ""} {pictures[i]}') for i, j, more in layered]
     if others:
-        unused = [(names, size) for picture, (size, names) in images.items() if picture not in {c["Image"] for c in containers} | bases.keys()]
+        unused = [(names, size) for picture, (size, names) in images.items() if picture not in {c["Image"] for c in [*containers, *finished]} | bases.keys()]
         lines = sorted(f"{esc(name)}{', ' + size if sizes and size else ''}" for names, size in unused for name in names)
         lines += [f"{sum(not names for names, _ in unused)} without a name, such as older builds"] * any(not names for names, _ in unused)
         if lines:
@@ -427,8 +478,30 @@ def draw(containers, volumes=True, direction="TD", rekey=(), finished=(), with_i
     if ends:
         out.append('  outside("<span style=\'font-size:48px\'>\N{GLOBE WITH MERIDIANS}</span><br/><b>Internet</b><br/>outgoing only"):::internet')
         links += [(number[main[j]], DOTTED, f"  n{number[main[j]]}c{j} -.->" + ('|"only allowed addresses"|' if label(containers[j], "project") in rekey else "") + " outside") for j in ends]
+    held = [keys_of(c) if label(c, "project") in rekey else [] for c in finished]
+    used = [(name, purpose) for name, purpose, _ in KEYS if any(name in has for has in keys + held)]
     if finished:
-        out.append(f'  finished["<b>Did their work and stopped</b><br/>{"<br/>".join(map(esc, finished))}"]:::again')
+        out.append('  subgraph finished ["Ran once and stopped"]')
+        for k, c in enumerate(finished):
+            ours, service, code = label(c, "project") in rekey, label(c, "service"), c["State"]["ExitCode"]
+            makes = ours and service == "setup"
+            lines = [f"<b>{esc(name_of(c))}</b>"] + [f"<i>{esc(c['Config']['Image'])}</i>"] * (not with_images) + [f"failed: exit code {code}"] * (code != 0)
+            if makes and used:
+                lines.append("makes all keys, the first time")
+                links.append((MAKES, THICK, f'  f{k} ==>|"makes"| keys'))
+            elif held[k]:
+                lines.append("\N{KEY} " + esc(", ".join(held[k])))
+            out.append(f'    f{k}["{"<br/>".join(lines)}"]:::again')
+            for i, other in enumerate(containers):  # what it did for one that runs
+                if ours and label(other, "project") == label(c, "project") and (did := CALLS.get(service, {}).get(label(other, "service"))):
+                    net = next((net for net in joined[i] if net in (c["NetworkSettings"].get("Networks") or {})), main[i])
+                    links.append((number[net], DOTTED, f'  f{k} -.->|"{esc(did)}"| n{number[net]}c{i}'))
+        out.append("  end")
+    if used:
+        out.append('  subgraph keys ["Keys: each container names those that it can read"]')
+        for k in range(0, len(used), 5):
+            out.append(f'    k{k}["<div style=\'text-align:left\'>{"<br/>".join(f"\N{KEY} <b>{esc(name)}</b>: {esc(purpose)}" for name, purpose in used[k:k + 5])}</div>"]:::again')
+        out.append("  end")
 
     # The legend: only what this diagram has.
     out += ['  subgraph legend ["Legend"]', f'    lc["{plugged_in("address", ["<b>A container</b>", "with its details, in a network"])}"]:::container']
@@ -489,10 +562,9 @@ def main():
     rekey = {label(c, "project") for c in containers if is_intake(c)}
     finished = []
     if not args.all and not args.containers:
-        for line in docker("ps", "-a", "--filter", "label=com.docker.compose.project=" + args.project, "--filter", "status=exited", "--format", "{{.Names}}\t{{.Status}}").splitlines():
-            name, status = line.split("\t")
-            finished.append(name if status.startswith("Exited (0)") else f"{name}: {status}")
-    lines = draw(pick(containers, args), not args.no_volumes, args.direction, rekey, sorted(finished),
+        ids = docker("ps", "-aq", "--filter", "label=com.docker.compose.project=" + args.project, "--filter", "status=exited").split()
+        finished = sorted(json.loads(docker("inspect", *ids)) if ids else [], key=lambda c: (c["Created"], name_of(c)))
+    lines = draw(pick(containers, args), not args.no_volumes, args.direction, rekey, finished,
                  not args.no_images, not args.no_sizes, args.all and not args.no_images and not args.containers)
     sys.stdout.reconfigure(encoding="utf-8")  # for the globe, whatever the language settings
     text = "\n".join(lines)
