@@ -24,8 +24,32 @@ public class VaultTests
     [MemberData(nameof(Places))]
     public void Only_lists_are_asked_for(string service, string where, string? item)
     {
-        var c = VaultLookup.Command(new(service, where, item));
+        var c = VaultLookup.Command(new(service, where, item)).ToArray();
         Assert.Contains(string.Join(' ', c.TakeWhile(a => !a.StartsWith("--"))), new[] { "keyvault secret list", "keyvault secret list-versions", "secretsmanager list-secrets", "secretsmanager list-secret-version-ids", "ssm describe-parameters" });
+    }
+
+    /// <summary>The options that 'az ... --help' and 'aws ... help' list. The tools refuse a command with any other.</summary>
+    [Theory]
+    [MemberData(nameof(Places))]
+    public void Only_options_that_the_tool_has_are_used(string service, string where, string? item)
+    {
+        var c = VaultLookup.Command(new(service, where, item)).ToArray();
+        string[] known = c[1..3] switch
+        {
+            ["secret", "list"] => ["--vault-name", "--include-managed", "--query"],
+            ["secret", "list-versions"] => ["--vault-name", "--name", "--query"],
+            ["list-secrets", _] => ["--region", "--query"],
+            ["list-secret-version-ids", _] => ["--region", "--secret-id", "--query"],
+            _ => ["--region", "--parameter-filters", "--query"],
+        };
+        Assert.All(c.Where(a => a.StartsWith("--")), a => Assert.Contains(a, known));
+    }
+
+    [Fact]
+    public async Task A_vault_that_does_not_exist_is_said_so()
+    {
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => Ask(Mail, "", 1, "ERROR: Max retries exceeded (Caused by ProxyError('Unable to connect to proxy', OSError('Tunnel connection failed: 503 Service Unavailable')))"));
+        Assert.Contains("no answer from the vault shop-prod", ex.Message);
     }
 
     [Theory]

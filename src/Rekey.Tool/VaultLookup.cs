@@ -22,7 +22,8 @@ internal sealed partial class VaultLookup(string cloud, CloudCli cli) : IVaults
     internal static IReadOnlyList<string> Command(VaultPlace p) => (p.Service, p.Item) switch
     {
         (VaultServices.AzureKeyVault, null) => ["keyvault", "secret", "list", "--vault-name", p.Where, "--include-managed", "true", "--query", "[].{id:id,changed:attributes.updated}"],
-        (VaultServices.AzureKeyVault, { } name) => ["keyvault", "secret", "list-versions", "--vault-name", p.Where, "--name", name, "--include-managed", "true", "--query", "[].{id:id,changed:attributes.created}"],
+        // list-versions has no --include-managed, and az refuses the whole command for an option it doesn't know.
+        (VaultServices.AzureKeyVault, { } name) => ["keyvault", "secret", "list-versions", "--vault-name", p.Where, "--name", name, "--query", "[].{id:id,changed:attributes.created}"],
         (VaultServices.SecretsManager, null) => ["secretsmanager", "list-secrets", "--region", p.Where, "--query", "SecretList[].{name:Name,arn:ARN,changed:LastChangedDate}"],
         (VaultServices.SecretsManager, { } name) => ["secretsmanager", "list-secret-version-ids", "--region", p.Where, "--secret-id", p.Account is null ? name : $"arn:{Partition(p.Where)}:secretsmanager:{p.Where}:{p.Account}:secret:{name}",
             "--query", "{name:Name,arn:ARN,versions:Versions[].{id:VersionId,stages:VersionStages,changed:CreatedDate}}"],
@@ -40,7 +41,7 @@ internal sealed partial class VaultLookup(string cloud, CloudCli cli) : IVaults
         if (place.Problem() is { } problem) throw new ArgumentException(problem);
         if (CloudOf(place.Service) != cloud) throw new ArgumentException($"{VaultServices.Text(place.Service)} isn't in {cloud}.");
         var (code, output, error) = await cli(Command(place), ct);
-        if (code != 0) return NotThere().IsMatch(error) ? [] : throw new InvalidOperationException(Explain(error));
+        if (code != 0) return NotThere().IsMatch(error) ? [] : throw new InvalidOperationException(Explain(place, error));
         try
         {
             using var json = JsonDocument.Parse(string.IsNullOrWhiteSpace(output) ? "[]" : output);
@@ -85,8 +86,10 @@ internal sealed partial class VaultLookup(string cloud, CloudCli cli) : IVaults
 
     public static string SignIn(string cloud) => $"docker compose exec {cloud} sign-in";
 
-    private string Explain(string error)
+    private string Explain(VaultPlace place, string error)
     {
+        if (NoAnswer().IsMatch(error))
+            return cloud == Azure ? $"There is no answer from the vault {place.Where}. It may not exist (the ones in the demo don't), or this computer can't reach Azure." : $"There is no answer from AWS in {place.Where}. The region may not exist, or this computer can't reach AWS.";
         if (NotSignedIn().IsMatch(error)) return $"Nobody is signed in to {(cloud == Azure ? "Azure" : "AWS")}, or the sign-in is over. On the computer with Docker: {SignIn(cloud)}";
         var line = error.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? "it failed without a message.";
         return $"{(cloud == Azure ? "Azure" : "AWS")} says: {Core.PlainText.OneLine(line.Length > 400 ? line[..400] + "..." : line)}";
@@ -94,6 +97,9 @@ internal sealed partial class VaultLookup(string cloud, CloudCli cli) : IVaults
 
     [GeneratedRegex(@"az login|AADSTS|Unable to locate credentials|sso login|aws login|token has expired|ExpiredToken|Error loading SSO Token|InvalidClientTokenId|UnrecognizedClient", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NotSignedIn();
+
+    [GeneratedRegex(@"Tunnel connection failed: 50\d|Failed to resolve|NameResolutionError|Name or service not known|Could not connect to the endpoint", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NoAnswer();
 
     [GeneratedRegex(@"\(SecretNotFound\)|\(ResourceNotFoundException\)|\(ParameterNotFound\)", RegexOptions.CultureInvariant)]
     private static partial Regex NotThere();
