@@ -145,7 +145,7 @@ One command sets up and starts everything, in Linux or WSL. The image also works
 ### Logs and Seq
 
 `rekey` and both viewers log to the console, with timed steps (traces) when asked. Docker Compose also runs [Seq](https://datalust.co/seq) to search them: see [Logs and traces](docs/docker.md#logs-and-traces).
-Gathered secrets, tokens and keys are never logged. The gatherer logs to its own console only.
+Gathered secrets, tokens and keys are never logged. The gatherer logs to its own window and into its encrypted bundle, never to a log server.
 
 Without Docker, a Seq you already have on the private network can be used:
 
