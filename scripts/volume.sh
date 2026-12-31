@@ -57,6 +57,5 @@ save_env() {
 
 # The links, logins and commands to look around. For the demo, the commands name its project: without that they are about your own system.
 show_viewers() {
-  if [ "$compose" = "docker compose" ]; then docker compose exec -T intake get-viewer < /dev/null; return; fi
-  docker compose exec -T intake get-viewer < /dev/null | sed -e "s/docker compose \(exec\|run\|cp\|logs\)/$compose \1/" -e 's/desktop-wsl\.sh$/desktop-wsl.sh --demo/' -e '/REKEY_DIR=/d' -e 's#http://localhost:#http://127.0.0.1:#' # Seq's sign-in counts for a whole host name, so on localhost it would end the one in your own
+  docker compose exec -T intake get-viewer < /dev/null
 }

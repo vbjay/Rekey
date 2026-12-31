@@ -66,6 +66,12 @@ public class PortTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         ViewerLink.Save(file, "http://127.0.0.1:1/?token=b"); // started again
         Assert.Equal("http://127.0.0.1:1/?token=b", await ViewerLink.ReadAsync(file, TimeSpan.Zero));
         ViewerLink.Save(file, null);
+        // Next to each other, each system names its own command and the other's.
+        Assert.Equal("docker compose exec intake get-viewer", ComposeCommand.GetViewer(demo: false));
+        Assert.EndsWith("docker compose --env-file .env.demo exec intake get-viewer", ComposeCommand.Other(demo: false));
+        Assert.EndsWith("\n  docker compose exec intake get-viewer", ComposeCommand.Other(demo: true));
+        Assert.Contains("desktop-wsl.sh --demo", ViewerLink.DesktopHelp(demo: true));
+        Assert.Equal(("http://localhost:8545", "http://127.0.0.1:8555"), (ViewerLink.SeqAddress("http://localhost:8545", false), ViewerLink.SeqAddress("http://localhost:8555", true)));
         Assert.Contains("is off", (await Assert.ThrowsAsync<InvalidOperationException>(() => ViewerLink.ReadAsync(file, TimeSpan.Zero))).Message);
     }
 

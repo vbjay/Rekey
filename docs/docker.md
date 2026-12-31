@@ -754,10 +754,20 @@ Only three containers may reach anything outside Docker: `analyzers`, `azure` an
 
 ## Viewers
 
-```sh
-docker compose exec intake get-viewer     # links of the web viewer and Seq, Seq's password, and how to look into the database
-scripts/desktop-wsl.sh                    # desktop viewer in WSL or on a Linux desktop
-```
+`get-viewer` shows how to look around: a link to the web viewer, Seq's address and password, and how to look into the database.
+
+**Your own system and the demo each have their own.** Run these in the source folder. It doesn't matter whether one or both run:
+
+| | Your own system | The demo |
+|---|---|---|
+| Links and logins | `docker compose exec intake get-viewer` | `docker compose --env-file .env.demo exec intake get-viewer` |
+| Desktop viewer, in WSL or on a Linux desktop | `scripts/desktop-wsl.sh` | `scripts/desktop-wsl.sh --demo` |
+| Web viewer's port | 8544, or `GUI_PORT` in `.env` | 8554, or `GUI_PORT` in `.env.demo` |
+| How you see which one it is | no bar | an orange **DEMO** bar on top |
+
+* The first line of `get-viewer` says whose links they are, and the last one gives the command for the other system.
+* Without `--env-file .env.demo` a command is always about your own system. If that isn't running, it says `service "intake" is not running`, also while the demo runs.
+* `docker compose ls` shows which ones run: `rekey` is yours, and `rekey-demo` is the demo.
 
 The web viewer's link holds only a random id. It works once and for at most 15 minutes, and signs that browser in until the web viewer restarts, or until nobody has clicked or typed there for an hour. The page then asks for a new link, and shows no findings any more. `get-viewer` always shows an unused link, and the command to get the next one.
 
@@ -900,7 +910,7 @@ An existing deployment keeps its database. Running setup with another `--provide
 
 ## Everyday commands
 
-In the source folder, or in the folder of `REKEY_DIR`:
+In the source folder, or in the folder of `REKEY_DIR`. These are about your own system. For the demo, write `docker compose --env-file .env.demo` instead of `docker compose`:
 
 ```sh
 scripts/docker-up.sh                   # start, in the source folder (REKEY_DIR=<folder> before it for a deployment in a folder)
@@ -961,6 +971,7 @@ never new keys or passwords for your data.
 
 An SBOM lists every package in an image with its version. When a vulnerability becomes known, search these files to see whether you have it. `docker-up.sh`, `desktop-wsl.sh` and `demo.sh` write one for each image they use to the `sbom` folder in the source folder, as CycloneDX JSON: Rekey's own images, and Seq, PostgreSQL and the .NET images. `docker-map.cdx.json` is for the library in the [interactive diagram](#draw-what-runs-now). An image gets a new one only when it has changed. For all images on this computer at once:
 
+docker compose exec intake get-viewer  # links and logins to look around; the demo's: docker compose --env-file .env.demo exec intake get-viewer
 ```sh
 scripts/sbom.sh
 ```
@@ -1265,7 +1276,7 @@ Start with `docker compose ps -a` and `docker compose logs setup builder receive
 | `is locked, and this container didn't get the key for it` | That container isn't meant to read that file: see [Who can open which key](#who-can-open-which-key). |
 | `was locked by an earlier version of Rekey` | Start over: `docker compose down -v` deletes the deployment, then `scripts/docker-up.sh`. |
 | `port is already allocated` | Another program has it. Choose another port with `scripts/setup.sh`, see above. |
-| The viewer says `This needs a new link` (401) | The link was used already, is older than 15 minutes, nobody used the viewer for an hour, or it was started again. Get a new one with `docker compose exec intake get-viewer`. |
+| The viewer says `This needs a new link` (401) | The link was used already, is older than 15 minutes, nobody used the viewer for an hour, or it was started again. Get a new one with `docker compose exec intake get-viewer`, or for the demo `docker compose --env-file .env.demo exec intake get-viewer`. |
 | `This viewer config expired` | [Make a new one](#how-viewers-get-the-findings). |
 | `This viewer can only look` | Its config was made with `--read-only`. |
 | `isn't in docker/packages.txt`, or `is NOT the file that is in` it, while building | [A package isn't the one on the list](#is-every-package-the-right-one). |

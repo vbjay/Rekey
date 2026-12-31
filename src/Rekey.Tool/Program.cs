@@ -731,6 +731,8 @@ var getViewer = new Command("get-viewer", "In the intake container: show the web
 getViewer.SetAction(async (_, ct) =>
 {
     var rc = 0;
+    var compose = GathererBuilder.InContainer && !GathererBuilder.Alone;
+    if (compose) Console.WriteLine(ComposeCommand.Whose(ComposeCommand.Demo));
     try { Console.WriteLine("Web viewer:\n  " + await ViewerLink.ReadAsync(ViewerLink.DefaultFile, TimeSpan.FromMinutes(GathererBuilder.InContainer ? 3 : 0.5), ct)
         + $"\n  This link works once, for a few minutes. For a new one, run this again:\n    {ViewerLink.Command}"); } // the first start with 'docker run' builds a gatherer first
     catch (InvalidOperationException ex) { Console.Error.WriteLine("error: " + ex.Message); rc = 1; }
@@ -743,7 +745,7 @@ getViewer.SetAction(async (_, ct) =>
         catch (System.Net.Sockets.SocketException) { }
         if (ViewerLink.Database(cfg, address) is { } database) Console.WriteLine(database);
     }
-    if (GathererBuilder.InContainer && !GathererBuilder.Alone) Console.WriteLine(ViewerLink.DesktopHelp);
+    if (compose) Console.WriteLine(ViewerLink.DesktopHelp(ComposeCommand.Demo) + "\n" + ComposeCommand.Other(ComposeCommand.Demo));
     return rc;
 });
 root.Subcommands.Add(getViewer);

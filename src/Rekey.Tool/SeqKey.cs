@@ -20,7 +20,7 @@ internal static class SeqKey
     public const string ManagementKeyFile = "/run/secrets/seq-admin/management_key.txt";
     /// <summary>What Seq's one user is called. It starts as "admin", but that isn't what it is any more.</summary>
     public const string User = "viewer";
-    public const string AdminCommand = "docker compose run --rm seq-key seq-key --login admin";
+    public static string AdminCommand => $"{ComposeCommand.Start} run --rm seq-key seq-key --login admin";
     /// <summary>What Seq shows them under, in its list of signals. Of one group you can choose several: Seq then shows the entries of each.</summary>
     internal const string FilterGroup = "Rekey";
 

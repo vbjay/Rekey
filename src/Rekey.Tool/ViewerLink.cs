@@ -11,9 +11,9 @@ internal static class ViewerLink
     public static string DefaultFile => Environment.GetEnvironmentVariable("REKEY_LINK_FILE") is { Length: > 0 } f ? f : Path.Combine(Path.GetTempPath(), "rekey-viewer-link");
 
     /// <summary>Shows this again, with a new link.</summary>
-    public static string Command => GathererBuilder.Alone ? $"docker exec {Environment.MachineName} get-viewer" : "docker compose exec intake get-viewer";
+    public static string Command => GathererBuilder.Alone ? $"docker exec {Environment.MachineName} get-viewer" : ComposeCommand.GetViewer(ComposeCommand.Demo);
 
-    public const string DesktopHelp = """
+    public static string DesktopHelp(bool demo) => demo ? "Desktop viewer, from the source folder:\n  bash scripts/desktop-wsl.sh --demo" : """
         Desktop viewer, from the source folder:
           bash scripts/desktop-wsl.sh
           For a deployment in a folder, put REKEY_DIR=<folder> in front.
@@ -25,7 +25,10 @@ internal static class ViewerLink
     public static string? LogViewer(IntakeConfig cfg, string passwordFile = "/run/secrets/seq/admin_password.txt") =>
         cfg.SeqUrl is null ? null
         : cfg.SeqUrl != IntakeConfig.DockerSeqUrl ? $"Log viewer:\n  {cfg.SeqLocalUrl ?? cfg.SeqUrl}"
-        : $"Log viewer (Seq):\n  {cfg.SeqLocalUrl}\n  User:     {SeqKey.User}\n  Password: {Password(passwordFile)}\n  This login can only read. To change things in Seq for a while:\n    {SeqKey.AdminCommand}";
+        : $"Log viewer (Seq):\n  {SeqAddress(cfg.SeqLocalUrl, ComposeCommand.Demo)}\n  User:     {SeqKey.User}\n  Password: {Password(passwordFile)}\n  This login can only read. To change things in Seq for a while:\n    {SeqKey.AdminCommand}";
+
+    /// <summary>Seq's sign-in counts for a whole host name, so on localhost the demo's would end the one in your own Seq.</summary>
+    internal static string? SeqAddress(string? url, bool demo) => demo ? url?.Replace("//localhost:", "//127.0.0.1:") : url;
 
     /// <summary>How to look into the database with another program, or null when it isn't the one in Docker. Says how to get the password, and doesn't show it.</summary>
     /// <param name="address">The container's own: the database has no port on this computer.</param>
@@ -38,7 +41,7 @@ internal static class ViewerLink
           Database: rekey
           User:     {DatabaseLogin.User}
           Password: this shows it:
-            docker compose exec db cat /run/secrets/{DatabaseLogin.PasswordFile}
+            {ComposeCommand.Start} exec db cat /run/secrets/{DatabaseLogin.PasswordFile}
           Only WSL or Linux on this computer reaches that address, so in VS Code connect from its WSL window. It can change when the containers start again.
         """;
 
@@ -80,7 +83,7 @@ internal static class ViewerLink
     public static async Task<string> ReadAsync(string file, TimeSpan wait, CancellationToken ct = default)
     {
         for (var until = DateTime.UtcNow + wait; !File.Exists(file); await Task.Delay(250, ct))
-            if (DateTime.UtcNow >= until) throw new InvalidOperationException("The web viewer has not started. See its log ('docker compose logs web'). This command is for the intake container; without Docker, 'rekey serve' shows the link.");
+            if (DateTime.UtcNow >= until) throw new InvalidOperationException($"The web viewer has not started. See its log ('{ComposeCommand.Start} logs web'). This command is for the intake container; without Docker, 'rekey serve' shows the link.");
         var link = (await File.ReadAllTextAsync(file, ct)).Trim();
         return link != "off" ? link : throw new InvalidOperationException("The web viewer is off. Set INTAKE_GUI=web (for compose in .env) and start the container again.");
     }
