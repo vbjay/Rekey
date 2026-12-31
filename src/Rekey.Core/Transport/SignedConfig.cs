@@ -1,6 +1,4 @@
 using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
 
 namespace Rekey.Core.Transport;
 
@@ -12,28 +10,17 @@ namespace Rekey.Core.Transport;
 public static class SignedConfig
 {
     public const string ConfigResource = "rekey-scan.config", KeyResource = "rekey-scan.config-key";
-    private sealed record File(string Config, string Signature);
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private const string Kind = "rekey-scan-config-1";
 
-    public static string Sign(string configJson, ECDsa key) =>
-        JsonSerializer.Serialize(new File(configJson, Convert.ToBase64String(key.SignData(Signed(configJson), HashAlgorithmName.SHA256))), Json);
+    public static string Sign(string configJson, ECDsa key) => SignedText.Sign(Kind, configJson, key);
 
     /// <summary>The config, and the short id of the key that signed it. Throws <see cref="CryptographicException"/> when it was changed.</summary>
     public static (GathererConfig Config, string KeyId) Read(string signedJson, string publicKeyPem)
     {
-        try
-        {
-            using var key = ECDsa.Create();
-            key.ImportFromPem(publicKeyPem);
-            var f = JsonSerializer.Deserialize<File>(signedJson, Json);
-            if (f is { Config: not null, Signature: not null } && key.VerifyData(Signed(f.Config), Convert.FromBase64String(f.Signature), HashAlgorithmName.SHA256))
-                return (GathererConfig.Parse(f.Config, "The built-in config"), KeyId(key));
-        }
-        catch (Exception ex) when (ex is JsonException or FormatException or ArgumentException or CryptographicException) { }
+        try { if (SignedText.Read(Kind, signedJson, publicKeyPem) is { } f) return (GathererConfig.Parse(f.Content, "The built-in config"), f.KeyId); }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or FormatException or ArgumentException) { }
         throw new CryptographicException("The built-in config was changed: its signature is not valid.");
     }
 
     public static string KeyId(ECDsa key) => Sha256Hex.KeyId(key);
-
-    private static byte[] Signed(string configJson) => Encoding.UTF8.GetBytes("rekey-scan-config-1|" + configJson);
 }

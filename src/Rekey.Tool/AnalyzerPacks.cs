@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Xml.Linq;
 using Rekey.Core;
 using Rekey.Core.Analyzers;
+using Rekey.Core.Transport;
 using Rekey.Store;
 
 namespace Rekey.Tool;
@@ -28,7 +29,8 @@ internal sealed record AnalyzerPack
 
 /// <summary>
 /// The analyzers a deployment adds to its gatherers or leaves out of them, kept in config/analyzers ('rekey analyzers'). They are compiled into rekey-scan when it is built,
-/// so on the scanned servers nothing can be added to it.
+/// so on the scanned servers nothing can be added to it. Their code runs on every scanned server, so the list is signed with the key that signs gatherer configs,
+/// and it has the hash of every DLL: who can write in the folder, but doesn't have that key, can't add one.
 /// </summary>
 internal sealed class AnalyzerPacks(Deployment d)
 {
@@ -48,13 +50,29 @@ internal sealed class AnalyzerPacks(Deployment d)
     /// <summary>One change at a time: the API answers several viewers.</summary>
     private static readonly Lock Changing = new();
 
-    public IReadOnlyList<AnalyzerPack> List() => File.Exists(ListFile) ? JsonSerializer.Deserialize<List<AnalyzerPack>>(File.ReadAllText(ListFile), IntakeConfig.Json) ?? [] : [];
+    private const string Kind = "rekey-analyzer-packs-1";
+
+    /// <summary>The list as it is kept, with its signature. Null when there is nothing on it.</summary>
+    public string? SignedList => File.Exists(ListFile) ? File.ReadAllText(ListFile) : null;
+
+    public IReadOnlyList<AnalyzerPack> List() => SignedList is not { } signed ? []
+        : Read(signed, File.Exists(d.ConfigSigningPublicKey) ? File.ReadAllText(d.ConfigSigningPublicKey) : "")
+          ?? throw new InvalidDataException($"The list of extra analyzers in {Folder} was changed outside Rekey: its signature is not valid. Nothing is built with it. Find out who did that; then delete that folder and add your analyzers again.");
+
+    /// <summary>What is on a signed list. Null when the signature isn't valid.</summary>
+    public static IReadOnlyList<AnalyzerPack>? Read(string? signed, string publicKeyPem) => signed is null ? []
+        : SignedText.Read(Kind, signed, publicKeyPem) is { } f ? JsonSerializer.Deserialize<List<AnalyzerPack>>(f.Content, IntakeConfig.Json) : null;
 
     private void Save(IEnumerable<AnalyzerPack> packs)
     {
+        var list = packs.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
         Directory.CreateDirectory(Folder);
-        File.WriteAllText(ListFile, JsonSerializer.Serialize(packs.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList(), IntakeConfig.Json));
+        if (list.Count == 0) { File.Delete(ListFile); return; }
+        using var key = Setup.ConfigSigningKey(d);
+        File.WriteAllText(ListFile, Sign(list, key));
     }
+
+    internal static string Sign(IReadOnlyList<AnalyzerPack> packs, ECDsa key) => SignedText.Sign(Kind, JsonSerializer.Serialize(packs, IntakeConfig.Json), key);
 
     /// <summary>What differs from the analyzers that rekey-scan comes with, such as "with Acme.Packs 1.2.0, without web.config".</summary>
     public static string Describe(IReadOnlyList<AnalyzerPack> packs) =>
@@ -63,11 +81,15 @@ internal sealed class AnalyzerPacks(Deployment d)
     /// <summary>The added files, to have the gatherer built in another container.</summary>
     public IReadOnlyDictionary<string, byte[]> Dlls() => List().Where(p => !p.LeftOut && File.Exists(Dll(p.Name))).ToDictionary(p => p.Name, p => File.ReadAllBytes(Dll(p.Name)));
 
-    /// <summary>What <see cref="List"/> and <see cref="Dlls"/> gave there. Building checks each file's hash.</summary>
-    public void Restore(IReadOnlyList<AnalyzerPack> packs, IReadOnlyDictionary<string, byte[]> dlls)
+    /// <summary>What <see cref="SignedList"/> and <see cref="Dlls"/> gave there. Building checks each file's hash.</summary>
+    public void Restore(string? signed, string publicKeyPem, IReadOnlyDictionary<string, byte[]> dlls)
     {
+        if (signed is null) return;
+        var packs = Read(signed, publicKeyPem) ?? throw new InvalidDataException("the signature of the list of extra analyzers is not valid");
         if (packs.Any(p => p.Name is not { Length: > 0 and <= 200 } n || n is "." or ".." || n.IndexOfAny(['/', '\\', '\0']) >= 0)) throw new ArgumentException("an analyzer pack has no usable name");
-        Save(packs);
+        foreach (var folder in new[] { Folder, d.Keys }) Directory.CreateDirectory(folder);
+        File.WriteAllText(ListFile, signed);
+        File.WriteAllText(d.ConfigSigningPublicKey, publicKeyPem);
         foreach (var p in packs) if (dlls.TryGetValue(p.Name, out var content)) File.WriteAllBytes(Dll(p.Name), content);
     }
 
@@ -118,9 +140,10 @@ internal sealed class AnalyzerPacks(Deployment d)
     {
         lock (Changing)
         {
+            var before = List();
             Directory.CreateDirectory(Folder);
             foreach (var (pack, content) in added) File.WriteAllBytes(Dll(pack.Name), content);
-            Save(List().Where(p => !added.Any(a => Same(a.Pack.Name, p.Name))).Concat(added.Select(a => a.Pack)));
+            Save(before.Where(p => !added.Any(a => Same(a.Pack.Name, p.Name))).Concat(added.Select(a => a.Pack)));
             return added.Select(a => a.Pack).ToList();
         }
     }

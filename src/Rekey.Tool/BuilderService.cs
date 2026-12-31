@@ -14,7 +14,7 @@ namespace Rekey.Tool;
 /// <summary>What a gatherer is compiled from. The config is already signed, so the builder needs no key of the deployment.</summary>
 /// <param name="AskedBy">For the log.</param>
 /// <param name="Dlls">The added analyzer packs that are files, by name.</param>
-internal sealed record BuildRequest(string Name, string AskedBy, string Runtime, string SignedConfig, string PublicKey, IReadOnlyList<AnalyzerPack> Packs, IReadOnlyDictionary<string, byte[]> Dlls);
+internal sealed record BuildRequest(string Name, string AskedBy, string Runtime, string SignedConfig, string PublicKey, string? Packs, IReadOnlyDictionary<string, byte[]> Dlls);
 
 /// <summary>
 /// Compiles gatherers for the API in Docker, in a container of its own ('rekey builder'): the only one with the .NET SDK. It gets the signed config and sends
@@ -65,7 +65,7 @@ internal static class BuilderService
             BuildRequest? request = null;
             try { request = await JsonSerializer.DeserializeAsync<BuildRequest>(ctx.Request.Body, IntakeConfig.Json, ctx.RequestAborted); }
             catch (JsonException) { }
-            if (request is not { Name: not null, AskedBy: not null, Runtime: not null, SignedConfig: not null, PublicKey: not null, Packs: not null, Dlls: not null })
+            if (request is not { Name: not null, AskedBy: not null, Runtime: not null, SignedConfig: not null, PublicKey: not null, Dlls: not null })
             {
                 log.Warning("a request that can't be read was refused");
                 await Refuse("the request can't be read");
@@ -80,7 +80,7 @@ internal static class BuilderService
             await one.WaitAsync(ctx.RequestAborted);
             try
             {
-                about.Information("building gatherer {Gatherer} for {Runtime}, asked for by {AskedBy}; extra analyzers: {ExtraAnalyzers}", request.Name, request.Runtime, request.AskedBy, request.Packs.Count == 0 ? "none" : AnalyzerPacks.Describe(request.Packs));
+                about.Information("building gatherer {Gatherer} for {Runtime}, asked for by {AskedBy}; extra analyzers: {ExtraAnalyzers}", request.Name, request.Runtime, request.AskedBy, AnalyzerPacks.Read(request.Packs, request.PublicKey) switch { null => "a list with a wrong signature", { Count: 0 } => "none", var packs => AnalyzerPacks.Describe(packs) });
                 clock.Restart();
                 string? file, problem;
                 try

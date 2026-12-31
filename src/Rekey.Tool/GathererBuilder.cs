@@ -74,7 +74,7 @@ internal static class GathererBuilder
             Console.WriteLine($"Building rekey-scan with the config '{name}' inside. This can take a minute...");
             string? problem;
             if (elsewhere is not null)
-                problem = BuilderService.BuildAsync(elsewhere, ServiceKeys.Read(ServiceKeys.Builder), new(name, AskedBy, runtime, config, File.ReadAllText(d.ConfigSigningPublicKey), packs.List(), packs.Dlls()),
+                problem = BuilderService.BuildAsync(elsewhere, ServiceKeys.Read(ServiceKeys.Builder), new(name, AskedBy, runtime, config, File.ReadAllText(d.ConfigSigningPublicKey), packs.SignedList, packs.Dlls()),
                     Path.Combine(target, ProgramName(runtime))).GetAwaiter().GetResult();
             else
             {
@@ -115,7 +115,7 @@ internal static class GathererBuilder
             SignedConfig.Read(r.SignedConfig, r.PublicKey); // never one that rekey-scan would refuse
             var d = new Deployment(Path.Combine(folder, "deployment"));
             var packs = new AnalyzerPacks(d);
-            packs.Restore(r.Packs, r.Dlls);
+            packs.Restore(r.Packs, r.PublicKey, r.Dlls);
             var (signed, key, packsFile, target) = (Path.Combine(folder, "config.signed.json"), Path.Combine(folder, "key.pem"), Path.Combine(folder, "analyzers.props"), Path.Combine(folder, "out"));
             File.WriteAllText(signed, r.SignedConfig);
             File.WriteAllText(key, r.PublicKey);

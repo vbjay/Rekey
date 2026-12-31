@@ -139,6 +139,40 @@ public class ExtraAnalyzerTests
     }
 
     [Fact]
+    public void A_list_that_was_changed_outside_Rekey_is_not_used()
+    {
+        using var dir = new TempDir();
+        var d = new Deployment(dir.Path);
+        var packs = new AnalyzerPacks(d);
+        packs.Add(Built("s", Dll("Acme.Packs", ["Acme.A"])), "Acme.Packs", null);
+        var (file, props, key) = (dir.File("config/analyzers/packs.json"), dir.File("p.props"), File.ReadAllText(d.ConfigSigningPublicKey));
+        var signed = File.ReadAllText(file);
+        void Refused() { foreach (var use in new Action[] { () => packs.List(), () => packs.WriteBuildFile(props), () => packs.Remove("Acme.Packs"), () => packs.Dlls(), () => packs.Add(Built("s", Dll("Acme.More", ["Acme.B"])), "Acme.More", null) }) Assert.Contains("changed outside Rekey", Assert.Throws<InvalidDataException>(use).Message); }
+
+        var other = new Deployment(dir.File("other")); // someone who can write there, with a key of their own
+        new AnalyzerPacks(other).Add(Built("s", Dll("Evil.Packs", ["Evil.A"])), "Evil.Packs", null);
+        foreach (var changed in new[] { signed.Replace("Acme.A", "Acme.B"), File.ReadAllText(Path.Combine(other.Config, "analyzers/packs.json")), "[]", "", "nonsense" })
+        {
+            File.WriteAllText(file, changed);
+            Refused();
+            Assert.Null(AnalyzerPacks.Read(changed, key));
+            Assert.Contains("signature", Assert.Throws<InvalidDataException>(() => new AnalyzerPacks(new Deployment(dir.File("builder"))).Restore(changed, key, new Dictionary<string, byte[]>())).Message);
+        }
+
+        // The DLL is covered by its hash in the list, also in the builder.
+        File.WriteAllText(file, signed);
+        Assert.NotNull(packs.WriteBuildFile(props));
+        var there = new AnalyzerPacks(new Deployment(dir.File("builder")));
+        there.Restore(signed, key, packs.Dlls());
+        Assert.NotNull(there.WriteBuildFile(props));
+        there.Restore(signed, key, new Dictionary<string, byte[]> { ["Acme.Packs"] = Dll("Acme.Packs", ["Acme.A", "Evil.A"]) });
+        Assert.Contains("not the file that was added", Assert.Throws<InvalidDataException>(() => there.WriteBuildFile(props)).Message);
+
+        packs.Remove("Acme.Packs");
+        Assert.False(File.Exists(file)); // nothing left to sign
+    }
+
+    [Fact]
     public void Only_analyzers_and_what_they_need_are_taken_from_a_build()
     {
         using var dir = new TempDir();

@@ -23,9 +23,10 @@ public class SignedConfigTests
         void Refused(string s, string pem) => Assert.Contains("was changed", Assert.Throws<CryptographicException>(() => SignedConfig.Read(s, pem)).Message);
         Refused(signed.Replace("10.0.0.5", "10.0.0.6"), pub);
         Refused(SignedConfig.Sign(json, other), pub);
+        Refused(SignedText.Sign("rekey-analyzer-packs-1", json, key), pub); // signed, but as something else
         Refused(signed, other.ExportSubjectPublicKeyInfoPem());
         Refused(signed, "not a key");
-        foreach (var part in new[] { "config", "signature" })
+        foreach (var part in new[] { "content", "signature" })
         {
             var o = JsonNode.Parse(signed)!.AsObject();
             o.Remove(part);

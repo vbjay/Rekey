@@ -474,9 +474,10 @@ internal static class Setup
         return SignedConfig.Sign(json, key);
     }
 
-    /// <summary>The deployment's key for signing gatherer configs, made once. Its id stays the same however often rekey-scan is rebuilt.</summary>
-    private static ECDsa ConfigSigningKey(Deployment d)
+    /// <summary>The deployment's key for signing gatherer configs and the list of extra analyzers, made once. Its id stays the same however often rekey-scan is rebuilt.</summary>
+    internal static ECDsa ConfigSigningKey(Deployment d)
     {
+        Directory.CreateDirectory(d.Keys);
         var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         if (File.Exists(d.ConfigSigningKey)) key.ImportFromPem(LockedFile.Read(d.ConfigSigningKey));
         else

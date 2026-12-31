@@ -14,13 +14,13 @@ public class BuilderTests
 {
     private const string Token = "crt_made_up_upload_token";
 
-    private static BuildRequest Request(string name = "site-a", string runtime = "linux-x64")
+    private static BuildRequest Request(string name = "site-a", string runtime = "linux-x64", string? pack = null)
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var bundles = RSA.Create(3072);
         var config = System.Text.Json.JsonSerializer.Serialize(new GathererConfig { KeyId = Rekey.Core.Bundles.BundleKeys.KeyId(bundles), PublicKeyPem = bundles.ExportSubjectPublicKeyInfoPem(), IntakeUrl = "https://localhost:8443", UploadToken = Token, ServerCertificateSha256 = new string('a', 64) },
             new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
-        return new(name, "viewer web", runtime, SignedConfig.Sign(config, key), key.ExportSubjectPublicKeyInfoPem(), [], new Dictionary<string, byte[]>());
+        return new(name, "viewer web", runtime, SignedConfig.Sign(config, key), key.ExportSubjectPublicKeyInfoPem(), pack is null ? null : AnalyzerPacks.Sign([new() { Name = pack }], key), new Dictionary<string, byte[]>());
     }
 
     private const string ServiceKey = "made-up-key-of-the-builder-container-1";
@@ -48,7 +48,7 @@ public class BuilderTests
         }, log);
         await using var _ = app;
 
-        var request = Request() with { Packs = [new() { Name = "Acme.dll" }], Dlls = new Dictionary<string, byte[]> { ["Acme.dll"] = [1, 2, 3] } };
+        var request = Request(pack: "Acme.dll") with { Dlls = new Dictionary<string, byte[]> { ["Acme.dll"] = [1, 2, 3] } };
         var file = dir.File("gatherers/site-a/rekey-scan");
         Assert.Null(await BuilderService.BuildAsync(address, ServiceKey, request, file));
 
@@ -118,7 +118,8 @@ public class BuilderTests
     {
         var r = Request();
         Assert.ThrowsAny<CryptographicException>(() => GathererBuilder.CompileFor(r with { SignedConfig = r.SignedConfig.Replace("localhost", "elsewhere") }, "none"));
-        Assert.Throws<ArgumentException>(() => GathererBuilder.CompileFor(r with { Packs = [new() { Name = "../x.dll" }] }, "none"));
+        Assert.Throws<ArgumentException>(() => GathererBuilder.CompileFor(Request(pack: "../x.dll"), "none"));
+        Assert.Contains("signature", Assert.Throws<InvalidDataException>(() => GathererBuilder.CompileFor(r with { Packs = Request(pack: "Acme").Packs }, "none")).Message); // signed by someone else
         Assert.NotNull(GathererBuilder.CompileFor(r with { Runtime = "linux-x64 -p:x=y" }, "none").Problem);
     }
 }
