@@ -128,7 +128,8 @@ public sealed partial class CredentialStore
                     var hosts = Names(g.Select(x => x.f.Host));
                     var (status, bad) = (g.First().f.Status, hosts.Where(Bad).ToList());
                     var compromised = Open(status) && bad.Count > 0;
-                    return new VaultKey(g.Key, g.First().f.Shown, status, Open(status), hosts, compromised ? $"Compromised: it was on {string.Join(", ", bad)}." : "", compromised);
+                    var files = g.Select(x => x.f.File).Distinct().Order(StringComparer.Ordinal).ToList();
+                    return new VaultKey(g.Key, $"{g.First().f.Shown} in {files[0]}{(files.Count > 1 ? $" and {files.Count - 1} more" : "")}", status, Open(status), hosts, compromised ? $"Compromised: it was on {string.Join(", ", bad)}." : "", compromised);
                 })
                 .Concat(uses.Where(x => x.Place!.IsAccess).GroupBy(x => x.Id).Select(g =>
                 {

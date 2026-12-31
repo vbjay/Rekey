@@ -311,6 +311,7 @@ public class VaultTests
 
         var key = Assert.Single((await Of(VaultServices.Aws)).Keys); // the id beside it isn't one more
         Assert.Equal((true, "WEB01"), (key.ToRotate, Assert.Single(key.Hosts)));
+        Assert.EndsWith(" in /home/app/.aws/credentials", key.Name);
         Assert.Contains("still has to be replaced", (await Of(VaultServices.Aws)).Text);
         Assert.Empty((await Of(VaultServices.Aws)).NoneFound);
         // Both name a secret in Azure, and nothing says how they get at it.
