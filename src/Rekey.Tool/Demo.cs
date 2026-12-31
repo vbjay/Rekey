@@ -1,4 +1,3 @@
-using System.Net.Sockets;
 using System.Security.Cryptography;
 using Rekey.Core.Transport;
 using Rekey.Store;
@@ -58,7 +57,7 @@ internal static class Demo
             foreach (var h in hosts) File.Copy(GathererBuilder.ProgramIn(work, runtime)!, Path.Combine(Directory.CreateDirectory(Path.Combine(h.Folder, "work")).FullName, "rekey-scan"));
 
             Console.WriteLine($"\n3. It runs on all three at the same time, and sends what it finds to {address.GetLeftPart(UriPartial.Authority)}.");
-            await WaitForAsync(address, ct);
+            await WaitForAsync(hosts[0], address, ct);
             List<string> added = [];
             if (approve)
                 using (var store = Setup.OpenStore(d)) added = [.. Hosts.Where(h => store.AddAllowedHosts([h]) > 0)];
@@ -244,18 +243,14 @@ internal static class Demo
         if (tokens.RemoveAll(t => t.Name.Equals(Gatherer, StringComparison.OrdinalIgnoreCase)) > 0) UploadToken.Save(d.Tokens, tokens);
     }
 
-    private static async Task WaitForAsync(Uri intake, CancellationToken ct)
+    /// <summary>Asked from one of the servers, as only those share a network with the receiver.</summary>
+    private static async Task WaitForAsync(DemoHost from, Uri intake, CancellationToken ct)
     {
-        for (var until = DateTime.UtcNow.AddMinutes(1); ; await Task.Delay(1000, ct))
-        {
-            try
-            {
-                using var tcp = new TcpClient();
-                await tcp.ConnectAsync(intake.IdnHost, intake.Port, ct);
-                return;
-            }
-            catch (SocketException ex) when (DateTime.UtcNow > until) { throw new InvalidOperationException($"The intake at {intake.GetLeftPart(UriPartial.Authority)} doesn't answer ({ex.Message}). Start it first: 'rekey serve', or with Docker 'docker compose up -d'."); }
-            catch (SocketException) { }
-        }
+        if (await from.RunAsync(WaitCommand(intake), _ => { }, ct) is not 0)
+            throw new InvalidOperationException($"The intake at {intake.GetLeftPart(UriPartial.Authority)} doesn't answer. Look at 'docker compose logs receiver', and start it with scripts/docker-up.sh.");
     }
+
+    /// <summary>For a minute at most. python3 is there for the remediation scripts.</summary>
+    private static string WaitCommand(Uri intake) =>
+        $"for i in $(seq 60); do python3 -c 'import socket, sys; socket.create_connection((sys.argv[1], int(sys.argv[2])), 2)' '{intake.IdnHost}' {intake.Port} && exit 0; sleep 1; done; exit 1";
 }
