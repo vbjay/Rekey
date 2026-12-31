@@ -127,7 +127,7 @@ public class BundleTests
         Assert.NotEqual(SecretHash.For(a).Of("same"), SecretHash.For(b).Of("same"));
         Assert.Equal(SecretHash.For(a).Of("same"), SecretHash.For(a).Of("same"));
         using var file = new MemoryStream();
-        foreach (var bad in new[] { SecretHash.For(b).Of("x"), "x", "pbkdf2-sha1:1:AAAAAAAAAAAAAAAAAAAAAA==:AAAAAAAAAAAAAAAAAAAAAAAAAAA=", SecretHash.For(a).Of("x") + "!" })
+        foreach (var bad in new[] { SecretHash.For(b).Of("x"), "x", "pbkdf2-sha1:1:AAAAAAAAAAAAAAAAAAAAAA==:AAAAAAAAAAAAAAAAAAAAAAAAAAA=", $"pbkdf2-sha512:1:AAAAAAAAAAAAAAAAAAAAAA==:{Convert.ToBase64String(new byte[64])}", SecretHash.For(a).Of("x") + "!" })
         {
             var bundle = Sample() with { Findings = [Sample().Findings[0] with { Value = null, Hash = bad, Length = 1 }] };
             Assert.Contains("wasn't made for this intake's key|malformed".Split('|'), m => Assert.Throws<InvalidDataException>(() => BundleSerializer.Read(BundleSerializer.Write(bundle, a), a)).Message.Contains(m, StringComparison.Ordinal));

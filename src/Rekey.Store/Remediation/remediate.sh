@@ -194,7 +194,7 @@ known = {}
 def is_old(s, edit):
     key = edit['salt'], s
     if key not in known:
-        known[key] = base64.b64encode(hashlib.pbkdf2_hmac('sha1', s.encode('utf-8', 'surrogatepass'), base64.b64decode(edit['salt']), edit['rounds'], 20)).decode()
+        known[key] = base64.b64encode(hashlib.pbkdf2_hmac('sha512', s.encode('utf-8', 'surrogatepass'), base64.b64decode(edit['salt']), edit['rounds'])).decode()
     return known[key] == edit['old']
 
 

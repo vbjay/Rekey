@@ -11,14 +11,15 @@ namespace Rekey.Core.Detection;
 /// What leaves a computer instead of a secret: a slow, salted hash. Equal secrets have equal hashes within one deployment, so a changed or shared secret is still recognized.
 /// The salt comes from the deployment's key pair. So a table made beforehand, or for another deployment, is of no use, and guessing takes the full time for every guess.
 /// A weak password can still be guessed by someone who has the hash. So bundles are encrypted, and the store encrypts the hash too.
-/// PBKDF2 with HMAC-SHA1, because the remediation scripts must be able to make the same hash on old servers: Windows PowerShell knows no other before .NET Framework 4.7.2.
+/// PBKDF2 with HMAC-SHA512. No known attack with a quantum computer makes more of it than fewer guesses, and at this size that still leaves far too many. The remediation scripts make the same
+/// hash, so it has to be one that Windows PowerShell and Python have without anything installed; Argon2 isn't.
 /// </summary>
 public sealed class SecretHash
 {
-    private const string Algorithm = "pbkdf2-sha1";
-    private const int Size = 20;
-    /// <summary>What OWASP advises for PBKDF2 with HMAC-SHA1. Only tests lower it.</summary>
-    internal static int Rounds { get; set; } = 1_300_000;
+    private const string Algorithm = "pbkdf2-sha512";
+    private const int Size = 64;
+    /// <summary>OWASP advises 220,000 or more for PBKDF2 with HMAC-SHA512; this takes a gatherer about a third of a second. Only tests lower it.</summary>
+    internal static int Rounds { get; set; } = 500_000;
     /// <summary>For tests that lowered <see cref="Rounds"/> here, but also start the real gatherer.</summary>
     internal static int? AlsoAccepted { get; set; }
 
@@ -66,7 +67,7 @@ public sealed class SecretHash
         var bytes = new byte[Size + 3];
         return p.Length == 4 && p[0] == Algorithm && int.TryParse(p[1], NumberStyles.None, CultureInfo.InvariantCulture, out var rounds) && rounds > 0
                && Convert.TryFromBase64String(p[2], bytes, out var salt) && salt == 16 && Convert.TryFromBase64String(p[3], bytes, out var size) && size == Size
-            ? (rounds, p[2], p[3]) : throw new InvalidDataException("The hash of a secret is malformed.");
+            ? (rounds, p[2], p[3]) : throw new InvalidDataException("The hash of a secret is malformed. Another version of Rekey can make other hashes: then build the gatherer again, start a new project and gather again.");
     }
 
     /// <summary>True when <paramref name="value"/> is the secret that the hash was made of.</summary>
@@ -76,5 +77,5 @@ public sealed class SecretHash
         return CryptographicOperations.FixedTimeEquals(Make(value, Convert.FromBase64String(p.Salt), p.Rounds), Convert.FromBase64String(p.Hash));
     }
 
-    private static byte[] Make(string value, byte[] salt, int rounds) => Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(value), salt, rounds, HashAlgorithmName.SHA1, Size);
+    private static byte[] Make(string value, byte[] salt, int rounds) => Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(value), salt, rounds, HashAlgorithmName.SHA512, Size);
 }

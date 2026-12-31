@@ -68,10 +68,10 @@ Two dotted lines leave the private network: hashes to the time server, and, when
 
 The gatherer hashes each secret in memory. Only the hash, the length, and where it was found go into the bundle. That is enough for the three things the hash is for: seeing that a secret changed, seeing that two places use the same one, and letting a remediation script check that it replaces the right one.
 
-* **Slow.** PBKDF2-HMAC-SHA1 with 1,300,000 rounds, about a third of a second per secret for the gatherer. Someone who gets the hashes pays that for every guess.
+* **Slow.** PBKDF2-HMAC-SHA512 with 500,000 rounds, about a third of a second per secret for the gatherer. [OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) advises at least 220,000. Someone who gets the hashes pays that for every guess.
 * **Salted per deployment.** The salt comes from the deployment's public key, so a table made in advance (a rainbow table), or made for another deployment, is useless. It is the same for all secrets of one deployment: without that, the intake couldn't see that two hosts share a password. So one guess can be checked against all hashes of a deployment, which is one more reason for encrypting them.
 * **Encrypted too.** The hash is inside the encrypted bundle, and encrypted again in the database.
-* **Why SHA-1.** The scripts have to make the same hash in Windows PowerShell 5.1, whose older .NET versions offer PBKDF2 only with SHA-1. The known weakness of SHA-1, two inputs with the same hash, doesn't help to find a password here. The number of rounds is what OWASP advises for it.
+* **Why PBKDF2 with SHA-512.** The scripts have to make the same hash on old servers, where nothing can be installed. Python has it, and so does Windows from Server 2008 R2 on. Argon2id, which is harder to guess on graphics cards, isn't in either. SHA-512 also [holds up against quantum computers](#quantum-computers).
 * **Checked.** The intake refuses a bundle whose hashes weren't made for its key. After setup with a new key pair, start a new project: old and new hashes can't be compared.
 * **No hashes of files.** A quick hash of a small file that holds little but a password would undo all this.
 
@@ -133,7 +133,7 @@ At the intake:
 | Config signing key | ECDSA P-256, readable by its owner only | `keys/config-signing.key.pem` |
 | Database key | From a file, `REKEY_DB_KEY` or a prompt; never on a command line | `secrets/db_key.txt` |
 | Data key | Random 256-bit key wrapped under the database key; `rekey reset-db-key` wraps it again | `meta` table |
-| Hashes of secrets | PBKDF2 with 1,300,000 rounds, then AES-256-GCM, bound to their row | `credentials.secret_hash`, on every engine |
+| Hashes of secrets | PBKDF2-HMAC-SHA512 with 500,000 rounds, then AES-256-GCM, bound to their row | `credentials.secret_hash`, on every engine |
 | PostgreSQL, SQL Server | DBAs and backups see only ciphertext for the hashes of secrets. Host names, logins and paths are stored in clear. The PostgreSQL that Docker runs by default has no port, so other computers and Windows can't reach it, has random passwords, and has no way out. | your server, or the volume `rekey_pgdata` |
 
 * **A login that only reads.** For looking into Docker's PostgreSQL with other programs there is a login `viewer`. It may read every table but `meta`, change nothing, and read no file of the server. Its password is in `secrets/postgres/viewer_password.txt`; `get-viewer` says how to show it, but doesn't show it. WSL or Linux on this computer can reach the database's container, so whoever can run Docker here can use it. They could read the same without it.
@@ -198,6 +198,18 @@ These don't stop a break-in. They limit what someone gets who is already in one 
 | Limited viewers | A viewer config, cookie or open tab that is left somewhere is a way in for ever | Configs for others expire and can be read-only. The web viewer lets out a browser that nobody uses for an hour. In Docker the desktop viewer sees one folder of yours, not your whole home folder. | The desktop viewer has no such time limit: close it, or lock your screen. A read-only viewer still sees every finding. |
 | Checked packages | Somebody replaces a NuGet package, or a new one comes along unnoticed | [Each package is compared](docker.md#is-every-package-the-right-one) with a list of SHA-512 hashes in the source, before the build uses it | The .NET SDK's own packages and the images by others, which change with every update. `sbom/images.log` says which ones were used when, and `scripts/sbom.sh --check` finds known vulnerabilities in them. |
 | A limit on processes | One container that starts processes until the computer stops | 512 for each, 1024 where something is compiled | |
+
+## Quantum computers
+
+One that is large enough would break some of today's cryptography. None exists yet, but someone could keep what they copy now and open it then.
+
+| Used for | With | Against a quantum computer |
+| --- | --- | --- |
+| Hashes of secrets | PBKDF2-HMAC-SHA512, all 512 bits | Holds. The best known attack only makes guessing faster. A weak password stays weak, with or without one. |
+| Other hashes: files, tokens, signatures of bundles (HMAC) | SHA-256 | Holds: about 128 bits are left, and NIST sees no need to replace it. US national security systems must use SHA-384 or more ([CNSA 2.0](https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/1/CSI_CNSA_2.0_FAQ_.PDF)). |
+| Contents of bundles, hashes in the database, key files | AES-256 | Holds, in the same way. |
+| **The key of each bundle** | RSA-4096 | **Doesn't hold.** Someone who kept a bundle could open it then, and find names of hosts, files and logins, and hashes. Not the secrets themselves. |
+| **Signatures and connections**: gatherer configs, the list of analyzers, TLS | ECDSA, and what both sides of TLS support | **Don't hold.** Signatures only matter while Rekey is in use, so they can be replaced in time. |
 
 ## New machine keys
 

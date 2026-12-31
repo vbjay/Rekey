@@ -172,12 +172,39 @@ function Format-Secret([string]$s, $spot) {
     return $s
 }
 
+# PBKDF2 with HMAC-SHA512, as rekey-scan makes it. Before .NET Framework 4.7.2 only Windows itself can do that.
+$sha512 = if ('Security.Cryptography.HashAlgorithmName' -as [type]) { [Security.Cryptography.HashAlgorithmName]::SHA512 }
+$inNet = $sha512 -and [Security.Cryptography.Rfc2898DeriveBytes].GetConstructor([type[]]@([byte[]], [byte[]], [int], $sha512.GetType()))
+function Get-Slow([byte[]]$value, [byte[]]$salt, [int]$rounds) {
+    if ($inNet) {
+        $k = New-Object Security.Cryptography.Rfc2898DeriveBytes($value, $salt, $rounds, $sha512)
+        try { return [Convert]::ToBase64String($k.GetBytes(64)) } finally { $k.Dispose() }
+    }
+    if (-not ('RekeyPbkdf2' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class RekeyPbkdf2 {
+    [DllImport("bcrypt.dll", CharSet = CharSet.Unicode)] static extern int BCryptOpenAlgorithmProvider(out IntPtr h, string id, string provider, uint flags);
+    [DllImport("bcrypt.dll")] static extern int BCryptCloseAlgorithmProvider(IntPtr h, uint flags);
+    [DllImport("bcrypt.dll")] static extern int BCryptDeriveKeyPBKDF2(IntPtr h, byte[] value, int valueSize, byte[] salt, int saltSize, ulong rounds, byte[] key, int keySize, uint flags);
+    static void Check(int status) { if (status != 0) throw new InvalidOperationException("Windows couldn't make a hash: 0x" + status.ToString("X8")); }
+    public static byte[] Make(byte[] value, byte[] salt, int rounds) {
+        IntPtr h; var key = new byte[64];
+        Check(BCryptOpenAlgorithmProvider(out h, "SHA512", null, 8)); // 8: with a key (HMAC)
+        try { Check(BCryptDeriveKeyPBKDF2(h, value, value.Length, salt, salt.Length, (ulong)rounds, key, key.Length, 0)); } finally { BCryptCloseAlgorithmProvider(h, 0); }
+        return key;
+    }
+}
+'@
+    }
+    return [Convert]::ToBase64String([RekeyPbkdf2]::Make($value, $salt, $rounds))
+}
+
 $known = @{}
 function Test-Old([string]$s, $edit) {
     $id = "$($edit.salt)|$s"
     if (-not $known.ContainsKey($id)) {
-        $k = New-Object Security.Cryptography.Rfc2898DeriveBytes([Text.Encoding]::UTF8.GetBytes($s), [Convert]::FromBase64String($edit.salt), [int]$edit.rounds)
-        try { $known[$id] = [Convert]::ToBase64String($k.GetBytes(20)) } finally { $k.Dispose() }
+        $known[$id] = Get-Slow ([Text.Encoding]::UTF8.GetBytes($s)) ([Convert]::FromBase64String($edit.salt)) $edit.rounds
     }
     return $known[$id] -ceq $edit.old
 }

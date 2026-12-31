@@ -294,7 +294,7 @@ public sealed partial class CredentialStore : IDisposable
         var salt = SecretHash.PrefixOf(hash);
         var before = Meta(SaltKey);
         if (before is null) SetMeta(SaltKey, salt);
-        else if (before != salt) throw new InvalidDataException("This project's findings were gathered for another key pair, so this bundle can't be compared with them. Start a new project for it, or import the project where that key pair is.");
+        else if (before != salt) throw new InvalidDataException("This project's findings were gathered for another key pair, or with another version's hashes, so this bundle can't be compared with them. Start a new project for it, or import the project where it belongs.");
     }
 
     private static string DisplayName(Finding f)
