@@ -25,6 +25,8 @@ internal static partial class CommandLines
         new("wget", WgetCommand, WgetPassword, WgetUser, WgetHost),
         new("plink", PlinkCommand, PlinkPassword, PlinkUser, PlinkHost, Services.Ssh),
         new("sshpass", SshpassCommand, SshpassPassword, SshpassUser, SshpassHost, Services.Ssh),
+        new("az login", AzLoginCommand, LoginPassword, LoginUser, null),
+        new("aws configure", AwsConfigureCommand, AwsConfigurePassword),
         new("login", LoginCommand, LoginPassword, LoginUser, null),
         new("redis-cli", RedisCliCommand, RedisCliPassword, RedisCliUser, RedisCliHost, Services.Redis),
         new("ldapsearch", LdapsearchCommand, LdapsearchPassword, LdapsearchUser, LdapsearchHost, Services.Ldap),
@@ -106,9 +108,13 @@ internal static partial class CommandLines
     [GeneratedRegex(@"(?<v>[\w.-]+)@[\w.-]+", Options, SecretPatterns.Limit)] private static partial Regex SshpassUser { get; }
     [GeneratedRegex(@"@(?<v>[\w.-]+)", Options, SecretPatterns.Limit)] private static partial Regex SshpassHost { get; }
 
-    [GeneratedRegex(Before + @"(?:docker|podman|helm\s+registry|az|oc|argocd|skopeo)(?:\.exe)?\s+login" + Arguments, Options | RegexOptions.IgnoreCase, SecretPatterns.Limit)] private static partial Regex LoginCommand { get; }
+    [GeneratedRegex(Before + @"(?:docker|podman|helm\s+registry|oc|argocd|skopeo)(?:\.exe)?\s+login" + Arguments, Options | RegexOptions.IgnoreCase, SecretPatterns.Limit)] private static partial Regex LoginCommand { get; }
     [GeneratedRegex("(?:" + @"(?<=\s)(?:-p\s*|--password[= ])" + ")" + Value, Options, SecretPatterns.Limit)] private static partial Regex LoginPassword { get; }
     [GeneratedRegex("(?:" + @"(?<=\s)(?:-u\s*|--username[= ])" + ")" + Value, Options, SecretPatterns.Limit)] private static partial Regex LoginUser { get; }
+
+    [GeneratedRegex(Before + @"az(?:\.cmd|\.exe)?\s+login" + Arguments, Options | RegexOptions.IgnoreCase, SecretPatterns.Limit)] private static partial Regex AzLoginCommand { get; }
+    [GeneratedRegex(Before + @"aws(?:\.exe)?\s+configure\s+set" + Arguments, Options | RegexOptions.IgnoreCase, SecretPatterns.Limit)] private static partial Regex AwsConfigureCommand { get; }
+    [GeneratedRegex("(?:" + @"(?<=\s)aws_(?:secret_access_key|session_token)\s+" + ")" + Value, Options, SecretPatterns.Limit)] private static partial Regex AwsConfigurePassword { get; }
 
     [GeneratedRegex(Before + @"redis-cli(?:\.exe)?" + Arguments, Options | RegexOptions.IgnoreCase, SecretPatterns.Limit)] private static partial Regex RedisCliCommand { get; }
     [GeneratedRegex("(?:" + @"(?<=\s)(?:-a\s+|--pass\s+)" + ")" + Value, Options, SecretPatterns.Limit)] private static partial Regex RedisCliPassword { get; }

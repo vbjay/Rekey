@@ -61,6 +61,16 @@ public sealed partial class XmlConfigAnalyzer : IFileAnalyzer
             findings.AddRange(FindingFactory.FromSetting(Name, ctx, $"{PathOf(add.Parent!)}/add[@key='{key}']", key, valAttr.Value));
         }
 
+        // Environment variables for an application (<aspNetCore>) or a whole application pool, where it can matter which pool.
+        foreach (var el in doc.Descendants())
+        {
+            if ((string?)el.Attribute("name") is not { } name || el.Attribute("value") is not { } value || el.Attribute("key") is not null || !handled.Add(value)) continue;
+            var pool = el.Ancestors("add").FirstOrDefault(a => a.Parent?.Name.LocalName == "applicationPools");
+            var parent = PathOf(el);
+            if ((string?)pool?.Attribute("name") is { } of) parent = parent.Replace("/applicationPools/add/", $"/applicationPools/add[@name='{of}']/", StringComparison.Ordinal);
+            findings.AddRange(FindingFactory.FromSetting(Name, ctx, $"{parent}[@name='{name}']/@value", name, value.Value));
+        }
+
         // Strongly typed settings: <setting name="X"><value>...</value></setting>
         foreach (var setting in doc.Descendants("setting"))
         {

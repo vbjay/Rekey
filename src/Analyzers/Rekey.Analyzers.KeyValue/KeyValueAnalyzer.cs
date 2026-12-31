@@ -41,6 +41,10 @@ public sealed partial class KeyValueAnalyzer : IFileAnalyzer
     [GeneratedRegex(@"^(?:export )?[\w.:/-]{1,100}\s?=\s?[^=>;{][^;{]*$|^(?:export )?[\w.:/-]{1,100}\s?=\s*$", RegexOptions.CultureInvariant, 5_000)]
     private static partial Regex NameAndValue();
 
+    /// <summary>Several in one line, and quotes around those with a space.</summary>
+    [GeneratedRegex("""(?<!\S)(?:"[^"]*"|'[^']*'|[^\s"'][^\s]*)""", RegexOptions.CultureInvariant)]
+    private static partial Regex Assignments();
+
     public IEnumerable<Finding> Analyze(FileAnalysisContext ctx)
     {
         var settings = new List<Setting>();
@@ -80,7 +84,11 @@ public sealed partial class KeyValueAnalyzer : IFileAnalyzer
             if (at <= 0) return;
             var name = line[..at].Trim();
             var value = Unquote(line[(at + 1)..].Trim(), env);
-            if (parent == "Service" && name == "Environment") { Add(value, "Service:Environment"); return; } // systemd: Environment="NAME=value"
+            if (parent == "Service" && name == "Environment") // systemd: Environment="NAME=value" OTHER=value
+            {
+                foreach (Match one in Assignments().Matches(line[(at + 1)..])) Add(one.Value.Trim('"', '\''), "Service:Environment");
+                return;
+            }
             if (parent == "Service" && name is "ImportCredential" or "LoadCredential" or "LoadCredentialEncrypted") return; // systemd: which secrets to hand over, not the secrets
             // .npmrc: //registry.example.com/:_authToken=...; "_auth" is the login and password in base64.
             if (name.StartsWith("//", StringComparison.Ordinal) && name.LastIndexOf(":_", StringComparison.Ordinal) is > 0 and var npm) { parent = name[2..npm].TrimEnd('/'); name = name[(npm + 1)..]; }

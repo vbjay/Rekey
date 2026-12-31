@@ -128,6 +128,8 @@ def find_xml(text, location):
 
         def read(n):
             return expand(text[slice(*attributes[n])], 'xml')[0] if n in attributes else None
+        if 'value' in attributes and "%s[@name='%s']/@value" % (path, read('name')) == location:
+            yield attributes['value']
         if name == 'add':
             n, k = read('name'), read('key')
             if 'connectionString' in attributes and "%s/add[@name='%s']" % (parent, '(unnamed)' if n is None else n) == location:

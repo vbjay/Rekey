@@ -50,6 +50,8 @@ public class AnalyzerCaseTests
         ("plink", "a.bat", "plink -ssh root@srv1 -pw FakePw1 uptime", "root", "srv1"),
         ("sshpass", "a.sh", "sshpass -p FakePw1 ssh root@srv1", "root", "srv1"),
         ("login", "a.sh", "docker login -u bot -p FakePw1 registry.example.test", "bot", null),
+        ("az login", "a.sh", "az login --service-principal -u shop-app -p FakePw1 --tenant example.test", "shop-app", null),
+        ("aws configure", "a.sh", "aws configure set aws_secret_access_key FakePw1 --profile shop", null, null),
         ("redis-cli", "a.sh", "redis-cli -h cache1 --user app -a FakePw1 ping", "app", "cache1"),
         ("ldapsearch", "a.sh", "ldapsearch -H ldap://dc1.example.test -D cn=reader -w FakePw1", "cn=reader", "dc1.example.test"),
         ("smbclient", "a.sh", "smbclient //files1/share -U svc%FakePw1", "svc", "files1"),

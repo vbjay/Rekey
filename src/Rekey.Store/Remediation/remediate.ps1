@@ -110,6 +110,7 @@ function Find-Xml([string]$text, [string]$location) {
             if ([string]::Equals("$path/@$($a.Groups[1].Value.Split(':')[-1])", $location, 'Ordinal')) { $span }
         }
         $read = { param($n) if ($attributes.ContainsKey($n)) { (Expand-Text $text.Substring($attributes[$n].Start, $attributes[$n].Length) 'xml').Text } else { $null } }
+        if ($attributes.ContainsKey('value') -and [string]::Equals("$path[@name='$(& $read 'name')']/@value", $location, 'Ordinal')) { $attributes['value'] }
         if ($name -ceq 'add') {
             $id = & $read 'name'; if ($null -eq $id) { $id = '(unnamed)' }
             if ($attributes.ContainsKey('connectionString') -and [string]::Equals("$parent/add[@name='$id']", $location, 'Ordinal')) { $attributes['connectionString'] }

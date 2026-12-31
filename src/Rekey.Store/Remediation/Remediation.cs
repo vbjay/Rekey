@@ -187,7 +187,7 @@ public sealed partial class CredentialStore
                 var windows = userSecrets is null ? WindowsPath().IsMatch(f.FilePath) : hosts.First(h => h.MachineName == f.Host).Os?.Contains("Windows", StringComparison.OrdinalIgnoreCase) == true;
                 if (f.Analyzer is not ("web.config" or "appsettings.json"))
                     edits.Add(new(f.Host, windows, f.FilePath, f.Location, null, "line", null, c.Id, itemOf[c.Id]) { At = new(line, NameOnLine(f), LengthOf(c), SyntaxOf(f)) });
-                else edits.Add(new(f.Host, windows, f.FilePath, location, component, f.Analyzer == "web.config" ? "xml" : "json", userSecrets, c.Id, itemOf[c.Id]));
+                else edits.Add(new(f.Host, windows, f.FilePath, PoolName().Replace(location, ""), component, f.Analyzer == "web.config" ? "xml" : "json", userSecrets, c.Id, itemOf[c.Id]));
                 if (MachineKeyKinds.Contains(f.Kind)) algorithms[edits[^1]] = meta.GetValueOrDefault(f.Kind == MachineKeyKinds[0] ? "validation" : "decryption") ?? "";
             }
         edits = edits.Distinct().OrderBy(e => e.Host, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.File, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Location, StringComparer.Ordinal).ToList();
@@ -221,6 +221,10 @@ public sealed partial class CredentialStore
 
     /// <summary>The word that finds the setting again when lines were added above it. Empty when the finding is named after something else, such as a command.</summary>
     private static string NameOnLine(FindingRow f) => f.Name.Contains(' ') ? "" : f.Name;
+    /// <summary>Which application pool. The scripts tell those apart by the old value.</summary>
+    [GeneratedRegex(@"(?<=/applicationPools/add)\[@name='[^']*'\](?=/)", RegexOptions.CultureInvariant)]
+    private static partial Regex PoolName();
+
 
     /// <summary>How the file quotes a value. The scripts know what to do for each of these.</summary>
     internal static string SyntaxOf(FindingRow f)
