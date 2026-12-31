@@ -1,7 +1,6 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using System.Text;
 using Rekey.Core.Logging;
 using Rekey.Store;
 using Rekey.Tool.Components;
@@ -12,7 +11,7 @@ namespace Rekey.Tool;
 
 /// <summary>
 /// The Blazor findings viewer for 'rekey serve --gui web'. A separate web host from the intake: it listens on its own
-/// address (127.0.0.1 by default) and port, and every request needs the access token of this start in an HttpOnly,
+/// address (127.0.0.1 by default) and port, and every request needs the token of a session (<see cref="WebSessions"/>) in an HttpOnly,
 /// SameSite=Strict cookie, which a browser gets for a link that works once (<see cref="OneTimeLinks"/>). Values from hosts are rendered as text by Razor, never as markup.
 /// </summary>
 internal static class WebUiHost
@@ -74,24 +73,34 @@ internal static class WebUiHost
 
             if (ctx.Request.Path == "/" && ctx.Request.Query.TryGetValue("link", out var presented))
             {
-                var known = ctx.Request.Cookies.TryGetValue(CookieName, out var has) && Same(has, links.Token);
-                if (!links.Use(presented.ToString()) && !known) // this browser may be in already, and opened its link again
+                var known = links.Sessions.Find(ctx.Request.Cookies[CookieName]);
+                if (!links.Use(presented.ToString()) && known is null) // this browser may be in already, and opened its link again
                 {
                     audit?.Audit("Refuse").ForContext("Outcome", "Refused").Warning("web viewer refused a wrong or old link from {Remote}", ctx.Connection.RemoteIpAddress?.ToString());
                     await Deny(ctx);
                     return;
                 }
                 audit?.Audit("OpenViewer").Information("web viewer opened with its link from {Remote}", ctx.Connection.RemoteIpAddress?.ToString());
-                ctx.Response.Cookies.Append(CookieName, links.Token, new CookieOptions
+                if (known is null)
                 {
-                    HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = secure, Path = "/", IsEssential = true,
-                });
+                    var (token, opened) = links.Sessions.Open();
+                    opened.Ended.Register(() => audit?.Audit("CloseViewer").Information("web viewer session ended: it wasn't used for a while"));
+                    ctx.Response.Cookies.Append(CookieName, token, new CookieOptions
+                    {
+                        HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = secure, Path = "/", IsEssential = true,
+                    });
+                }
                 ctx.Response.Cookies.Delete(formCookie); // one from an earlier run can't be read with this run's keys
                 ctx.Response.Redirect("/"); // drops the id from the address bar and history
                 return;
             }
-            if (!ctx.Request.Cookies.TryGetValue(CookieName, out var cookie) || !Same(cookie, links.Token)) { await Deny(ctx); return; }
+            if (links.Sessions.Find(ctx.Request.Cookies[CookieName]) is not { } session) { await Deny(ctx); return; }
             ctx.Response.Headers.CacheControl = "no-store";
+            // A page that is opened, and app.js when someone clicks or types. What Blazor sends by itself doesn't count.
+            var alive = ctx.Request.Path == "/alive" && HttpMethods.IsPost(ctx.Request.Method);
+            if (alive || HttpMethods.IsGet(ctx.Request.Method) && ctx.Request.Headers.Accept.ToString().Contains("text/html", StringComparison.Ordinal)) links.Sessions.Use(session);
+            if (alive) { ctx.Response.StatusCode = StatusCodes.Status204NoContent; return; }
+            await using var ends = session.Ended.Register(ctx.Abort); // a page's open connection doesn't outlive the session
             await next();
         });
         app.MapGet("/report.md", async (HttpContext ctx) =>
@@ -119,9 +128,6 @@ internal static class WebUiHost
         catch (InvalidOperationException ex) { return Results.Text(ex.Message, statusCode: StatusCodes.Status502BadGateway); }
     }
 
-    private static bool Same(string a, string b) =>
-        CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(a), Encoding.UTF8.GetBytes(b));
-
     /// <summary>How to get another link.</summary>
     internal static string NewLink => GathererBuilder.InContainer ? $"Get one with: {ViewerLink.Command}" : "Type 'gui' in the window of 'rekey serve' to open the viewer with one.";
 
@@ -129,7 +135,7 @@ internal static class WebUiHost
     {
         ctx.Response.StatusCode = 401;
         ctx.Response.ContentType = "text/plain; charset=utf-8";
-        return ctx.Response.WriteAsync("This needs a new link. A link works once, for 15 minutes, and not after the viewer was started again.\n\n" + NewLink);
+        return ctx.Response.WriteAsync("This needs a new link. A link works once, for 15 minutes, and not after the viewer was started again. A viewer that nobody uses for an hour also asks for a new one.\n\n" + NewLink);
     }
 
     public static void TryOpenBrowser(string url)

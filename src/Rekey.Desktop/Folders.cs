@@ -20,12 +20,12 @@ public static class Folders
         if (!Directory.Exists(folder)) return $"{folder} is gone.";
         if (!inContainer) return window is not null && await window.Launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(folder)) ? null : $"This computer has no program to show folders with. It is in {folder}";
         if (Environment.GetEnvironmentVariable(Variable) != "1") return $"This viewer runs in a container and can't show folders of the computer around it. It is in {folder}";
-        if (folder.Any(char.IsControl) || !Within(Environment.GetEnvironmentVariable("HOME"), folder)) return $"Only your home folder is shared with this viewer. What was saved in {folder} goes away when it closes: save it in your home folder.";
+        if (folder.Any(char.IsControl) || !Within(Environment.GetEnvironmentVariable("HOME"), folder)) return $"This viewer only shares the folder {Environment.GetEnvironmentVariable("HOME")} with you. What was saved in {folder} goes away when it closes: save it there instead.";
         Console.WriteLine(Request + folder);
         return null;
     }
 
-    /// <summary>Where a save dialog begins. In a container that is the home folder, the only one it shares; elsewhere the system knows better (null).</summary>
+    /// <summary>Where a save dialog begins. In a container that is the only folder it shares (HOME there); elsewhere the system knows better (null).</summary>
     public static async Task<IStorageFolder?> StartAsync(IStorageProvider storage) =>
         Program.InContainer && Environment.GetEnvironmentVariable("HOME") is { Length: > 0 } home ? await storage.TryGetFolderFromPathAsync(home) : null;
 

@@ -1,12 +1,14 @@
 using System.Collections.Concurrent;
+using Rekey.Core.Logging;
 
 namespace Rekey.Tool;
 
 /// <summary>
-/// Links that sign a browser in to the web viewer. A link holds only a random id, which works once and for a short time. The access token itself stays here
-/// and in the browser's cookie, so what is left in a terminal, a history or a screenshot opens nothing.
+/// Links that sign a browser in to the web viewer. A link holds only a random id, which works once and for a short time. The token of the session
+/// (<see cref="WebSessions"/>) is only in the browser's cookie, so what is left in a terminal, a history or a screenshot opens nothing.
 /// </summary>
-internal sealed class OneTimeLinks(TimeProvider? clock = null)
+/// <param name="secrets">Gets the tokens of the sessions, to keep them out of the log.</param>
+internal sealed class OneTimeLinks(TimeProvider? clock = null, KnownSecrets? secrets = null, TimeSpan? idle = null)
 {
     public static readonly TimeSpan Valid = TimeSpan.FromMinutes(15);
     /// <summary>How often the link that get-viewer shows is replaced, so it always has some time left.</summary>
@@ -16,8 +18,7 @@ internal sealed class OneTimeLinks(TimeProvider? clock = null)
     private readonly ConcurrentDictionary<string, DateTimeOffset> _ids = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _used = new(0);
 
-    /// <summary>What the browser's cookie holds once a link let it in. For the log's list of secrets, and never for a link.</summary>
-    public string Token { get; } = WebUiHost.NewToken();
+    public WebSessions Sessions { get; } = new(secrets, clock, idle);
 
     /// <param name="address">Where the viewer is, ending in a slash.</param>
     public string New(string address)

@@ -714,8 +714,10 @@ root.Subcommands.Add(apiHelp);
 var viewerConfig = new Command("viewer-config", "Make a config for one more viewer: the API's address, its certificate and a new API token. With it a viewer opens every finding.") { dirOpt };
 var vcName = new Option<string>("--name", "-n") { Description = "Label for this config and its token: a person or computer.", Required = true };
 var vcOut = new Option<string?>("--out", "-o") { Description = "Output file, or - to show it. Default: viewers/<name>.json in the deployment." };
-viewerConfig.Options.Add(vcName); viewerConfig.Options.Add(vcOut);
-viewerConfig.SetAction(p => Viewers.Add(p.GetValue(dirOpt)!, p.GetValue(vcName)!, p.GetValue(vcOut)));
+var vcReadOnly = new Option<bool>("--read-only") { Description = "This viewer can look, but change nothing: no status, links, projects, gatherers or remediation scripts." };
+var vcDays = new Option<int>("--days") { Description = "Days until it stops working; 0 for never.", DefaultValueFactory = _ => Viewers.DefaultDays };
+foreach (var o in new Option[] { vcName, vcOut, vcReadOnly, vcDays }) viewerConfig.Options.Add(o);
+viewerConfig.SetAction(p => Viewers.Add(p.GetValue(dirOpt)!, p.GetValue(vcName)!, p.GetValue(vcOut), p.GetValue(vcReadOnly), p.GetValue(vcDays)));
 root.Subcommands.Add(viewerConfig);
 
 var getViewer = new Command("get-viewer", "In the intake container: show the web viewer's current link, the log viewer, how to look into the database, and how to run the desktop viewer in WSL (docker compose exec intake get-viewer).");

@@ -55,19 +55,30 @@
     document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
 })();
 
+// Tells the viewer that someone is here, at most once a minute. Without that it ends the session after an hour.
+(() => {
+    let told = 0;
+    const alive = async () => {
+        if (Date.now() - told < 60000) return;
+        told = Date.now();
+        try { if ((await fetch('alive', { method: 'POST', cache: 'no-store' })).status === 401) location.reload(); } catch { }
+    };
+    for (const e of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(e, alive, { capture: true, passive: true });
+})();
+
 // The message while the program behind the page is gone. Its text is in Reconnect.razor.
 (() => {
     const modal = document.getElementById('components-reconnect-modal'), status = document.getElementById('reconnect-status');
     if (!modal) return;
     let back = false;
-    // A new run answers, but not to this page's old link.
+    // It answers, but no longer to this page: a new run, or nobody used the viewer for an hour. Loading it again shows how to get a new link, and no findings any more.
     const probe = async () => {
         try { back = (await fetch('favicon.svg', { cache: 'no-store' })).status === 401; } catch { back = false; }
-        if (back) status.textContent = 'The viewer runs again. Open the new link it printed.';
+        if (back) location.reload();
     };
     modal.addEventListener('components-reconnect-state-changed', e => {
         const { state, secondsToNextAttempt: seconds } = e.detail;
-        if (state === 'show') { back = false; status.textContent = 'Trying to rejoin...'; }
+        if (state === 'show') { back = false; status.textContent = 'Trying to rejoin...'; probe(); }
         else if (state === 'retrying' && !back) {
             status.textContent = seconds > 0 ? `Trying to rejoin again in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}...` : 'Trying to rejoin...';
             if (!seconds) probe();

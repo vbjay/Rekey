@@ -102,6 +102,12 @@ public sealed record UploadToken
     public required string Sha256 { get; init; }
     public DateTimeOffset CreatedAtUtc { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? RevokedAtUtc { get; set; }
+    /// <summary>Only for viewers: when it stops working by itself.</summary>
+    public DateTimeOffset? ExpiresAtUtc { get; init; }
+    /// <summary>Only for viewers: it can look, and change nothing.</summary>
+    public bool ReadOnly { get; init; }
+
+    public bool IsExpired => ExpiresAtUtc <= DateTimeOffset.UtcNow;
 
     public static string Hash(string token) => Core.Bundles.BundleSignature.TokenHash(token);
 
@@ -112,7 +118,7 @@ public sealed record UploadToken
 
     public static void Save(string path, List<UploadToken> tokens) => LockedFile.Write(path, JsonSerializer.Serialize(tokens, IntakeConfig.Json));
 
-    /// <summary>Returns the live token matching <paramref name="presented"/>, or null.</summary>
+    /// <summary>Returns the token matching <paramref name="presented"/> that isn't revoked, or null. It can have expired.</summary>
     public static UploadToken? Match(IEnumerable<UploadToken> tokens, string presented)
     {
         var hash = Convert.FromHexString(Hash(presented));

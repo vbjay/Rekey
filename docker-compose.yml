@@ -780,12 +780,15 @@ services:
       REKEY_API_URL: "https://api:8445"
       DISPLAY: "${DISPLAY:-}"
       XAUTHORITY: "${XAUTHORITY:-}"
-      HOME: "${HOME:-/tmp}"           # where dialogs start, for saving scripts and reports
+      HOME: "${REKEY_DESKTOP_FILES:-${HOME:-/tmp}/rekey-files}"   # where dialogs start, for saving scripts and reports
+      XDG_CACHE_HOME: /tmp
+      XDG_CONFIG_HOME: /tmp
     volumes:
       - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}${REKEY_UNLOCK:+/desktop}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
       - { type: volume, source: config, target: /viewers/desktop.json, read_only: true, volume: { subpath: viewers/desktop.json, nocopy: true } }
       - /tmp/.X11-unix:/tmp/.X11-unix
-      - ${HOME:-/tmp}:${HOME:-/tmp}
+      # The only folder of this computer that it sees. The script makes it.
+      - { type: bind, source: "${REKEY_DESKTOP_FILES:-${HOME:-/tmp}/rekey-files}", target: "${REKEY_DESKTOP_FILES:-${HOME:-/tmp}/rekey-files}", bind: { create_host_path: false } }
     networks: [viewers]
     dns: 127.0.0.1
     restart: "no"

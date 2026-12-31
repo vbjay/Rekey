@@ -94,9 +94,10 @@ internal static class IntakeServer
             try { await Task.Delay(Timeout.Infinite, ct); } catch (OperationCanceledException) { }
             return 0;
         }
-        var links = new OneTimeLinks();
+        var secrets = new KnownSecrets().Add(config.Token);
+        var links = new OneTimeLinks(secrets: secrets);
         using var api = new ApiConnection(config);
-        await using var log = ViewerLog.Create("rekey-web", Parts.WebViewer, new KnownSecrets().Add(config.Token, links.Token), api);
+        await using var log = ViewerLog.Create("rekey-web", Parts.WebViewer, secrets, api);
         using var spans = WebSpans.Listen(log);
         var (app, address) = await WebUiHost.StartAsync(() => FindingsClient.Create(api), bind, port, null, links, ct, log, relaunch: Relaunch.Current(true));
         await using var _ = app;
@@ -185,8 +186,7 @@ internal static class IntakeServer
         {
             Name = Viewers.Web, ApiUrl = $"https://127.0.0.1:{cfg.ApiPortInUse}", Token = ownToken, CertificateSha256 = apiCertificate.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256).ToLowerInvariant(),
         });
-        var links = new OneTimeLinks();
-        secrets.Add(links.Token);
+        var links = new OneTimeLinks(secrets: secrets);
         string? viewerAddress = null;
         var inContainer = GathererBuilder.InContainer;
         async Task<string> StartViewerAsync()

@@ -65,6 +65,12 @@ public sealed partial class FindingsViewer(CredentialStore store, Serilog.ILogge
     /// <param name="call">As in the API: without Async.</param>
     public static bool IsRead(string call) => Reads.Contains(call + "Async");
 
+    /// <summary>What a read-only viewer may ask for as well: it is no part of a refresh, but changes nothing, contacts nobody and gives out no upload token or project.</summary>
+    private static readonly HashSet<string> AlsoReadOnly = [nameof(GathererAsync), nameof(PlanRemediationAsync), nameof(PreviewBySecretAsync), nameof(PreviewBySettingAsync)];
+
+    /// <summary>Whether a read-only viewer may do it. What is new here is refused until it is on one of the two lists. Looking into a vault uses someone's sign-in, and is only for linking.</summary>
+    public static bool IsReadOnly(string call) => call + "Async" != nameof(VaultItemsAsync) && (IsRead(call) || AlsoReadOnly.Contains(call + "Async"));
+
     private readonly Dictionary<long, DateTime> _lookedAt = [];
 
     /// <summary>For an entry that says who did what, for reading back later. Names of credentials are in it, values and notes never.</summary>

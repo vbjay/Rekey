@@ -76,6 +76,12 @@ internal static class ApiHost
                 await Answer(401, "api", "The API doesn't accept this viewer's token: it is unknown or revoked. Use the present viewer config of this deployment (viewers/desktop.json), or make one with 'rekey viewer-config'.");
                 return;
             }
+            if (client.IsExpired)
+            {
+                refused.Warning("API call of {Viewer} refused: its config expired on {Expired:u}", client.Name, client.ExpiresAtUtc);
+                await Answer(401, "api", $"This viewer config expired on {client.ExpiresAtUtc:yyyy-MM-dd}. Make a new one with 'rekey viewer-config'.");
+                return;
+            }
             if (request.Headers[ApiContract.VersionHeader] != ApiContract.Version)
             {
                 refused.Warning("API call of {Viewer} refused: the viewer is of another version", client.Name);
@@ -104,6 +110,12 @@ internal static class ApiHost
                 await Answer(405, "api", $"This address takes {verbs}.");
                 return;
             }
+            if (client.ReadOnly && !FindingsViewer.IsReadOnly(call.Name))
+            {
+                refused.Warning("API call {Call} of {Viewer} refused: its config is read-only", call.Name, client.Name);
+                await Answer(403, "refused", "This viewer can only look: it was opened with a read-only config.");
+                return;
+            }
             if (call.HasBody && !request.HasJsonContentType()) { await Answer(415, "argument", "Send the parameters as application/json."); return; }
             if (request.Headers[ApiContract.SessionHeader].ToString() is not { Length: > 0 and <= 64 } window)
             {
@@ -127,6 +139,7 @@ internal static class ApiHost
                     {
                         await foreach (var q in w.Viewer.WatchQueueAsync(stop.Token))
                         {
+                            if (!o.Tokens().Any(t => t.Sha256 == client.Sha256 && t.RevokedAtUtc is null && !t.IsExpired)) return;
                             await JsonSerializer.SerializeAsync(ctx.Response.Body, q, ApiContract.Json, stop.Token);
                             await ctx.Response.Body.WriteAsync("\n"u8.ToArray(), stop.Token);
                             await ctx.Response.Body.FlushAsync(stop.Token);

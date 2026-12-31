@@ -53,10 +53,10 @@ internal sealed class TestApi : IAsyncDisposable
 
     public async Task RestartAsync() { await _app.DisposeAsync(); await StartAppAsync(); }
 
-    public ViewerConfig Config(string name = "test")
+    public ViewerConfig Config(string name = "test", bool readOnly = false, DateTimeOffset? expires = null)
     {
         var token = ViewerConfig.NewToken();
-        Tokens.Add(new UploadToken { Name = name, Sha256 = UploadToken.Hash(token) });
+        Tokens.Add(new UploadToken { Name = name, Sha256 = UploadToken.Hash(token), ReadOnly = readOnly, ExpiresAtUtc = expires });
         return new ViewerConfig { Name = name, ApiUrl = $"https://127.0.0.1:{Port}", CertificateSha256 = Hash(Certificate), Token = token };
     }
 
@@ -100,6 +100,52 @@ internal sealed class FakeGatherers : IGatherers
 
 public class ApiTests
 {
+    [Fact]
+    public async Task A_read_only_viewer_looks_and_changes_nothing()
+    {
+        await using var api = await TestApi.StartAsync();
+        var viewer = api.Viewer(api.Config("auditor", readOnly: true));
+        var one = (await viewer.CredentialsAsync())[0];
+        await viewer.DetailAsync(one.Id);
+        await viewer.WarningsAsync();
+        Assert.Contains("read-only", (await Assert.ThrowsAsync<InvalidOperationException>(() => viewer.SetStatusAsync([one.Id], "rotated", null, false))).Message);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => viewer.AddAllowedHostsAsync(["X"]));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => viewer.OpenGathererAsync("a", null)); // it holds an upload token
+        Assert.Equal(one.Status, (await viewer.CredentialsAsync()).Single(c => c.Id == one.Id).Status);
+        Assert.Contains(api.Log.Lines, l => l.Contains("auditor") && l.Contains("read-only"));
+
+        // Nothing that changes something is on the list, whatever it is called.
+        var may = ApiContract.Calls.Values.Where(c => FindingsViewer.IsReadOnly(c.Name)).ToList();
+        Assert.All(may, c => Assert.Contains(c.Verb, new[] { "GET", "QUERY" }));
+        foreach (var no in new[] { "VaultItems", "PreviewByDns", "MakeRemediation", "OpenGatherer", "OpenProjectFile", "ExportProject" }) Assert.DoesNotContain(may, c => c.Name == no);
+        Assert.Contains(may, c => c.Name == "Credentials");
+    }
+
+    [Fact]
+    public async Task An_expired_viewer_config_stops_working()
+    {
+        await using var api = await TestApi.StartAsync();
+        await api.Viewer(api.Config("soon", expires: DateTimeOffset.UtcNow.AddDays(1))).SummaryAsync();
+        Assert.Contains("expired on", (await Assert.ThrowsAsync<ApiException>(() => api.Viewer(api.Config("late", expires: DateTimeOffset.UtcNow.AddMinutes(-1))).SummaryAsync())).Message);
+    }
+
+    [Fact]
+    public void Configs_for_others_expire_and_the_deployments_own_do_not()
+    {
+        using var dir = new TempDir();
+        TestSetup.Run(dir.Path, 9000);
+        var d = new Deployment(dir.Path);
+        Viewers.Add(dir.Path, "auditor", null, readOnly: true);
+        Viewers.Add(dir.Path, "tool", null, days: 0);
+        Assert.Throws<ArgumentException>(() => Viewers.Add(dir.Path, "never", null, days: -1));
+        var tokens = UploadToken.Load(d.ApiTokens).ToDictionary(t => t.Name);
+        Assert.True(tokens["auditor"].ReadOnly);
+        Assert.InRange(tokens["auditor"].ExpiresAtUtc!.Value, DateTimeOffset.UtcNow.AddDays(89), DateTimeOffset.UtcNow.AddDays(91));
+        Assert.Equal((false, null), (tokens["tool"].ReadOnly, tokens["tool"].ExpiresAtUtc));
+        Assert.Null(tokens[Viewers.Desktop].ExpiresAtUtc);
+        Assert.Equal(0, Setup.TokenList(dir.Path, api: true));
+    }
+
     private static string Text(object? o) => JsonSerializer.Serialize(o, ApiContract.Json);
 
     [Fact]

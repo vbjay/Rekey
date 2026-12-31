@@ -531,8 +531,9 @@ internal static class Setup
         var d = Existing(dir);
         var tokens = UploadToken.Load(api ? d.ApiTokens : d.Tokens);
         if (tokens.Count == 0) { Console.WriteLine(api ? $"No API tokens in {d.Dir} yet. 'rekey viewer-config' makes one." : $"No upload tokens in {d.Dir} yet. 'rekey gatherer-config' makes one."); return 0; }
-        Output.Table(["NAME", "CREATED", "REVOKED"],
-            tokens.Select(t => (IReadOnlyList<string?>)[t.Name, t.CreatedAtUtc.ToString("u"), t.RevokedAtUtc?.ToString("u") ?? ""]));
+        Output.Table(["NAME", "CREATED", "REVOKED", .. api ? (string[])["EXPIRES", "MAY"] : []],
+            tokens.Select(t => (IReadOnlyList<string?>)[t.Name, t.CreatedAtUtc.ToString("u"), t.RevokedAtUtc?.ToString("u") ?? "",
+                .. api ? (string[])[t.ExpiresAtUtc is { } until ? until.ToString("u") + (t.IsExpired ? " (expired)" : "") : "never", t.ReadOnly ? "look" : "look and change"] : []]));
         return 0;
     }
 

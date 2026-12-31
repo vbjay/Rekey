@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Opens the desktop viewer in WSL (or on a Linux desktop). It runs in a container and asks the API, so docker-up.sh must have started it; Docker builds it, so .NET isn't needed.
-# It opens the window and returns, so the terminal stays free. It can read and save files in your home folder.
+# It opens the window and returns, so the terminal stays free. Of your files it sees one folder, where it saves scripts and reports:
+# ~/rekey-files, or REKEY_DESKTOP_FILES=<folder> (in .env or before the command).
 # Usage: scripts/desktop-wsl.sh          for the deployment in the Docker volume; REKEY_DIR=<folder> before it for one in a folder
 set -euo pipefail
 die() { echo "error: $*" >&2; exit 1; }
@@ -21,6 +22,13 @@ bash scripts/sbom.sh rekey/desktop:latest || true
 if [ -n "$folder" ]; then cd "$folder"; else use_my_ids; fi
 [ -n "$(docker compose ps -q --status running api)" ] || echo "NOTE: the API isn't running, so the viewer will wait for it. Start it with scripts/docker-up.sh." >&2
 
+files="${REKEY_DESKTOP_FILES:-$(env_value REKEY_DESKTOP_FILES)}"; files="${files:-$HOME/rekey-files}"
+case "$files" in /*) ;; *) die "REKEY_DESKTOP_FILES must be a full path, not $files." ;; esac
+[ -d "$files" ] || (umask 077; mkdir -p "$files")
+files="$(realpath -- "$files")"
+case "$(realpath -- "$HOME")/" in "${files%/}"/*) die "$files is your home folder or above it. The viewer only needs a folder of its own." ;; esac
+export REKEY_DESKTOP_FILES="$files"
+
 display=()
 if [ -f "${XAUTHORITY:-}" ]; then display=(-v "$XAUTHORITY:$XAUTHORITY:ro"); fi
 if command -v xhost >/dev/null; then xhost "+si:localuser:$(id -un)" >/dev/null 2>&1 || true; fi # a Linux desktop otherwise refuses a program with another computer name
@@ -31,12 +39,12 @@ id="$(tail -n 1 <<< "$id")"
 logs="${XDG_DATA_HOME:-$HOME/.local/share}/rekey"
 mkdir -p "$logs"; log="$logs/desktop.log"
 (umask 077; : > "$log")
-# A line that asks for a folder comes from its 'Open its folder' buttons: a container has no file manager. Only folders in your home folder are opened.
+# A line that asks for a folder comes from its 'Open its folder' buttons: a container has no file manager. Only folders in the one it sees are opened.
 setsid nohup bash -c '
   docker logs -f "$0" 2>&1 | while IFS= read -r line; do
     case "$line" in "rekey-open-folder "*) ;; *) printf "%s\n" "$line"; continue ;; esac
     dir="$(realpath -e -- "${line#rekey-open-folder }" 2>/dev/null)" || dir=""
-    case "$dir/" in "$(realpath -- "$HOME")"/*) ;; *) echo "not opened: ${line#rekey-open-folder }"; continue ;; esac
+    case "$dir/" in "$REKEY_DESKTOP_FILES"/*) ;; *) echo "not opened: ${line#rekey-open-folder }"; continue ;; esac
     if [ ! -d "$dir" ]; then echo "not a folder: $dir"; continue; fi
     cd /
     if grep -qi microsoft /proc/sys/kernel/osrelease; then
@@ -51,4 +59,4 @@ for _ in 1 2 3 4 5 6 7 8; do
     exit 0 # already closed by hand
   fi
 done
-echo "The desktop viewer is open. Its messages go to $log"
+echo "The desktop viewer is open. It saves files in $files. Its messages go to $log"

@@ -252,6 +252,49 @@ public class WebViewerTests
     }
 
     [Fact]
+    public async Task A_browser_that_nobody_uses_is_let_out_and_the_others_stay()
+    {
+        var (dir, viewer) = await ViewerFixture.CreateAsync();
+        using var _ = dir;
+        using var __ = viewer;
+        var clock = new Clock();
+        var secrets = new Rekey.Core.Logging.KnownSecrets();
+        var links = new OneTimeLinks(clock, secrets);
+        var (app, _) = await WebUiHost.StartAsync(() => viewer, IPAddress.Loopback, 1, null, links, CancellationToken.None, listener: h => h.UseTestServer());
+        await using var ___ = app;
+        async Task<(HttpClient Http, string Token)> Open()
+        {
+            var http = new HttpClient(new Cookies(app.GetTestServer().CreateHandler())) { BaseAddress = new Uri("http://127.0.0.1:1") };
+            var login = await http.GetAsync(links.New("/"));
+            return (http, login.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("rekey_viewer=", StringComparison.Ordinal)).Split('=', 2)[1].Split(';')[0]);
+        }
+        var ((left, leftToken), (used, usedToken)) = (await Open(), await Open());
+        Assert.NotEqual(leftToken, usedToken);
+        Assert.DoesNotContain(leftToken, secrets.Mask("cookie " + leftToken));
+        var ended = links.Sessions.Find(leftToken)!.Ended;
+
+        clock.Now += WebSessions.Idle / 2;
+        Assert.Equal(HttpStatusCode.NoContent, (await used.PostAsync("/alive", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await left.GetAsync("/app.js")).StatusCode); // nobody clicked for that
+        clock.Now += WebSessions.Idle / 2;
+        Assert.Equal(HttpStatusCode.Unauthorized, (await left.GetAsync("/app.js")).StatusCode);
+        Assert.True(ended.IsCancellationRequested); // closes what its pages still had open
+        Assert.Equal(HttpStatusCode.Unauthorized, (await left.PostAsync("/alive", null)).StatusCode); // too late
+        Assert.Equal(HttpStatusCode.OK, (await used.GetAsync("/app.js")).StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, (await left.GetAsync(links.New("/"))).StatusCode); // a new link lets it in again
+        Assert.Equal(HttpStatusCode.OK, (await left.GetAsync("/app.js")).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_session_ends_by_itself()
+    {
+        var sessions = new WebSessions(null, idle: TimeSpan.FromSeconds(1));
+        var (token, session) = sessions.Open();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Task.Delay(TimeSpan.FromSeconds(30), session.Ended));
+        Assert.Null(sessions.Find(token));
+    }
+
+    [Fact]
     public void The_command_that_starts_the_viewer_again()
     {
         Assert.Equal(@"cd C:\work; & 'C:\Program Files\it''s\rekey.exe' serve --config C:\d\intake.json", Relaunch.Text(true, @"C:\work", [@"C:\Program Files\it's\rekey.exe", "serve", "--config", @"C:\d\intake.json"]));
@@ -294,13 +337,12 @@ public class WebViewerTests
         {
             Assert.Equal($"http://127.0.0.1:{port}/", url);
             var link = links.New(url);
-            Assert.DoesNotContain(links.Token, link);
             using HttpMessageHandler handler = inMemory ? new Cookies(app.GetTestServer().CreateHandler())
                 : new HttpClientHandler { AllowAutoRedirect = false, UseCookies = true, CookieContainer = new CookieContainer() };
             using var http = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
 
             Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/")).StatusCode);
-            foreach (var wrong in new[] { "link=wrong", "link=", $"link={links.Token}", $"token={links.Token}" }) Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/?" + wrong)).StatusCode);
+            foreach (var wrong in new[] { "link=wrong", "link=", "token=wrong" }) Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/?" + wrong)).StatusCode);
             string[] files = ["app.css", "app.js", "dock.js", "favicon.svg", "lib/dockview-core.min.js", "_framework/blazor.web.js"];
             foreach (var f in files) Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/" + f)).StatusCode);
 
@@ -314,6 +356,13 @@ public class WebViewerTests
             Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("samesite=strict", cookie, StringComparison.OrdinalIgnoreCase);
             Assert.False(links.Use(link.Split("link=")[1])); // it was good for one browser
+            var token = cookie.Split('=', 2)[1].Split(';')[0];
+            Assert.DoesNotContain(token, link);
+            foreach (var wrong in new[] { "link=" + Uri.EscapeDataString(token), "token=" + Uri.EscapeDataString(token) })
+            {
+                using var other = new HttpClient(inMemory ? app.GetTestServer().CreateHandler() : new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = http.BaseAddress };
+                Assert.Equal(HttpStatusCode.Unauthorized, (await other.GetAsync("/?" + wrong)).StatusCode);
+            }
             Assert.Equal(HttpStatusCode.Redirect, (await http.GetAsync(link)).StatusCode); // and that one is in already
             // Blazor's connection has an 'id' of its own, and must reach Blazor.
             var negotiated = System.Text.Json.Nodes.JsonNode.Parse(await (await http.PostAsync("/_blazor/negotiate?negotiateVersion=1", null)).Content.ReadAsStringAsync())!;

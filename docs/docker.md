@@ -347,7 +347,8 @@ Settings are variables. For the first run, put them in front of the command; aft
 | `REKEY_LOCK` | (empty) | `off`: don't [encrypt the volumes](#encrypted-volumes) or lock the keys. |
 | `REKEY_DISK_SIZE` | `64G` | The most the encrypted disk may hold. First run only. |
 | `REKEY_UNLOCK` | set by `scripts/docker-up.sh` | The folder in memory with the unlock key, and for each container [its own encryption keys](#who-can-open-which-key). |
-| `REKEY_DNS` | (empty) | The DNS server that the intake and the API ask, instead of this computer's. `127.0.0.1` turns looking up names off. |
+| `REKEY_DNS` | (empty) | The DNS server that the receiver and the API ask, instead of this computer's. `127.0.0.1` turns looking up names off. |
+| `REKEY_DESKTOP_FILES` | `~/rekey-files` | The only folder of yours that the desktop viewer in Docker sees, for the files it saves. A full path; made when it isn't there. |
 | `REKEY_LOG_LEVEL` | (empty) | `Debug` or `Verbose` shows more in `docker compose logs`. A deployment made before this setting needs setup run again once. |
 
 ```sh
@@ -715,10 +716,10 @@ docker compose exec intake get-viewer     # links of the web viewer and Seq, Seq
 scripts/desktop-wsl.sh                    # desktop viewer in WSL or on a Linux desktop
 ```
 
-The web viewer's link holds only a random id. It works once and for at most 15 minutes, and signs that browser in until the web viewer restarts. `get-viewer` always shows an unused link, and the command to get the next one.
+The web viewer's link holds only a random id. It works once and for at most 15 minutes, and signs that browser in until the web viewer restarts, or until nobody has clicked or typed there for an hour. The page then asks for a new link, and shows no findings any more. `get-viewer` always shows an unused link, and the command to get the next one.
 
 `desktop-wsl.sh` builds the desktop viewer, opens it and returns. It runs in a container that has only its viewer config, and nothing has to be installed. It needs WSLg for the window (`wsl --update`) and can read and save files
-in your home folder only. A gatherer it builds is in the volume: **Save it...** puts it in your home folder. Close it before `docker compose down`, which otherwise can't remove the network and volumes it uses.
+in one folder only, `~/rekey-files`, which only you can open. For another one, set `REKEY_DESKTOP_FILES` in `.env`. A gatherer it builds is in the volume: **Save it...** puts it in that folder. Close it before `docker compose down`, which otherwise can't remove the network and volumes it uses.
 
 ### How viewers get the findings
 
@@ -733,7 +734,7 @@ docker compose exec -T intake rekey viewer-config --name windows --out - > dist/
 dist/win-x64/rekey-desktop.exe
 ```
 
-`viewers/desktop.json` itself is locked, so this makes a config of its own for Windows, and saves it only there. That config opens every finding. Keep it in a folder only you can read; it stays valid when the containers are updated. Beside `rekey-desktop.exe` it is found without `--config`, so you can also start that from Explorer. Publishing again empties `dist`: make the config again then, after `docker compose exec intake rekey api-token revoke windows`. When the containers aren't running, the viewer says so and waits.
+`viewers/desktop.json` itself is locked, so this makes a config of its own for Windows, and saves it only there. That config opens every finding. Keep it in a folder only you can read; it works for 90 days, also when the containers are updated. Beside `rekey-desktop.exe` it is found without `--config`, so you can also start that from Explorer. Publishing again empties `dist`: make the config again then, after `docker compose exec intake rekey api-token revoke windows`. When the containers aren't running, the viewer says so and waits.
 
 One more viewer, for another person on this computer, gets its own config, which can be taken back without the others noticing:
 
@@ -743,6 +744,8 @@ docker compose exec intake rekey api-token list
 docker compose exec intake rekey api-token revoke laptop        # works at once
 ```
 
+* **It expires**, after 90 days. `--days 7` makes that shorter, `--days 0` never. `api-token list` shows until when each works. The configs of the two viewers that start with Rekey don't expire.
+* **`--read-only`** is for someone who only has to look, such as an auditor. That viewer sees the findings, hosts and warnings. Whatever changes something, makes a gatherer or a remediation script, exports the project or looks into a vault is refused by the API, not just hidden in the viewer.
 If you revoke `web` or `desktop` itself, run `scripts/setup.sh` and `scripts/docker-up.sh --force-recreate` for new ones.
 
 **Antivirus that opens HTTPS**, such as Avast's Web Shield, puts its own certificate in place of the API's. The viewer accepts that only when all of this holds: the API is on this computer, an administrator of this computer installed what
@@ -751,7 +754,7 @@ To stop that, add `https://127.0.0.1:8546` to its exceptions. Gatherers never ac
 
 The web viewer runs in Docker, and its link also works in a browser in Windows.
 
-In WSL the desktop viewer runs in a container and shares only your home folder: save files there. Its "Open its folder" buttons then open that folder in Windows Explorer, or in the file manager of a Linux desktop.
+In WSL the desktop viewer runs in a container and shares only the folder `~/rekey-files`: save files there. Its "Open its folder" buttons then open that folder in Windows Explorer, or in the file manager of a Linux desktop.
 
 `scripts/docker-up.sh --open` opens all three, then shows what `get-viewer` shows. The browser has used up its link by then, so the one you see is a new one that still works. When one can't open, the others still do, and the script ends with exit code 1.
 
@@ -1164,7 +1167,11 @@ Start with `docker compose ps -a` and `docker compose logs setup builder intake 
 | `is locked, and this container didn't get the key for it` | That container isn't meant to read that file: see [Who can open which key](#who-can-open-which-key). |
 | `was locked by an earlier version of Rekey` | Start over: `docker compose down -v` deletes the deployment, then `scripts/docker-up.sh`. |
 | `port is already allocated` | Another program has it. Choose another port with `scripts/setup.sh`, see above. |
-| The viewer says 401 | The link was used already, is older than 15 minutes, or the viewer was started again. Get a new one with `docker compose exec intake get-viewer`. |
+| The viewer says `This needs a new link` (401) | The link was used already, is older than 15 minutes, nobody used the viewer for an hour, or it was started again. Get a new one with `docker compose exec intake get-viewer`. |
+| `This viewer config expired` | [Make a new one](#how-viewers-get-the-findings). |
+| `This viewer can only look` | Its config was made with `--read-only`. |
+| `isn't in docker/packages.txt`, or `is NOT the file that is in` it, while building | [A package isn't the one on the list](#is-every-package-the-right-one). |
+| `was changed outside Rekey` about analyzers | Somebody edited the list of extra analyzers, so none is built in. Look at what is in `config/analyzers`, delete `packs.json` there, and add yours again. |
 | `No gatherer was built` | `docker compose logs builder` says why. If it isn't running: `scripts/docker-up.sh`. |
 | `Nobody is signed in to Azure`, or to AWS | `docker compose exec azure sign-in` (or `aws`). The sign-in ends when that container stops. |
 | `The azure container isn't running` | `scripts/docker-up.sh --azure`, or `--aws`. |

@@ -68,6 +68,6 @@ public static class Program
     }
 #pragma warning restore AVALONIA_X11_CSD
 
-    /// <summary>scripts/desktop-wsl.sh runs it in a container. Only the home folder is shared with the computer around it.</summary>
+    /// <summary>scripts/desktop-wsl.sh runs it in a container. Only one folder, HOME there, is shared with the computer around it.</summary>
     internal static bool InContainer => Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true";
 }

@@ -76,7 +76,7 @@ public class DesktopViewerTests
             Environment.SetEnvironmentVariable("HOME", dir);
             Assert.Contains("can't show folders", await Folders.OpenAsync(null, dir, inContainer: true)); // nobody listens
             Environment.SetEnvironmentVariable(Folders.Variable, "1");
-            Assert.Contains("home folder", await Folders.OpenAsync(null, Path.GetTempPath(), inContainer: true));
+            Assert.Contains("only shares the folder", await Folders.OpenAsync(null, Path.GetTempPath(), inContainer: true));
             Assert.Equal("", output.ToString());
             Assert.Null(await Folders.OpenAsync(null, dir, inContainer: true));
             Assert.Equal(Folders.Request + dir, output.ToString().Trim());
