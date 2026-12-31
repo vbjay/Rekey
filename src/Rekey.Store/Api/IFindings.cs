@@ -16,6 +16,8 @@ public interface IFindings
     string ProjectsFolder { get; }
     /// <summary>Who reads along on the connection to the API, such as an antivirus program. Null: nobody.</summary>
     string? Wrapper { get; }
+    /// <summary>Whether this is the system that scripts/demo.sh made, where everything is made up. Known after the first call.</summary>
+    bool Demo { get; }
 
     [Category("Findings"), Description("Counts, and which project and database are open.")]
     [Call(Verb.Get, "summary")]

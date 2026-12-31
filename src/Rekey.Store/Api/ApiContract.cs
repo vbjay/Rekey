@@ -12,7 +12,8 @@ public sealed class ApiException(string message, Exception? inner = null) : Inva
 
 /// <summary>What changes with a call besides its result.</summary>
 /// <param name="Project">The project this window has loaded.</param>
-public sealed record ApiState(string Project, string? NextUndo, string ProjectsFolder);
+/// <param name="Demo">This is the demo's system.</param>
+public sealed record ApiState(string Project, string? NextUndo, string ProjectsFolder, bool Demo = false);
 
 public sealed record ApiProblem(string Kind, string Message);
 

@@ -4,8 +4,9 @@
 @inject IJSRuntime JS
 @inject DetailLinks Links
 
-<PageTitle>@ViewerTitle.Window(_summary)</PageTitle>
+<PageTitle>@(ViewerTitle.Demo(Viewer))@ViewerTitle.Window(_summary)</PageTitle>
 <div class="app">
+    @if (Viewer.Demo) { <p class="demo-data" role="note">@ViewerTitle.DemoBanner</p> }
     <header>
         <div><h1>@ViewerTitle.Heading(_summary)</h1><p class="purpose">@ViewerTitle.Purpose</p></div>
         @if (_summary is not null)

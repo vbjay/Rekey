@@ -12,6 +12,7 @@
 @* A panel in a tab of its own. It follows the list that opened it. *@
 <PageTitle>@(_title ?? DefaultTitle) - @ViewerTitle.Name</PageTitle>
 <div class="app details-page">
+    @if (_link?.Viewer.Demo == true) { <p class="demo-data" role="note">@ViewerTitle.DemoBanner</p> }
     @if (_back)
     {
         <p class="muted">This panel is with the list again. You can close this tab.</p>

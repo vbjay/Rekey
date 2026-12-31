@@ -5,6 +5,11 @@ public static class ViewerTitle
 {
     public const string Name = "Rekey", Purpose = "Find exposed credentials and replace them";
 
+    /// <summary>Across the top of a viewer that shows the demo's system (<see cref="IFindings.Demo"/>), so it isn't taken for the real one.</summary>
+    public const string DemoBanner = "DEMO: these servers and credentials are made up. Your own findings are not here.";
+    /// <summary>In front of the window's title.</summary>
+    public static string Demo(IFindings viewer) => viewer.Demo ? "DEMO - " : "";
+
     /// <summary>For the title bar or browser tab. What differs between two windows comes first, because the end is cut off.</summary>
     public static string Window(SummaryView? s)
     {

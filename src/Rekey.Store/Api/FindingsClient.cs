@@ -33,6 +33,7 @@ public class FindingsClient : DispatchProxy
     {
         "get_" + nameof(IFindings.Generation) => _generation,
         "get_" + nameof(IFindings.Wrapper) => _connection.Wrapper,
+        "get_" + nameof(IFindings.Demo) => _state?.Demo ?? false,
         "get_" + nameof(IFindings.NextUndo) => _state?.NextUndo,
         "get_" + nameof(IFindings.ProjectsFolder) => _state?.ProjectsFolder ?? "",
         nameof(IFindings.WatchQueueAsync) => EventsAsync<QueueStatus>(method, (CancellationToken)args![0]!),

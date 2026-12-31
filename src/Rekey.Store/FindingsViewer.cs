@@ -417,7 +417,7 @@ public sealed partial class FindingsViewer(CredentialStore store, Serilog.ILogge
     private string _project = project ?? store.ProjectId;
 
     /// <summary>The project this window has loaded.</summary>
-    public ApiState State => new(_project, NextUndo, ProjectsFolder);
+    public ApiState State => new(_project, NextUndo, ProjectsFolder, Demo);
 
     /// <summary>Goes up when another project takes over, here or in another window. Credential numbers start over then, so selections must be dropped.</summary>
     public int Generation { get; private set; }
@@ -441,6 +441,8 @@ public sealed partial class FindingsViewer(CredentialStore store, Serilog.ILogge
     }
 
     string? IFindings.Wrapper => null;
+    /// <summary>scripts/demo-project.sh says so, in the settings of the demo's containers.</summary>
+    public bool Demo { get; init; } = Environment.GetEnvironmentVariable("REKEY_DEMO") == "1";
     public string ProjectsFolder => store.ProjectsFolder;
 
     public Task<bool> ProjectHasDataAsync() => Run(() => store.ProjectHasData);

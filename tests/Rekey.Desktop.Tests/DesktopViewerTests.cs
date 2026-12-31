@@ -127,6 +127,24 @@ public class DesktopViewerTests
     }
 
     [AvaloniaFact]
+    public async Task Says_on_top_when_it_shows_the_demo()
+    {
+        var file = Path.Combine(Path.GetTempPath(), "rekey-demo-" + Guid.NewGuid().ToString("N") + ".db");
+        using var store = CredentialStore.Open(file, "test-db-key-not-real");
+        foreach (var demo in new[] { true, false })
+        {
+            using var viewer = new FindingsViewer(store) { Demo = demo };
+            var window = new MainWindow(viewer) { Width = 1500, Height = 900 };
+            window.Show();
+            for (var i = 0; i < 12; i++) { Avalonia.Threading.Dispatcher.UIThread.RunJobs(); await Task.Delay(40); }
+            Assert.Equal(demo, window.Title!.StartsWith("DEMO", StringComparison.Ordinal));
+            Assert.Equal(demo, window.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == ViewerTitle.DemoBanner && t.IsEffectivelyVisible));
+            if (demo && Environment.GetEnvironmentVariable("REKEY_SCREENSHOTS") is { Length: > 0 } outDir) { Directory.CreateDirectory(outDir); using var fs = File.Create(Path.Combine(outDir, "desktop-demo.png")); window.CaptureRenderedFrame()!.Save(fs, PngBitmapEncoderOptions.Default); }
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public async Task An_empty_project_starts_with_the_guide_and_its_buttons_lead_on()
     {
         var file = Path.Combine(Path.GetTempPath(), "rekey-guide-" + Guid.NewGuid().ToString("N") + ".db");

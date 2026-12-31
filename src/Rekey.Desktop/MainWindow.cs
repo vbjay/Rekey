@@ -29,6 +29,11 @@ public sealed class MainWindow : Window
     // header
     private readonly StackPanel _summary = new() { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _refreshed = new() { VerticalAlignment = VerticalAlignment.Center, Foreground = Look.Muted };
+    private readonly Border _demo = new()
+    {
+        IsVisible = false, Background = Brush.Parse("#ffb020"), BorderBrush = Brush.Parse("#c47a00"), BorderThickness = new Thickness(0, 0, 0, 2), Padding = new Thickness(16, 8),
+        Child = new TextBlock { Text = ViewerTitle.DemoBanner, FontSize = 15, FontWeight = FontWeight.Bold, Foreground = Brush.Parse("#3d2500"), HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap },
+    };
     private readonly CheckBox _auto = new() { Content = "Auto refresh", IsChecked = true };
     private readonly TextBlock _error = new() { Foreground = Brushes.Firebrick, TextWrapping = TextWrapping.Wrap, IsVisible = false };
 
@@ -127,6 +132,7 @@ public sealed class MainWindow : Window
         {
             Children =
             {
+                Dock(_demo, Avalonia.Controls.Dock.Top),
                 Dock(Header(), Avalonia.Controls.Dock.Top),
                 Dock(_queueStrip, Avalonia.Controls.Dock.Top),
                 Dock(_error, Avalonia.Controls.Dock.Top),
@@ -1135,7 +1141,8 @@ public sealed class MainWindow : Window
     {
         var s = await _viewer.SummaryAsync();
         if (_generation != _viewer.Generation) { _generation = _viewer.Generation; DropSelections(); }
-        Title = ViewerTitle.Window(s) + (Address is null ? "" : $" ({Address})");
+        _demo.IsVisible = _viewer.Demo;
+        Title = ViewerTitle.Demo(_viewer) + ViewerTitle.Window(s) + (Address is null ? "" : $" ({Address})");
         _heading.Text = ViewerTitle.Heading(s);
         _summary.Children.Clear();
         var chip = Brush.Parse("#c8ffffff");
