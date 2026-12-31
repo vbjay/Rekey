@@ -16,13 +16,20 @@ public static class ExtraFolders
     {
         var lines = text.TrimStart('\uFEFF').Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0 && l[0] != '#').ToList();
         foreach (var l in lines)
-            if (Typed(l) is var path && (NoDrive(path) ? "has no drive. Give the full path, such as C:\\Windows\\SomeCompanyConfig, or /srv/config for a Linux folder." : Problem(PathKey.Posix(path))) is { } why)
+            if (Refused(l) is { } why)
                 throw new ArgumentException($"'{PlainText.OneLine(l.Length > 80 ? l[..80] : l)}' {why} Nothing was changed.");
         return lines.Select(l => PathKey.Posix(Typed(l))).Distinct(Same).ToList();
+    }
 
-        static string Typed(string line) => line.Length > 1 && line[0] == '"' && line[^1] == '"' ? line[1..^1] : line;
+    private static string Typed(string line) => line.Length > 1 && line[0] == '"' && line[^1] == '"' ? line[1..^1] : line;
+
+    /// <summary>Why a folder can't be on the list, to put after its name, or null when it can.</summary>
+    public static string? Refused(string folder)
+    {
+        var path = Typed(folder);
         // \srv\config is on whichever drive is current on Windows. It isn't the Linux folder /srv/config.
-        static bool NoDrive(string p) => p.StartsWith('\\') && !p.StartsWith(@"\\", StringComparison.Ordinal);
+        return path.StartsWith('\\') && !path.StartsWith(@"\\", StringComparison.Ordinal)
+            ? "has no drive. Give the full path, such as C:\\Windows\\SomeCompanyConfig, or /srv/config for a Linux folder." : Problem(PathKey.Posix(path));
     }
 
     private static string? Problem(string path)

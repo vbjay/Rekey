@@ -28,6 +28,7 @@ This builds the projects here as they are and runs the [demo](../../../docs/dock
 2. Change `AcmeLoginAnalyzer.cs`, or add classes beside it. Each public class that implements `IFileAnalyzer` is an analyzer:
    * `Name`: short, and different from every other analyzer's. It is stored with each finding.
    * `CanAnalyze(path)`: whether this file is yours, by its name. It is asked for every file, so keep it quick.
+   * `Folders`: where such files usually are, if that isn't beside a website or service. See [below](#folders-to-scan). You can leave it out.
    * `Analyze(context)`: gives a `Finding` for each credential in `context.Content`.
    * `RunsAlongside`: set it to true when you look for something else in files that Rekey's own analyzers read too. Yours is then asked about every text file and only adds to what they find. `AzureVaults` does this.
 3. Change the tests. Use only made-up passwords.
@@ -44,7 +45,25 @@ More projects can go beside these, each in a folder of its own. The tests of `Yo
 * `FindingKeys.Line` in `Metadata` lets a remediation script put in a new password. Without it, the script says to do that by hand.
 * For settings with a name and a value, `FindingFactory.FromSetting` does all this, and recognizes connection strings and known kinds of keys.
 
-**Logging.** Use `context.Log`, a [Serilog](https://serilog.net) logger:
+### Folders to scan
+
+The gatherer only looks in [certain places](../../../README.md#where-it-looks). Name the folders of your software, and every gatherer with your analyzer scans those too. Nobody has to add them by hand:
+
+```csharp
+public IEnumerable<string> Folders => [@"C:\ProgramData\Acme", "/etc/acme", "~/.acme"];
+```
+
+* **Name those of every system.** A computer skips the ones it doesn't have. `C:\...` is for Windows and `/etc/...` for Linux.
+* **`~/` is the home folder of every user**, on Windows too: `~/AppData/Roaming/Acme`. To reach those of others, the gatherer has to run as administrator or root.
+* **Everything below a folder is scanned, by all analyzers**, so name the smallest one that has your files. A whole drive or home folder, a network folder or a wildcard is refused.
+* It is ordinary code that runs on the scanned computer, so it can also look up where your software is installed. If it fails, the scan goes on without these folders, and the bundle says so.
+* **`--root` replaces them**, as it does all the usual places. So does `--analyzer` when it leaves yours out.
+
+`rekey-scan --list-analyzers` shows the folders each analyzer adds, and the viewers show with each host which folders were scanned.
+
+### Logging
+
+Use `context.Log`, a [Serilog](https://serilog.net) logger:
 
 ```csharp
 context.Log.Information("{User} at {Server} has no password", user, server);

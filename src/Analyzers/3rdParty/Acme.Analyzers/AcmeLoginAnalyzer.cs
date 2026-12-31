@@ -19,6 +19,12 @@ public sealed class AcmeLoginAnalyzer : IFileAnalyzer
     /// <summary>Asked for every file on the computer, so look only at the name here.</summary>
     public bool CanAnalyze(string filePath) => Path.GetExtension(filePath).Equals(".acmelogin", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Where such files usually are, on any system. The gatherer scans these besides its usual places, and skips the ones a computer doesn't have. Leave this out if yours are
+    /// beside websites or services: it looks there anyway.
+    /// </summary>
+    public IEnumerable<string> Folders => [@"C:\ProgramData\Acme", "/etc/acme", "~/.acme"]; // ~ is the home folder of every user
+
     public IEnumerable<Finding> Analyze(FileAnalysisContext context)
     {
         var lines = context.Content.Split('\n');

@@ -513,6 +513,7 @@ rekey-scan --list-analyzers                                                 # wh
 * Every DLL, also one from a project or a package, is copied to `config/analyzers` with its SHA-256; the build stops if it was changed since.
 * The gatherer config is signed, the added code is not. A NuGet package is downloaded once, when you add it, from the sources set up for your account or in a `nuget.config` in `src/Analyzers/3rdParty`.
 
+To have more folders scanned, such as where your software keeps its settings, an analyzer names them in `Folders`; see [Folders to scan](src/Analyzers/3rdParty/README.md#folders-to-scan).
 For files over 10 MB to be given to it in pieces, an analyzer sets `ReadsPieces` to true. It then runs for several pieces at once, so it must not keep anything in fields.
 Use `FindingFactory`, `SettingList` (a list of settings) and `TextSecrets` (free text), so connection-string parsing, endpoint extraction, placeholder skipping and masking stay consistent.
 Write to `context.Log` (Serilog) for anything someone should know: the gatherer shows it, and from level Information up it goes into the bundle and from there to Seq, marked with the analyzer and the file. Secrets found in the file are masked.
@@ -574,6 +575,7 @@ Without `--root`, the gatherer scans what this computer has:
 * **Run it as administrator or root.** Without that, other accounts' files and programs can be out of reach. The gatherer says so, and the viewers show a warning for that host.
 * A folder such as `/`, `/etc`, `/opt` or someone's whole home folder is never scanned because a configuration names it.
 * On Linux, the current folder is scanned when no website or service is found.
+* **Analyzers can add folders**: one that you [add](src/Analyzers/3rdParty/README.md#folders-to-scan) can name where its files usually are. `rekey-scan --list-analyzers` shows them.
 * For scripts and SQL files elsewhere, add [folders of your own](#a-gatherer-with-its-config-built-in): they are scanned besides everything above. Or name a folder with `--root` for one run, which replaces everything above.
 
 ### Who trusts an SSH key

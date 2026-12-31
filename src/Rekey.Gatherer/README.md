@@ -23,7 +23,8 @@ The aim is to make stolen credentials worthless. It isn't to collect credentials
 ## What this program does
 
 - Opens the files in the folders it scans, reads those that are text, whatever their names, and picks out passwords, keys and connection strings.
-- Looks in the usual places, such as websites and their servers, and in folders that whoever built it added.
+- Looks in the usual places, such as websites and their servers, and in folders that whoever built it added,
+  or that an analyzer in it names. --list-analyzers shows those.
 - Looks inside archives (zip, gzip, tar, and documents and packages that are zip inside) without unpacking them to the disk, and stops with any that is too deep,
   too large or holds too many files.
 - Turns each secret it finds into a hash right away. The secret itself is never written down or sent, only the hash, its length and where it was.

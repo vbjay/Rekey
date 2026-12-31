@@ -64,6 +64,9 @@ cmd.SetAction(async (parse, ct) =>
     if (parse.GetValue(listOpt))
     {
         foreach (var a in registry.Analyzers) Console.WriteLine($"{a.Name,-20} {a.GetType().FullName} ({a.GetType().Assembly.GetName().Name} {a.GetType().Assembly.GetName().Version?.ToString(3)})");
+        foreach (var a in registry.Analyzers)
+            if (DefaultRoots.NamedBy(a, Serilog.Core.Logger.None, ["/home/<user>"]) is { Count: > 0 } folders)
+                Console.WriteLine($"{a.Name} also has these folders scanned: {string.Join(", ", folders.Select(ExtraFolders.Shown))}");
         return 0;
     }
 
@@ -159,7 +162,7 @@ cmd.SetAction(async (parse, ct) =>
     using var spans = parse.GetValue(verboseOpt) ? Rekey.Core.Logging.Spans.Listen(log) : null;
 
     var roots = (parse.GetValue(rootsOpt) ?? []).ToList();
-    if (roots.Count == 0) roots = DefaultRoots.Get(log, config?.Folders ?? []);
+    if (roots.Count == 0) roots = DefaultRoots.Get(log, config?.Folders ?? [], registry.Analyzers);
     var limited = roots.Count > 0 && !Rekey.Core.Metadata.SystemMetadata.IsElevated(); // the bundle says it too, and the viewers warn about it
     if (limited)
         log.Warning("Not running as {Account}: results can be incomplete. Files of other accounts and the programs behind web ports may be out of reach.", OperatingSystem.IsWindows() ? "administrator" : "root");

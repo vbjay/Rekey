@@ -32,6 +32,9 @@ public class AcmeLoginAnalyzerTests
     public void A_broken_file_is_reported_without_what_is_in_it() =>
         Assert.DoesNotContain("made-up", Assert.Throws<FormatException>(() => Analyze("made-up-secret")).Message);
 
+    [Fact]
+    public void Names_the_folders_where_its_files_are() => Assert.Contains("/etc/acme", new AcmeLoginAnalyzer().Folders);
+
     [Theory]
     [InlineData("/srv/app/sync.acmelogin", true)]
     [InlineData(@"C:\app\SYNC.ACMELOGIN", true)]

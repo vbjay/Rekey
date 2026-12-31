@@ -3,6 +3,14 @@ namespace Rekey.Core.Gathering;
 /// <summary>Where dotnet user-secrets keeps secrets.json for each user profile on this machine.</summary>
 public static class UserSecretsLocator
 {
+    /// <summary>The home folder of every user, as far as this account can see them.</summary>
+    public static IEnumerable<string> Homes()
+    {
+        var own = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var all = OperatingSystem.IsWindows() ? SafeDirs(Path.GetDirectoryName(own)) : SafeDirs("/home").Append("/root");
+        return all.Append(own).Where(h => h.Length > 0).Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    }
+
     /// <summary>The UserSecrets folders of every profile that can be listed (skips ones access is denied to).</summary>
     public static IEnumerable<string> SecretRoots()
     {

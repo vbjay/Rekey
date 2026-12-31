@@ -92,6 +92,13 @@ public interface IFileAnalyzer
     /// </summary>
     bool ReadsPieces => false;
 
+    /// <summary>
+    /// Folders where such files usually are, when the gatherer may not look there by itself. It scans them, with everything below them and for every analyzer, besides the usual
+    /// places and the folders in its config; not when it was told where to look (--root). In either spelling: /etc/acme, C:\ProgramData\Acme, or ~/.acme for that folder of every user.
+    /// It is asked once on the scanned computer, so this may look up where a program is installed. Folders that the computer doesn't have are skipped, so name those of every system.
+    /// </summary>
+    IEnumerable<string> Folders => [];
+
     /// <summary>Returns every credential found. Should not throw for malformed files; throw <see cref="FormatException"/> to record a parse error.</summary>
     IEnumerable<Finding> Analyze(FileAnalysisContext context);
 }
