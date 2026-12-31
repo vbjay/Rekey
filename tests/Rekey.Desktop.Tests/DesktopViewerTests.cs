@@ -40,7 +40,7 @@ public class DesktopViewerTests
         public bool RemoveAnalyzers(string name) { Analyzers = []; return true; }
     }
 
-    /// <summary>The API isn't running yet: the window says so, goes on trying, and then opens the viewer.</summary>
+    /// <summary>The API isn't running yet: the window says so and goes on trying. It is the same window that then shows the findings: in WSL a second one takes the focus.</summary>
     [AvaloniaFact]
     public async Task Waits_for_the_API_and_then_opens()
     {
@@ -48,16 +48,19 @@ public class DesktopViewerTests
         using var store = CredentialStore.Open(file, "test-db-key-not-real");
         using var real = new FindingsViewer(store);
         using var nobody = new ApiConnection(new ViewerConfig { Name = "t", ApiUrl = "https://127.0.0.1:9", CertificateSha256 = new string('a', 64), Token = "cra_x" }, new Down());
-        var opened = false;
-        var waiting = new ConnectWindow(FindingsClient.Create(nobody), () => opened = true);
+        static bool Covered(MainWindow w) => w.GetVisualDescendants().OfType<SelectableTextBlock>().Any(t => t.IsEffectivelyVisible && t.Text is { } s && (s.Contains("isn't answering", StringComparison.Ordinal) || s.StartsWith("Waiting", StringComparison.Ordinal)));
+        var waiting = new MainWindow(FindingsClient.Create(nobody));
         waiting.Show();
         await Task.Delay(200);
-        Assert.Contains(waiting.GetVisualDescendants().OfType<SelectableTextBlock>(), t => t.Text!.Contains("isn't answering", StringComparison.Ordinal));
-        Assert.False(opened);
+        Assert.Contains(waiting.GetVisualDescendants().OfType<SelectableTextBlock>(), t => t.IsEffectivelyVisible && t.Text?.Contains("isn't answering", StringComparison.Ordinal) == true);
+        Assert.True(Covered(waiting));
+        if (Environment.GetEnvironmentVariable("REKEY_SCREENSHOTS") is { Length: > 0 } shots) { using var fs = File.Create(Path.Combine(shots, "desktop-connecting.png")); waiting.CaptureRenderedFrame()!.Save(fs, PngBitmapEncoderOptions.Default); }
         waiting.Close();
-        new ConnectWindow(real, () => opened = true).Show();
-        for (var i = 0; i < 40 && !opened; i++) await Task.Delay(50);
-        Assert.True(opened);
+        var open = new MainWindow(real);
+        open.Show();
+        for (var i = 0; i < 40 && Covered(open); i++) await Task.Delay(50);
+        Assert.False(Covered(open));
+        open.Close();
     }
 
     private sealed class Down : HttpMessageHandler

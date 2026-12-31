@@ -103,6 +103,16 @@ public sealed class MainWindow : Window
         _remediation = new RemediationCard(viewer);
         _azure = new VaultPanel(viewer, VaultServices.Azure, RefreshAsync, SelectCredentialAsync);
         _aws = new VaultPanel(viewer, VaultServices.Aws, RefreshAsync, SelectCredentialAsync);
+        _connecting = new Border
+        {
+            Background = Brush.Parse("#66102a43"),
+            Child = new Border
+            {
+                Background = Brushes.White, CornerRadius = new CornerRadius(10), Padding = new Thickness(24), Margin = new Thickness(24), MaxWidth = 560, MinWidth = 340,
+                BoxShadow = BoxShadows.Parse("0 8 32 0 #40000000"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                Child = new StackPanel { Spacing = 14, Children = { new TextBlock { Text = "Connecting", FontSize = 16, FontWeight = FontWeight.SemiBold }, _connectingText, new ProgressBar { IsIndeterminate = true } } },
+            },
+        };
         _link = Btn("Link selected", LinkSelectedAsync, accent: true);
         _unlink = Btn("Unlink selected", UnlinkSelectedAsync);
         _clear = Btn("Clear", () => { _grid.SelectedItems.Clear(); return Task.CompletedTask; });
@@ -131,7 +141,7 @@ public sealed class MainWindow : Window
             ], WalkThrough, ["Credentials", Details], Icon) { Margin = new Thickness(12, 8, 12, 12) };
         Avalonia.Automation.AutomationProperties.SetName(_queueBar, "Bundles done");
         _queueStrip.Child = new WrapPanel { ItemSpacing = 14, LineSpacing = 4, Children = { new TextBlock { Text = "Bundle queue", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center }, _queueBar, _queueText } };
-        Content = new DockPanel
+        var main = new DockPanel
         {
             Children =
             {
@@ -143,6 +153,9 @@ public sealed class MainWindow : Window
                 _space,
             },
         };
+        Content = new Panel { Children = { main, _connecting } };
+        KeyboardNavigation.SetTabNavigation(main, KeyboardNavigationMode.None); // nor the keyboard reaches what is covered
+        _connecting.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) KeyboardNavigation.SetTabNavigation(main, KeyboardNavigationMode.Continue); };
         // A notice is about what was just done, so it doesn't wait for the panel to be shown again.
         _projectNotice.DetachedFromVisualTree += (_, _) => ProjectNotice("");
         _linkNotice.DetachedFromVisualTree += (_, _) => LinkNotice("");
@@ -152,8 +165,31 @@ public sealed class MainWindow : Window
 
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
         _refreshTimer.Tick += async (_, _) => { if (_auto.IsChecked == true) await RefreshAsync(); };
-        Opened += async (_, _) => { await RefreshAsync(); _refreshTimer.Start(); _ = Task.Run(() => QueueStatus.FollowAsync(_viewer, QueueChangedAsync, _closed.Token)); };
+        Opened += async (_, _) => { if (!await ConnectedAsync()) return; await RefreshAsync(); _refreshTimer.Start(); _ = Task.Run(() => QueueStatus.FollowAsync(_viewer, QueueChangedAsync, _closed.Token)); };
         Closed += (_, _) => { _refreshTimer.Stop(); _closed.Cancel(); _space.CloseWindows(); };
+    }
+
+    private readonly SelectableTextBlock _connectingText = new() { Text = "Waiting for the API...", TextWrapping = TextWrapping.Wrap, FontSize = 14 };
+    private readonly Border _connecting;
+
+    /// <summary>
+    /// Until the API answers, a box in front of everything says so, and why. That isn't a window of its own: in WSL, a window that opens while another one closes comes back
+    /// to the front by itself at its next redraw, once someone has gone to another program.
+    /// </summary>
+    private async Task<bool> ConnectedAsync()
+    {
+        while (!_closed.IsCancellationRequested)
+        {
+            try
+            {
+                await _viewer.SummaryAsync();
+                _connecting.IsVisible = false;
+                return true;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or KeyNotFoundException or ArgumentException) { _connectingText.Text = ex.Message; }
+            await Task.Delay(TimeSpan.FromSeconds(3));
+        }
+        return false;
     }
 
     /// <summary>Selects a tab by header and waits for it to load (also used by the headless render test).</summary>

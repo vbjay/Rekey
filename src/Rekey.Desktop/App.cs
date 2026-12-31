@@ -29,12 +29,7 @@ public sealed class App : Application
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-            desktop.MainWindow = Viewer is null ? new ConnectWindow(Problem ?? "") : new ConnectWindow(Viewer, () =>
-            {
-                var w = new MainWindow(Viewer) { Address = Address, WindowState = Avalonia.Controls.WindowState.Maximized };
-                desktop.MainWindow = w;
-                w.Show();
-            });
+            desktop.MainWindow = Viewer is null ? new ProblemWindow(Problem ?? "") : new MainWindow(Viewer) { Address = Address, WindowState = Avalonia.Controls.WindowState.Maximized };
         base.OnFrameworkInitializationCompleted();
     }
 }
