@@ -35,10 +35,26 @@ internal static class Demo
         foreach (var h in hosts) h.Empty(); // from a demo that was cut off
         using var over = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var alive = SignsOfLifeAsync(hosts, over.Token);
+        var cloud = DemoCloud.FromEnvironment();
         try
         {
             Console.WriteLine($"1. Three servers: {string.Join(" and ", FarmHosts)} run the same sites, as a web farm. {Alone} is separate, with sites and logins of its own. Every secret on them is made up.");
-            DemoFiles.WriteAll(hosts.ToDictionary(h => h.Name, h => h.Folder));
+            DemoFiles.WriteAll(hosts.ToDictionary(h => h.Name, h => h.Folder), cloud);
+            if (analyzers && !cloud.IsMadeUp)
+            {
+                Console.WriteLine($"\nThe names of secrets in vaults are in your own: {string.Join(" and ", new[] { cloud.Vault, cloud.Region }.OfType<string>())}. The demo only writes the names in its files.");
+                if (cloud.Existing.Length > 0) Console.WriteLine($"These exist already, say your settings:\n{cloud.Existing}");
+                if (cloud.Commands(change: false) is { Length: > 0 } make)
+                {
+                    Console.WriteLine($"""
+                        These have to be there before the scan. Once is enough. Make them where you are signed in with an account that may write; Rekey can't:
+
+                        {make}
+
+                        """);
+                    if (!await AskAsync("Go on, now that they are there? Without them a lookup says that they aren't in the vault.", yes, ct)) return 0;
+                }
+            }
             Output.Table(["ANALYZER", "FILE", "ON", "WHAT IT SHOWS"], DemoFiles.OnFarm.Concat(DemoFiles.ForPlugins).OrderBy(f => f.Analyzer, StringComparer.Ordinal).Select(f => (f, On: string.Join(", ", FarmHosts)))
                 .Concat(DemoFiles.OnAlone.Select(f => (f, On: Alone))).Select(x => (IReadOnlyList<string?>)[x.f.Analyzer, x.f.File, x.On, x.f.Shows]));
 
@@ -85,6 +101,13 @@ internal static class Demo
             foreach (var h in hosts) h.Stop();
         }
         if (own.Count > 0) Console.WriteLine($"\n{string.Join(", ", own)} {(own.Count > 1 ? "were" : "was")} only in the demo's gatherer. To have {(own.Count > 1 ? "them" : "it")} in yours, add {(own.Count > 1 ? "them" : "it")} in a viewer: 'Get gatherer' > 'Extra analyzers'.");
+        if (analyzers && !cloud.IsMadeUp)
+        {
+            Console.WriteLine("\nThe vaults are yours to try. Open the Azure or AWS panel in a viewer, sign in as it says, and press 'Look up all'. Then make new values, as after a leak:\n");
+            if (cloud.Existing.Length > 0) Console.WriteLine($"  Give these a new version yourself, if nothing depends on the value they have now:\n{cloud.Existing}");
+            if (cloud.Commands(change: true) is { Length: > 0 } change) Console.WriteLine(change);
+            Console.WriteLine("\nPress 'Check all again' to see them rotated.");
+        }
         Console.WriteLine($"""
 
             Done. The viewers show it all under the hosts {string.Join(", ", Hosts)}, and the web farm '{Farm}'.
@@ -119,7 +142,7 @@ internal static class Demo
         {
             before = Rows(store).Where(c => !InVault(c)).ToDictionary(c => c.Id, c => c.Status);
             if (Rows(store).Count(c => InVault(c) && c.Status == CredentialStatus.NeedsRotation) is > 0 and var vaults)
-                Console.WriteLine($"\n{vaults} of them are names of vaults and of secrets in them. Those would be changed in the vault, so the demo leaves them. These vaults don't exist.");
+                Console.WriteLine($"\n{vaults} of them are names of vaults and of secrets in them. Those would be changed in the vault, so the demo leaves them.{(DemoCloud.FromEnvironment().IsMadeUp ? " These vaults don't exist." : " How to try that is at the end.")}");
             var plan = store.PlanRemediation(ToRotate(store), wholeGroup: false);
             Console.WriteLine($"\n6. A script for each host that needs one. {plan.Manual.Count} places are left for a person: no script can change a private key or an archive. The scripts say what to do there.");
             foreach (var script in store.MakeRemediation(Entries(plan)))

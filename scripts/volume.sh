@@ -53,9 +53,21 @@ save_env() {
     if [ -f "$env_file" ]; then awk -F= 'NR == FNR { seen[$1]; next } !/^# Settings of the deployment/ && !($1 in seen)' <(printf '%s\n' "$new") "$env_file"; fi
   } > "$env_file.new"
   mv "$env_file.new" "$env_file"
+  offer_vaults
 }
 
-# The links, logins and commands to look around. For the demo, the commands name its project: without that they are about your own system.
+# Where to fill in your own vaults. Empty lines, so nothing changes until you do.
+offer_vaults() {
+  if [ -n "${REKEY_ENV_FILE:-}" ] || grep -qE '^#? ?REKEY_(AZURE_VAULTS|AWS_REGIONS)=' "$env_file" 2>/dev/null; then return 0; fi # the demo takes them from .env
+  { echo '# Your own cloud vaults, which you can sign in to: names of Azure Key Vaults, and AWS regions, with commas between. Only these can then be looked into, and the demo names secrets in the first one.'
+    echo '# Empty: any, and the demo uses made-up ones. See "Your own vaults" in docs/docker.md.'
+    printf 'REKEY_AZURE_VAULTS=\nREKEY_AWS_REGIONS=\n'
+    echo '# Names of secrets that exist there, never their values: the demo uses the first two, to show how a change is noticed. Empty: names of its own.'
+    printf 'REKEY_DEMO_AZURE_SECRETS=\nREKEY_DEMO_AWS_SECRETS=\n'
+  } >> "$env_file"
+}
+
+# The links, logins and commands to look around. Which system it is, live or demo, comes from the environment file, as in every docker compose command.
 show_viewers() {
   docker compose exec -T intake get-viewer < /dev/null
 }

@@ -373,7 +373,8 @@ A config file often only names a secret that is kept in Azure Key Vault, AWS Sec
 
 * The gatherer finds the names when you add the analyzers `AzureVaults` and `AwsVaults` from [`src/Analyzers/3rdParty`](src/Analyzers/3rdParty/README.md). It doesn't contact a cloud.
 * Looking them up needs [Rekey in Docker](docs/docker.md#secrets-in-cloud-vaults): two containers do it, one for each cloud, with your own sign-in. Nothing else in Rekey can reach a vault.
-* In the details of a credential, **In a vault** shows the version and since when. You can also link a secret found in a file to the item where it is kept. Rekey suggests items with the same name.
+* A warning says when secrets were found that are kept there. The **Azure** and **AWS** panels in both viewers show whether you are signed in, and how to. They list what is in a vault and when it was last changed, and after you change a secret, **Check again** shows whether it really was. You can also link a secret found in a file to the item where it is kept. Rekey suggests items with the same name.
+* **Put the names of your own Key Vaults and AWS regions in `.env` first**: [Your own vaults](docs/docker.md#your-own-vaults) says how, what your account needs, and how to try it with the demo.
 * A newer version marks a name in a vault as `rotated`. For a secret in a file you decide, because the file may still have the old one.
 
 ## Detecting rotated secrets

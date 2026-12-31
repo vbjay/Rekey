@@ -44,7 +44,7 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         var with = await new ConfigScanner(WithPlugins()).ScanAsync(options);
         Assert.All(DemoFiles.ForPlugins, p => Assert.Contains(with.Findings, f => f.Analyzer == p.Analyzer && ForPlugins(f.FilePath)));
         Assert.Equal(["AWS Parameter Store eu-west-1: /rekey-demo/Stripe/ApiKey", "AWS Secrets Manager eu-west-1: rekey-demo/orders-db-AbCdEf", "Azure Key Vault rekey-demo-vault",
-            "Azure Key Vault rekey-demo-vault: Jwt--SigningKey", "Azure Key Vault rekey-demo-vault: Mail--Password"],
+            "Azure Key Vault rekey-demo-vault: RekeyDemo--Jwt--SigningKey", "Azure Key Vault rekey-demo-vault: RekeyDemo--Mail--Password"],
             with.Findings.Where(f => f.Kind == Rekey.Core.Models.CredentialKind.VaultReference).Select(f => f.Location).Order(StringComparer.Ordinal));
         // They only add: the analyzers a gatherer comes with find the same as before.
         var plugins = DemoFiles.ForPlugins.Select(p => p.Analyzer).ToHashSet();
@@ -223,5 +223,38 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         Demo.CleanUp(d);
         Assert.Equal(before, UploadToken.Load(d.Tokens).Count);
         Assert.False(File.Exists(Path.Combine(d.Gatherers, Demo.Gatherer + ".json")));
+    }
+
+    [Fact]
+    public async Task Its_files_name_the_vaults_that_the_person_can_sign_in_to()
+    {
+        using var dir = new TempDir();
+        var cloud = DemoCloud.From(" ShopTest, other", "eu-north-1");
+        var samples = DemoFiles.Write(dir.Path, cloud).Samples;
+        var found = await new ConfigScanner(WithPlugins()).ScanAsync(new ScanOptions { Roots = [samples], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off });
+        Assert.Equal(["AWS Parameter Store eu-north-1: /rekey-demo/Stripe/ApiKey", "AWS Secrets Manager eu-north-1: rekey-demo/orders-db", "Azure Key Vault shoptest",
+            "Azure Key Vault shoptest: RekeyDemo--Jwt--SigningKey", "Azure Key Vault shoptest: RekeyDemo--Mail--Password"],
+            found.Findings.Where(f => f.Kind == Rekey.Core.Models.CredentialKind.VaultReference).Select(f => f.Location).Order(StringComparer.Ordinal));
+        // The commands at the end are for just these.
+        foreach (var name in new[] { DemoCloud.SigningKey, DemoCloud.MailPassword, DemoCloud.OrdersDb, DemoCloud.StripeKey }) { Assert.Contains(name, cloud.Commands(false)); Assert.Contains(name, cloud.Commands(true)); }
+        Assert.True(DemoCloud.From("", null).IsMadeUp);
+        Assert.Throws<ArgumentException>(() => DemoCloud.From("a;rm", null));
+        Assert.Throws<ArgumentException>(() => DemoCloud.From(null, "x y"));
+    }
+
+    /// <summary>Names from the settings: the first two are used, and nothing suggests to overwrite them.</summary>
+    [Theory]
+    [InlineData("One, Two,Three", "db/x,/p/y,z", "AWS Parameter Store eu-north-1: /p/y|AWS Secrets Manager eu-north-1: db/x|Azure Key Vault mine|Azure Key Vault mine: One|Azure Key Vault mine: Two")]
+    [InlineData("One", "/p/y", "AWS Parameter Store eu-north-1: /p/y|Azure Key Vault mine|Azure Key Vault mine: One")]
+    public async Task Its_files_can_name_secrets_that_exist(string azure, string aws, string expected)
+    {
+        using var dir = new TempDir();
+        var cloud = DemoCloud.From("mine", "eu-north-1", azure, aws);
+        var found = await new ConfigScanner(WithPlugins()).ScanAsync(new ScanOptions { Roots = [DemoFiles.Write(dir.Path, cloud).Samples], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off });
+        Assert.Equal(expected, string.Join('|', found.Findings.Where(f => f.Kind == Rekey.Core.Models.CredentialKind.VaultReference).Select(f => f.Location).Order(StringComparer.Ordinal)));
+        Assert.Equal(("", ""), (cloud.Commands(false), cloud.Commands(true)));
+        Assert.Contains("One", cloud.Existing);
+        Assert.Throws<ArgumentException>(() => DemoCloud.From(null, null, azure));
+        Assert.Throws<ArgumentException>(() => DemoCloud.From("mine", null, "a b"));
     }
 }

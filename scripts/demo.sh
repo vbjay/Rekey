@@ -13,6 +13,7 @@
 #        scripts/demo.sh --analyzers     also build the analyzers in src/Analyzers/3rdParty, and use them: only those find what is in sync/nightly.acmelogin and in the cloud folder
 #        scripts/demo.sh --azure, --aws  also start the containers that look into vaults there
 #        scripts/demo.sh --full          everything: the same as --analyzers --azure --aws. It still asks before each step; add --yes for no questions
+#        With --full, or --analyzers and --azure or --aws, it offers to sign you in there and to use secrets from your own vault. See "Your own vaults" in docs/docker.md.
 #        Other options go to 'rekey demo'.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -47,6 +48,47 @@ use_my_ids
 echo "Building the demo..."
 docker build -q --target demo -t rekey/demo:latest . >/dev/null
 bash scripts/sbom.sh rekey/demo:latest || true
+
+# When the containers for Azure or AWS run, and somebody is there to answer: signs in there, and has the demo's files name secrets that really are in a vault, so that looking them up works.
+# Only that container contacts the cloud. It gives names and dates; no value is ever asked for. What is answered here counts for this demo only.
+picked=()
+use_real_secrets() { # azure or aws, the setting for the vault or region, the one for the secrets, the cloud's name, what to ask for
+  local where names=() line answer n chosen=""
+  if [ -n "$(env_value "$3")" ]; then echo "The demo's files name these secrets in $4, from your settings: $(env_value "$3")"; return 0; fi
+  where="$(env_value "$2")"; where="${where%%,*}"
+  echo
+  echo "The demo can name real secrets in $4, so you can see lookups work and later see that one was changed. Rekey only gets their names and dates. Without it the names are made up, and looking them up says that the vault or the secret isn't there."
+  read -r -p "Sign in to $4 now, and pick one or two? [y/N] " answer || answer=""
+  case "${answer,,}" in y | yes) ;; *) return 0 ;; esac
+  if [ -z "$where" ]; then read -r -p "$5: " where || where=""; fi
+  where="${where// /}"
+  if [ -z "$where" ]; then return 0; fi
+  docker compose exec "$1" sign-in || { echo "Nobody signed in, so the demo uses names of its own." >&2; return 0; }
+  echo "Getting the names in $where..."
+  if ! line="$(docker compose exec -T "$1" dotnet /app/rekey.dll vault-lookup "$1" "--list=$where" < /dev/null)"; then echo "So the demo uses names of its own." >&2; return 0; fi
+  line="${line//$'\r'/}"
+  if [ -n "$line" ]; then mapfile -t names <<< "$line"; fi
+  if [ "${#names[@]}" -eq 0 ]; then echo "There is no secret in $where, or your sign-in may not see it. The demo uses names of its own."; return 0; fi
+  for n in "${!names[@]}"; do
+    if [ "$n" -ge 40 ]; then echo "  ... and $((${#names[@]} - 40)) more, which you can name in $3 in .env"; break; fi
+    printf '  %2d  %s  (changed %s)\n' "$((n + 1))" "${names[n]%%$'\t'*}" "${names[n]#*$'\t'}"
+  done
+  echo "Pick ones that nothing depends on: to see a change noticed, you give them a new value afterwards."
+  read -r -p "Which? One or two numbers, or Enter for names of its own: " answer || answer=""
+  for n in ${answer//,/ }; do
+    case "$n" in *[!0-9]* | ?????*) continue ;; esac
+    n=$((10#$n))
+    if [ "$n" -ge 1 ] && [ "$n" -le "${#names[@]}" ]; then chosen="$chosen${chosen:+,}${names[n-1]%%$'\t'*}"; fi
+  done
+  picked+=(-e "$2=$where") # also for its own names: then they are in this vault
+  if [ -n "$chosen" ]; then picked+=(-e "$3=$chosen"); echo "The demo's files will name: $chosen"; fi
+}
+ask=true; if ! [ -t 0 ]; then ask=false; fi
+for a in ${args[@]+"${args[@]}"}; do if [ "$a" = --yes ]; then ask=false; fi; done
+if $ask && $analyzers; then # without those analyzers nothing finds the names
+  if $azure && [ -n "$(docker compose ps -q --status running azure)" ]; then use_real_secrets azure REKEY_AZURE_VAULTS REKEY_DEMO_AZURE_SECRETS Azure "Name of your Key Vault"; fi
+  if $aws && [ -n "$(docker compose ps -q --status running aws)" ]; then use_real_secrets aws REKEY_AWS_REGIONS REKEY_DEMO_AWS_SECRETS AWS "AWS region, such as eu-west-1"; fi
+fi
 
 if $desktop; then
   if [ -n "$(docker compose ps -q --status running desktop)" ]; then echo "The desktop viewer is open already."
@@ -95,7 +137,7 @@ if command -v python3 >/dev/null; then
   draw < /dev/null >/dev/null 2>&1 & drawing=$!
 else echo "No diagram of the containers: that needs python3." >&2
 fi
-docker compose run --rm ${tty[@]+"${tty[@]}"} demo ${args[@]+"${args[@]}"}
+docker compose run --rm ${tty[@]+"${tty[@]}"} ${picked[@]+"${picked[@]}"} demo ${args[@]+"${args[@]}"}
 echo
 if [ -s "$drawn" ]; then echo "A diagram of all containers, with the demo's servers, was added to $diagram."; echo; fi
 echo "The demo's servers and its image are deleted. The rest of the demo's system still runs, so you can look at what it found. It is apart from your own Rekey, whose data it can't see."

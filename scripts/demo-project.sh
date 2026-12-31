@@ -10,13 +10,22 @@ unset REKEY_DIR REKEY_UNLOCK REKEY_LOCK_NEW DB_VOLUME_EXTERNAL INTAKE_PORT GUI_P
 port_is_free() { ! grep -qs "_PORT=$1\$" "$demo_source/.env" && ! (exec 3<> "/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 
 # Four ports in a row that nothing uses, 8553 to 8556 if possible. REKEY_DEMO_PORT=<first port> chooses others. What you set for memory, encryption, feeds and files counts here too.
+# So do your vaults: the demo's files then name secrets in the first one. For others than your own system has: REKEY_DEMO_AZURE_VAULTS and REKEY_DEMO_AWS_REGIONS, in .env or before the command.
+# REKEY_DEMO_AZURE_SECRETS and REKEY_DEMO_AWS_SECRETS are names of secrets that exist there, for the demo to use.
+mine() { sed -n "s/^$1=//p" "$demo_source/.env" 2>/dev/null | tail -n 1 | tr -d "\r\"'"; }
+demo_vaults() { # AZURE_VAULTS or AWS_REGIONS
+  local v="REKEY_DEMO_$1"; v="${!v:-$(mine "REKEY_DEMO_$1")}"
+  printf '%s' "${v:-$(mine "REKEY_$1")}"
+}
 new_demo_settings() {
-  local first
+  local first name
   for first in ${REKEY_DEMO_PORT:-8553 8563 8573 8583 8593}; do
     if port_is_free "$first" && port_is_free $((first + 1)) && port_is_free $((first + 2)) && port_is_free $((first + 3)); then
       { grep -sE '^(REKEY_LOCK|REKEY_DISK_SIZE|REKEY_DESKTOP_FILES|REKEY_ANALYZERS|REKEY_NUGET_HOSTS|REKEY_([A-Z]+_)?MEMORY)=' "$demo_source/.env" || true
         # So 'docker compose --env-file .env.demo' is all it takes to give the demo a command.
         printf 'COMPOSE_PROJECT_NAME=%s\nCOMPOSE_FILE=%s\nCOMPOSE_PATH_SEPARATOR=:\n' "$COMPOSE_PROJECT_NAME" "$COMPOSE_FILE"
+        printf 'REKEY_AZURE_VAULTS=%s\nREKEY_AWS_REGIONS=%s\n' "$(demo_vaults AZURE_VAULTS)" "$(demo_vaults AWS_REGIONS)"
+        for name in REKEY_DEMO_AZURE_SECRETS REKEY_DEMO_AWS_SECRETS; do printf '%s=%s\n' "$name" "${!name:-$(mine "$name")}"; done
         printf 'REKEY_DEMO=1\nINTAKE_PORT=%s\nGUI_PORT=%s\nSEQ_PORT=%s\nAPI_PORT=%s\n' "$first" $((first + 1)) $((first + 2)) $((first + 3))
       } > "$REKEY_ENV_FILE"
       return
@@ -25,6 +34,16 @@ new_demo_settings() {
   echo "error: the demo needs four free ports in a row. Give the first one: REKEY_DEMO_PORT=<port>" >&2; exit 1
 }
 if ! grep -qs '^INTAKE_PORT=' "$REKEY_ENV_FILE"; then new_demo_settings; fi
+
+# Vaults that were filled in later, in .env or before the command, count for the next demo too. What .env.demo says itself stays.
+for name in REKEY_AZURE_VAULTS REKEY_AWS_REGIONS REKEY_DEMO_AZURE_SECRETS REKEY_DEMO_AWS_SECRETS; do
+  if grep -q "^$name=." "$REKEY_ENV_FILE"; then continue; fi
+  case "$name" in REKEY_DEMO_*) value="${!name:-$(mine "$name")}" ;; *) value="$(demo_vaults "${name#REKEY_}")" ;; esac
+  if [ -z "$value" ]; then continue; fi
+  settings="$(grep -v "^$name=" "$REKEY_ENV_FILE")"
+  printf '%s\n%s=%s\n' "$settings" "$name" "$value" > "$REKEY_ENV_FILE"
+done
+unset name value settings
 
 # Deletes the last demo with its data, which is all made up. The encrypted disk stays, empty, so the next demo doesn't need sudo.
 remove_demo() {

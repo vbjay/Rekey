@@ -111,7 +111,7 @@ This starts a second Rekey beside yours, opens the desktop viewer for it, and sh
 | `--no-approve` | Waits until you allow the three servers in a viewer. Otherwise it allows them itself. |
 | `--no-desktop` | Doesn't open the desktop viewer. |
 | `--analyzers` | Also builds the example of [an analyzer of your own](#your-own-analyzers) and the two that find [secrets in cloud vaults](#secrets-in-cloud-vaults), and puts them in the demo's gatherer. Without it nothing is found in `sync/nightly.acmelogin`, `cloud/azure-settings.json` and `cloud/aws.env` on `demo-1` and `demo-2`; with it, each file has its finding. That shows that the analyzers in `3rdParty` work. |
-| `--azure`, `--aws` | Also starts the containers that look into vaults. The demo's vaults don't exist, so a lookup finds nothing. |
+| `--azure`, `--aws` | Also starts the containers that look into vaults. The demo's vaults don't exist, so a lookup finds nothing, unless you [name your own](#your-own-vaults). |
 | `--full` | Everything on: the same as `--analyzers --azure --aws`. It still asks before each step; add `--yes` for no questions. |
 | `--remove` | Only deletes the last demo, with everything it found. |
 
@@ -383,7 +383,9 @@ Settings are variables. For the first run, put them in front of the command; aft
 | `REKEY_ANALYZERS` | `./src/Analyzers/3rdParty` | The folder with [analyzers of your own](#your-own-analyzers). |
 | `REKEY_NUGET_HOSTS` | `api.nuget.org` | More servers that the container that builds them can reach, besides the [feeds in its `nuget.config`](#nuget-feeds-of-your-own), with commas between: `api.nuget.org,nuget.corp.example:8443`. `*.example.com` is every name below example.com. `none` is no server at all. The default counts only when neither names a server. |
 | `REKEY_AZURE_VAULTS` | (any) | The only Key Vaults that [the firewall](#the-firewall) lets through, by name with commas between: `shop-prod,shop-test`. |
-| `REKEY_AWS_REGIONS` | (any) | The only AWS regions it lets through: `eu-west-1,us-east-1`. Include the one you sign in to. |
+| `REKEY_AWS_REGIONS` | (any) | The only AWS regions it lets through: `eu-west-1,us-east-1`. Include the one you sign in to. [Your own vaults](#your-own-vaults) says more about both. |
+| `REKEY_DEMO_AZURE_VAULTS`, `REKEY_DEMO_AWS_REGIONS` | the two above | Others for the demo. |
+| `REKEY_DEMO_AZURE_SECRETS`, `REKEY_DEMO_AWS_SECRETS` | (empty) | Names of secrets that exist there, for the [demo](#your-own-vaults) to use, with commas between. Never their values. |
 | `INTAKE_GUI` | `web` | `none` turns the web viewer off. |
 | `SEQ_REPLICAS`, `DB_REPLICAS` | `1` | Set by setup when Seq or PostgreSQL isn't wanted; don't change them by hand. |
 | `REKEY_MEMORY`, `REKEY_DB_MEMORY`, `REKEY_SEQ_MEMORY` | `3g`, `2g`, `2g` | The most memory the intake, the API and the builder (each), PostgreSQL and Seq may use. |
@@ -735,6 +737,57 @@ flowchart LR
 * `docker compose logs firewall` shows what was connected to and what was refused. To allow only your own vaults or regions, set them in `.env`, as in [Your own vaults](#your-own-vaults).
 * Azure's and AWS's separate clouds for governments and China aren't supported.
 
+#### Your own vaults
+
+Rekey doesn't know which vaults you have. **Tell it in `.env`**, in the source folder. `scripts/docker-up.sh` puts these lines there, empty; replace the values with vaults that you can sign in to:
+
+```sh
+REKEY_AZURE_VAULTS=my-key-vault      # the name only, not https://my-key-vault.vault.azure.net
+REKEY_AWS_REGIONS=eu-west-1          # the region your secrets are in, and the one you sign in to if that is another: eu-west-1,us-east-1
+```
+
+Then start again, so the settings count: `scripts/docker-up.sh --azure --aws`, or only the one you use. From then on:
+
+* The panels have that vault or region filled in.
+* The firewall lets nothing through to any other vault or region.
+* `scripts/demo.sh --full` uses the first one too, for the names in its sample files. Its own settings are in `.env.demo`: a line for vaults that is empty there takes what `.env` has when a demo starts; one that you filled in stays.
+
+`.env` stays on your computer; Git leaves it out. Leave a line empty when you don't use that cloud, or don't want a limit.
+
+| | What your account needs, to look | What it needs to make the demo's secrets |
+|---|---|---|
+| Azure | The role *Key Vault Reader* on the vault | The role *Key Vault Secrets Officer*, for a moment, or another person who has it |
+| AWS | `secretsmanager:ListSecrets`, `secretsmanager:ListSecretVersionIds`, `ssm:DescribeParameters` | `secretsmanager:CreateSecret`, `secretsmanager:PutSecretValue`, `ssm:PutParameter` |
+
+A Key Vault that uses access policies instead of roles needs the secret permission *List*. One that is closed to public networks has to allow your computer's address.
+
+**To see the whole round work with the demo**, let its sample files name secrets that are really there.
+
+**The easy way:** run `scripts/demo.sh --full` and answer **y** when it offers to sign you in to Azure or AWS. It then shows the names in your vault, the ones changed last on top, and you pick one or two. Nothing has to be in `.env`; without a vault there it asks for the name. It doesn't offer this with `--yes`, or when `.env` names the secrets already.
+
+**With settings**, which count for every demo:
+
+| | Secrets that you have already | Secrets just for the demo |
+|---|---|---|
+| In `.env` | their names, such as `REKEY_DEMO_AZURE_SECRETS=Test--One,Test--Two` | nothing more than the vault or region |
+| Which ones it uses | the first two you name for each cloud | `RekeyDemo--Jwt--SigningKey` and `RekeyDemo--Mail--Password` in Azure, `rekey-demo/orders-db` and `/rekey-demo/Stripe/ApiKey` in AWS |
+| What you do before the scan | nothing | make them, once; the demo shows the commands and waits |
+
+```sh
+REKEY_DEMO_AZURE_SECRETS=Test--One,Test--Two
+REKEY_DEMO_AWS_SECRETS=test/orders,/test/ApiKey      # with a slash in front: in Parameter Store; otherwise in Secrets Manager
+```
+
+These are only names; a value never belongs in `.env`. Use secrets that nothing depends on, because you will change them.
+
+1. Run `scripts/demo.sh --full`. For another vault than your own system has, set `REKEY_DEMO_AZURE_VAULTS` or `REKEY_DEMO_AWS_REGIONS` as well.
+2. When you use the demo's own names, it stops before the scan and shows the commands to make them, with your vault in them. Run those in your own terminal, with an account that may write: Rekey can't. With `--yes` it doesn't wait, so make them beforehand. A secret made after the scan counts as changed.
+3. When it is done, open the **Azure** or **AWS** panel in one of the demo's viewers, sign in as it says, and press **Look up all**. They show as not changed yet.
+4. Give them new values in the cloud. For its own names the demo shows the commands.
+5. Press **Check all again**. Each becomes `rotated`, with the version it had and the one it has.
+
+Afterwards, delete the ones you made in the cloud yourself. In AWS each one in Secrets Manager costs a little every month.
+
 ## The firewall
 
 Only three containers may reach anything outside Docker: `analyzers`, `azure` and `aws`. None of them can do it directly. They have to ask the container `firewall`, which runs [Squid](https://www.squid-cache.org), a widely used proxy, with the rules in [docker/firewall/squid.conf](../docker/firewall/squid.conf).
@@ -918,6 +971,7 @@ In the source folder, or in the folder of `REKEY_DIR`. These are about your own 
 ```sh
 scripts/docker-up.sh                   # start, in the source folder (REKEY_DIR=<folder> before it for a deployment in a folder)
 docker compose ps                      # what is running
+docker compose exec intake get-viewer  # links and logins to look around; the demo's: docker compose --env-file .env.demo exec intake get-viewer
 docker compose stop                    # stop, keep everything
 docker compose restart receiver intake api   # after editing config/intake.json
 docker compose down                    # remove the containers; your data stays
@@ -974,7 +1028,6 @@ never new keys or passwords for your data.
 
 An SBOM lists every package in an image with its version. When a vulnerability becomes known, search these files to see whether you have it. `docker-up.sh`, `desktop-wsl.sh` and `demo.sh` write one for each image they use to the `sbom` folder in the source folder, as CycloneDX JSON: Rekey's own images, and Seq, PostgreSQL and the .NET images. `docker-map.cdx.json` is for the library in the [interactive diagram](#draw-what-runs-now). An image gets a new one only when it has changed. For all images on this computer at once:
 
-docker compose exec intake get-viewer  # links and logins to look around; the demo's: docker compose --env-file .env.demo exec intake get-viewer
 ```sh
 scripts/sbom.sh
 ```

@@ -639,9 +639,9 @@ services:
       REKEY_HOST_USER: "${REKEY_HOST_USER:-}"         # in its log entries
       REKEY_HOST_NAME: "${REKEY_HOST_NAME:-}"
       REKEY_LINK_FILE: /run/rekey/viewer-link
+      REKEY_DEMO: "${REKEY_DEMO:-}"                   # so that "get a new link" names the right command
       REKEY_GUI_PUBLISHED_PORT: "${GUI_PORT:-8544}"   # only used to print the right viewer link
     volumes:
-      REKEY_DEMO: "${REKEY_DEMO:-}"                   # so that "get a new link" names the right command
       - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}${REKEY_UNLOCK:+/web}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
       - { type: volume, source: config, target: /viewers/web.json, read_only: true, volume: { subpath: viewers/web.json, nocopy: true } }
       - { type: volume, source: config, target: /run/rekey, volume: { subpath: run, nocopy: true } }        # its link, for get-viewer
@@ -765,6 +765,10 @@ services:
     environment:
       REKEY_BUILDER: "http://builder:8447"
       REKEY_ANALYZER_BUILDER: "http://analyzers:8448"
+      REKEY_AZURE_VAULTS: "${REKEY_AZURE_VAULTS:-}"   # its files name secrets in the first of these, instead of in a made-up one. It never contacts a cloud
+      REKEY_AWS_REGIONS: "${REKEY_AWS_REGIONS:-}"
+      REKEY_DEMO_AZURE_SECRETS: "${REKEY_DEMO_AZURE_SECRETS:-}"   # names of secrets that exist there; it uses two
+      REKEY_DEMO_AWS_SECRETS: "${REKEY_DEMO_AWS_SECRETS:-}"
       REKEY_HOST_USER: "${REKEY_HOST_USER:-}"
       REKEY_HOST_NAME: "${REKEY_HOST_NAME:-}"
     volumes:

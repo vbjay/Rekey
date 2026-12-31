@@ -29,11 +29,11 @@ internal static partial class DemoFiles
     private const string ValidationKey = "A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F90", DecryptionKey = "0F1E2D3C4B5A69788796A5B4C3D2E1F00F1E2D3C4B5A6978";
 
     /// <summary>Writes the farm's. Returns the folder to scan, and the home folder that .NET user secrets are looked up in.</summary>
-    internal static (string Samples, string Home) Write(string folder)
+    internal static (string Samples, string Home) Write(string folder, DemoCloud? cloud = null)
     {
         var (samples, home) = (Path.Combine(folder, "samples"), Path.Combine(folder, "home"));
         foreach (var (file, _, _, text) in Texts) Save(Path.Combine(samples, file), text);
-        foreach (var (file, _, _, text) in PluginTexts) Save(Path.Combine(samples, file), text);
+        foreach (var (file, _, _, text) in PluginTexts) Save(Path.Combine(samples, file), (cloud ?? DemoCloud.MadeUp).Fill(text));
         MakeKey(samples, Demo.FarmHosts[0]);
         WriteArchive(samples, "Demo-Legacy-61!");
         // Where .NET keeps them: outside the project, so only the project file leads there.
@@ -44,10 +44,10 @@ internal static partial class DemoFiles
 
     /// <summary>The farm's files are written once, for its first host, and copied to the second. The third server gets its own.</summary>
     /// <param name="folders">By server.</param>
-    internal static void WriteAll(IReadOnlyDictionary<string, string> folders)
+    internal static void WriteAll(IReadOnlyDictionary<string, string> folders, DemoCloud? cloud = null)
     {
         var (first, second, alone) = (folders[Demo.FarmHosts[0]], folders[Demo.FarmHosts[1]], folders[Demo.Alone]);
-        Write(first);
+        Write(first, cloud);
         foreach (var part in new[] { "samples", "home" }) GathererBuilder.CopySource(Path.Combine(first, part), Path.Combine(second, part));
         foreach (var (file, _, _, text) in AloneTexts) Save(Path.Combine(alone, "samples", file), text);
         Directory.CreateDirectory(Path.Combine(alone, "home"));
@@ -108,7 +108,7 @@ internal static partial class DemoFiles
     [GeneratedRegex(@"\[base64:([^\]]*)\]")]
     private static partial Regex Encoded();
 
-    /// <summary>The vaults don't exist, and account 000000000000 can't.</summary>
+    /// <summary><see cref="DemoCloud"/> fills in the vaults. Unless someone named their own, they don't exist, and account 000000000000 can't.</summary>
     private static readonly (string File, string Analyzer, string Shows, string Text)[] PluginTexts =
     [
         ("sync/nightly.acmelogin", "acme-login", "a made-up kind of file (only with --analyzers)", """
@@ -118,15 +118,15 @@ internal static partial class DemoFiles
             """),
         ("cloud/azure-settings.json", "azure-vaults", "secrets in Azure Key Vault (only with --analyzers)", """
             {
-              "KeyVaultName": "rekey-demo-vault",
-              "Jwt": { "SigningKey": "@Microsoft.KeyVault(VaultName=rekey-demo-vault;SecretName=Jwt--SigningKey)" },
-              "Mail": { "Address": "https://rekey-demo-vault.vault.azure.net/secrets/Mail--Password" }
+              "KeyVaultName": "[vault]",
+              "Jwt": { "SigningKey": "@Microsoft.KeyVault(VaultName=[vault];SecretName=[jwt])" },
+              "Mail": { "Address": "https://[vault].vault.azure.net/secrets/[mail]" }
             }
             """),
         ("cloud/aws.env", "aws-vaults", "secrets in AWS Secrets Manager and Parameter Store (only with --analyzers)", """
-            AWS_REGION=eu-west-1
-            ORDERS_DB=arn:aws:secretsmanager:eu-west-1:000000000000:secret:rekey-demo/orders-db-AbCdEf
-            SSM_PARAMETER_NAME=/rekey-demo/Stripe/ApiKey
+            AWS_REGION=[region]
+            ORDERS_DB=[orders]
+            [stripe]
             """),
     ];
 
