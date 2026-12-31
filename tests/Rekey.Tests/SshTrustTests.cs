@@ -95,7 +95,9 @@ public class SshTrustTests
             Assert.Equal(SshTrustReader.Parse(line)[0].Fingerprint, SshFingerprint.OfPrivate(pem));
             return line;
         }
-        async Task Take(string host) => store.Ingest(await Scan(dir.File(host), host));
+        // Times of its own: the newest scan of a computer counts, and the clock of a test machine can be set back meanwhile.
+        var time = DateTimeOffset.UtcNow.AddHours(-1);
+        async Task Take(string host) => store.Ingest(await Scan(dir.File(host), host) with { GatheredAtUtc = time = time.AddMinutes(1) });
 
         var line = NewKey();
         await Take("a");
@@ -115,7 +117,6 @@ public class SshTrustTests
 
         // Replaced, but nobody took the old one out.
         NewKey();
-        await Task.Delay(1100); // bundles are ordered by the second
         await Take("a");
         Assert.Contains("still gets in", store.SshKeyUseOf(old.Id)!.Text);
         File.WriteAllText(Folder("b", "authorized_keys"), "# nobody\n");

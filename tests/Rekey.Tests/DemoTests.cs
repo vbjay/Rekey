@@ -57,15 +57,18 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
     {
         var folders = Demo.Hosts.ToDictionary(h => h, h => Directory.CreateDirectory(dir.File(h)).FullName);
         DemoFiles.WriteAll(folders);
+        // Times of its own: the newest scan of a computer counts, and the clock of a test machine can be set back meanwhile.
+        var time = DateTimeOffset.UtcNow.AddHours(-1);
         return (folders, async () =>
         {
+            time = time.AddMinutes(1);
             foreach (var (host, folder) in folders)
             {
                 // Every server has its files in the same place.
                 var link = dir.File("srv");
                 if (Path.Exists(link)) Directory.Delete(link);
                 Directory.CreateSymbolicLink(link, folder);
-                store.Ingest(await new ConfigScanner(WithPlugins()).ScanAsync(new ScanOptions { Roots = [Path.Combine(link, "samples")], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off, MachineNameOverride = host }));
+                store.Ingest(await new ConfigScanner(WithPlugins()).ScanAsync(new ScanOptions { Roots = [Path.Combine(link, "samples")], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off, MachineNameOverride = host }) with { GatheredAtUtc = time });
             }
         });
     }
@@ -118,7 +121,6 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         var n = 0;
         Assert.Equal(plan.Manual.Select(m => m.File.Split('!')[0]).Distinct().Order(StringComparer.Ordinal),
             DemoFiles.ChangeByHand(folders, () => $"new-value-{n++}").Select(f => Path.Combine(dir.File("srv"), "samples", f)).Order(StringComparer.Ordinal));
-        await Task.Delay(1100); // bundles are ordered by the second
         await scan();
         var before = plan.Items.SelectMany(i => i.CredentialIds).ToHashSet();
         // Secrets in vaults are changed there. That their names are still in the files says nothing.
