@@ -29,6 +29,8 @@ internal static partial class DemoFiles
         [.. ToLink(cloud).Select(f => (f.File, "appsettings.json", $"settings to link to {VaultServices.CloudText(f.Cloud)}: {string.Join(", ", f.Settings)}"))];
     internal static IReadOnlyList<(string File, string Cloud, IReadOnlyList<string> Settings)> ToLink(DemoCloud cloud) =>
         [.. new[] { (FileToLink(VaultServices.Azure), VaultServices.Azure, cloud.AzureSettings), (FileToLink(VaultServices.Aws), VaultServices.Aws, cloud.AwsSettings) }.Where(f => f.Item3.Count > 0)];
+    /// <summary>How the server itself gets into the clouds. The demo leaves these, so that the panels show what is compromised.</summary>
+    internal static readonly string[] AccessFiles = ["home/deploy/.aws/credentials", "api/azure.env"];
     internal static string FileToLink(string cloud) => $"cloud/{cloud}/appsettings.json";
 
     private const string Archive = "backup/old-site.zip", KeyFile = "home/deploy/.ssh/id_rsa";
@@ -129,6 +131,22 @@ internal static partial class DemoFiles
             {
               "Jwt": { "SigningKey": "@Microsoft.KeyVault(VaultName=[vault];SecretName=[jwt])" },
               "Mail": { "Address": "https://[vault].vault.azure.net/secrets/[mail]" }
+            }
+            """),
+        ("shop/Shop.deps.json", "aws-vaults", "a .NET app that reads Parameter Store: the server's access counts as compromised with the server (only with --analyzers)", """
+            {
+              "libraries": {
+                "Shop/1.0.0": { "type": "project" },
+                "Amazon.Extensions.Configuration.SystemsManager/6.3.0": { "type": "package" }
+              }
+            }
+            """),
+        ("api/Api.deps.json", "azure-vaults", "the same for Azure Key Vault (only with --analyzers)", """
+            {
+              "libraries": {
+                "Api/1.0.0": { "type": "project" },
+                "Azure.Extensions.AspNetCore.Configuration.Secrets/1.4.0": { "type": "package" }
+              }
             }
             """),
         ("cloud/aws.env", "aws-vaults", "secrets in AWS Secrets Manager and Parameter Store (only with --analyzers)", """
@@ -248,6 +266,16 @@ internal static partial class DemoFiles
             """),
         ("home/deploy/.docker/config.json", "login-file", "a saved registry login", """
             { "auths": { "registry.example.test": { "auth": "[base64:ci:Demo-Registry-20!]" } } }
+            """),
+        (AccessFiles[0], "key-value", "how the server itself gets into AWS: to replace before the secrets there", $"""
+            [default]
+            aws_access_key_id = {"AK" + "IA"}DEMOREKEYNOTREAL
+            aws_secret_access_key = Demo-Aws-Key-29-that-is-valid-nowhere
+            """),
+        (AccessFiles[1], "key-value", "how the server itself gets into Azure: to replace before the secrets there", """
+            AZURE_TENANT_ID=00000000-0000-0000-0000-000000000000
+            AZURE_CLIENT_ID=00000000-0000-0000-0000-000000000000
+            AZURE_CLIENT_SECRET=Demo-Azure-App-36!
             """),
         ("notes/server-notes.txt", "text", "a password someone wrote down", """
             Reminder for the holidays:

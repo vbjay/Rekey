@@ -142,9 +142,11 @@ internal static class Demo
         List<(DemoHost Host, string File)> scripts = [];
         using (var store = Setup.OpenStore(d))
         {
-            before = Rows(store).Where(c => !InVault(c) && !ToLink(store, c)).ToDictionary(c => c.Id, c => c.Status);
+            before = Rows(store).Where(c => !InVault(c) && !Left(store, c)).ToDictionary(c => c.Id, c => c.Status);
             if (Rows(store).Count(c => InVault(c) && c.Status == CredentialStatus.NeedsRotation) is > 0 and var vaults)
                 Console.WriteLine($"\n{vaults} of them are names of secrets in vaults. Those would be changed in the vault, so the demo leaves them.{(DemoCloud.FromEnvironment().IsMadeUp ? " These vaults don't exist." : " How to try that is at the end.")}");
+            if (Rows(store).Count(c => IsAccess(store, c)) is > 0 and var access)
+                Console.WriteLine($"\n{access} of them get the servers into Azure and AWS. Those are replaced there, so the demo leaves them: the Azure and AWS panels show them as compromised, and how to replace them.");
             if (Rows(store).Count(c => ToLink(store, c)) is > 0 and var links)
                 Console.WriteLine($"\n{links} of them are settings in {string.Join(" and ", DemoFiles.ToLink(DemoCloud.FromEnvironment()).Select(f => f.File))}, which go by the names of secrets in your vaults. The demo leaves those too, for you to link.");
             var plan = store.PlanRemediation(ToRotate(store), wholeGroup: false);
@@ -189,14 +191,20 @@ internal static class Demo
         Output.Table(["HOST", "COMPROMISED", "TO ROTATE", "NOT EXPOSED"], store.ListHosts().Where(h => Hosts.Contains(h.MachineName)).Select(h => (h, On: store.ListCredentials(new() { Host = h.MachineName }))).Select(x => (IReadOnlyList<string?>)[
             x.h.MachineName, x.h.VerdictText, $"{x.On.Count(c => c.Status == CredentialStatus.NeedsRotation)}", $"{x.On.Count(c => c.Status == CredentialStatus.NotExposed)}"]));
         Console.WriteLine($"\n{rows.Count(c => c.Status == CredentialStatus.NeedsRotation)} of {rows.Count} credentials need rotation. {FarmHosts[1]} uses many of the same, so it gets new ones too.");
+        foreach (var a in store.VaultAccess().Where(a => a.Compromised.Count > 0)) Console.WriteLine($"{a.CompromisedText} {CloudAccessWarning.Next}");
         foreach (var w in store.WithinReach()) Console.WriteLine($"⚠ {w.Host} is within reach: {string.Join("; ", w.Ways)}.");
     }
 
-    internal static List<long> ToRotate(CredentialStore store) => [.. Rows(store).Where(c => c.Status == CredentialStatus.NeedsRotation && !InVault(c) && !ToLink(store, c)).Select(c => c.Id)];
+    internal static List<long> ToRotate(CredentialStore store) => [.. Rows(store).Where(c => c.Status == CredentialStatus.NeedsRotation && !InVault(c) && !Left(store, c)).Select(c => c.Id)];
 
     private static bool InVault(CredentialRow c) => c.Kind == nameof(Core.Models.CredentialKind.VaultReference);
 
-    private static bool ToLink(CredentialStore store, CredentialRow c) => store.FindingsFor(c.Id) is { Count: > 0 } found && found.All(f => Core.Vaults.VaultServices.Clouds.Any(cloud => f.FilePath.EndsWith("/" + DemoFiles.FileToLink(cloud), StringComparison.Ordinal)));
+    /// <summary>What the demo doesn't rotate, for a person to try.</summary>
+    private static bool Left(CredentialStore store, CredentialRow c) => ToLink(store, c) || IsAccess(store, c);
+    private static bool ToLink(CredentialStore store, CredentialRow c) => OnlyIn(store, c, Core.Vaults.VaultServices.Clouds.Select(DemoFiles.FileToLink));
+    private static bool IsAccess(CredentialStore store, CredentialRow c) => OnlyIn(store, c, DemoFiles.AccessFiles);
+    private static bool OnlyIn(CredentialStore store, CredentialRow c, IEnumerable<string> files) =>
+        store.FindingsFor(c.Id) is { Count: > 0 } found && found.All(f => files.Any(file => f.FilePath.EndsWith("/" + file, StringComparison.Ordinal)));
 
     private static List<CredentialRow> Rows(CredentialStore store) => [.. Hosts.SelectMany(h => store.ListCredentials(new() { Host = h })).DistinctBy(c => c.Id).OrderBy(c => c.Id)];
 

@@ -46,7 +46,7 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         Assert.All(DemoFiles.ForPlugins, p => Assert.Contains(with.Findings, f => f.Analyzer == p.Analyzer && ForPlugins(f.FilePath)));
         Assert.Equal(["AWS Parameter Store eu-west-1: /rekey-demo/Stripe/ApiKey", "AWS Secrets Manager eu-west-1: rekey-demo/orders-db-AbCdEf",
             "Azure Key Vault rekey-demo-vault: RekeyDemo--Jwt--SigningKey", "Azure Key Vault rekey-demo-vault: RekeyDemo--Mail--Password"],
-            with.Findings.Where(f => f.Kind == Rekey.Core.Models.CredentialKind.VaultReference).Select(f => f.Location).Order(StringComparer.Ordinal));
+            with.Findings.Where(f => f.Kind == Rekey.Core.Models.CredentialKind.VaultReference && f.Location != "application").Select(f => f.Location).Order(StringComparer.Ordinal));
         // They only add: the analyzers a gatherer comes with find the same as before.
         var plugins = DemoFiles.ForPlugins.Select(p => p.Analyzer).ToHashSet();
         Assert.Equal(without.Findings.Select(f => (f.Analyzer, f.FilePath, f.Location, f.Value)), with.Findings.Where(f => !plugins.Contains(f.Analyzer)).Select(f => (f.Analyzer, f.FilePath, f.Location, f.Value)));
@@ -125,7 +125,10 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         await scan();
         var before = plan.Items.SelectMany(i => i.CredentialIds).ToHashSet();
         // Secrets in vaults are changed there. That their names are still in the files says nothing.
-        Assert.Equal([CredentialStatus.NeedsRotation], store.ListCredentials().Where(c => c.Kind == "VaultReference").Select(c => c.Status).Distinct());
+        Assert.Equal([CredentialStatus.NeedsRotation], store.ListCredentials().Where(c => c.Kind == "VaultReference" && !c.DisplayName.Contains("access to", StringComparison.Ordinal)).Select(c => c.Status).Distinct());
+        // How the servers get into both clouds is left too, and it is said of the one that was entered.
+        Assert.Equal([$"{Demo.Compromised} to Azure Key Vault", $"{Demo.Compromised} to AWS Parameter Store and AWS Secrets Manager"], store.VaultAccess().SelectMany(a => a.Compromised));
+        Assert.All(store.VaultAccess(), a => Assert.True(a.Keys.Count(k => k.Compromised) >= 2)); // the key, and the app
         Assert.All(store.ListCredentials().Where(c => before.Contains(c.Id)), c => Assert.Equal((c.DisplayName, CredentialStatus.Rotated), (c.DisplayName, c.Status)));
         Assert.Empty(Assert.Single(store.FarmViews()).Differences);
         Assert.Empty(Assert.Single(Trust(CredentialStatus.Rotated)).Use.Trusted);
@@ -260,7 +263,7 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         var found = await new ConfigScanner(WithPlugins()).ScanAsync(new ScanOptions { Roots = [samples], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off });
         Assert.Equal(["AWS Parameter Store eu-north-1: /rekey-demo/Stripe/ApiKey", "AWS Secrets Manager eu-north-1: rekey-demo/orders-db",
             "Azure Key Vault shoptest: RekeyDemo--Jwt--SigningKey", "Azure Key Vault shoptest: RekeyDemo--Mail--Password"],
-            found.Findings.Where(f => f.Kind == Rekey.Core.Models.CredentialKind.VaultReference).Select(f => f.Location).Order(StringComparer.Ordinal));
+            found.Findings.Where(f => f.Kind == Rekey.Core.Models.CredentialKind.VaultReference && f.Location != "application").Select(f => f.Location).Order(StringComparer.Ordinal));
         // The commands at the end are for just these.
         foreach (var name in new[] { DemoCloud.SigningKey, DemoCloud.MailPassword, DemoCloud.OrdersDb, DemoCloud.StripeKey }) { Assert.Contains(name, cloud.Commands(false)); Assert.Contains(name, cloud.Commands(true)); }
         Assert.True(DemoCloud.From("", null).IsMadeUp);
@@ -306,7 +309,7 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         using var dir = new TempDir();
         var cloud = DemoCloud.From("mine", "eu-north-1", azure, aws);
         var found = await new ConfigScanner(WithPlugins()).ScanAsync(new ScanOptions { Roots = [DemoFiles.Write(dir.Path, cloud).Samples], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off });
-        Assert.Equal(expected, string.Join('|', found.Findings.Where(f => f.Kind == Rekey.Core.Models.CredentialKind.VaultReference).Select(f => f.Location).Order(StringComparer.Ordinal)));
+        Assert.Equal(expected, string.Join('|', found.Findings.Where(f => f.Kind == Rekey.Core.Models.CredentialKind.VaultReference && f.Location != "application").Select(f => f.Location).Order(StringComparer.Ordinal)));
         Assert.Equal(("", ""), (cloud.Commands(false), cloud.Commands(true)));
         Assert.Contains("One", cloud.Existing);
         Assert.Throws<ArgumentException>(() => DemoCloud.From(null, null, azure));
