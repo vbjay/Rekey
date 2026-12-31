@@ -4,12 +4,14 @@
 # There is no way back. It shows what it found and asks first. Other Docker projects are left alone.
 # Usage: scripts/docker-reset.sh          for the deployment in Docker volumes; REKEY_DIR=<folder> before it for one in a folder
 #        scripts/docker-reset.sh --yes    without asking
+#        scripts/docker-reset.sh --demo   only the demo's system, with its encrypted disk. Yours stays, and so do the images
 set -euo pipefail
 die() { echo "error: $*" >&2; exit 1; }
-yes=false
-for a in "$@"; do case "$a" in --yes | -y) yes=true ;; *) die "unknown option $a. The only one is --yes." ;; esac; done
+yes=false; demo=false
+for a in "$@"; do case "$a" in --yes | -y) yes=true ;; --demo) demo=true ;; *) die "unknown option $a. There are --yes and --demo." ;; esac; done
 
 source="$(realpath "$(dirname "$0")/..")"
+if $demo; then . "$source/scripts/demo-project.sh"; fi
 . "$source/scripts/volume.sh"
 . "$source/scripts/unlock.sh"
 sealer="$source/scripts/seal.sh"
@@ -47,10 +49,12 @@ volumes="$(docker volume ls -q --filter "label=com.docker.compose.project=$proje
 if ! grep -qx "$pgdata" <<< "$volumes" && has_volume "$pgdata"; then volumes="$volumes${volumes:+ }$pgdata"; fi # made without Compose's label
 images=""
 for i in rekey/demo:latest rekey/desktop:latest rekey/intake:latest rekey/builder:latest rekey/analyzers:latest rekey/azure:latest rekey/aws:latest rekey/gatherer:latest datalust/seq:latest ubuntu/squid:7.2-26.04 timberio/vector:latest-distroless-static; do
-  if docker image inspect "$i" >/dev/null 2>&1; then images="$images${images:+ }$i"; fi
+  if ! $demo && docker image inspect "$i" >/dev/null 2>&1; then images="$images${images:+ }$i"; fi
 done
 viewer="${XDG_DATA_HOME:-$HOME/.local/share}/rekey" # the desktop viewer's log, or an earlier version of it
+if $demo; then viewer=/nonexistent; fi # shared with yours
 settings=""; if [ -z "$dir" ] && grep -qs '^# Settings of the deployment' "$source/.env"; then settings="$source/.env"; fi
+if $demo; then settings="$REKEY_ENV_FILE"; fi
 
 sealed=""; if [ -z "$dir" ] && { [ -e "/etc/systemd/system/$unlock_unit.service" ] || [ -e "$unlock_disk" ]; }; then sealed="$unlock_unit"; fi
 
@@ -63,7 +67,7 @@ if [ -n "$settings" ]; then echo "  Settings:       $settings"; fi
 if [ -n "$sealed" ]; then echo "  Encryption:     service $sealed, its key and encrypted disk  (needs sudo)"; fi
 if [ -n "$images" ]; then echo "  Images:         "$images; fi
 if [ -e "$viewer" ]; then echo "  Desktop viewer: $viewer"; fi
-echo "Bundles made for this deployment can never be opened again, and gatherers made by it stop working."
+$demo || echo "Bundles made for this deployment can never be opened again, and gatherers made by it stop working."
 if ! $yes; then
   [ -t 0 ] || die "nobody to ask. Add --yes to delete without asking. Nothing was deleted."
   read -r -p "Type reset to delete all of it: " answer || answer=""
@@ -91,5 +95,6 @@ if [ -e "$dir" ]; then
   fi
 fi
 [ "$rc" = 0 ] || die "not everything could be deleted; the reason is above."
+if $demo; then echo "Done. The demo's system is gone."; exit 0; fi
 if [ -z "$dir" ] && [ -f "$HOME/rekey/config/deployment.json" ]; then echo "An earlier deployment in $HOME/rekey is still there. To delete it too: REKEY_DIR=$HOME/rekey scripts/docker-reset.sh"; fi
 echo "Done. scripts/docker-up.sh now starts as if it were the first time."

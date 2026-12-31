@@ -947,12 +947,11 @@ root.Subcommands.Add(timestamp);
 
 var demo = new Command("demo", "Try it out on three made-up servers, two of them a web farm: build a gatherer, scan them all, make remediation scripts, run them and scan again. It asks before it goes on. It needs Docker: scripts/demo.sh starts it.") { dirOpt };
 var demoUrl = new Option<string?>("--url") { Description = "Where the intake is. Default: this computer, on the port in its config." };
-var demoMix = new Option<bool>("--mix") { Description = "Do it although the project already has findings of other computers." };
 var demoNoApprove = new Option<bool>("--no-approve") { Description = "Don't allow the demo's servers to send: wait until you do that in a viewer." };
 var demoYes = new Option<bool>("--yes", "-y") { Description = "Don't ask, do the whole round." };
 var demoAnalyzers = new Option<bool>("--analyzers") { Description = "Build the projects in src/Analyzers/3rdParty and put them in the demo's gatherer." };
-foreach (var o in new Option[] { demoUrl, demoMix, demoNoApprove, demoYes, demoAnalyzers }) demo.Options.Add(o);
-demo.SetAction((p, ct) => Demo.RunAsync(p.GetValue(dirOpt)!, p.GetValue(demoUrl), p.GetValue(demoMix), !p.GetValue(demoNoApprove), p.GetValue(demoYes), p.GetValue(demoAnalyzers), ct));
+foreach (var o in new Option[] { demoUrl, demoNoApprove, demoYes, demoAnalyzers }) demo.Options.Add(o);
+demo.SetAction((p, ct) => Demo.RunAsync(p.GetValue(dirOpt)!, p.GetValue(demoUrl), !p.GetValue(demoNoApprove), p.GetValue(demoYes), p.GetValue(demoAnalyzers), ct));
 root.Subcommands.Add(demo);
 
 var token = new Command("token", "List or revoke gatherer upload tokens.");

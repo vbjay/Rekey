@@ -18,7 +18,7 @@ internal static class Demo
     internal static readonly IReadOnlyList<string> Hosts = ["demo-1", "demo-2", "demo-3"], FarmHosts = ["demo-1", "demo-2"];
     internal const string Farm = "demo-farm", Alone = "demo-3", Compromised = "demo-1";
 
-    public static async Task<int> RunAsync(string dir, string? url, bool mix, bool approve, bool yes, bool analyzers, CancellationToken ct)
+    public static async Task<int> RunAsync(string dir, string? url, bool approve, bool yes, bool analyzers, CancellationToken ct)
     {
         var d = Setup.Existing(dir);
         var hosts = Hosts.Select(h => new DemoHost(h, Path.Combine(d.Data, "demo", h))).ToList();
@@ -26,7 +26,8 @@ internal static class Demo
         var intake = IntakeConfig.Load(d.IntakeConfig);
         var address = new Uri(url ?? $"https://localhost:{intake.Port}");
         using (var store = Setup.OpenStore(d))
-            if (!mix && Blocked(store.ListHosts().Select(h => h.MachineName)) is { } why) throw new InvalidOperationException(why);
+            if (Blocked(store.ListHosts().Select(h => h.MachineName)) is { } why) throw new InvalidOperationException(why);
+            else store.RenameProject("Demo"); // for the title of the viewers, beside those of a real system
 
         // Those that were added before the demo stay. The others are in the demo's gatherer only.
         var (packs, own) = (new AnalyzerPacks(d), new List<string>());
@@ -87,7 +88,7 @@ internal static class Demo
         Console.WriteLine($"""
 
             Done. The viewers show it all under the hosts {string.Join(", ", Hosts)}, and the web farm '{Farm}'.
-            To begin with your own computers, start an empty project first: 'rekey project new', or the project panel in the viewers.
+            For your own computers, start a system without made-up findings: scripts/docker-up.sh.
             """);
         return 0;
     }
@@ -227,7 +228,7 @@ internal static class Demo
 
     /// <summary>Made-up findings among real ones would be mistaken for them.</summary>
     internal static string? Blocked(IEnumerable<string> hosts) => hosts.Count(h => !Hosts.Contains(h, StringComparer.OrdinalIgnoreCase)) is > 0 and var real
-        ? $"this project has findings of {real} other computer(s), and the demo would add made-up ones. Start an empty project first ('rekey project new' keeps the current one in a file), or add --mix to do it anyway."
+        ? $"this project has findings of {real} other computer(s), and the demo would add made-up ones. scripts/demo.sh runs it in a system of its own."
         : null;
 
     /// <summary>Only the sample folder is read, and nothing but the intake is contacted: no DNS or time server. User secrets are looked up in the made-up home folder.</summary>

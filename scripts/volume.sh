@@ -1,9 +1,11 @@
 # For the other scripts, which read this in from the source folder: where a deployment in a Docker volume keeps its settings on this computer.
 # The volume holds keys, secrets and config. Compose needs the ports and the user before it starts, so those are also in .env beside docker-compose.yml.
 project="${COMPOSE_PROJECT_NAME:-rekey}"
+env_file="${REKEY_ENV_FILE:-.env}" # the demo has its own (demo-project.sh)
+compose="docker compose"; if [ -n "${REKEY_ENV_FILE:-}" ]; then compose="docker compose --env-file $(basename "$env_file")"; fi # as you would type it, in the source folder
 configvol="${project}_config"; pgdata="${project}_pgdata"
 
-env_value() { sed -n "s/^$1=//p" .env 2>/dev/null | tail -n 1; }
+env_value() { sed -n "s/^$1=//p" "$env_file" 2>/dev/null | tail -n 1; }
 has_volume() { docker volume inspect "$1" >/dev/null 2>&1; }
 
 # Once a day, gets the newest .NET images that the Dockerfile builds on, and Syft, which lists what is in an image: a build otherwise keeps using the ones that are here. (Compose does this for Seq and PostgreSQL.)
@@ -30,7 +32,7 @@ use_my_ids() {
 
 # So 'docker compose down' also stops what 'docker compose run' started: an open desktop viewer or a demo would keep the volumes from being deleted.
 stop_all_with_down() {
-  if [ -z "$(env_value COMPOSE_REMOVE_ORPHANS)" ]; then echo "COMPOSE_REMOVE_ORPHANS=1" >> .env; fi
+  if [ -z "$(env_value COMPOSE_REMOVE_ORPHANS)" ]; then echo "COMPOSE_REMOVE_ORPHANS=1" >> "$env_file"; fi
 }
 
 # Only for a deployment in a folder, whose keys outlive 'docker compose down -v': that deletes a volume Compose made, but not this one. Made only when it is missing.
@@ -45,10 +47,16 @@ keep_database() {
 save_env() {
   local new; new="$(docker compose run --rm -T --no-deps --entrypoint cat setup /deploy/.env)" || return 0 # not set up yet
   new="${new//$'\r'/}"
-  if grep -q '^INTAKE_GUI=' .env 2>/dev/null; then new="$(grep -v '^INTAKE_GUI=' <<< "$new")"; fi
+  if grep -q '^INTAKE_GUI=' "$env_file" 2>/dev/null; then new="$(grep -v '^INTAKE_GUI=' <<< "$new")"; fi
   { echo "# Settings of the deployment in the Docker volume $configvol, written by scripts/docker-up.sh and scripts/setup.sh. No secrets."
     printf '%s\n' "$new"
-    if [ -f .env ]; then awk -F= 'NR == FNR { seen[$1]; next } !/^# Settings of the deployment/ && !($1 in seen)' <(printf '%s\n' "$new") .env; fi
-  } > .env.new
-  mv .env.new .env
+    if [ -f "$env_file" ]; then awk -F= 'NR == FNR { seen[$1]; next } !/^# Settings of the deployment/ && !($1 in seen)' <(printf '%s\n' "$new") "$env_file"; fi
+  } > "$env_file.new"
+  mv "$env_file.new" "$env_file"
+}
+
+# The links, logins and commands to look around. For the demo, the commands name its project: without that they are about your own system.
+show_viewers() {
+  if [ "$compose" = "docker compose" ]; then docker compose exec -T intake get-viewer < /dev/null; return; fi
+  docker compose exec -T intake get-viewer < /dev/null | sed -e "s/docker compose \(exec\|run\|cp\|logs\)/$compose \1/" -e 's/desktop-wsl\.sh$/desktop-wsl.sh --demo/' -e '/REKEY_DIR=/d' -e 's#http://localhost:#http://127.0.0.1:#' # Seq's sign-in counts for a whole host name, so on localhost it would end the one in your own
 }

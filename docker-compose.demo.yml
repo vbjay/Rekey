@@ -1,0 +1,8 @@
+# Added to docker-compose.yml for the demo's own system only (scripts/demo-project.sh does that). It walls the demo off: only its made-up servers can send bundles to it.
+# Its receiver has no port on this computer and none of the networks that this computer or others can reach. The viewers and Seq keep their ports, on this computer only.
+services:
+  receiver:
+    ports: !reset []
+    networks: !override
+      demo: {}
+    dns: !override ["127.0.0.1"] # it only has to find the demo's servers, which Docker knows

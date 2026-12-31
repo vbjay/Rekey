@@ -12,6 +12,7 @@ scan/
 *.db-wal
 *.db-shm
 .env
+.env.demo
 desktop.json
 known-good*.sh
 known-good*.ps1

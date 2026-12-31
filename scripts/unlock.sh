@@ -148,8 +148,8 @@ tell_key=false
 keep_unlock() {
   [ -n "${REKEY_UNLOCK:-}" ] || return 0
   if [ "$(env_value REKEY_UNLOCK)" != "$REKEY_UNLOCK" ]; then
-    { if [ -f .env ]; then grep -v '^REKEY_UNLOCK=' .env || true; fi; echo "REKEY_UNLOCK=$REKEY_UNLOCK"; } > .env.new
-    mv .env.new .env
+    { if [ -f "$env_file" ]; then grep -v '^REKEY_UNLOCK=' "$env_file" || true; fi; echo "REKEY_UNLOCK=$REKEY_UNLOCK"; } > "$env_file.new"
+    mv "$env_file.new" "$env_file"
   fi
   if $tell_key; then
     echo

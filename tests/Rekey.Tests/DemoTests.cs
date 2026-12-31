@@ -176,6 +176,44 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
     }
 
     [Fact]
+    public async Task Its_viewers_and_reports_say_that_everything_is_made_up()
+    {
+        using var dir = new TempDir();
+        using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
+        using var real = new FindingsViewer(store);
+        using var demo = new FindingsViewer(store) { Demo = true };
+        Assert.Equal((false, true), (real.State.Demo, demo.State.Demo)); // the API sends this along with every answer
+        Assert.Equal(("", "DEMO - "), (ViewerTitle.Demo(real), ViewerTitle.Demo(demo)));
+        Assert.DoesNotContain(ViewerTitle.DemoBanner, await MarkdownReport.FullAsync(real));
+        Assert.Contains(ViewerTitle.DemoBanner, await MarkdownReport.FullAsync(demo));
+    }
+
+    [Fact]
+    public async Task It_has_a_system_of_its_own_beside_the_real_one()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var dir = new TempDir();
+        var root = GathererBuilder.FindSource(AppContext.BaseDirectory)!;
+        var script = Path.Combine(Directory.CreateDirectory(dir.File("scripts")).FullName, "demo-project.sh");
+        File.WriteAllText(script, File.ReadAllText(Path.Combine(root, "scripts", "demo-project.sh")).ReplaceLineEndings("\n"));
+        const string mine = "INTAKE_PORT=8543\nAPI_PORT=8556\nREKEY_UNLOCK=/run/mine\nREKEY_MEMORY=5g\n";
+        File.WriteAllText(dir.File(".env"), mine);
+        var start = new System.Diagnostics.ProcessStartInfo("bash", ["-c", $". {script}; . {script}; echo \"$COMPOSE_PROJECT_NAME $COMPOSE_ENV_FILES ${{REKEY_DIR:-none}} ${{INTAKE_PORT:-none}}\""]) { RedirectStandardOutput = true };
+        (start.Environment["REKEY_DIR"], start.Environment["INTAKE_PORT"], start.Environment["COMPOSE_PROJECT_NAME"]) = ("/srv/mine", "8543", "rekey");
+        start.Environment.Remove("REKEY_ENV_FILE");
+        using var p = System.Diagnostics.Process.Start(start)!;
+        Assert.Equal($"rekey-demo {dir.File(".env.demo")} none none", (await p.StandardOutput.ReadToEndAsync()).Trim());
+        var settings = File.ReadAllLines(dir.File(".env.demo"));
+        Assert.Contains("REKEY_DEMO=1", settings);
+        Assert.Contains("REKEY_MEMORY=5g", settings);
+        Assert.DoesNotContain(settings, l => l.StartsWith("REKEY_UNLOCK", StringComparison.Ordinal));
+        var ports = settings.Where(l => l.Contains("_PORT=", StringComparison.Ordinal)).Select(l => int.Parse(l.Split('=')[1], System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        Assert.Equal(4, ports.Distinct().Count());
+        Assert.DoesNotContain(8556, ports); // the real one has it
+        Assert.Equal(mine, File.ReadAllText(dir.File(".env")));
+    }
+
+    [Fact]
     public void Nothing_that_can_upload_is_left()
     {
         var d = setup.Deployment;

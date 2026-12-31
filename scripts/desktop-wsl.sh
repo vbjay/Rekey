@@ -3,9 +3,11 @@
 # It opens the window and returns, so the terminal stays free. Of your files it sees one folder, where it saves scripts and reports:
 # ~/rekey-files, or REKEY_DESKTOP_FILES=<folder> (in .env or before the command).
 # Usage: scripts/desktop-wsl.sh          for the deployment in the Docker volume; REKEY_DIR=<folder> before it for one in a folder
+#        scripts/desktop-wsl.sh --demo   for the demo's system
 set -euo pipefail
 die() { echo "error: $*" >&2; exit 1; }
 cd "$(dirname "$0")/.."
+case "${1:-}" in "") ;; --demo) . scripts/demo-project.sh ;; *) die "unknown option $1. The only one is --demo." ;; esac
 . scripts/volume.sh
 folder="${REKEY_DIR:-}"
 if [ -n "$folder" ]; then

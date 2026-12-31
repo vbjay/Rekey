@@ -3,8 +3,10 @@
 # opens the desktop viewer, shows the links of the web viewer and the log viewer, builds a gatherer and scans all three at once. Then it makes new values
 # and a remediation script for each server, runs those, and scans again. It asks before each of the last steps. At the end it shows the links once more, to look around.
 # While the three servers run, it adds a diagram of all containers to demo-diagram.md.
-# The findings go in this deployment, so it stops when there are findings of other computers already.
-# Usage: scripts/demo.sh                 REKEY_DIR=<folder> before it for a deployment in a folder
+# All of it happens in a second system beside yours, which docker-up.sh --demo starts: its own containers, ports, keys and database. Yours goes on as it is, running or not.
+# It stays up afterwards, to look around. The next demo empties it first.
+# Usage: scripts/demo.sh
+#        scripts/demo.sh --remove        only delete the last demo, with what it found
 #        scripts/demo.sh --no-approve    wait until you allow the demo's servers in a viewer
 #        scripts/demo.sh --yes           don't ask, do the whole round
 #        scripts/demo.sh --no-desktop    without the desktop viewer
@@ -16,10 +18,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source="$PWD"
 given="$*"
-desktop=true; analyzers=false; azure=false; aws=false; up=(); args=()
+remove=false; desktop=true; analyzers=false; azure=false; aws=false; up=(--demo); args=()
 for a in "$@"; do
   case "$a" in
     --no-desktop) desktop=false ;;
+    --remove) remove=true ;;
     --analyzers) analyzers=true ;;
     --azure) azure=true ;;
     --aws) aws=true ;;
@@ -33,27 +36,31 @@ if $aws; then up+=(--aws); fi
 
 export REKEY_HOST_USER="${REKEY_HOST_USER:-$(id -un)}"
 export REKEY_HOST_NAME="${REKEY_HOST_NAME:-$(hostname -f 2>/dev/null || hostname)}"
-bash scripts/docker-up.sh --no-links ${up[@]+"${up[@]}"}
+. scripts/demo-project.sh
 . scripts/volume.sh
+if [ -n "$(docker ps -q --filter "name=^$project-demo-1$")" ] && ! $remove; then echo "error: a demo is running already. Let it end first, or delete it: scripts/demo.sh --remove" >&2; exit 1; fi
+remove_demo
+if $remove; then echo "There is no demo now. Its encrypted disk stays, empty, for the next one; scripts/docker-reset.sh --demo deletes that too."; exit 0; fi
+new_demo_settings # its ports could have been taken since
+bash scripts/docker-up.sh --no-links "${up[@]}"
 use_my_ids
 echo "Building the demo..."
 docker build -q --target demo -t rekey/demo:latest . >/dev/null
 bash scripts/sbom.sh rekey/demo:latest || true
-if [ -n "${REKEY_DIR:-}" ]; then cd "$REKEY_DIR"; fi
 
 if $desktop; then
   if [ -n "$(docker compose ps -q --status running desktop)" ]; then echo "The desktop viewer is open already."
   else
     echo "Building and opening the desktop viewer..."
-    bash "$source/scripts/desktop-wsl.sh" < /dev/null || echo "The desktop viewer didn't open; the reason is above. The web viewer shows the same." >&2
+    bash "$source/scripts/desktop-wsl.sh" --demo < /dev/null || echo "The desktop viewer didn't open; the reason is above. The web viewer shows the same." >&2
   fi
 fi
 echo
-docker compose exec -T intake get-viewer < /dev/null || true
+show_viewers || true
 echo
 tty=(); [ -t 0 ] || tty=(-T)
 diagram="$source/demo-diagram.md"; drawn="$(mktemp)"; drawing=
-# Nothing of the demo stays in Docker but its findings. The next one builds the image again from Docker's build cache.
+# The made-up servers go. The next one builds the image again from Docker's build cache.
 trap '[ -z "$drawing" ] || kill "$drawing" 2>/dev/null || true; rm -f "$drawn" "$drawn.new"; docker compose rm -fsv demo-1 demo-2 demo-3 >/dev/null 2>&1 || true; docker image rm rekey/demo:latest >/dev/null 2>&1 || true' EXIT
 export DEMO_SERVERS=1
 
@@ -91,9 +98,14 @@ fi
 docker compose run --rm ${tty[@]+"${tty[@]}"} demo ${args[@]+"${args[@]}"}
 echo
 if [ -s "$drawn" ]; then echo "A diagram of all containers, with the demo's servers, was added to $diagram."; echo; fi
-echo "The demo's servers and its image are deleted. Its findings stay in the viewers, and the next demo adds to them. To delete ALL data of this deployment (findings, keys and"
-echo "logs, with everything that still runs), so that the next start has an empty database:"
-if [ -n "${REKEY_DIR:-}" ]; then echo "  REKEY_DIR=$REKEY_DIR $source/scripts/docker-reset.sh"; else echo "  cd $source && docker compose down -v"; fi
+echo "The demo's servers and its image are deleted. The rest of the demo's system still runs, so you can look at what it found. It is apart from your own Rekey, whose data it can't see."
+echo
+echo "To close it, in $source:"
+echo "  scripts/docker-down.sh --demo      stops the demo only. Your own Rekey keeps running, and what the demo found stays; scripts/docker-up.sh --demo starts it again"
+echo "  scripts/docker-down.sh --demo -v   the same, and deletes what the demo found. The next demo does that too, so it always starts empty"
+echo "  scripts/docker-down.sh             stops BOTH, the demo and your own Rekey, if that runs. The data of both stays; scripts/docker-up.sh starts yours again"
+echo "  scripts/docker-down.sh -v          stops BOTH AND DELETES THE DATA OF BOTH, for good: also your own keys, findings and logs"
+echo "Plain 'docker compose down' is only about your own Rekey: it leaves the demo running."
 echo
 echo "Look around in what it found:"
-docker compose exec -T intake get-viewer < /dev/null || echo "The links can't be shown; the reason is above." >&2 # asked again: the link to the web viewer from the start may be used up
+show_viewers || echo "The links can't be shown; the reason is above." >&2 # asked again: the link to the web viewer from the start may be used up
