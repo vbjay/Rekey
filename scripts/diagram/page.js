@@ -1,4 +1,4 @@
-// The interactive map that docker-mermaid.py --html writes. Every name goes in as text (textContent, or drawn by Cytoscape), never as HTML.
+// The interactive map that docker-diagram.py --html writes. Every name goes in as text (textContent, or drawn by Cytoscape), never as HTML.
 'use strict';
 (() => {
   const data = JSON.parse(document.getElementById('data').textContent);

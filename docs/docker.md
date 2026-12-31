@@ -297,19 +297,19 @@ Not drawn: `seq-key`, `open-keys`, and which keys each part reads: see [Who can 
 The diagram above is drawn by hand and explains the parts. This one is made from the containers that run at that moment, with their images, ports, addresses, networks and volumes, and how big those images and volumes are:
 
 ```sh
-python3 scripts/docker-mermaid.py                         # this deployment
-python3 scripts/docker-mermaid.py api                     # only one container; several names work too
-python3 scripts/docker-mermaid.py --no-volumes            # without the volumes
-python3 scripts/docker-mermaid.py --direction LR          # from left to right instead of top to bottom (TD)
-python3 scripts/docker-mermaid.py --all                   # everything that runs in Docker on this computer, and the images that nothing uses or is built on
-python3 scripts/docker-mermaid.py --no-images             # without the images; --no-sizes leaves out only the sizes
-python3 scripts/docker-mermaid.py > now.md                # in a file, for a Markdown preview
+python3 scripts/docker-diagram.py                         # this deployment
+python3 scripts/docker-diagram.py api                     # only one container; several names work too
+python3 scripts/docker-diagram.py --no-volumes            # without the volumes
+python3 scripts/docker-diagram.py --direction LR          # from left to right instead of top to bottom (TD)
+python3 scripts/docker-diagram.py --all                   # everything that runs in Docker on this computer, and the images that nothing uses or is built on
+python3 scripts/docker-diagram.py --no-images             # without the images; --no-sizes leaves out only the sizes
+python3 scripts/docker-diagram.py > now.md                # in a file, for a Markdown preview
 ```
 
 **A page to click through** has the same, for when the drawing gets too full:
 
 ```sh
-python3 scripts/docker-mermaid.py --html                  # writes docker-map.html in the source folder; open it in a browser
+python3 scripts/docker-diagram.py --html                  # writes docker-map.html in the source folder; open it in a browser
 ```
 
 * Click a container to see only what belongs to it: networks and addresses, who it calls, the keys it can open, volumes, image and limits. The panel beside the map says it in words. Clicking a key shows which containers can open it, and a network who is in it.

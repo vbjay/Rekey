@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Writes an SBOM (list of every package inside, as CycloneDX JSON) of each Docker image to the sbom folder: Rekey's own, and the ones it uses.
 # docker-up.sh, desktop-wsl.sh and demo.sh do this for the images they use. An image that has its SBOM already is skipped.
-# And of the interactive diagram (docker-mermaid.py --html), which has one library in it.
+# And of the interactive diagram (docker-diagram.py --html), which has one library in it.
 # sbom/images.log keeps which version (digest) of each image from others was used from when.
 # Usage: scripts/sbom.sh              every image of Rekey that is on this computer
 #        scripts/sbom.sh <image>...   only these

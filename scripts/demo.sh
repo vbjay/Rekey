@@ -65,7 +65,7 @@ draw() {
     tries=$((tries + 1)); [ "$tries" -lt 150 ] || return 1
     sleep 2
   done
-  python3 "$source/scripts/docker-mermaid.py" --project "$project" > "$drawn.new" && {
+  python3 "$source/scripts/docker-diagram.py" --project "$project" > "$drawn.new" && {
     echo "## Rekey demo, $(date '+%Y-%m-%d %H:%M')"
     echo
     echo "What ran in Docker during \`scripts/demo.sh${given:+ $given}\`: Rekey itself, and three made-up servers with made-up credentials."
