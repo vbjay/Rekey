@@ -281,6 +281,10 @@ public class DesktopViewerTests
         await window.ShowSideAsync("Allowed hosts");
         await Wait();
         await Shot("desktop-allowed.png");
+        // No label is cut off in the narrow panel.
+        var labels = window.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.HorizontalAlignment == Avalonia.Layout.HorizontalAlignment.Stretch && b.Content is string).SelectMany(b => b.GetVisualDescendants().OfType<TextBlock>()).ToList();
+        Assert.Contains(labels, t => t.Text == "Add those that already reported");
+        Assert.All(labels, t => Assert.True(t.TextLayout.WidthIncludingTrailingWhitespace <= t.Bounds.Width + 1 && t.TextWrapping == Avalonia.Media.TextWrapping.Wrap, $"cut off: {t.Text}"));
         Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), t => t.Text?.Contains("Waiting for app07, sql01.corp.test.") == true);
 
         await window.SelectCredentialAsync(linked.Id);

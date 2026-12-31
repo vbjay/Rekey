@@ -946,7 +946,14 @@ public sealed class MainWindow : Window
         };
     }
 
-    private static Button Wide(Button b) { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.HorizontalContentAlignment = HorizontalAlignment.Center; return b; }
+    /// <summary>As wide as its card. In a narrow panel its text takes more lines.</summary>
+    private static Button Wide(Button b)
+    {
+        b.HorizontalAlignment = HorizontalAlignment.Stretch;
+        b.HorizontalContentAlignment = HorizontalAlignment.Center;
+        b.ContentTemplate = new FuncDataTemplate<string>((text, _) => new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center });
+        return b;
+    }
 
     private static StackPanel TwoLines(string text, string small) => new()
     {
