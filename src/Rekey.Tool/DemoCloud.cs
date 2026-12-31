@@ -54,6 +54,20 @@ internal sealed record DemoCloud(string? Vault, string? Region, IReadOnlyList<st
             .Replace("[stripe]", AwsSecrets.Count > 0 ? "STRIPE_KEY=" + Aws(AwsSecrets[^1]) : "SSM_PARAMETER_NAME=" + StripeKey);
     }
 
+    /// <summary>
+    /// Settings that go by the names of the secrets in the person's own vaults: Demo3:ID for Demo3--ID in Key Vault. They are what a person links to the vault. Empty for made-up vaults:
+    /// there is no list to link from. Each is a connection string, because that is found under any name. The passwords are made up, and have nothing to do with what is in the vault.
+    /// </summary>
+    public IReadOnlyList<string> Settings =>
+    [
+        .. (Vault is null ? [] : AzureSecrets.Count > 0 ? AzureSecrets : [SigningKey, MailPassword]).Select(n => n.Replace("--", ":")),
+        .. (Region is null ? [] : AwsSecrets.Count > 0 ? AwsSecrets : [OrdersDb, StripeKey]).Select(n => n.Trim('/').Replace('/', ':')),
+    ];
+
+    /// <summary>The file with the <see cref="Settings"/>.</summary>
+    public string SettingsFile => "{\n" + string.Join(",\n", Settings.Distinct(StringComparer.OrdinalIgnoreCase).Select((n, i) =>
+        $"  \"{n}\": \"Server=sql0{i + 3}.example.test;Database=Vault{i + 1};User Id=vault_app{i + 1};Password=Demo-Vault-{i + 1}7!;\"")) + "\n}";
+
     /// <summary>The ones that exist, which the demo's files name.</summary>
     public string Existing => string.Join('\n', new[] { AzureSecrets.Count > 0 ? $"  Azure, in {Vault}: {string.Join(", ", AzureSecrets)}" : null, AwsSecrets.Count > 0 ? $"  AWS, in {Region}: {string.Join(", ", AwsSecrets)}" : null }.OfType<string>());
 

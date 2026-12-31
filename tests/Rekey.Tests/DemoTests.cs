@@ -1,4 +1,5 @@
 using Rekey.Core.Gathering;
+using Rekey.Core.Vaults;
 using Rekey.Store;
 using Rekey.Tool;
 
@@ -240,6 +241,32 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         Assert.True(DemoCloud.From("", null).IsMadeUp);
         Assert.Throws<ArgumentException>(() => DemoCloud.From("a;rm", null));
         Assert.Throws<ArgumentException>(() => DemoCloud.From(null, "x y"));
+    }
+
+    /// <summary>Settings in a file, for a person to link to the secrets of the same names. The demo's scripts leave them.</summary>
+    [Fact]
+    public async Task Settings_with_the_names_of_the_secrets_can_be_linked()
+    {
+        using var dir = new TempDir();
+        using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
+        var cloud = DemoCloud.From("mine", "eu-north-1", "Shop3--ID,Shop3--Name", "db/x,/p/y");
+        store.Ingest((await new ConfigScanner(WithPlugins()).ScanAsync(new ScanOptions { Roots = [DemoFiles.Write(dir.Path, cloud).Samples], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off, MachineNameOverride = Demo.Compromised })));
+        VaultSecret Listed(string service, string where, string name) => Assert.Single(store.VaultSecrets(service, where, [new(name, null, null)]));
+        foreach (var (service, where, name, setting) in new[] { (VaultServices.AzureKeyVault, "mine", "Shop3--ID", "Shop3:ID"), (VaultServices.AzureKeyVault, "mine", "Shop3--Name", "Shop3:Name"),
+            (VaultServices.SecretsManager, "eu-north-1", "db/x", "db:x"), (VaultServices.ParameterStore, "eu-north-1", "/p/y", "p:y") })
+        {
+            Assert.Contains(setting, cloud.Settings);
+            var before = Listed(service, where, name);
+            Assert.Single(before.Known); // the reference in the other file
+            var match = Assert.Single(before.Maybe);
+            Assert.Contains(store.FindingsFor(match.Id), f => f.Name == setting);
+            Assert.DoesNotContain(match.Id, Demo.ToRotate(store));
+            store.SaveVault(match.Id, new(service, where, name), new(name, "v1", DateTimeOffset.UtcNow.AddDays(-9)));
+            Assert.Equal((2, 0), (Listed(service, where, name).Known.Count, Listed(service, where, name).Maybe.Count));
+        }
+        // There is nothing to link to in a made-up vault.
+        Assert.Empty(DemoCloud.MadeUp.Settings);
+        Assert.False(File.Exists(Path.Combine(DemoFiles.Write(dir.File("other")).Samples, DemoFiles.ToLink)));
     }
 
     /// <summary>Names from the settings: the first two are used, and nothing suggests to overwrite them.</summary>

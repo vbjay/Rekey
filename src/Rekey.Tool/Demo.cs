@@ -55,7 +55,7 @@ internal static class Demo
                     if (!await AskAsync("Go on, now that they are there? Without them a lookup says that they aren't in the vault.", yes, ct)) return 0;
                 }
             }
-            Output.Table(["ANALYZER", "FILE", "ON", "WHAT IT SHOWS"], DemoFiles.OnFarm.Concat(DemoFiles.ForPlugins).OrderBy(f => f.Analyzer, StringComparer.Ordinal).Select(f => (f, On: string.Join(", ", FarmHosts)))
+            Output.Table(["ANALYZER", "FILE", "ON", "WHAT IT SHOWS"], DemoFiles.OnFarm.Concat(DemoFiles.ForPlugins).Concat(DemoFiles.ForVaults(cloud)).OrderBy(f => f.Analyzer, StringComparer.Ordinal).Select(f => (f, On: string.Join(", ", FarmHosts)))
                 .Concat(DemoFiles.OnAlone.Select(f => (f, On: Alone))).Select(x => (IReadOnlyList<string?>)[x.f.Analyzer, x.f.File, x.On, x.f.Shows]));
 
             Console.WriteLine("\n2. A gatherer for them.");
@@ -108,6 +108,8 @@ internal static class Demo
             if (cloud.Commands(change: true) is { Length: > 0 } change) Console.WriteLine(change);
             Console.WriteLine("\nPress 'Check all again' to see them rotated.");
         }
+        if (!cloud.IsMadeUp)
+            Console.WriteLine($"\nThese settings in {DemoFiles.ToLink} go by the names of secrets in your vaults: {string.Join(", ", cloud.Settings)}. To link them, press 'Get list' on the panel, and 'Link' beside each name.");
         Console.WriteLine($"""
 
             Done. The viewers show it all under the hosts {string.Join(", ", Hosts)}, and the web farm '{Farm}'.
@@ -140,9 +142,11 @@ internal static class Demo
         List<(DemoHost Host, string File)> scripts = [];
         using (var store = Setup.OpenStore(d))
         {
-            before = Rows(store).Where(c => !InVault(c)).ToDictionary(c => c.Id, c => c.Status);
+            before = Rows(store).Where(c => !InVault(c) && !ToLink(store, c)).ToDictionary(c => c.Id, c => c.Status);
             if (Rows(store).Count(c => InVault(c) && c.Status == CredentialStatus.NeedsRotation) is > 0 and var vaults)
                 Console.WriteLine($"\n{vaults} of them are names of secrets in vaults. Those would be changed in the vault, so the demo leaves them.{(DemoCloud.FromEnvironment().IsMadeUp ? " These vaults don't exist." : " How to try that is at the end.")}");
+            if (Rows(store).Count(c => ToLink(store, c)) is > 0 and var links)
+                Console.WriteLine($"\n{links} of them are the settings in {DemoFiles.ToLink}, which go by the names of secrets in your vaults. The demo leaves those too, for you to link.");
             var plan = store.PlanRemediation(ToRotate(store), wholeGroup: false);
             Console.WriteLine($"\n6. A script for each host that needs one. {plan.Manual.Count} places are left for a person: no script can change a private key or an archive. The scripts say what to do there.");
             foreach (var script in store.MakeRemediation(Entries(plan)))
@@ -188,9 +192,11 @@ internal static class Demo
         foreach (var w in store.WithinReach()) Console.WriteLine($"⚠ {w.Host} is within reach: {string.Join("; ", w.Ways)}.");
     }
 
-    internal static List<long> ToRotate(CredentialStore store) => [.. Rows(store).Where(c => c.Status == CredentialStatus.NeedsRotation && !InVault(c)).Select(c => c.Id)];
+    internal static List<long> ToRotate(CredentialStore store) => [.. Rows(store).Where(c => c.Status == CredentialStatus.NeedsRotation && !InVault(c) && !ToLink(store, c)).Select(c => c.Id)];
 
     private static bool InVault(CredentialRow c) => c.Kind == nameof(Core.Models.CredentialKind.VaultReference);
+
+    private static bool ToLink(CredentialStore store, CredentialRow c) => store.FindingsFor(c.Id) is { Count: > 0 } found && found.All(f => f.FilePath.EndsWith("/" + DemoFiles.ToLink, StringComparison.Ordinal));
 
     private static List<CredentialRow> Rows(CredentialStore store) => [.. Hosts.SelectMany(h => store.ListCredentials(new() { Host = h })).DistinctBy(c => c.Id).OrderBy(c => c.Id)];
 
