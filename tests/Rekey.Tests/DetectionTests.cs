@@ -94,7 +94,7 @@ public class DetectionTests
     [Fact]
     public void Reads_what_the_drivers_connection_string_builders_write()
     {
-        foreach (var password in RemediationTests.Difficult.Where(p => !p.StartsWith("${", StringComparison.Ordinal)))
+        foreach (var password in RemediationDifficultTests.Difficult.Where(p => !p.StartsWith("${", StringComparison.Ordinal)))
         {
             var sql = ConnectionStringParser.Parse(new Microsoft.Data.SqlClient.SqlConnectionStringBuilder { DataSource = "tcp:sql1,1444", UserID = "app", Password = password, InitialCatalog = "d" }.ConnectionString)!;
             Assert.Equal((password, "app", "tcp:sql1,1444", "d", "sqlserver"), (sql.Password, sql.UserName, sql.Server, sql.Database, sql.Service));

@@ -86,7 +86,7 @@ public class BundleTimestampTests
         using var db = new TestDb(StoreProvider.Sqlite);
         using var s = db.Open();
         s.AddAllowedHosts(["A"]);
-        var pair = BundleKeys.Generate(null);
+        var pair = TestKeys.Pair;
         using var pub = BundleKeys.LoadPublic(pair.PublicKeyPem);
         Intake New(params string[] trusted) => new(s, () => BundleKeys.LoadPrivate(pair.PrivateKeyPem, null), () => [new UploadToken { Name = "a", Sha256 = UploadToken.Hash("t") }], trusted, receiptKey: KeyPairFixture.ReceiptKey);
         var intake = New(clock.CertificateSha256);
@@ -182,7 +182,7 @@ public class BundleTimestampTests
     {
         await using var clock = await TimeServer.StartAsync();
         using var dir = new TempDir();
-        var pair = BundleKeys.Generate(null);
+        var pair = TestKeys.Pair;
         using var pub = BundleKeys.LoadPublic(pair.PublicKeyPem);
         var config = new GathererConfig { PublicKeyPem = pair.PublicKeyPem, KeyId = BundleKeys.KeyId(pub), TimestampUrl = clock.Url };
         File.WriteAllText(dir.File("with.json"), config.ToJson());
@@ -212,7 +212,7 @@ public class BundleTimestampTests
         await using var clock = await TimeServer.StartAsync();
         using var dir = new TempDir();
         var options = new Setup.Options(dir.Path, StoreProvider.Sqlite, null, ["localhost"], 8443, "local", [], false);
-        Setup.Run(options);
+        TestSetup.Make(options);
         var d = new Deployment(dir.Path);
         await Assert.ThrowsAsync<ArgumentException>(() => Setup.Timestamp(dir.Path, clock.Url, new string('0', 64), false, default));
         Assert.Null(IntakeConfig.Load(d.IntakeConfig).TimestampUrl);
@@ -220,7 +220,7 @@ public class BundleTimestampTests
         await Assert.ThrowsAsync<ArgumentException>(() => Setup.Timestamp(dir.Path, "ftp://127.0.0.1/", null, false, default));
 
         Assert.Equal(0, await Setup.Timestamp(dir.Path, clock.Url, clock.CertificateSha256.ToUpperInvariant(), false, default));
-        Setup.Run(options);
+        TestSetup.Make(options);
         var cfg = IntakeConfig.Load(d.IntakeConfig);
         Assert.Equal((clock.Url, clock.CertificateSha256), (cfg.TimestampUrl, Assert.Single(cfg.TimestampCertificates)));
         Setup.GathererConfigCommand(dir.Path, "a", null, null, offline: false);

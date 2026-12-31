@@ -155,7 +155,7 @@ public class SetupScriptTests
     {
         using var dir = new TempDir();
         var d = new Deployment(dir.Path);
-        Setup.Run(new Setup.Options(dir.Path, StoreProvider.Sqlite, null, ["10.1.2.3"], 18443, "local", [], false));
+        TestSetup.Make(new Setup.Options(dir.Path, StoreProvider.Sqlite, null, ["10.1.2.3"], 18443, "local", [], false));
         var (provider, target, key) = IntakeConfigHost.Resolve(d.IntakeConfig);
         CredentialStore.Open(provider, target, key).Dispose();
         Setup.AllowHosts(dir.Path, ["web01"], []);

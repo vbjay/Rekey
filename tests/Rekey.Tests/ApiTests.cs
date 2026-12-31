@@ -98,6 +98,86 @@ internal sealed class FakeGatherers : IGatherers
     public string? FileFor(string name, string? runtime) => name == "x" ? File : null;
 }
 
+/// <summary>What viewers change, in projects and their files.</summary>
+public class ApiProjectTests
+{
+    [Fact]
+    public async Task Each_window_has_its_own_undo_and_errors_keep_their_kind()
+    {
+        await using var api = await TestApi.StartAsync();
+        var config = api.Config();
+        var (a, b) = (api.Viewer(config), api.Viewer(config));
+        await a.SummaryAsync(); await b.SummaryAsync();
+        var ids = (await a.CredentialsAsync()).Where(c => c.GroupId is null).Take(2).Select(c => c.Id).ToList();
+        await a.LinkAsync(ids, null);
+        Assert.NotNull(a.NextUndo);
+        await b.SummaryAsync();
+        Assert.Null(b.NextUndo);
+        Assert.Null(await b.UndoLinkingAsync());
+        Assert.NotNull(await a.UndoLinkingAsync());
+        Assert.Null(a.NextUndo);
+        Assert.All((await b.CredentialsAsync()).Where(c => ids.Contains(c.Id)), c => Assert.Null(c.GroupId));
+
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => a.DetailAsync(-1));
+        await Assert.ThrowsAsync<ArgumentException>(() => a.MergeGroupsAsync([1]));
+    }
+
+    /// <summary>The credential numbers of one project mean other credentials in the next.</summary>
+    [Fact]
+    public async Task A_change_never_lands_in_another_project_not_even_after_a_restart()
+    {
+        await using var api = await TestApi.StartAsync();
+        var (a, b) = (api.Viewer(), api.Viewer());
+        await a.SummaryAsync(); await b.SummaryAsync();
+        var id = (await a.CredentialsAsync())[0].Id;
+        await api.RestartAsync();
+        await a.SetStatusAsync([id], CredentialStatus.Rotated, null, false); // the same project: goes on
+
+        await b.NewProjectAsync("next", new ProjectOptions { SaveCurrent = true });
+        Assert.Equal((0, 1), (a.Generation, b.Generation));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => a.RenameProjectAsync("wrong one"));
+        await api.RestartAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => a.RenameProjectAsync("wrong one"));
+        await a.SummaryAsync();
+        Assert.Equal(1, a.Generation);
+        await a.RenameProjectAsync("right one");
+        Assert.Equal("right one", (await b.SummaryAsync()).Project);
+    }
+
+    [Fact]
+    public async Task Project_files_go_both_ways_and_no_other_file_can_be_asked_for()
+    {
+        await using var api = await TestApi.StartAsync();
+        var viewer = api.Viewer();
+        var before = await viewer.SummaryAsync();
+        var path = await viewer.ExportProjectAsync("a-long-enough-password", "a-long-enough-password");
+        var copy = new MemoryStream();
+        await using (var file = await viewer.OpenProjectFileAsync(Path.GetFileName(path))) await file.CopyToAsync(copy);
+        Assert.Equal(await File.ReadAllBytesAsync(path), copy.ToArray());
+
+        await viewer.NewProjectAsync(null, new ProjectOptions { SaveCurrent = false }, CredentialStore.DiscardWord);
+        Assert.Equal(0, (await viewer.SummaryAsync()).Credentials);
+        copy.Position = 0;
+        var name = await viewer.AddProjectFileAsync(@"..\..\my & project.credproj", copy);
+        Assert.Equal("my - project.credproj", name);
+        Assert.True(File.Exists(Path.Combine(viewer.ProjectsFolder, name)));
+        await viewer.ImportProjectAsync(name, "a-long-enough-password", new ProjectOptions { SaveCurrent = false }, CredentialStore.DiscardWord);
+        Assert.Equal(before.Credentials, (await viewer.SummaryAsync()).Credentials);
+
+        foreach (var other in new[] { "../api.db", api.Dir.File("api.db"), "api.db", "" })
+        {
+            await Assert.ThrowsAsync<KeyNotFoundException>(() => viewer.OpenProjectFileAsync(other));
+            await Assert.ThrowsAsync<KeyNotFoundException>(() => viewer.ImportProjectAsync(other, null, new ProjectOptions { SaveCurrent = false }, CredentialStore.DiscardWord));
+        }
+        api.Gatherers.File = api.Dir.File("program");
+        await File.WriteAllTextAsync(api.Gatherers.File, "program");
+        await using (var g = await viewer.OpenGathererAsync("x", null)) Assert.True(g.ReadByte() >= 0);
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => viewer.OpenGathererAsync("y", null));
+    }
+
+    /// <summary>'api help': a browser gets in only by its link, and a call only with a token of its own.</summary>
+}
+
 public class ApiTests
 {
     [Fact]
@@ -283,81 +363,6 @@ public class ApiTests
         Assert.DoesNotContain(api.Log.Lines, l => l.Contains("fake-new-value-123", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task Each_window_has_its_own_undo_and_errors_keep_their_kind()
-    {
-        await using var api = await TestApi.StartAsync();
-        var config = api.Config();
-        var (a, b) = (api.Viewer(config), api.Viewer(config));
-        await a.SummaryAsync(); await b.SummaryAsync();
-        var ids = (await a.CredentialsAsync()).Where(c => c.GroupId is null).Take(2).Select(c => c.Id).ToList();
-        await a.LinkAsync(ids, null);
-        Assert.NotNull(a.NextUndo);
-        await b.SummaryAsync();
-        Assert.Null(b.NextUndo);
-        Assert.Null(await b.UndoLinkingAsync());
-        Assert.NotNull(await a.UndoLinkingAsync());
-        Assert.Null(a.NextUndo);
-        Assert.All((await b.CredentialsAsync()).Where(c => ids.Contains(c.Id)), c => Assert.Null(c.GroupId));
-
-        await Assert.ThrowsAsync<KeyNotFoundException>(() => a.DetailAsync(-1));
-        await Assert.ThrowsAsync<ArgumentException>(() => a.MergeGroupsAsync([1]));
-    }
-
-    /// <summary>The credential numbers of one project mean other credentials in the next.</summary>
-    [Fact]
-    public async Task A_change_never_lands_in_another_project_not_even_after_a_restart()
-    {
-        await using var api = await TestApi.StartAsync();
-        var (a, b) = (api.Viewer(), api.Viewer());
-        await a.SummaryAsync(); await b.SummaryAsync();
-        var id = (await a.CredentialsAsync())[0].Id;
-        await api.RestartAsync();
-        await a.SetStatusAsync([id], CredentialStatus.Rotated, null, false); // the same project: goes on
-
-        await b.NewProjectAsync("next", new ProjectOptions { SaveCurrent = true });
-        Assert.Equal((0, 1), (a.Generation, b.Generation));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => a.RenameProjectAsync("wrong one"));
-        await api.RestartAsync();
-        await Assert.ThrowsAsync<InvalidOperationException>(() => a.RenameProjectAsync("wrong one"));
-        await a.SummaryAsync();
-        Assert.Equal(1, a.Generation);
-        await a.RenameProjectAsync("right one");
-        Assert.Equal("right one", (await b.SummaryAsync()).Project);
-    }
-
-    [Fact]
-    public async Task Project_files_go_both_ways_and_no_other_file_can_be_asked_for()
-    {
-        await using var api = await TestApi.StartAsync();
-        var viewer = api.Viewer();
-        var before = await viewer.SummaryAsync();
-        var path = await viewer.ExportProjectAsync("a-long-enough-password", "a-long-enough-password");
-        var copy = new MemoryStream();
-        await using (var file = await viewer.OpenProjectFileAsync(Path.GetFileName(path))) await file.CopyToAsync(copy);
-        Assert.Equal(await File.ReadAllBytesAsync(path), copy.ToArray());
-
-        await viewer.NewProjectAsync(null, new ProjectOptions { SaveCurrent = false }, CredentialStore.DiscardWord);
-        Assert.Equal(0, (await viewer.SummaryAsync()).Credentials);
-        copy.Position = 0;
-        var name = await viewer.AddProjectFileAsync(@"..\..\my & project.credproj", copy);
-        Assert.Equal("my - project.credproj", name);
-        Assert.True(File.Exists(Path.Combine(viewer.ProjectsFolder, name)));
-        await viewer.ImportProjectAsync(name, "a-long-enough-password", new ProjectOptions { SaveCurrent = false }, CredentialStore.DiscardWord);
-        Assert.Equal(before.Credentials, (await viewer.SummaryAsync()).Credentials);
-
-        foreach (var other in new[] { "../api.db", api.Dir.File("api.db"), "api.db", "" })
-        {
-            await Assert.ThrowsAsync<KeyNotFoundException>(() => viewer.OpenProjectFileAsync(other));
-            await Assert.ThrowsAsync<KeyNotFoundException>(() => viewer.ImportProjectAsync(other, null, new ProjectOptions { SaveCurrent = false }, CredentialStore.DiscardWord));
-        }
-        api.Gatherers.File = api.Dir.File("program");
-        await File.WriteAllTextAsync(api.Gatherers.File, "program");
-        await using (var g = await viewer.OpenGathererAsync("x", null)) Assert.True(g.ReadByte() >= 0);
-        await Assert.ThrowsAsync<KeyNotFoundException>(() => viewer.OpenGathererAsync("y", null));
-    }
-
-    /// <summary>'api help': a browser gets in only by its link, and a call only with a token of its own.</summary>
     [Fact]
     public async Task The_help_page_passes_calls_on_but_never_lends_a_token()
     {

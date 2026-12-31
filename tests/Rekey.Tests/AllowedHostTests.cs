@@ -157,7 +157,7 @@ public class AllowedHostTests(MemoryIntakeFixture intake) : IClassFixture<Memory
         using var dir = new TempDir();
         using var store = db.Open();
         using var viewer = new FindingsViewer(store);
-        var pair = BundleKeys.Generate(null);
+        var pair = TestKeys.Pair;
         using var pub = BundleKeys.LoadPublic(pair.PublicKeyPem);
         var (answer, asked) = ("10.0.0.8", 0);
         Intake Open() => new(store, () => BundleKeys.LoadPrivate(pair.PrivateKeyPem, null), lookup: _ => { asked++; return [IPAddress.Parse(answer)]; }, receiptKey: KeyPairFixture.ReceiptKey);

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using Rekey.Core.Analyzers;
+using Rekey.Core.Bundles;
 using Rekey.Core.Models;
 using Rekey.Store;
 using Rekey.Tool;
@@ -72,11 +73,40 @@ internal sealed class TempDir : IDisposable
     }
 }
 
+/// <summary>One key pair for all tests that only use it: making an RSA key of 4096 bits takes seconds. Tests about keys, and those that need two, make their own.</summary>
+internal static class TestKeys
+{
+    private const string Password = "test-key-password-not-real";
+    private static readonly Lazy<BundleKeys.KeyPairPem> One = new(() => BundleKeys.Generate(null));
+    private static readonly Lazy<BundleKeys.KeyPairPem> Locked = new(() => BundleKeys.Generate(Password));
+
+    public static BundleKeys.KeyPairPem Pair => One.Value;
+
+    /// <summary>Before the first setup in a folder. Setup keeps keys that are there.</summary>
+    public static void PutIn(string dir)
+    {
+        var d = new Deployment(dir);
+        if (Directory.Exists(d.Keys) || Directory.Exists(d.Secrets)) return;
+        Directory.CreateDirectory(d.Keys);
+        Directory.CreateDirectory(d.Secrets);
+        File.WriteAllText(d.PublicKey, Locked.Value.PublicKeyPem);
+        File.WriteAllText(d.PrivateKey, Locked.Value.PrivateKeyPem);
+        File.WriteAllText(d.Secret("key_password"), Password);
+    }
+}
+
 /// <summary>What 'rekey setup' makes: SQLite, for this computer only.</summary>
 internal static class TestSetup
 {
+    /// <summary>Setup with the key pair of <see cref="TestKeys"/>.</summary>
+    public static int Make(Setup.Options options)
+    {
+        TestKeys.PutIn(options.Dir);
+        return Setup.Run(options);
+    }
+
     public static void Run(string dir, int port = 9000, string mode = "local", bool force = false, params string[] suffixes) =>
-        Setup.Run(new Setup.Options(dir, StoreProvider.Sqlite, null, ["localhost"], port, mode, suffixes, force));
+        Make(new Setup.Options(dir, StoreProvider.Sqlite, null, ["localhost"], port, mode, suffixes, force));
 
     public static int FreePort()
     {

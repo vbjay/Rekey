@@ -103,7 +103,8 @@ public class IntakeEndToEndTests
     {
         using var dir = new TempDir();
         var port = TestSetup.FreePort();
-        TestSetup.Run(dir.Path, port, suffixes: "corp.example.test");
+        // Not TestSetup: here setup makes its own keys.
+        Setup.Run(new Setup.Options(dir.Path, StoreProvider.Sqlite, null, ["localhost"], port, "local", ["corp.example.test"], false));
         Setup.GathererConfigCommand(dir.Path, "batch1", $"https://localhost:{port}", null, offline: false);
         var deploy = new Deployment(dir.Path);
         var config = GathererConfig.Load(Path.Combine(deploy.Gatherers, "batch1.json"));
@@ -132,7 +133,7 @@ public class IntakeEndToEndTests
         var badPin = await BundleUploader.UploadAsync(config with { ServerCertificateSha256 = new string('0', 64) }, bytes, "t", null, 1);
         Assert.False(badPin.Ok);
         Assert.Contains("certificate", badPin.Message);
-        using var other = BundleKeys.LoadPublic(BundleKeys.Generate(null).PublicKeyPem);
+        using var other = BundleKeys.LoadPublic(TestKeys.Pair.PublicKeyPem);
         Assert.Equal(422, (await BundleUploader.UploadAsync(config, BundleSerializer.Write(bundle with { BundleId = Guid.NewGuid() }, other), "t", null, 1)).StatusCode);
 
         // Uploads are about now, and the encrypted contents can't say something else than the header.

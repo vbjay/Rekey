@@ -57,7 +57,7 @@ public class DatabaseLoginTests
         var d = new Deployment(dir.Path);
         IntakeConfig Set(StoreProvider? provider = null)
         {
-            Setup.Run(SetupDefaults.Options(dir.Path, SetupDefaults.Before(d), provider, null, ["localhost"], null, "docker", [], false, null, _ => true));
+            TestSetup.Make(SetupDefaults.Options(dir.Path, SetupDefaults.Before(d), provider, null, ["localhost"], null, "docker", [], false, null, _ => true));
             return IntakeConfig.Load(d.IntakeConfig) with { Database = "file:" + d.Secret("db_connection") };
         }
         var folder = Path.Combine(d.Secrets, "postgres");

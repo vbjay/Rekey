@@ -11,96 +11,9 @@ using Rekey.Store;
 
 namespace Rekey.Tests;
 
-/// <summary>Runs the generated scripts on real files and reads the result with other parsers than the scripts' own.</summary>
-public class RemediationTests
+/// <summary>What the generated scripts do and say, on real files.</summary>
+public class RemediationTests : RemediationRun
 {
-    private static readonly string? Python = OperatingSystem.IsWindows() ? ToolFinder.Find("python.exe") : ToolFinder.Find("python3");
-
-    public static TheoryData<bool> Kinds()
-    {
-        var d = new TheoryData<bool>();
-        if (OperatingSystem.IsWindows() || ToolFinder.Find("pwsh") is not null) d.Add(false);
-        if (Python is not null) d.Add(true);
-        return d;
-    }
-
-    public static readonly string[] Difficult =
-    [
-        "quote\"inside1", "it's;\"both\"", "x&y<z>&amp;", @"back\slash\\n\u0041", "$env:X $(whoami) `tick`", "pass word", "=leading", "'single'", "\"double\"", "p''q\"\"r",
-        "\u00fcn\u00ef\u20ac\U0001F600", "%41+b@c:d/e#f?g", ",comma,|pipe^%PATH%!", "';DROP TABLE x;--", "ends\\", "2026-01-01T00:00:00", "@@PLAN@@", "\u2018smart\u2019\u201c",
-    ];
-
-    private const string Awkward = """
-        <?xml version="1.0"?>
-        <!-- <add name="Main" connectionString="Server=a;User Id=u;Password=old-Main-1" /> stays -->
-        <configuration>
-          <connectionStrings>
-            <add name='Main' connectionString='Server=a;User Id=u;Password=old-Main-1;App="x;Password=no"'/>
-            <add connectionString="Server=b;Uid=u2; PWD = &quot;old;Quoted&quot;&quot;2&quot; ;Database=d" name="Quo&quot;ted" />
-            <add name="Entity" providerName="System.Data.EntityClient" connectionString="metadata=res://*/A.csdl;provider=System.Data.SqlClient;provider connection string=&quot;data source=c;user id=u3;password=old-Entity-3;App=EF&quot;" />
-            <add name="EntityQuoted" connectionString="metadata=res://*/A.csdl;provider=System.Data.SqlClient;provider connection string='data source=c4;user id=u4;password=&quot;old;Entity4&quot;'" />
-            <add name="Storage" connectionString="DefaultEndpointsProtocol=https;AccountName=acc;AccountKey=b2xkLXN0b3JhZ2Uta2V5LW5vdC1yZWFs==;EndpointSuffix=core.windows.net" />
-          </connectionStrings>
-          <location path="a"><appSettings><add key="ServicePassword" value="old&amp;Service&#45;4" /></appSettings></location>
-          <location path="b"><appSettings><add value="another-one-5" key="ServicePassword"/></appSettings></location>
-          <appSettings>
-            <add key="$(calc)'; Remove-Item x; '# Password" value="old-Hostile-6" />
-            <add key="Same1Password" value="old-Same-7"/><add key="PageSize"   value="20" />
-            <!-- é -->
-          </appSettings>
-          <applicationSettings><My.Settings><setting name="ApiPassword" serializeAs="String"><value>old-Setting-8</value></setting></My.Settings></applicationSettings>
-          <system.net><mailSettings><smtp><network host="mail" userName="m"
-             password="old-Mail-9"/></smtp></mailSettings></system.net>
-        </configuration>
-        """;
-
-    private const string Json = """
-        {
-          // "Password": "old-Json-1"
-          "Smtp": { "Host": "h", "User": "u", "Password": "old-Json-1", "Ports": [ 1, 2, { "x": "]" } ], },
-          "Flat:Api:Password": "old\u002dFlat\"2",
-          "List": [ { "Password": "old-List-3" }, { "Password": "old-List-4" } ], /* } */
-          "Mongo": { "Url": "mongodb://app:old%21Mongo5@m1:27017,m2/db?x=1" },
-          "ConnectionStrings": { "Default": "Host=pg;Username=u;Password='old;Pg''6';Database=d" }
-        }
-        """;
-
-    private static async Task<GatherBundle> Scan(string dir) =>
-        await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [dir], ResolveDns = false, MachineNameOverride = Environment.MachineName });
-
-    /// <summary>The secret at a place, read without the scripts' or analyzers' own code for finding places.</summary>
-    private static List<string?> Read(RemediationEdit e)
-    {
-        var bytes = File.ReadAllBytes(e.File);
-        List<string> values = [];
-        if (e.Kind == "xml")
-        {
-            foreach (var x in XDocument.Load(new MemoryStream(bytes)).Descendants())
-            {
-                string Path(XElement? y) => y is null ? "" : string.Join('/', y.AncestorsAndSelf().Reverse().Select(a => a.Name.LocalName));
-                foreach (var a in x.Attributes()) if ($"{Path(x)}/@{a.Name.LocalName}" == e.Location) values.Add(a.Value);
-                if ($"{Path(x.Parent)}/add[@name='{(string?)x.Attribute("name")}']" == e.Location) values.Add((string)x.Attribute("connectionString")!);
-                if ($"{Path(x.Parent)}/add[@key='{(string?)x.Attribute("key")}']" == e.Location) values.Add((string)x.Attribute("value")!);
-                if ($"{Path(x.Parent)}/setting[@name='{(string?)x.Attribute("name")}']" == e.Location) values.Add(x.Element("value")!.Value);
-            }
-        }
-        else
-        {
-            using var r = new StreamReader(new MemoryStream(bytes), true);
-            using var doc = JsonDocument.Parse(r.ReadToEnd(), new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
-            void Walk(JsonElement j, string at)
-            {
-                if (j.ValueKind == JsonValueKind.Object) foreach (var p in j.EnumerateObject()) Walk(p.Value, $"{at}:{p.Name}");
-                else if (j.ValueKind == JsonValueKind.Array) { var i = 0; foreach (var x in j.EnumerateArray()) Walk(x, $"{at}:{i++}"); }
-                else if (at == ":" + e.Location) values.Add(j.GetString()!);
-            }
-            Walk(doc.RootElement, "");
-        }
-        return values.Select(v => UriCredentialParser.TryParse(v, out var u) ? u.Password
-            : e.Component is not null ? ConnectionStringParser.Parse(v)!.OtherSecrets.Single(s => s.Key.Equals(e.Component, StringComparison.OrdinalIgnoreCase)).Value
-            : e.Location.Contains("onnectionStrings", StringComparison.Ordinal) ? ConnectionStringParser.Parse(v)?.Password : v).ToList();
-    }
-
     [Fact]
     public async Task The_shell_script_ignores_python_files_in_the_folder_it_runs_from()
     {
@@ -123,215 +36,6 @@ public class RemediationTests
             Assert.DoesNotContain("stray file", output);
             Assert.Contains("--no-such-option", output);
         }
-    }
-
-    private Dictionary<string, string> _environment = [];
-
-    private bool _utf8Console;
-
-    private (int Code, string Output) Run(RemediationScript s, string dir, bool apply, bool shell, params string[] more)
-    {
-        var file = Path.Combine(dir, s.FileName);
-        Directory.CreateDirectory(dir);
-        File.WriteAllText(file, s.Content);
-        Assert.All(s.Content, c => Assert.True(c < 127));
-        ProcessStartInfo psi;
-        if (shell)
-        {
-            // The part that sh hands to Python.
-            var program = Regex.Match(s.Content, @"<<'REKEY_END'\n([\s\S]*)\nREKEY_END\n").Groups[1].Value;
-            File.WriteAllText(file + ".py", program);
-            psi = new(Python!) { ArgumentList = { "-I", file + ".py" }, Environment = { ["REKEY_SCRIPT"] = file, ["PYTHONIOENCODING"] = "utf-8" } };
-            if (apply) psi.ArgumentList.Add("--apply");
-        }
-        else
-        {
-            psi = new(OperatingSystem.IsWindows() ? "powershell.exe" : "pwsh") { ArgumentList = { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass" } };
-            if (_utf8Console) psi.ArgumentList.Add("-Command");
-            else psi.ArgumentList.Add("-File");
-            psi.ArgumentList.Add(_utf8Console ? $"[Console]::InputEncoding = [Text.Encoding]::UTF8; & '{file}' {(apply ? "-Apply" : "")}; exit $LASTEXITCODE" : file);
-            if (apply && !_utf8Console) psi.ArgumentList.Add("-Apply");
-        }
-        foreach (var m in more) psi.ArgumentList.Add(m);
-        foreach (var (k, v) in _environment) psi.Environment[k] = v;
-        psi.RedirectStandardOutput = psi.RedirectStandardError = psi.RedirectStandardInput = true;
-        psi.CreateNoWindow = true; // a console of its own: programs that share one also share its encoding
-        using var p = Process.Start(psi)!;
-        p.StandardInput.Close();
-        var (o, e) = (p.StandardOutput.ReadToEndAsync(), p.StandardError.ReadToEndAsync());
-        Assert.True(p.WaitForExit(120_000));
-        return (p.ExitCode, o.Result + e.Result);
-    }
-
-    [Theory]
-    [MemberData(nameof(Kinds))]
-    public async Task Scripts_set_the_algorithms_of_a_machine_key_with_its_new_keys(bool shell)
-    {
-        using var dir = new TempDir();
-        var site = Directory.CreateDirectory(dir.File("site")).FullName;
-        var file = Path.Combine(site, "web.config");
-        var (v, d) = (string.Concat(Enumerable.Repeat("A1", 64)), string.Concat(Enumerable.Repeat("B2", 24)));
-        // A template in a comment, with the same keys and an odd quote, stays as it is.
-        var template = $"<!-- a \" quote <system.web><machineKey validationKey=\"{v}\" decryptionKey=\"{d}\" validation=\"MD5\" /></system.web> -->";
-        var text = $"<configuration>\n  {template}\n  <system.web>\n    <machineKey decryptionKey='{d}'\n      validation=\"SHA1\" validationKey=\"{v}\" />\n    {template}\n  </system.web>\n</configuration>\n";
-        File.WriteAllText(file, text);
-        using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
-        store.WindowsScriptForTest = !shell;
-        store.Ingest(await Scan(site));
-        var plan = store.PlanRemediation([store.ListCredentials()[0].Id], true);
-        Assert.Equal(2, plan.Items.Count);
-        Assert.Contains(plan.Items, i => i.MachineKey!.Now.SequenceEqual(["SHA1"]));
-        var choice = new MachineKeyChoice("HMACSHA512", "AES-192", "Framework45");
-        var values = plan.Items.ToDictionary(i => i.MachineKey!.Validation, i => choice.NewKey(i.MachineKey!));
-        var script = Assert.Single(store.MakeRemediation([.. plan.Items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, values[i.MachineKey!.Validation]) { MachineKey = choice })]));
-
-        var dry = Run(script, dir.File("run"), apply: false, shell);
-        Assert.True(dry.Code == 0, dry.Output);
-        Assert.Contains("validation=\"SHA1\"", dry.Output);
-        Assert.Contains("validation=\"HMACSHA512\"", dry.Output);
-        Assert.DoesNotContain(v, dry.Output);
-        Assert.Equal(text, File.ReadAllText(file));
-
-        var real = Run(script, dir.File("run"), apply: true, shell);
-        Assert.True(real.Code == 0, real.Output);
-        var after = File.ReadAllText(file);
-        Assert.Equal(2, Regex.Count(after, Regex.Escape(template)));
-        var key = XDocument.Parse(after).Descendants("machineKey").Single();
-        Assert.Equal((values[true], values[false], "HMACSHA512", "AES", "Framework45"),
-            (key.Attribute("validationKey")!.Value, key.Attribute("decryptionKey")!.Value, key.Attribute("validation")!.Value, key.Attribute("decryption")!.Value, key.Attribute("compatibilityMode")!.Value));
-
-        Assert.Equal(0, Run(script, dir.File("run"), apply: true, shell).Code); // again: nothing left to do
-        Assert.Equal(after, File.ReadAllText(file));
-        File.WriteAllText(file, after.Replace("HMACSHA512", "SHA1")); // the keys are there already, the algorithm isn't
-        Assert.Equal(0, Run(script, dir.File("run"), apply: true, shell).Code);
-        Assert.Equal(after, File.ReadAllText(file));
-    }
-
-    // Every secret is old-something. A * says how a value with quotes and the like ends up there: written, or left to a person when quoting isn't certain.
-    private static readonly (string File, string Text)[] AnyFiles =
-    [
-        (".env", "DB_HOST=db1\nDB_USER=u\nDB_PASSWORD=old-Env-11\nAPI_PASSWORD='old-Env-12' # old\nREDIS_URL=redis://:old-Env-13@cache:6379/0\n"),
-        ("php.ini", "[mail]\nsmtp_password = \"old-Ini-21\"\n[db]\npassword = old-Ini-22\n[other]\npassword:old-Ini-23 ; keep this comment\n[api_password]\nold-Ini-24\n"),
-        ("deploy.yaml", "app:\n  password: old-Yaml-31\n  other:\n    apiPassword: 'old-Yaml-32'\n    dbPassword: \"old-Yaml-33\"\nservices:\n  db:\n    environment:\n      - POSTGRES_PASSWORD=old-Yaml-34\n"),
-        ("secret.yaml", "apiVersion: v1\nkind: Secret\ndata:\n  password: b2xkLUs4cy0zNQ==\n"),
-        ("tomcat-users.xml", "<tomcat-users>\n  <user username=\"a\"\n        password=\"old-Xml-41\" />\n</tomcat-users>\n"),
-        ("other.xml", "<x>\n  <setting password=\"old-Xml-42&amp;b\" />\n</x>\n"),
-        ("other.json", "{\n  \"service\": { \"password\": \"old-Json-51\" }\n}\n"),
-        ("run.sh", "#!/bin/sh\nmysqldump --user=b --password=old-Sh-61 --host=db1 blog\ncurl --user 'up:old-Sh-62' https://files.example.test/\nPASSWORD=\"old-Sh-63\"\n"),
-        ("run.ps1", "$password = 'old-Ps-71'\r\nnet use Z: \\\\files1\\share old-Ps-72 /user:CORP\\svc\r\n"),
-        ("run.bat", "sqlcmd -S sql1 -U sa -P old-Bat-81\r\n"),
-        ("logins.sql", "CREATE LOGIN r WITH PASSWORD = 'old-Sql-91';\n"),
-        ("wp-config.php", "<?php\ndefine('DB_USER', 'w');\ndefine('DB_PASSWORD', 'old-Php-01');\ndefine('DB_HOST', 'h');\n"),
-        (".netrc", "machine git.example.test\n  login d\n  password old-Net-02\n"),
-        (".docker/config.json", "{ \"auths\": {\n  \"registry.example.test\": {\n    \"auth\": \"Y2k6b2xkLURvY2stMDM=\"\n  } } }\n"),
-        ("notes.txt", "admin password: old-Note-04\n"),
-    ];
-
-    private static readonly (string Name, string Old)[] InBase64 = [("secret.yaml", "old-K8s-35"), (".docker/config.json", "ci:old-Dock-03")];
-
-    [Theory]
-    [MemberData(nameof(Kinds))]
-    public async Task Scripts_change_the_secret_in_any_text_file_and_nothing_else(bool shell)
-    {
-        using var dir = new TempDir();
-        var site = dir.File("site");
-        foreach (var (file, text) in AnyFiles)
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(site, file))!);
-            File.WriteAllText(Path.Combine(site, file), text);
-        }
-        using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
-        store.WindowsScriptForTest = !shell;
-        var first = await Scan(site);
-        store.Ingest(first);
-        var all = store.ListCredentials().ToList();
-        var plan = store.PlanRemediation([.. all.Select(c => c.Id)], false);
-        Assert.Empty(plan.Manual);
-        Assert.Equal(AnyFiles.Sum(f => Regex.Count(f.Text, "old-")) + InBase64.Length, plan.Edits.Count + 0);
-
-        // Lines added since the scan: the setting is found by its name.
-        var env = Path.Combine(site, ".env");
-        File.WriteAllText(env, "# new\n# lines\n" + File.ReadAllText(env));
-
-        var n = 0;
-        var values = plan.Items.ToDictionary(i => i.Key, i => $"n3w-Val_{n++}.x");
-        var script = Assert.Single(store.MakeRemediation([.. plan.Items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, values[i.Key]))]));
-        var before = Directory.GetFiles(site, "*", SearchOption.AllDirectories).ToDictionary(f => f, File.ReadAllText);
-        var dry = Run(script, dir.File("run"), apply: false, shell);
-        Assert.True(dry.Code == 0, dry.Output);
-        Assert.DoesNotContain("old-", dry.Output.Replace(dir.Path, ""));
-        Assert.All(before, f => Assert.Equal(f.Value, File.ReadAllText(f.Key)));
-        var real = Run(script, dir.File("run"), apply: true, shell);
-        Assert.True(real.Code == 0, real.Output);
-
-        // Put the old ones back in the result, and it is the file as it was.
-        var after = await Scan(site);
-        foreach (var e in plan.Edits)
-        {
-            var old = first.Findings.Single(f => f.FilePath == e.File && f.Location == e.Location).Value!;
-            var found = after.Findings.SingleOrDefault(f => f.FilePath == e.File && f.Location == e.Location);
-            Assert.True(values[e.Item] == found?.Value, $"{e.File} {e.Location}: {found?.Value}\n{File.ReadAllText(e.File)}");
-            string B(string s) => Convert.ToBase64String(Encoding.UTF8.GetBytes(s));
-            var now = File.ReadAllText(e.File);
-            var back = now.Replace(B("ci:" + values[e.Item]), B("ci:" + old)).Replace(B(values[e.Item]), B(old)).Replace(values[e.Item], old);
-            Assert.NotEqual(now, back);
-            File.WriteAllText(e.File, back);
-        }
-        Assert.All(before, f => Assert.Equal(f.Value, File.ReadAllText(f.Key)));
-    }
-
-    [Theory]
-    [MemberData(nameof(Kinds))]
-    public async Task A_value_that_needs_quoting_is_written_right_or_left_to_a_person(bool shell)
-    {
-        using var dir = new TempDir();
-        var site = dir.File("site");
-        string[] written = [];
-        foreach (var value in new[] { "it's", "a\"b", "x&y<z>", @"back\slash", "$HOME", "pass word", "%41+b@c:d/e#f?g", "a;b=c", "\u00fcn\u20ac", "12345", "true" })
-        {
-            foreach (var (file, text) in AnyFiles)
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(site, file))!);
-                File.WriteAllText(Path.Combine(site, file), text);
-            }
-            using var store = CredentialStore.Open(dir.File($"{Guid.NewGuid():N}.db"), TestDb.Key);
-            store.WindowsScriptForTest = !shell;
-            store.Ingest(await Scan(site));
-            var plan = store.PlanRemediation([.. store.ListCredentials().Select(c => c.Id)], false);
-            var script = Assert.Single(store.MakeRemediation([.. plan.Items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, value))]));
-            var (code, output) = Run(script, dir.File("run"), apply: true, shell);
-            Assert.True(!output.Contains("PROBLEM"), output + string.Join("\n", plan.Edits.Select(e => $"{e.File} {e.Location} {e.At}")));
-            foreach (var e in plan.Edits)
-            {
-                var text = File.ReadAllText(e.File);
-                var line = text.Split('\n');
-                var where = $"{value} in {Path.GetFileName(e.File)}, {e.Location}:\n{text}\n{output}";
-                var says = output.Contains($"BY HAND  {e.Label} :", StringComparison.Ordinal);
-                var now = (await Scan(Path.GetDirectoryName(e.File)!)).Findings.Where(f => f.FilePath == e.File && f.Location == e.Location).Select(f => f.Value).SingleOrDefault();
-                if (now?.StartsWith("old-", StringComparison.Ordinal) == true) Assert.True(says, where);
-                else written = [.. written, Path.GetFileName(e.File)];
-            }
-            // Read with the programs' own readers, where there are any here.
-            if (OperatingSystem.IsWindows()) continue;
-            static string Sh(string command)
-            {
-                using var p = Process.Start(new ProcessStartInfo("sh") { ArgumentList = { "-c", command }, RedirectStandardOutput = true })!;
-                var o = p.StandardOutput.ReadToEnd();
-                p.WaitForExit();
-                return o;
-            }
-            var run = File.ReadAllLines(Path.Combine(site, "run.sh"));
-            var password = Sh(run[3] + "\nprintf %s \"$PASSWORD\"");
-            Assert.True(password == value || password == "old-Sh-63", $"{value}: {password}");
-            var argument = Sh("mysqldump() { printf %s \"$2\"; }\n" + run[1]);
-            Assert.True(argument == "--password=" + value || argument == "--password=old-Sh-61", $"{value}: {argument}");
-            Assert.Equal("", string.Join("", XDocument.Load(Path.Combine(site, "tomcat-users.xml")).Descendants("user").Select(x => (string)x.Attribute("password")!)).Replace(value, ""));
-            using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(site, "other.json")));
-            Assert.Equal(value, json.RootElement.GetProperty("service").GetProperty("password").GetString());
-        }
-        // XML, JSON and YAML can hold anything, so those are never left to a person.
-        Assert.Equal(11, written.Count(f => f == "tomcat-users.xml"));
-        Assert.Equal(11, written.Count(f => f == "other.json"));
     }
 
     [Theory]
@@ -395,75 +99,6 @@ public class RemediationTests
     [InlineData("/etc/ssl/private/site.key", false)]
     [InlineData("/etc/ssl/universa", false)]
     public void An_SSH_key_is_told_by_its_name_or_folder(string path, bool isOne) => Assert.Equal(isOne ? SshKeys.UserStep : null, SshKeys.StepFor(path));
-
-    [Theory]
-    [MemberData(nameof(Kinds))]
-    public async Task Scripts_put_difficult_values_in_every_kind_of_place(bool shell)
-    {
-        using var dir = new TempDir();
-        var site = Directory.CreateDirectory(dir.File("site")).FullName;
-        File.WriteAllText(Path.Combine(site, "web.config"), Awkward.ReplaceLineEndings("\r\n"), new UTF8Encoding(true));
-        File.WriteAllText(Path.Combine(site, "appsettings.json"), Json.ReplaceLineEndings("\n"), new UTF8Encoding(false));
-        File.WriteAllText(Path.Combine(site, "appsettings.Utf16.json"), """{ "Wide": { "Password": "old-Wide-1" } }""", Encoding.Unicode);
-        File.WriteAllBytes(Path.Combine(site, "app.config"), Encoding.Latin1.GetBytes("""<?xml version="1.0" encoding="iso-8859-1"?><configuration><!-- é --><appSettings><add key="OldPassword" value="old-Latin-1"/></appSettings></configuration>"""));
-        using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
-        store.WindowsScriptForTest = !shell;
-        store.Ingest(await Scan(site));
-        var ids = store.ListCredentials().Select(c => c.Id).ToList();
-        var plan = store.PlanRemediation(ids, false);
-        Assert.True(plan.Edits.Count == 18, string.Join("\n", plan.Edits.Select(e => e.Location + " " + e.Component)));
-        Assert.Empty(plan.Manual);
-        var before = Directory.GetFiles(site).ToDictionary(f => f, File.ReadAllBytes);
-
-        for (var round = 0; round < Difficult.Length; round += 3)
-        {
-            var values = plan.Items.Select((i, n) => (i.Key, Value: Difficult[(n + round) % Difficult.Length] + n)).ToDictionary(x => x.Key, x => x.Value);
-            var script = Assert.Single(store.MakeRemediation(ids, false, values));
-            var run = dir.File($"run{round}");
-
-            // Without options it is a dry run: it touches nothing, and makes no backup.
-            var (code, output) = Run(script, run, false, shell);
-            Assert.True(code == 0, output);
-            Assert.Contains("18 value(s) would change, 0 problem(s)", output);
-            Assert.Contains("DRY RUN", output);
-            Assert.Contains("- Server=a;User Id=u;Password=<old secret>;App=", output);
-            Assert.Contains("+ Server=a;User Id=u;Password=<new secret", output);
-            Assert.Equal(18, Regex.Matches(output, @"^    \+ .*<new secret", RegexOptions.Multiline).Count);
-            Assert.DoesNotContain("old-Main-1", output);
-            Assert.All(before, b => Assert.Equal(b.Value, File.ReadAllBytes(b.Key)));
-            Assert.Empty(Directory.GetDirectories(run));
-            Assert.All(values.Values, v => Assert.DoesNotContain(v, output));
-            Assert.All(values.Values, v => Assert.DoesNotContain(v, script.Content));
-
-            (code, output) = Run(script, run, true, shell);
-            Assert.True(code == 0, output);
-            Assert.Contains("18 value(s) changed, 0 problem(s)", output);
-            foreach (var e in plan.Edits)
-            {
-                var found = Read(e);
-                Assert.True(found.Contains(values[e.Item]), $"{e.Location}: wanted {values[e.Item]}, found {string.Join(" | ", found)}");
-            }
-            // The backup holds the files as they were.
-            var backup = Assert.Single(Directory.GetDirectories(run));
-            Assert.Equal(before.Values.Select(Convert.ToHexString).Order(), Directory.GetFiles(backup, "0*").Select(f => Convert.ToHexString(File.ReadAllBytes(f))).Order());
-
-            // Everything around the values is untouched.
-            var web = File.ReadAllText(Path.Combine(site, "web.config"));
-            Assert.Contains("Password=old-Main-1\" /> stays -->", web);
-            Assert.Contains("App=\"x;Password=no\"'/>", web);
-            Assert.Contains("value=\"another-one-5\"", web); // same path in the file, but not the secret that was asked for
-            Assert.Contains("<add key=\"PageSize\"   value=\"20\" />\r\n    <!-- é -->", web);
-            Assert.Equal(0xEF, File.ReadAllBytes(Path.Combine(site, "web.config"))[0]);
-            Assert.Contains("// \"Password\": \"old-Json-1\"", File.ReadAllText(Path.Combine(site, "appsettings.json")));
-            Assert.Contains((byte)0xE9, File.ReadAllBytes(Path.Combine(site, "app.config")));
-
-            // Again changes nothing more.
-            (code, output) = Run(script, run, true, shell);
-            Assert.True(code == 0, output);
-            Assert.Contains("0 value(s) changed, 0 problem(s)", output);
-            foreach (var (f, b) in before) File.WriteAllBytes(f, b);
-        }
-    }
 
     [Theory]
     [MemberData(nameof(Kinds))]
@@ -682,6 +317,105 @@ public class RemediationTests
         Assert.Contains("It asks for the new values", script.Content);
         Assert.Throws<ArgumentException>(() => store.MakeRemediation([]));
         Assert.Throws<ArgumentException>(() => store.CheckRemediation([new([a], "A", "old-value-1")]));
+    }
+}
+
+/// <summary>Machine keys, and secrets in files of every kind.</summary>
+public class RemediationFileTests : RemediationRun
+{
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    public async Task Scripts_set_the_algorithms_of_a_machine_key_with_its_new_keys(bool shell)
+    {
+        using var dir = new TempDir();
+        var site = Directory.CreateDirectory(dir.File("site")).FullName;
+        var file = Path.Combine(site, "web.config");
+        var (v, d) = (string.Concat(Enumerable.Repeat("A1", 64)), string.Concat(Enumerable.Repeat("B2", 24)));
+        // A template in a comment, with the same keys and an odd quote, stays as it is.
+        var template = $"<!-- a \" quote <system.web><machineKey validationKey=\"{v}\" decryptionKey=\"{d}\" validation=\"MD5\" /></system.web> -->";
+        var text = $"<configuration>\n  {template}\n  <system.web>\n    <machineKey decryptionKey='{d}'\n      validation=\"SHA1\" validationKey=\"{v}\" />\n    {template}\n  </system.web>\n</configuration>\n";
+        File.WriteAllText(file, text);
+        using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
+        store.WindowsScriptForTest = !shell;
+        store.Ingest(await Scan(site));
+        var plan = store.PlanRemediation([store.ListCredentials()[0].Id], true);
+        Assert.Equal(2, plan.Items.Count);
+        Assert.Contains(plan.Items, i => i.MachineKey!.Now.SequenceEqual(["SHA1"]));
+        var choice = new MachineKeyChoice("HMACSHA512", "AES-192", "Framework45");
+        var values = plan.Items.ToDictionary(i => i.MachineKey!.Validation, i => choice.NewKey(i.MachineKey!));
+        var script = Assert.Single(store.MakeRemediation([.. plan.Items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, values[i.MachineKey!.Validation]) { MachineKey = choice })]));
+
+        var dry = Run(script, dir.File("run"), apply: false, shell);
+        Assert.True(dry.Code == 0, dry.Output);
+        Assert.Contains("validation=\"SHA1\"", dry.Output);
+        Assert.Contains("validation=\"HMACSHA512\"", dry.Output);
+        Assert.DoesNotContain(v, dry.Output);
+        Assert.Equal(text, File.ReadAllText(file));
+
+        var real = Run(script, dir.File("run"), apply: true, shell);
+        Assert.True(real.Code == 0, real.Output);
+        var after = File.ReadAllText(file);
+        Assert.Equal(2, Regex.Count(after, Regex.Escape(template)));
+        var key = XDocument.Parse(after).Descendants("machineKey").Single();
+        Assert.Equal((values[true], values[false], "HMACSHA512", "AES", "Framework45"),
+            (key.Attribute("validationKey")!.Value, key.Attribute("decryptionKey")!.Value, key.Attribute("validation")!.Value, key.Attribute("decryption")!.Value, key.Attribute("compatibilityMode")!.Value));
+
+        Assert.Equal(0, Run(script, dir.File("run"), apply: true, shell).Code); // again: nothing left to do
+        Assert.Equal(after, File.ReadAllText(file));
+        File.WriteAllText(file, after.Replace("HMACSHA512", "SHA1")); // the keys are there already, the algorithm isn't
+        Assert.Equal(0, Run(script, dir.File("run"), apply: true, shell).Code);
+        Assert.Equal(after, File.ReadAllText(file));
+    }
+
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    public async Task Scripts_change_the_secret_in_any_text_file_and_nothing_else(bool shell)
+    {
+        using var dir = new TempDir();
+        var site = dir.File("site");
+        foreach (var (file, text) in AnyFiles)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(site, file))!);
+            File.WriteAllText(Path.Combine(site, file), text);
+        }
+        using var store = CredentialStore.Open(dir.File("v.db"), TestDb.Key);
+        store.WindowsScriptForTest = !shell;
+        var first = await Scan(site);
+        store.Ingest(first);
+        var all = store.ListCredentials().ToList();
+        var plan = store.PlanRemediation([.. all.Select(c => c.Id)], false);
+        Assert.Empty(plan.Manual);
+        Assert.Equal(AnyFiles.Sum(f => Regex.Count(f.Text, "old-")) + InBase64.Length, plan.Edits.Count + 0);
+
+        // Lines added since the scan: the setting is found by its name.
+        var env = Path.Combine(site, ".env");
+        File.WriteAllText(env, "# new\n# lines\n" + File.ReadAllText(env));
+
+        var n = 0;
+        var values = plan.Items.ToDictionary(i => i.Key, i => $"n3w-Val_{n++}.x");
+        var script = Assert.Single(store.MakeRemediation([.. plan.Items.Select(i => new RemediationEntry(i.CredentialIds, i.Label, values[i.Key]))]));
+        var before = Directory.GetFiles(site, "*", SearchOption.AllDirectories).ToDictionary(f => f, File.ReadAllText);
+        var dry = Run(script, dir.File("run"), apply: false, shell);
+        Assert.True(dry.Code == 0, dry.Output);
+        Assert.DoesNotContain("old-", dry.Output.Replace(dir.Path, ""));
+        Assert.All(before, f => Assert.Equal(f.Value, File.ReadAllText(f.Key)));
+        var real = Run(script, dir.File("run"), apply: true, shell);
+        Assert.True(real.Code == 0, real.Output);
+
+        // Put the old ones back in the result, and it is the file as it was.
+        var after = await Scan(site);
+        foreach (var e in plan.Edits)
+        {
+            var old = first.Findings.Single(f => f.FilePath == e.File && f.Location == e.Location).Value!;
+            var found = after.Findings.SingleOrDefault(f => f.FilePath == e.File && f.Location == e.Location);
+            Assert.True(values[e.Item] == found?.Value, $"{e.File} {e.Location}: {found?.Value}\n{File.ReadAllText(e.File)}");
+            string B(string s) => Convert.ToBase64String(Encoding.UTF8.GetBytes(s));
+            var now = File.ReadAllText(e.File);
+            var back = now.Replace(B("ci:" + values[e.Item]), B("ci:" + old)).Replace(B(values[e.Item]), B(old)).Replace(values[e.Item], old);
+            Assert.NotEqual(now, back);
+            File.WriteAllText(e.File, back);
+        }
+        Assert.All(before, f => Assert.Equal(f.Value, File.ReadAllText(f.Key)));
     }
 }
 

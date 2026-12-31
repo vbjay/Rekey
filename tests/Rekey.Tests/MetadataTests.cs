@@ -32,7 +32,7 @@ public class MetadataTests
         Assert.False(string.IsNullOrEmpty(meta["system"]!["hostName"]!.GetValue<string>()));
         Assert.NotEmpty(meta["network"]!["interfaces"]!.AsArray());
 
-        var keys = BundleKeys.Generate(null);
+        var keys = TestKeys.Pair;
         using var pub = BundleKeys.LoadPublic(keys.PublicKeyPem);
         using var priv = BundleKeys.LoadPrivate(keys.PrivateKeyPem, null);
         var back = BundleSerializer.Read(BundleSerializer.Write(bundle, pub), priv);

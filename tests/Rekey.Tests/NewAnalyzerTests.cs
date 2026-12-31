@@ -370,7 +370,11 @@ public class NewAnalyzerTests
         Assert.True(Assert.Single(skipped).Binary);
         Assert.True(binary.BytesRead < bytes.Length + 70_000);
     }
+}
 
+/// <summary>Files are read in the encoding they have.</summary>
+public class EncodingTests
+{
     public static TheoryData<string, bool> Encodings()
     {
         var d = new TheoryData<string, bool>();
@@ -388,9 +392,9 @@ public class NewAnalyzerTests
         using var dir = new TempDir();
         const string password = "F\u00e4ke\u00df1";
         void Write(string file, string text) => File.WriteAllBytes(dir.File(file), [.. mark ? encoding.GetPreamble() : [], .. encoding.GetBytes(text)]);
-        // An accent in the last line only: the start of the file is plain ASCII, and the large one is read in pieces.
+        // An accent in the last line only: the start of the file is plain ASCII, and the large one, just over 10 MB, is read in pieces.
         Write("small.sql", $"CREATE LOGIN a WITH PASSWORD = '{password}';");
-        Write("large.sql", string.Concat(Enumerable.Repeat("SELECT 'some words here' FROM t;\n", 330_000)) + $"CREATE LOGIN b WITH PASSWORD = '{password}';");
+        Write("large.sql", string.Concat(Enumerable.Repeat("SELECT 'some words here' FROM t;\n", 330_000 / encoding.GetByteCount(" "))) + $"CREATE LOGIN b WITH PASSWORD = '{password}';");
         var b = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [dir.Path], ResolveDns = false });
         Assert.Equal(2, b.Findings.Count);
         Assert.All(b.Findings, f => Assert.Equal(password, f.Value));

@@ -8,13 +8,13 @@ using Rekey.Core.Models;
 
 namespace Rekey.Tests;
 
-/// <summary>Archives are searched like folders, and one made to exhaust the computer is stopped and reported.</summary>
-public class ArchiveTests
+/// <summary>Makes archives and scans them.</summary>
+public abstract class ArchiveRun
 {
-    private static readonly string Key = "ghp_" + "Ab3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dE3fG5";
-    private const string Config = "<configuration><appSettings file=\"/etc/hostname\"><add key=\"DbPassword\" value=\"FakePw-1\" /></appSettings></configuration>";
+    protected static readonly string Key = "ghp_" + "Ab3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dE3fG5";
+    protected const string Config = "<configuration><appSettings file=\"/etc/hostname\"><add key=\"DbPassword\" value=\"FakePw-1\" /></appSettings></configuration>";
 
-    private static byte[] Zip(params (string Name, byte[] Content)[] files)
+    protected static byte[] Zip(params (string Name, byte[] Content)[] files)
     {
         var all = new MemoryStream();
         using (var zip = new ZipArchive(all, ZipArchiveMode.Create, leaveOpen: true))
@@ -23,14 +23,14 @@ public class ArchiveTests
         return all.ToArray();
     }
 
-    private static byte[] Gzip(byte[] content)
+    protected static byte[] Gzip(byte[] content)
     {
         var all = new MemoryStream();
         using (var gz = new GZipStream(all, CompressionLevel.Fastest)) gz.Write(content);
         return all.ToArray();
     }
 
-    private static byte[] Tar(TarEntryFormat format, params (string Name, byte[] Content)[] files)
+    protected static byte[] Tar(TarEntryFormat format, params (string Name, byte[] Content)[] files)
     {
         var all = new MemoryStream();
         using (var tar = new TarWriter(all, format, leaveOpen: true))
@@ -43,9 +43,9 @@ public class ArchiveTests
         return all.ToArray();
     }
 
-    private static byte[] T(string s) => Encoding.UTF8.GetBytes(s);
+    protected static byte[] T(string s) => Encoding.UTF8.GetBytes(s);
 
-    private static async Task<GatherBundle> Scan(string name, byte[] content, int depth = 4, long megabytes = 1024, int files = 100_000)
+    protected static async Task<GatherBundle> Scan(string name, byte[] content, int depth = 4, long megabytes = 1024, int files = 100_000)
     {
         using var dir = new TempDir();
         await File.WriteAllBytesAsync(dir.File(name), content);
@@ -57,6 +57,23 @@ public class ArchiveTests
         return b;
     }
 
+    protected static async Task<(GatherBundle, double Seconds, long MegabytesOfMemory)> Measured(Func<Task<GatherBundle>> scan)
+    {
+        GC.Collect();
+        var (before, peak) = (GC.GetTotalMemory(true), 0L);
+        using var stop = new CancellationTokenSource();
+        var watch = Task.Run(async () => { while (!stop.IsCancellationRequested) { peak = Math.Max(peak, GC.GetTotalMemory(false) - before); await Task.Delay(20); } });
+        var t = Stopwatch.StartNew();
+        var b = await scan();
+        await stop.CancelAsync();
+        await watch;
+        return (b, t.Elapsed.TotalSeconds, peak / 1048576);
+    }
+}
+
+/// <summary>Archives are searched like folders.</summary>
+public class ArchiveTests : ArchiveRun
+{
     private static string In(Finding f) => f.FilePath[(f.FilePath.IndexOf("!/") + 2)..];
 
     public static TheoryData<string, byte[]> Kinds()
@@ -128,63 +145,6 @@ public class ArchiveTests
         Assert.Equal(SkippedFiles.Archive, off.Metadata!["skipped"]!["kinds"]![0]!["why"]!.GetValue<string>());
     }
 
-    /// <summary>Much that takes little when compressed.</summary>
-    private static byte[] Repeated(string line, long bytes)
-    {
-        var all = new MemoryStream();
-        using (var gz = new GZipStream(all, CompressionLevel.Optimal, leaveOpen: true))
-        {
-            var block = T(string.Concat(Enumerable.Repeat(line, 1024 * 1024 / line.Length)));
-            for (long n = 0; n < bytes; n += block.Length) gz.Write(block);
-        }
-        return all.ToArray();
-    }
-
-    private static async Task<(GatherBundle, double Seconds, long MegabytesOfMemory)> Measured(Func<Task<GatherBundle>> scan)
-    {
-        GC.Collect();
-        var (before, peak) = (GC.GetTotalMemory(true), 0L);
-        using var stop = new CancellationTokenSource();
-        var watch = Task.Run(async () => { while (!stop.IsCancellationRequested) { peak = Math.Max(peak, GC.GetTotalMemory(false) - before); await Task.Delay(20); } });
-        var t = Stopwatch.StartNew();
-        var b = await scan();
-        await stop.CancelAsync();
-        await watch;
-        return (b, t.Elapsed.TotalSeconds, peak / 1048576);
-    }
-
-    [Theory]
-    [InlineData("a")] // one endless line
-    [InlineData("password = \"x")]
-    [InlineData("nothing to see here\n")]
-    public async Task One_that_unpacks_to_very_much_is_stopped(string line)
-    {
-        var bomb = Repeated(line, 1L << 30);
-        var (b, seconds, memory) = await Measured(() => Scan("a.gz", bomb, megabytes: 50));
-        Assert.Contains("unpacks to more than 50 MB", Assert.Single(b.Errors).Message);
-        Assert.True(seconds < 90 && memory < 700, $"{seconds:0} s, {memory} MB");
-    }
-
-    [Fact]
-    public async Task The_limit_is_for_all_archives_inside_together()
-    {
-        var part = Repeated("nothing to see here\n", 20 << 20);
-        var b = await Scan("a.zip", Zip([.. Enumerable.Range(0, 50).Select(i => ($"{i}.gz", part))]), megabytes: 50);
-        Assert.Contains("unpacks to more than 50 MB", Assert.Single(b.Errors).Message);
-        // Zeros aren't text, so nothing of them is unpacked but the start.
-        Assert.Empty((await Scan("a.zip", Zip([.. Enumerable.Range(0, 50).Select(i => ($"{i}.bin", new byte[5 << 20]))]), megabytes: 50)).Errors);
-    }
-
-    [Fact]
-    public async Task One_with_very_many_files_is_stopped()
-    {
-        var all = new MemoryStream();
-        using (var zip = new ZipArchive(all, ZipArchiveMode.Create, leaveOpen: true)) for (var i = 0; i < 60_000; i++) zip.CreateEntry($"f{i}");
-        Assert.Contains("more than 1000 files", Assert.Single((await Scan("a.zip", all.ToArray(), files: 1000)).Errors).Message);
-        Assert.Empty((await Scan("a.zip", all.ToArray())).Errors);
-        Assert.Contains("more than 10 files", Assert.Single((await Scan("a.tar", Tar(TarEntryFormat.Ustar, [.. Enumerable.Range(0, 30).Select(i => ($"f{i}", T("x")))]), files: 10)).Errors).Message);
-    }
-
     [Fact]
     public async Task What_an_archive_says_about_sizes_is_not_believed()
     {
@@ -251,5 +211,54 @@ public class ArchiveTests
             var b = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [dir.Path], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off });
             Assert.Single(b.Findings, f => f.Value == Key);
         }
+    }
+}
+
+/// <summary>An archive made to exhaust the computer is stopped and reported.</summary>
+[Collection("environment")] // it measures the memory of the whole process, so nothing else runs meanwhile
+public class ArchiveLimitTests : ArchiveRun
+{
+    /// <summary>Much that takes little when compressed.</summary>
+    private static byte[] Repeated(string line, long bytes)
+    {
+        var all = new MemoryStream();
+        using (var gz = new GZipStream(all, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            var block = T(string.Concat(Enumerable.Repeat(line, 1024 * 1024 / line.Length)));
+            for (long n = 0; n < bytes; n += block.Length) gz.Write(block);
+        }
+        return all.ToArray();
+    }
+
+    [Theory]
+    [InlineData("a", 50)] // one endless line
+    [InlineData("password = \"x", 10)]
+    [InlineData("nothing to see here\n", 10)]
+    public async Task One_that_unpacks_to_very_much_is_stopped(string line, int limit)
+    {
+        var bomb = Repeated(line, 1L << 30);
+        var (b, seconds, memory) = await Measured(() => Scan("a.gz", bomb, megabytes: limit));
+        Assert.Contains($"unpacks to more than {limit} MB", Assert.Single(b.Errors).Message);
+        Assert.True(seconds < 90 && memory < 700, $"{seconds:0} s, {memory} MB");
+    }
+
+    [Fact]
+    public async Task The_limit_is_for_all_archives_inside_together()
+    {
+        var part = Repeated("nothing to see here\n", 4 << 20);
+        var b = await Scan("a.zip", Zip([.. Enumerable.Range(0, 50).Select(i => ($"{i}.gz", part))]), megabytes: 10);
+        Assert.Contains("unpacks to more than 10 MB", Assert.Single(b.Errors).Message);
+        // Zeros aren't text, so nothing of them is unpacked but the start.
+        Assert.Empty((await Scan("a.zip", Zip([.. Enumerable.Range(0, 50).Select(i => ($"{i}.bin", new byte[1 << 20]))]), megabytes: 10)).Errors);
+    }
+
+    [Fact]
+    public async Task One_with_very_many_files_is_stopped()
+    {
+        var all = new MemoryStream();
+        using (var zip = new ZipArchive(all, ZipArchiveMode.Create, leaveOpen: true)) for (var i = 0; i < 60_000; i++) zip.CreateEntry($"f{i}");
+        Assert.Contains("more than 1000 files", Assert.Single((await Scan("a.zip", all.ToArray(), files: 1000)).Errors).Message);
+        Assert.Empty((await Scan("a.zip", all.ToArray())).Errors);
+        Assert.Contains("more than 10 files", Assert.Single((await Scan("a.tar", Tar(TarEntryFormat.Ustar, [.. Enumerable.Range(0, 30).Select(i => ($"f{i}", T("x")))]), files: 10)).Errors).Message);
     }
 }

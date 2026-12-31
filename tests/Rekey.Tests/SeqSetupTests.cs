@@ -15,7 +15,7 @@ public class SeqSetupTests
     {
         using var dir = new TempDir();
         var d = new Deployment(dir.Path);
-        Setup.Run(Docker(dir));
+        TestSetup.Make(Docker(dir));
         string Seq(string name) => File.ReadAllText(Path.Combine(d.Secrets, "seq", name + ".txt"));
         var (key, password) = (Seq("api_key"), Seq("admin_password"));
         Assert.Equal(40, key.Length);
@@ -42,7 +42,7 @@ public class SeqSetupTests
         Assert.Contains("viewer", shown);
         Assert.Contains("admin_password.txt", ViewerLink.LogViewer(cfg, dir.File("missing"))); // says where to look instead
 
-        Setup.Run(Docker(dir, SetupDefaults.Before(d), seqPort: 9545, force: true));
+        TestSetup.Make(Docker(dir, SetupDefaults.Before(d), seqPort: 9545, force: true));
         Assert.Equal((key, password), (Seq("api_key"), Seq("admin_password")));
         Assert.Equal("http://localhost:9545", IntakeConfig.Load(d.IntakeConfig).SeqLocalUrl);
         Assert.Contains("SEQ_PORT=9545", File.ReadAllLines(dir.File(".env")));
@@ -55,7 +55,7 @@ public class SeqSetupTests
         var d = new Deployment(dir.Path);
         IntakeConfig Again(bool noSeq = false, string? url = null, string? key = null, int? port = null)
         {
-            Setup.Run(Docker(dir, SetupDefaults.Before(d), port, noSeq, url, key));
+            TestSetup.Make(Docker(dir, SetupDefaults.Before(d), port, noSeq, url, key));
             return IntakeConfig.Load(d.IntakeConfig);
         }
 
@@ -86,10 +86,10 @@ public class SeqSetupTests
     {
         using var dir = new TempDir();
         var d = new Deployment(dir.Path);
-        Setup.Run(Docker(dir));
+        TestSetup.Make(Docker(dir));
         (IntakeConfig.Load(d.IntakeConfig) with { AutoLink = true, MaxBundleMegabytes = 12 }).Save(d.IntakeConfig);
         File.WriteAllText(dir.File(".env"), File.ReadAllText(dir.File(".env")).Replace("INTAKE_GUI=web", "INTAKE_GUI=none") + "MY_OWN=1\n");
-        Setup.Run(Docker(dir, SetupDefaults.Before(d)));
+        TestSetup.Make(Docker(dir, SetupDefaults.Before(d)));
         var cfg = IntakeConfig.Load(d.IntakeConfig);
         Assert.Equal((true, 12), (cfg.AutoLink, cfg.MaxBundleMegabytes));
         var env = File.ReadAllLines(dir.File(".env"));

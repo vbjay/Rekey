@@ -101,7 +101,7 @@ public class PortTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         Assert.Throws<ArgumentException>(() => Setup.Run(Opt(p: 9000, g: 9000) with { Dir = dir.Path }));
         Assert.Throws<ArgumentException>(() => Setup.Run(Opt(p: 70000) with { Dir = dir.Path }));
         Assert.Empty(Directory.GetFileSystemEntries(dir.Path)); // refused before anything is written
-        Setup.Run(Opt(p: 9000, g: 9001) with { Dir = dir.Path, PublicHosts = ["localhost"] });
+        TestSetup.Make(Opt(p: 9000, g: 9001) with { Dir = dir.Path, PublicHosts = ["localhost"] });
         Assert.Equal(9001, SetupDefaults.Before(new Deployment(dir.Path))!.GuiPort);
         if (mode == "docker") Assert.Contains("GUI_PORT=9001", File.ReadAllLines(dir.File(".env")));
         else Assert.Equal(9001, IntakeConfig.Load(new Deployment(dir.Path).IntakeConfig).GuiPort);

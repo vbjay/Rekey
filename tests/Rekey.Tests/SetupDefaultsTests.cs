@@ -37,7 +37,7 @@ public class SetupDefaultsTests
         var d = new Deployment(dir.Path);
         IntakeConfig Set(StoreProvider? provider = null, string? file = null, int? apiPort = null, bool force = false)
         {
-            Setup.Run(SetupDefaults.Options(dir.Path, SetupDefaults.Before(d), provider, null, ["localhost"], null, "docker", [], force, file, _ => true, apiPort: apiPort));
+            TestSetup.Make(SetupDefaults.Options(dir.Path, SetupDefaults.Before(d), provider, null, ["localhost"], null, "docker", [], force, file, _ => true, apiPort: apiPort));
             return IntakeConfig.Load(d.IntakeConfig);
         }
         string[] Env() => File.ReadAllLines(dir.File(".env"));
@@ -81,7 +81,7 @@ public class SetupDefaultsTests
     {
         using var dir = new TempDir();
         var d = new Deployment(dir.Path);
-        void Set() => Setup.Run(SetupDefaults.Options(dir.Path, SetupDefaults.Before(d), null, null, ["localhost"], null, "docker", [], false, null, _ => true));
+        void Set() => TestSetup.Make(SetupDefaults.Options(dir.Path, SetupDefaults.Before(d), null, null, ["localhost"], null, "docker", [], false, null, _ => true));
         Set();
         // As it was before: the password beside the others, and a Compose profile.
         var password = File.ReadAllText(Path.Combine(d.Secrets, "postgres", "password.txt"));
@@ -101,7 +101,7 @@ public class SetupDefaultsTests
         var d = new Deployment(dir.Path);
         IntakeConfig Set(bool noTimestamp = false)
         {
-            Assert.Equal(0, Setup.Run(SetupDefaults.Options(dir.Path, SetupDefaults.Before(d), null, null, ["localhost"], null, null, [], false, null, _ => true, noTimestamp: noTimestamp)));
+            Assert.Equal(0, TestSetup.Make(SetupDefaults.Options(dir.Path, SetupDefaults.Before(d), null, null, ["localhost"], null, null, [], false, null, _ => true, noTimestamp: noTimestamp)));
             return IntakeConfig.Load(d.IntakeConfig);
         }
         var cfg = Set();
@@ -134,18 +134,18 @@ public class SetupDefaultsTests
         var d = new Deployment(dir.Path);
         var file = Path.Combine(d.Gatherers, "default.json");
         var first = new Setup.Options(dir.Path, StoreProvider.Sqlite, null, ["localhost"], 18443, "local", [], false);
-        Setup.Run(first);
+        TestSetup.Make(first);
         Assert.Null(SetupDefaults.MakeConfig(d, null));
         var one = GathererConfig.Load(file);
 
         var before = SetupDefaults.Before(d);
-        Setup.Run(first with { Port = 18444 });
+        TestSetup.Make(first with { Port = 18444 });
         Assert.Null(SetupDefaults.MakeConfig(d, before));
         var two = GathererConfig.Load(file);
         Assert.Equal((one.UploadToken, "https://localhost:18444"), (two.UploadToken, two.IntakeUrl));
         Assert.Single(UploadToken.Load(d.Tokens));
 
-        Setup.Run(first with { Port = 18445 }); // moved without making a gatherer; the next setup catches up
+        TestSetup.Make(first with { Port = 18445 }); // moved without making a gatherer; the next setup catches up
         Assert.Null(SetupDefaults.MakeConfig(d, SetupDefaults.Before(d)));
         Assert.Equal("https://localhost:18445", GathererConfig.Load(file).IntakeUrl);
         File.WriteAllText(file, (two with { IntakeUrl = "https://proxy.example.test:443" }).ToJson());
@@ -263,7 +263,7 @@ public class SetupDefaultsTests
     {
         using var dir = new TempDir();
         var d = new Deployment(dir.Path);
-        Setup.Run(new Setup.Options(dir.Path, StoreProvider.Sqlite, null, ["localhost", "127.0.0.1", "10.1.2.3", "10.1.2.4"], 18443, "local", [], false));
+        TestSetup.Make(new Setup.Options(dir.Path, StoreProvider.Sqlite, null, ["localhost", "127.0.0.1", "10.1.2.3", "10.1.2.4"], 18443, "local", [], false));
         // A source that doesn't exist stops it after the config, before any build.
         GathererConfig Get(IntakeConfig running, string cert, string name = "a")
         {
@@ -287,7 +287,7 @@ public class SetupDefaultsTests
         var here = Rekey.Core.Metadata.RunBy.Current;
         Assert.Equal((here, here), (one.CreatedBy, cfg.SetUpBy));
         (cfg with { SetUpBy = here with { User = "first" } }).Save(d.IntakeConfig);
-        Setup.Run(new Setup.Options(dir.Path, StoreProvider.Sqlite, null, ["localhost", "127.0.0.1", "10.1.2.3", "10.1.2.4"], 18443, "local", [], false));
+        TestSetup.Make(new Setup.Options(dir.Path, StoreProvider.Sqlite, null, ["localhost", "127.0.0.1", "10.1.2.3", "10.1.2.4"], 18443, "local", [], false));
         Assert.Equal("first", IntakeConfig.Load(d.IntakeConfig).SetUpBy!.User);
 
         Assert.Null(new GathererMaker(d, cfg, "").Make("../x", null, null).File);

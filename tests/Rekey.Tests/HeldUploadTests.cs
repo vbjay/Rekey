@@ -61,7 +61,7 @@ public class HeldUploadTests
 
         // A real one shows its host, and the command apart from the reason.
         var bundle = new Rekey.Core.Models.GatherBundle { Host = new() { MachineName = "WEB01" }, GatheredAtUtc = DateTimeOffset.UtcNow };
-        using (var key = Rekey.Core.Bundles.BundleKeys.LoadPublic(Rekey.Core.Bundles.BundleKeys.Generate(null).PublicKeyPem))
+        using (var key = Rekey.Core.Bundles.BundleKeys.LoadPublic(TestKeys.Pair.PublicKeyPem))
             File.WriteAllBytes(Path.Combine(failed, "real.credbundle"), Rekey.Core.Bundles.BundleSerializer.Write(bundle, key));
         File.WriteAllText(Path.Combine(failed, "real.credbundle.error.txt"), "NOT LOADED: this bundle is held because x. If you know where it came from, accept it: rekey accept 1 --dir <setup folder>\n");
         var real = Held(await viewer.WarningsAsync())[0];

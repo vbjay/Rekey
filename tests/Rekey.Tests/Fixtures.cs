@@ -20,7 +20,7 @@ public sealed class KeyPairFixture : IDisposable
 
     public KeyPairFixture()
     {
-        var pair = BundleKeys.Generate(null);
+        var pair = TestKeys.Pair;
         _privatePem = pair.PrivateKeyPem;
         Public = BundleKeys.LoadPublic(pair.PublicKeyPem);
     }

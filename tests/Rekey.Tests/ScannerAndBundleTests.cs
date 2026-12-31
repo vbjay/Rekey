@@ -137,7 +137,7 @@ public class BundleTests
     [Fact]
     public void Wrong_key_and_missing_key_fail()
     {
-        var a = BundleKeys.Generate(null);
+        var a = TestKeys.Pair;
         var b = BundleKeys.Generate(null);
         using var pubA = BundleKeys.LoadPublic(a.PublicKeyPem);
         var bytes = BundleSerializer.Write(Sample(), pubA);
@@ -149,7 +149,7 @@ public class BundleTests
     [Fact]
     public void Tampered_header_fails()
     {
-        var keys = BundleKeys.Generate(null);
+        var keys = TestKeys.Pair;
         using var pub = BundleKeys.LoadPublic(keys.PublicKeyPem);
         using var priv = BundleKeys.LoadPrivate(keys.PrivateKeyPem, null);
         Assert.ThrowsAny<CryptographicException>(() => BundleSerializer.Read(TestHelpers.Header(BundleSerializer.Write(Sample(), pub), "host", "WEB02"), priv));
