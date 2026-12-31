@@ -1,0 +1,6 @@
+@inherits WarningCard<CloudAccessWarning>
+<div class="warning-top"><strong>@Item.Title</strong><span class="tag">Access compromised</span><time>@Item.AtUtc.ToString("u")</time></div>
+<p>@Item.Text</p>
+<p>@CloudAccessWarning.Next</p>
+@if (Item.NoneFoundText.Length > 0) { <p>@Item.NoneFoundText</p> }
+@if (Links!.OpenVault.HasDelegate) { <button class="link" @onclick="() => Links!.OpenVault.InvokeAsync(Item.Cloud)">Open @Item.Title</button> }

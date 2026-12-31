@@ -50,6 +50,8 @@ public static class FindingKeys
     public const string Vault = "vault";
     public const string VaultItem = "vaultItem";
     public const string VaultAccount = "vaultAccount";
+    /// <summary>How a server gets into a cloud: the id of one of <see cref="Vaults.SignInWays"/>.</summary>
+    public const string SignInWay = "signInWay";
 }
 
 /// <summary>Values of <see cref="CredentialEndpoint.Service"/>.</summary>

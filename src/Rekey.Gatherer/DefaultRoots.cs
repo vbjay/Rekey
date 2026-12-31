@@ -54,7 +54,7 @@ internal static class DefaultRoots
         roots.AddRange(own);
         // dotnet user-secrets of every profile, including projects no longer on disk.
         roots.AddRange(Rekey.Core.Gathering.UserSecretsLocator.SecretRoots());
-        return roots.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return roots.Where(r => Directory.Exists(r) || File.Exists(r)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     /// <summary>

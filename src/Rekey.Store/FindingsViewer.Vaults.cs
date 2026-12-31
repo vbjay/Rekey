@@ -23,6 +23,8 @@ public sealed partial class FindingsViewer
 
     public Task<IReadOnlyList<VaultRow>> VaultsAsync() => Run(store.VaultRows);
 
+    public Task<IReadOnlyList<VaultAccess>> VaultAccessAsync() => Run(store.VaultAccess);
+
     public async Task<IReadOnlyList<VaultSecret>> VaultSecretsAsync(string service, string where)
     {
         var place = Place(service, where, null, null);

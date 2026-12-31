@@ -51,6 +51,9 @@ public interface IFindings
     [Category("Vaults"), Description("The credentials that are kept in Azure Key Vault, AWS Secrets Manager or AWS Parameter Store, with what the vault said at the last look. Contacts no cloud.")]
     [Call(Verb.Get, "vaults")]
     Task<IReadOnlyList<VaultRow>> VaultsAsync();
+    [Category("Vaults"), Description("How the servers themselves get into Azure and AWS: the keys and sign-ins that were found, and the hosts that name secrets there without one. These have to be replaced before the secrets in the vaults.")]
+    [Call(Verb.Get, "vaults/access")]
+    Task<IReadOnlyList<VaultAccess>> VaultAccessAsync();
     [Category("Vaults"), Description("Whether the container that looks into a cloud's vaults runs, and who is signed in to it. Cloud: azure or aws. An answer counts for some minutes unless asked again.")]
     [Call(Verb.Get, "vaults/{cloud}/sign-in")]
     Task<VaultSignIn> VaultSignInAsync(string cloud, bool again);

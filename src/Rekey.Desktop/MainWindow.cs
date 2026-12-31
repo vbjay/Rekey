@@ -1183,8 +1183,9 @@ public sealed class MainWindow : Window
         var allowed = await _viewer.AllowedHostsAsync();
         ShowAllowed(allowed);
         var vaults = await _viewer.VaultsAsync();
-        _azure.Show(vaults);
-        _aws.Show(vaults);
+        var access = await _viewer.VaultAccessAsync();
+        _azure.Show(vaults, access);
+        _aws.Show(vaults, access);
         ShowGuide(await GettingStarted.LoadAsync(_viewer, s, hosts, allowed), GettingStarted.ShowFirst(s));
         ShowFolders(await _viewer.GathererFoldersAsync());
         ShowAnalyzers(await _viewer.GathererAnalyzersAsync());

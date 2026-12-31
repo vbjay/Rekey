@@ -1,3 +1,4 @@
+using Rekey.Core.Gathering;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Rekey.Core.Analyzers;
@@ -277,6 +278,242 @@ public class VaultTests
     }
 
     private static readonly DateTimeOffset Old = new(2025, 1, 1, 0, 0, 0, default);
+
+    [Theory]
+    [InlineData("ApiKey", "aws_secret_access_key", "default:aws_secret_access_key", "/home/x/.aws/credentials", null, "aws")]
+    [InlineData("Token", "refreshToken", "refreshToken", @"C:\Users\x\.aws\sso\cache\a.json", null, "aws")]
+    [InlineData("ApiKey", "Key", "Key", "/srv/a.json", "AWS access key id", "aws")]
+    [InlineData("ApiKey", "AWS:SecretKey", "AWS:SecretKey", "/srv/appsettings.json", null, "aws")]
+    [InlineData("ClientSecret", "AzureAd:ClientSecret", "AzureAd:ClientSecret", "/srv/appsettings.json", null, "azure")]
+    [InlineData("ClientSecret", "KeyVault:ClientSecret", "KeyVault:ClientSecret", "/srv/appsettings.json", null, "azure")]
+    [InlineData("ClientSecret", "x", "x", "/srv/a.txt", "Entra ID client secret", "azure")]
+    [InlineData("Token", "secret", "RefreshToken:a:secret", "/home/x/.azure/msal_token_cache.json", null, "azure")]
+    [InlineData("ClientSecret", "Google:ClientSecret", "Google:ClientSecret", "/srv/appsettings.json", null, null)]
+    [InlineData("ConnectionStringPassword", "AzureDb", "ConnectionStrings:AzureDb", "/srv/appsettings.json", null, null)]
+    [InlineData("StorageAccountKey", "AzureStorage", "AzureStorage", "/srv/appsettings.json", null, null)]
+    [InlineData("Password", "password", "central:password", "/srv/laws/app.ini", null, null)]
+    public void What_gets_into_a_cloud(string kind, string name, string location, string file, string? detector, string? cloud) => Assert.Equal(cloud, CloudAccess.CloudOf(kind, name, location, file, detector));
+
+    /// <summary>With the access of a compromised server the new secrets could be read as well.</summary>
+    [Theory]
+    [MemberData(nameof(TestDb.Providers), MemberType = typeof(TestDb))]
+    public async Task The_access_of_a_compromised_server_comes_first(StoreProvider provider)
+    {
+        using var db = new TestDb(provider);
+        using var s = db.Open();
+        static Finding Aws(string name, string value) => new() { Analyzer = "test", FilePath = "/home/app/.aws/credentials", Location = "default:" + name, Name = name, Kind = CredentialKind.ApiKey, Value = value };
+        GatherBundle One(int day, string key) => B(DateTimeOffset.UtcNow.AddDays(day), "WEB01", Reference(Mail), Reference(new(Secrets, "eu-west-1", "shop/db")), Aws("aws_access_key_id", "id-" + key), Aws("aws_secret_access_key", key));
+        s.Ingest(One(-2, "first"));
+        s.Ingest(B(DateTimeOffset.UtcNow.AddDays(-2), "WEB02", Reference(Mail)));
+        using var viewer = new FindingsViewer(s);
+        async Task<List<CloudAccessWarning>> Warnings() => [.. (await viewer.WarningsAsync()).Newest.OfType<CloudAccessWarning>()];
+        async Task<VaultAccess> Of(string cloud) => (await viewer.VaultAccessAsync()).Single(a => a.Cloud == cloud);
+
+        var key = Assert.Single((await Of(VaultServices.Aws)).Keys); // the id beside it isn't one more
+        Assert.Equal((true, "WEB01"), (key.ToRotate, Assert.Single(key.Hosts)));
+        Assert.Contains("still has to be replaced", (await Of(VaultServices.Aws)).Text);
+        Assert.Empty((await Of(VaultServices.Aws)).NoneFound);
+        // Both name a secret in Azure, and nothing says how they get at it.
+        Assert.Equal(["WEB01", "WEB02"], (await Of(VaultServices.Azure)).NoneFound);
+        Assert.Contains("managed identity", (await Of(VaultServices.Azure)).NoneFoundText);
+        Assert.Empty(await Warnings());
+
+        s.JudgeHosts(["WEB01"], HostVerdict.Compromised);
+        s.JudgeHosts(["WEB02"], HostVerdict.NotCompromised);
+        var all = await Warnings();
+        Assert.Equal(["WEB01 to AWS Secrets Manager"], all.Single(w => w.Cloud == VaultServices.Aws).Access);
+        Assert.Empty(all.Single(w => w.Cloud == VaultServices.Aws).NoneFound);
+        Assert.Equal(["WEB01"], all.Single(w => w.Cloud == VaultServices.Azure).NoneFound);
+        Assert.True((await Of(VaultServices.Aws)).Keys[0].Compromised);
+        Assert.Contains((await viewer.HostWarningsAsync("web01")).Newest, w => w is CloudAccessWarning);
+        Assert.DoesNotContain((await viewer.HostWarningsAsync("web02")).Newest, w => w is CloudAccessWarning);
+
+        s.Ingest(One(1, "second"));
+        Assert.DoesNotContain(await Warnings(), w => w.Cloud == VaultServices.Aws);
+        Assert.Contains("All of it was replaced", (await Of(VaultServices.Aws)).Text);
+        // An identity has no value to compare: a person says when that is done.
+        await viewer.CloseWarningAsync(Assert.Single(await Warnings()));
+        Assert.Empty(await Warnings());
+    }
+
+    /// <summary>A .NET app that calls AddSystemsManager or AddAzureKeyVault: no secret in any file, only what it was built with.</summary>
+    [Theory]
+    [InlineData(VaultServices.Aws, "Amazon.Extensions.Configuration.SystemsManager/6.3.0", "AWS Parameter Store")]
+    [InlineData(VaultServices.Aws, "AWSSDK.SecretsManager/4.0.0", "AWS Secrets Manager")]
+    [InlineData(VaultServices.Azure, "Azure.Extensions.AspNetCore.Configuration.Secrets/1.4.0", "Azure Key Vault")]
+    public async Task An_app_that_reads_a_vault_has_compromised_access_on_a_compromised_host(string cloud, string package, string service)
+    {
+        var app = Assert.Single(AppAccess.Find(cloud, "test", new FileAnalysisContext { FilePath = "/srv/shop/Shop.deps.json", MachineName = "WEB01", Content = $$"""{ "libraries": { "{{package}}": { "type": "package" } } }""" }));
+        using var db = new TestDb(StoreProvider.Sqlite);
+        using var s = db.Open();
+        s.Ingest(B(DateTimeOffset.UtcNow.AddDays(-1), "WEB01", app));
+        using var viewer = new FindingsViewer(s);
+        async Task<VaultAccess> Access() => (await viewer.VaultAccessAsync()).Single(a => a.Cloud == cloud);
+
+        Assert.Empty((await Access()).Compromised);
+        s.JudgeHosts(["WEB01"], HostVerdict.Compromised);
+        var access = await Access();
+        var key = Assert.Single(access.Keys);
+        Assert.Equal((true, true, $"access to {service} of WEB01"), (key.Compromised, key.ToRotate, key.Name));
+        Assert.Equal($"⚠ Compromised: the access of WEB01 to {service}.", access.CompromisedText);
+        Assert.Equal(["WEB01"], access.NoneFound);
+        Assert.Contains(service, (await viewer.WarningsAsync()).Newest.OfType<CloudAccessWarning>().Single().Text);
+        Assert.Empty(await viewer.VaultsAsync()); // it isn't a secret to follow
+        Assert.Contains("replace this access", (await viewer.DetailAsync(key.Id)).Vault!.Text);
+
+        // The person who cut it off says so. A new scan still sees the app, and leaves that.
+        s.SetStatus([key.Id], CredentialStatus.Rotated, "New role.");
+        s.Ingest(B(DateTimeOffset.UtcNow.AddDays(1), "WEB01", app));
+        Assert.Empty((await Access()).Compromised);
+        Assert.DoesNotContain((await viewer.WarningsAsync()).Newest, w => w is CloudAccessWarning);
+    }
+
+    [Theory]
+    [InlineData("Program.cs", "builder.Configuration.AddSystemsManager(\"/shop\");", VaultServices.Aws, 1)]
+    [InlineData("Program.cs", "builder.Configuration.AddAzureKeyVault(uri, new DefaultAzureCredential());", VaultServices.Azure, 1)]
+    [InlineData("Program.cs", "builder.Configuration.AddAzureKeyVault(uri, new DefaultAzureCredential());", VaultServices.Aws, 0)]
+    [InlineData("Shop.csproj", "<PackageReference Include=\"AWSSDK.SimpleSystemsManagement\" Version=\"4.0.0\" />", VaultServices.Aws, 1)]
+    [InlineData("Shop.csproj", "<PackageReference Include=\"AWSSDK.SimpleSystemsManagementFake\" Version=\"4.0.0\" />", VaultServices.Aws, 0)]
+    [InlineData("package.json", "{ \"dependencies\": { \"@azure/keyvault-secrets\": \"^4.0.0\" } }", VaultServices.Azure, 1)]
+    [InlineData("pom.xml", "<dependency><groupId>software.amazon.awssdk</groupId><artifactId>ssm</artifactId></dependency>", VaultServices.Aws, 1)]
+    [InlineData("build.gradle", "implementation 'com.azure:azure-security-keyvault-secrets:4.8.0'", VaultServices.Azure, 1)]
+    [InlineData("go.mod", "require github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.30.0", VaultServices.Aws, 1)]
+    [InlineData("composer.json", "{ \"require\": { \"aws/aws-sdk-php\": \"^3\" } }", VaultServices.Aws, 0)]
+    [InlineData("config.php", "$c = new Aws\\Ssm\\SsmClient([]);", VaultServices.Aws, 1)]
+    [InlineData("app.rb", "Aws::SecretsManager::Client.new", VaultServices.Aws, 1)]
+    [InlineData("app.py", "c = boto3.client('ssm', region_name='eu-west-1')", VaultServices.Aws, 1)]
+    [InlineData("start.sh", "DB=$(aws --region eu-west-1 ssm get-parameter --name /shop/db --with-decryption)", VaultServices.Aws, 1)]
+    [InlineData("start.sh", "DB=$(az keyvault secret show --vault-name shop --name db)", VaultServices.Azure, 1)]
+    [InlineData("start.ps1", "$db = Get-AzKeyVaultSecret -VaultName shop -Name db", VaultServices.Azure, 1)]
+    [InlineData("start.sh", "aws s3 ls", VaultServices.Aws, 0)]
+    [InlineData("notes.txt", "AWSSDK.SecretsManager", VaultServices.Aws, 0)]
+    public void Which_apps_read_a_vault(string file, string content, string cloud, int found) =>
+        Assert.Equal(found, AppAccess.Find(cloud, "test", new FileAnalysisContext { FilePath = "/srv/shop/" + file, Content = content }).Count());
+
+    /// <summary>What gets a server in without a key in a file.</summary>
+    [Theory]
+    [InlineData("roles-anywhere", "/home/app/.aws/config", "[default]\ncredential_process = /usr/bin/aws_signing_helper credential-process --certificate /etc/pki/shop.pem --private-key /etc/pki/shop.key")]
+    [InlineData("credential-process", "/home/app/.aws/config", "[default]\ncredential_process = /opt/bin/get-login")]
+    [InlineData("web-identity", "/home/app/.aws/config", "[default]\nweb_identity_token_file = /var/run/token")]
+    [InlineData("aws-role", "/home/app/.aws/config", "[default]\ncredential_source = Ec2InstanceMetadata")]
+    [InlineData("aws-hybrid", "/var/lib/amazon/ssm/registration", """{"ManagedInstanceID":"mi-0123456789abcdef0","Region":"eu-west-1"}""")]
+    [InlineData("aws-sso", "/home/app/.aws/config", "[sso-session work]\nsso_start_url = https://example.awsapps.com/start")]
+    [InlineData("aws-sdk-store", @"C:\Users\app\AppData\Local\AWSToolkit\RegisteredAccounts.json", """{"x":{"AWSAccessKey":"0123","AWSSecretKey":"4567"}}""")]
+    [InlineData("aws-environment", "/proc/dotnet/environ", "AWS_REGION=\nAWS_SECRET_ACCESS_KEY=\n")]
+    [InlineData("managed-identity", "/srv/app/Program.cs", "var c = new ManagedIdentityCredential();")]
+    [InlineData("managed-identity", "/srv/app/appsettings.json", """{"ConnectionStrings":{"Db":"Server=x;Authentication=Active Directory Managed Identity"}}""")]
+    [InlineData("azure-arc", @"C:\ProgramData\AzureConnectedMachineAgent\Config\agentconfig.json", """{"tenantId":"0","resourceName":"WEB01"}""")]
+    [InlineData("azure-certificate", "/srv/app/.env", "AZURE_CLIENT_CERTIFICATE_PATH=/etc/pki/shop.pem")]
+    [InlineData("azure-certificate", "/srv/app/appsettings.json", """{"KeyVaultName":"shop","AzureADCertThumbprint":"0123456789ABCDEF"}""")]
+    [InlineData("azure-certificate", "/srv/app/appsettings.json", """{"AzureAd":{"ClientCertificates":[{"SourceType":"StoreWithThumbprint"}]}}""")]
+    [InlineData("azure-federated", "/srv/app/.env", "AZURE_FEDERATED_TOKEN_FILE=/var/run/token")]
+    [InlineData("azure-app", "/srv/app/.env", "AzureServicesAuthConnectionString=RunAs=App;AppId=0;TenantId=0;AppKey=0")]
+    [InlineData("azure-cli", "/home/app/.azure/azureProfile.json", """{"subscriptions":[{"id":"0","user":{"name":"a@example.com","type":"user"}}]}""")]
+    [InlineData("azure-powershell", "/home/app/.Azure/AzureRmContext.json", """{"Contexts":{"x":{"Account":{"Id":"a@example.com"}}}}""")]
+    [InlineData("azure-environment", "/proc/node/environ", "AZURE_CLIENT_SECRET=\n")]
+    public void Other_ways_into_a_cloud(string way, string file, string content)
+    {
+        var its = SignInWays.ById(way)!;
+        var f = Assert.Single(AppAccess.Find(its.Cloud, "test", new FileAnalysisContext { FilePath = file, MachineName = "WEB01", Content = content }));
+        Assert.Equal((way, $"{its.Name} of WEB01", null), (f.Metadata[FindingKeys.SignInWay], f.Name, f.Value));
+        Assert.DoesNotContain(AppAccess.Find(its.Cloud == VaultServices.Aws ? VaultServices.Azure : VaultServices.Aws, "test", new FileAnalysisContext { FilePath = file, Content = content }), _ => true);
+    }
+
+    [Fact]
+    public void Every_way_into_a_cloud_says_how_to_replace_it() => Assert.All(SignInWays.All, w => { Assert.True(w.Replace.Length > 20); Assert.Same(w, SignInWays.ById(w.Id)); });
+
+    /// <summary>An app and its certificate: one has to be replaced, and that settles the other.</summary>
+    [Fact]
+    public async Task A_certificate_is_replaced_before_the_app_counts_as_done()
+    {
+        using var db = new TestDb(StoreProvider.Sqlite);
+        using var s = db.Open();
+        FileAnalysisContext File(string path, string content) => new() { FilePath = path, MachineName = "WEB01", Content = content };
+        s.Ingest(B(DateTimeOffset.UtcNow, "WEB01", [.. AppAccess.Find(VaultServices.Aws, "test", File("/srv/shop/app.py", "boto3.client('ssm')")),
+            .. AppAccess.Find(VaultServices.Aws, "test", File("/home/app/.aws/config", "credential_process = aws_signing_helper credential-process"))]));
+        s.JudgeHosts(["WEB01"], HostVerdict.Compromised);
+        using var viewer = new FindingsViewer(s);
+        async Task<VaultAccess> Access() => (await viewer.VaultAccessAsync()).Single(a => a.Cloud == VaultServices.Aws);
+
+        var access = await Access();
+        var (app, certificate) = (access.Keys.Single(k => k.How.Length == 0), access.Keys.Single(k => k.How.Length > 0));
+        Assert.Equal(["WEB01 to AWS Parameter Store"], access.Compromised);
+        Assert.Empty(access.NoneFound); // the certificate is how
+        Assert.Contains($"It gets in with #{certificate.Id}.", app.Note);
+        Assert.Contains("Revoke the old certificate", certificate.How);
+        s.SetStatus([certificate.Id], CredentialStatus.Rotated, null);
+        Assert.Empty((await Access()).Compromised);
+        Assert.All((await Access()).Keys, k => Assert.False(k.ToRotate));
+    }
+
+    /// <summary>Of what runs, the names of its variables are enough. Their values stay out.</summary>
+    [Fact]
+    public void Variables_of_running_programs_are_only_names()
+    {
+        using var dir = new TempDir();
+        foreach (var (id, program, text) in new[] { ("12", "dotnet", "AWS_SECRET_ACCESS_KEY=not-to-be-seen\0HOME=/root\0"), ("13", "dotnet", "PORT=1\0"), ("99", "rekey-scan", "MINE=1\0"), ("self", "x", "NO=1\0") })
+        {
+            Directory.CreateDirectory(dir.File(id));
+            File.WriteAllText(Path.Combine(dir.File(id), "environ"), text);
+            File.WriteAllText(Path.Combine(dir.File(id), "comm"), program + "\n");
+        }
+        var set = Assert.Single(SetVariables.OfPrograms(dir.Path, own: 99));
+        Assert.Equal(("/proc/dotnet/environ", "AWS_SECRET_ACCESS_KEY=\nHOME=\nPORT=\n"), (set.Path, set.Text));
+    }
+
+    /// <summary>IIS gives them to an application, or to a pool. The script for a new value finds them there.</summary>
+    [Fact]
+    public async Task A_key_in_IIS_is_replaced_by_the_script()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var dir = new TempDir();
+        using var db = new TestDb(StoreProvider.Sqlite);
+        using var s = db.Open();
+        s.WindowsScriptForTest = false;
+        string Pool(string name, string value) => $"<add name=\"{name}\"><environmentVariables><add name=\"AWS_SECRET_ACCESS_KEY\" value=\"{value}\" /></environmentVariables></add>";
+        string Config(string a, string b) => $"<configuration>\n  <system.applicationHost><applicationPools>{Pool("shop", a)}{Pool("api", b)}</applicationPools></system.applicationHost>\n</configuration>\n";
+        var file = dir.File("applicationHost.config");
+        await File.WriteAllTextAsync(file, Config("old-shop-Key-41x", "old-api-Key-42x"));
+        s.Ingest(await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [file], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off, MachineNameOverride = "WEB01" }));
+        var shop = s.ListCredentials().Single(c => s.FindingsFor(c.Id)[0].Location.Contains("'shop'", StringComparison.Ordinal));
+        Assert.Equal(2, s.ListCredentials().Count);
+        Assert.Equal(2, s.VaultAccess().Single(a => a.Cloud == VaultServices.Aws).Keys.Count);
+        var plan = s.PlanRemediation([shop.Id], false);
+        var script = Assert.Single(s.MakeRemediation([new RemediationEntry(plan.Items[0].CredentialIds, plan.Items[0].Label, "new-shop-Key-43x")]));
+        using var p = System.Diagnostics.Process.Start("/bin/sh", [await script.SaveAsync(Directory.CreateDirectory(dir.File("out")).FullName), "--apply", "--any-host"]);
+        await p.WaitForExitAsync();
+        Assert.Equal(0, p.ExitCode);
+        Assert.Equal(Config("new-shop-Key-43x", "old-api-Key-42x"), await File.ReadAllTextAsync(file));
+    }
+
+    /// <summary>Where AWS's own pages say to put a key for a server outside AWS, and what the command line tools leave behind.</summary>
+    [Theory]
+    [InlineData("shop.service", "[Service]\nEnvironment=AWS_REGION=eu-west-1 \"AWS_SECRET_ACCESS_KEY={0}\"\n", "aws")]
+    [InlineData("web.config", "<configuration><system.webServer><aspNetCore processPath=\"dotnet\"><environmentVariables><environmentVariable name=\"AWS_SECRET_ACCESS_KEY\" value=\"{0}\" /></environmentVariables></aspNetCore></system.webServer></configuration>", "aws")]
+    [InlineData("applicationHost.config", "<configuration><system.applicationHost><applicationPools><add name=\"shop\"><environmentVariables><add name=\"AWS_SECRET_ACCESS_KEY\" value=\"{0}\" /></environmentVariables></add></applicationPools></system.applicationHost></configuration>", "aws")]
+    [InlineData("docker-compose.yml", "services:\n  shop:\n    environment:\n      AZURE_CLIENT_SECRET: {0}\n", "azure")]
+    [InlineData("docker-compose.yml", "services:\n  shop:\n    environment:\n      - AWS_SECRET_ACCESS_KEY={0}\n", "aws")]
+    [InlineData("appsettings.json", "{ \"AWS\": { \"Region\": \"eu-west-1\", \"SecretKey\": \"{0}\" } }", "aws")]
+    [InlineData("run.ps1", "$env:AWS_SECRET_ACCESS_KEY = '{0}'\n", "aws")]
+    [InlineData("run.sh", "export AWS_SECRET_ACCESS_KEY='{0}'\n", "aws")]
+    [InlineData("run.cmd", "az login --service-principal -u 0 -p {0} --tenant 0\r\n", "azure")]
+    [InlineData("run.sh", "aws configure set aws_secret_access_key {0} --profile shop\n", "aws")]
+    [InlineData(".aws/sso/cache/0123.json", "{ \"startUrl\": \"https://example.awsapps.com/start\", \"accessToken\": \"{0}\", \"expiresAt\": \"2030-01-01T00:00:00Z\" }", "aws")]
+    [InlineData(".aws/cli/cache/0123.json", "{ \"Credentials\": { \"AccessKeyId\": \"x\", \"SecretAccessKey\": \"{0}\", \"SessionToken\": \"y\" } }", "aws")]
+    [InlineData(".azure/msal_token_cache.json", "{ \"RefreshToken\": { \"a-b\": { \"home_account_id\": \"a\", \"secret\": \"{0}\", \"credential_type\": \"RefreshToken\" } } }", "azure")]
+    [InlineData(".azure/service_principal_entries.json", "[ { \"client_id\": \"0\", \"tenant\": \"0\", \"client_secret\": \"{0}\" } ]", "azure")]
+    public async Task Keys_are_found_where_servers_have_them(string file, string content, string cloud)
+    {
+        const string value = "qT7vZ2mK9xLp4RsW8nYb3HdF6gJc1AeU5tQo0iXk";
+        using var dir = new TempDir();
+        var path = dir.File(file);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, content.Replace("{0}", value));
+        var bundle = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [dir.Path], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off });
+        var f = bundle.Findings.FirstOrDefault(x => x.Value == value);
+        Assert.True(f is not null, "found: " + string.Join(", ", bundle.Findings.Select(x => $"{x.Kind} {x.Location}")));
+        Assert.True(cloud == CloudAccess.CloudOf(f.Kind.ToString(), f.Name, f.Location, f.FilePath, f.Metadata.GetValueOrDefault(FindingKeys.Detector)), $"{f.Kind} {f.Name} at {f.Location}");
+    }
 
     /// <summary>Found, looked up, changed in the vault, checked again.</summary>
     [Fact]

@@ -25,6 +25,7 @@ internal static class WarningCards
         [typeof(LimitedScanWarning)] = typeof(LimitedScanCard),
         [typeof(AddressWarning)] = typeof(AddressCard),
         [typeof(WithinReachWarning)] = typeof(WithinReachCard),
+        [typeof(CloudAccessWarning)] = typeof(CloudAccessCard),
         [typeof(VaultWarning)] = typeof(VaultWarningCard),
     };
 }

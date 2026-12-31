@@ -202,10 +202,11 @@ public sealed partial class CredentialStore
     private static string? ByHand(CredentialRow c, FindingRow f, Dictionary<string, string> meta, string? userSecrets, string? inside, int line)
     {
         if (f.Kind == nameof(CredentialKind.ProtectedConfigSection)) return "It is encrypted. Decrypt the section on the host (aspnet_regiis -pdf; appcmd or IIS Manager for IIS's own files), change the secret in it, and encrypt it again.";
-        if (VaultPlace.Of(meta) is { } place) return place.Item is null ? $"This file names a vault ({place}). Change the secrets in it that the application uses, there. Nothing changes in this file."
+        if (VaultPlace.Of(meta) is { } place) return place.IsAccess ? $"An application here reads {place}. Replace the way it gets in, as the {VaultServices.CloudText(VaultServices.CloudOf(place.Service))} panel of a viewer says, before you change the secrets there. Nothing changes in this file."
+            : place.Item is null ? $"This file names a vault ({place}). Change the secrets in it that the application uses, there. Nothing changes in this file."
             : $"The secret is in {place}. Give it a new value there, then press 'Check again' on the {VaultServices.CloudText(VaultServices.CloudOf(place.Service))} panel of a viewer. Nothing changes in this file.";
-        if (c.SecretHash is null) return "The old value couldn't be read, so a script couldn't tell whether the setting still holds it. Change it by hand.";
         if (f.FilePath.StartsWith("HKEY_", StringComparison.Ordinal)) return "It is an environment variable that Windows keeps in the registry. Change it in System Properties > Environment Variables, or for a service in its registry key, and restart the programs that use it.";
+        if (c.SecretHash is null) return "The old value couldn't be read, so a script couldn't tell whether the setting still holds it. Change it by hand.";
         if (inside?.StartsWith("archive", StringComparison.Ordinal) == true) return "It is in an archive. Delete the archive if nobody needs it. Otherwise unpack it, change the secret, and pack it again. The new value alone doesn't help here: changing the login or key itself does.";
         var structured = f.Analyzer is "web.config" or "appsettings.json";
         if (inside is not null && (structured || inside != "base64")) return $"It is inside another text ({inside}) in this setting. Decode that, change the secret in it, and put it back.";
@@ -220,12 +221,12 @@ public sealed partial class CredentialStore
     [GeneratedRegex(@"\((\d{1,9}) chars\)$")]
     private static partial Regex LengthInMask();
 
-    /// <summary>The word that finds the setting again when lines were added above it. Empty when the finding is named after something else, such as a command.</summary>
-    private static string NameOnLine(FindingRow f) => f.Name.Contains(' ') ? "" : f.Name;
     /// <summary>Which application pool. The scripts tell those apart by the old value.</summary>
     [GeneratedRegex(@"(?<=/applicationPools/add)\[@name='[^']*'\](?=/)", RegexOptions.CultureInvariant)]
     private static partial Regex PoolName();
 
+    /// <summary>The word that finds the setting again when lines were added above it. Empty when the finding is named after something else, such as a command.</summary>
+    private static string NameOnLine(FindingRow f) => f.Name.Contains(' ') ? "" : f.Name;
 
     /// <summary>How the file quotes a value. The scripts know what to do for each of these.</summary>
     internal static string SyntaxOf(FindingRow f)

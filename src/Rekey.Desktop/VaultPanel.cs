@@ -10,7 +10,10 @@ namespace Rekey.Desktop;
 /// <summary>The secrets of one cloud: which ones have to be changed there, and when each was last changed. Nothing here can show a secret.</summary>
 internal sealed class VaultPanel : StackPanel
 {
-    private const int Most = 200;
+    private const int Most = 200, MostKeys = 20;
+    private readonly StackPanel _accessBody = new() { Spacing = 8 };
+    private readonly Control _accessCard, _notYet = Text(VaultAccess.NotYet, Look.Host("compromised"), weight: FontWeight.SemiBold);
+    private VaultAccess? _access;
     private readonly IFindings _viewer;
     private readonly string _cloud;
     private readonly Func<Task> _changed;
@@ -50,11 +53,13 @@ internal sealed class VaultPanel : StackPanel
         _service.SelectionChanged += (_, _) => { _secrets = null; DrawList(); };
         _where.TextChanged += (_, _) => DrawRows(); // a button names it
         _filter.TextChanged += (_, _) => DrawList();
+        _accessCard = MainWindow.Card(VaultAccess.Title, _accessBody);
         Children.AddRange(
         [
             _notice,
+            _accessCard,
             MainWindow.Card(VaultChecks.SignInTitle, _signInText, _steps, _checkSignIn, Text(VaultView.Promise, Look.Muted)),
-            MainWindow.Card(VaultChecks.FollowedTitle, _summary, _all, _followed),
+            MainWindow.Card(VaultChecks.FollowedTitle, _notYet, _summary, _all, _followed),
             MainWindow.Card(VaultChecks.ListTitle(cloud), _service, _where, get, _found, _filter, _list),
         ]);
         Draw();
@@ -63,13 +68,14 @@ internal sealed class VaultPanel : StackPanel
     private string Service => _services[Math.Max(0, _service.SelectedIndex)];
     private string Where => (_where.Text ?? "").Trim();
 
-    public void Show(IReadOnlyList<VaultRow> rows)
+    public void Show(IReadOnlyList<VaultRow> rows, IReadOnlyList<VaultAccess> access)
     {
         if (IsEffectivelyVisible) _ = SignInAsync(again: false);
         var mine = rows.Where(r => VaultServices.CloudOf(r.Vault.Service) == _cloud).ToList();
         var other = _generation != _viewer.Generation;
-        if (!other && mine.SequenceEqual(_rows)) return; // redrawing would take a button away under the pointer
-        _rows = mine;
+        var gets = access.FirstOrDefault(a => a.Cloud == _cloud);
+        if (!other && mine.SequenceEqual(_rows) && Equals(gets, _access)) return; // redrawing would take a button away under the pointer
+        (_rows, _access) = (mine, gets);
         if (other) (_generation, _secrets, _notice.IsVisible) = (_viewer.Generation, null, false); // another project
         if (Where.Length == 0 && _rows.FirstOrDefault(r => r.Vault.Where.Length > 0) is { } first) SetPlace(first);
         Draw();
@@ -119,7 +125,34 @@ internal sealed class VaultPanel : StackPanel
 
     private void SetPlace(VaultRow r) => (_service.SelectedIndex, _where.Text) = (_services.IndexOf(r.Vault.Service), r.Vault.Where);
 
-    private void Draw() { DrawSignIn(); DrawRows(); DrawList(); }
+    private void Draw() { DrawSignIn(); DrawAccess(); DrawRows(); DrawList(); }
+
+    private void DrawAccess()
+    {
+        _accessBody.Children.Clear();
+        _notYet.IsVisible = _access is { Compromised.Count: > 0 };
+        _accessCard.IsVisible = _access is { Any: true };
+        if (_access is not { Any: true } a) return;
+        var (todo, open) = (Look.Status(CredentialStatus.NeedsRotation).Text, a.Keys.Any(k => k.ToRotate));
+        if (a.Compromised.Count > 0) _accessBody.Children.Add(Text(a.CompromisedText, Look.Host("compromised"), weight: FontWeight.SemiBold));
+        if (a.Keys.Count > 0) _accessBody.Children.Add(Text(a.Text, open ? todo : Look.Good));
+        foreach (var k in a.Keys.Take(MostKeys))
+        {
+            var status = Look.Status(k.Status);
+            var pill = Look.Pill(k.Status, status.Back, status.Text);
+            DockPanel.SetDock(pill, Avalonia.Controls.Dock.Right);
+            pill.VerticalAlignment = VerticalAlignment.Top;
+            var card = new StackPanel { Spacing = 4, Children = { new DockPanel { Children = { pill, Text(k.Name, weight: FontWeight.SemiBold) } }, Text($"found on {string.Join(", ", k.Hosts)}", Look.Muted, 12) } };
+            if (k.Note.Length > 0) card.Children.Add(Text(k.Note, k.Compromised ? Look.Host("compromised") : Look.Muted));
+            if (k.How.Length > 0) card.Children.Add(Text(k.How));
+            card.Children.Add(Line(Do($"Open #{k.Id}", () => _open(k.Id))));
+            _accessBody.Children.Add(new Border { Child = card, Padding = new Thickness(0, 8, 0, 0), BorderBrush = Look.Line, BorderThickness = new Thickness(0, 1, 0, 0) });
+        }
+        if (a.Keys.Count > MostKeys) _accessBody.Children.Add(Text($"And {a.Keys.Count - MostKeys} more.", Look.Muted));
+        if (a.ShowsHow) _accessBody.Children.Add(Text(a.How));
+        if (a.NoneFound.Count > 0) _accessBody.Children.Add(Text(a.NoneFoundText, todo));
+        _accessBody.Children.Add(Text(a.Reach, Look.Muted));
+    }
 
     private void DrawRows()
     {

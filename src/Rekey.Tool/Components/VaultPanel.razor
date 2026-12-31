@@ -4,6 +4,33 @@
 <div class="side-body">
     @if (Error is not null) { <p class="error" role="alert">@Error <button class="link" @onclick="() => Error = null">dismiss</button></p> }
     @if (S.Notice is not null) { <p class="@(S.Failed ? "error" : "notice")" role="status">@S.Notice</p> }
+    @if (_access is { Any: true } a)
+    {
+        <section class="card vault-access">
+            <h3>@VaultAccess.Title</h3>
+            @if (a.Compromised.Count > 0) { <p class="error" role="alert">@a.CompromisedText</p> }
+            @if (a.Keys.Count > 0)
+            {
+                <p class="@(a.Keys.Any(k => k.ToRotate) ? "vault-todo" : "vault-done")">@a.Text</p>
+                <ul class="rows vault-rows">
+                    @foreach (var k in a.Keys.Take(MostKeys))
+                    {
+                        <li @key="k.Id" class="@(k.Id == Link.Selected && !Link.ShowsHost ? "picked" : null)">
+                            <div class="vault-top"><strong>@k.Name</strong> <span class="status @k.Status">@k.Status</span></div>
+                            <small>found on @string.Join(", ", k.Hosts)</small>
+                            @if (k.Note.Length > 0) { <p class="@(k.Compromised ? "vault-bad" : "muted")">@k.Note</p> }
+                            @if (k.How.Length > 0) { <p>@k.How</p> }
+                            <button class="link" @onclick="() => Link.Select(k.Id)">Open #@k.Id</button>
+                        </li>
+                    }
+                </ul>
+                @if (a.Keys.Count > MostKeys) { <p class="muted">And @(a.Keys.Count - MostKeys) more.</p> }
+                @if (a.ShowsHow) { <p>@a.How</p> }
+            }
+            @if (a.NoneFound.Count > 0) { <p class="vault-todo">@a.NoneFoundText</p> }
+            <p class="muted">@a.Reach</p>
+        </section>
+    }
     <section class="card sign-in @_signIn?.State">
         <h3>@VaultChecks.SignInTitle</h3>
         <p class="@(_signIn is { CanLook: false } ? "vault-todo" : _signIn?.State == VaultSignIn.SignedIn ? "vault-done" : "muted")" role="status">@VaultChecks.SignInText(Cloud, _signIn)</p>
@@ -20,6 +47,7 @@
     </section>
     <section class="card">
         <h3>@VaultChecks.FollowedTitle</h3>
+        @if (_access is { Compromised.Count: > 0 }) { <p class="vault-bad">@VaultAccess.NotYet</p> }
         <p class="muted">@VaultChecks.Summary(_rows, Cloud)</p>
         @if (Checkable.Count > 0) { <button class="primary" @onclick="() => CheckAsync(Checkable)" disabled="@Off">@VaultChecks.AllLabel(Checkable)</button> }
         <ul class="rows vault-rows">
@@ -77,7 +105,8 @@
 
 @code {
     [Parameter, EditorRequired] public required string Cloud { get; set; }
-    private const int Most = 200;
+    private const int Most = 200, MostKeys = 20;
+    private VaultAccess? _access;
     private IReadOnlyList<VaultRow> _rows = [];
 
     private VaultSignIn? _signIn;
@@ -127,6 +156,7 @@
     protected override async Task LoadAsync()
     {
         _rows = [.. (await Viewer.VaultsAsync()).Where(r => VaultServices.CloudOf(r.Vault.Service) == Cloud)];
+        _access = (await Viewer.VaultAccessAsync()).FirstOrDefault(a => a.Cloud == Cloud);
         if (S.Generation != Viewer.Generation) (S.Generation, S.Secrets, S.Notice) = (Viewer.Generation, null, null); // another project
         if (S.Where.Length == 0 && _rows.FirstOrDefault(r => r.Vault.Where.Length > 0) is { } first) (S.Service, S.Where) = (first.Vault.Service, first.Vault.Where);
     }

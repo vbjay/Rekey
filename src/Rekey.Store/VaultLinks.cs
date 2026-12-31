@@ -20,8 +20,13 @@ public sealed record VaultView(string Service, string Where, string? Item, strin
 
     public string Place => new VaultPlace(Service, Where, Item).ToString();
 
+    /// <summary>The access of a server, and no secret.</summary>
+    public bool IsAccess => new VaultPlace(Service, Where, Item).IsAccess;
+
     /// <summary>What the viewers say below the place.</summary>
-    public string Text => CheckedAt is null ? (Item is null ? "A config file names this vault. Pick the secret in it to follow when that changes." : "A config file names this secret. Look it up to see when it was last changed.")
+    public string Text => IsAccess ? (Service is VaultServices.AwsSignIn or VaultServices.AzureSignIn ? "This is how the server gets into the cloud." : "An application on this server reads secrets from there.")
+            + " If the server was entered, replace this access: whoever has it can read every secret it may read, also new ones. Set the status when that is done."
+        : CheckedAt is null ? (Item is null ? "A config file names this vault. Pick the secret in it to follow when that changes." : "A config file names this secret. Look it up to see when it was last changed.")
         : Changed is null ? $"Not in the vault when it was checked on {Day(CheckedAt)}."
         : $"Version {Version ?? "?"}, made on {Day(Changed)}. Checked on {Day(CheckedAt)}."
             + (FirstVersion is not null && FirstVersion != Version ? $" At the first look it was version {FirstVersion}{(FirstChanged is null ? "" : $", made on {Day(FirstChanged)}")}." : "")

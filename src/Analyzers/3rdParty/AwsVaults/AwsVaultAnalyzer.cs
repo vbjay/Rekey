@@ -18,8 +18,12 @@ public sealed partial class AwsVaultAnalyzer : IFileAnalyzer
     public bool CanAnalyze(string filePath) => true;
     public bool ReadsPieces => true;
 
+    /// <summary>The keys and sign-ins of the AWS CLI: with those someone gets at the secrets themselves. The analyzers that every gatherer has find what is in it.</summary>
+    public IEnumerable<string> Folders => ["~/.aws", "~/AppData/Local/AWSToolkit", "/var/lib/amazon/ssm/registration", "/var/lib/amazon/ssm/Vault/Store", @"C:\ProgramData\Amazon\SSM\InstanceData"];
+
     public IEnumerable<Finding> Analyze(FileAnalysisContext context)
     {
+        foreach (var app in AppAccess.Find(VaultServices.Aws, Name, context)) yield return app;
         var text = context.Content;
         // Most files have none of these words, and this is much quicker than the patterns.
         if (!text.Contains("secretsmanager", StringComparison.OrdinalIgnoreCase) && !text.Contains("ssm", StringComparison.OrdinalIgnoreCase)

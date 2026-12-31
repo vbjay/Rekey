@@ -19,6 +19,7 @@ public sealed class WarningCards(Func<long, Task> openCredential, Func<string, T
         [typeof(LimitedScanWarning)] = (Amber, (c, w) => c.LimitedScan((LimitedScanWarning)w)),
         [typeof(AddressWarning)] = (Amber, (c, w) => c.Address((AddressWarning)w)),
         [typeof(WithinReachWarning)] = (Red, (c, w) => c.WithinReach((WithinReachWarning)w)),
+        [typeof(CloudAccessWarning)] = (Red, (c, w) => c.CloudAccess((CloudAccessWarning)w)),
         [typeof(VaultWarning)] = (Amber, (c, w) => c.Vault((VaultWarning)w)),
     };
 
@@ -107,6 +108,9 @@ public sealed class WarningCards(Func<long, Task> openCredential, Func<string, T
     private Control[] Address(AddressWarning w) => [Top(w.Host, "Address doesn't fit", w.AtUtc, Amber), Text(w.Problem), Text(AddressWarning.Advice), .. OpenHost(w.Host)];
 
     private Control[] LimitedScan(LimitedScanWarning w) => [Top(w.Host, "Limited rights", w.AtUtc, Amber), Text(w.Text), .. OpenHost(w.Host)];
+
+    private Control[] CloudAccess(CloudAccessWarning w) =>
+        [Top(w.Title, "Access compromised", w.AtUtc, Red), .. new[] { w.Text, CloudAccessWarning.Next, w.NoneFoundText }.Where(t => t.Length > 0).Select(t => Text(t)), Open("Open " + w.Title, () => openVault(w.Cloud))];
 
     private Control[] Vault(VaultWarning w) => [Top(w.Title, "In a vault", w.AtUtc, Amber), Text(w.Text), Text(w.Next), Open("Open " + w.Title, () => openVault(w.Cloud))];
 

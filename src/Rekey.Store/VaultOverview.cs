@@ -71,7 +71,7 @@ public sealed partial class CredentialStore
         var rows = new List<VaultRow>();
         foreach (var c in found)
         {
-            if (VaultOf(c.Id) is not { } vault) continue;
+            if (VaultOf(c.Id) is not { IsAccess: false } vault) continue; // those are in VaultAccess
             var hosts = FindingsFor(c.Id).Select(f => f.Host).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
             rows.Add(new(c.Id, c.Name, c.Kind == nameof(CredentialKind.VaultReference), c.Status, c.Status is CredentialStatus.NeedsRotation or CredentialStatus.InProgress, hosts, vault));
         }

@@ -33,6 +33,13 @@ public class AzureVaultAnalyzerTests
     public void Leaves_the_rest(string content) => Assert.Empty(Analyze(content));
 
     [Fact]
+    public void An_app_that_reads_Key_Vault_is_access()
+    {
+        var f = Assert.Single(new AzureVaultAnalyzer().Analyze(new FileAnalysisContext { FilePath = "/srv/api/Api.deps.json", Content = """{ "libraries": { "Azure.Extensions.AspNetCore.Configuration.Secrets/1.4.0": {} } }""" }));
+        Assert.Equal(("azure-key-vault", CredentialKind.VaultReference), (f.Metadata[FindingKeys.VaultService], f.Kind));
+    }
+
+    [Fact]
     public void The_same_place_is_one_finding_and_keeps_its_line()
     {
         var f = Assert.Single(Analyze("\n\nA=https://shop-prod.vault.azure.net/secrets/One\nB=https://shop-prod.vault.azure.net/secrets/One\n"));

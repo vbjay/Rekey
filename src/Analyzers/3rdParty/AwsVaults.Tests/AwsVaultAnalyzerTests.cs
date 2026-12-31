@@ -11,6 +11,13 @@ public class AwsVaultAnalyzerTests
     private static List<Finding> Analyze(string content) =>
         [.. new AwsVaultAnalyzer().Analyze(new FileAnalysisContext { FilePath = "/srv/app/.env", Content = content })];
 
+    [Fact]
+    public void An_app_that_reads_Parameter_Store_is_access()
+    {
+        var f = Assert.Single(new AwsVaultAnalyzer().Analyze(new FileAnalysisContext { FilePath = "/srv/shop/Shop.deps.json", Content = """{ "libraries": { "Amazon.Extensions.Configuration.SystemsManager/6.3.0": {} } }""" }));
+        Assert.Equal((Parameters, CredentialKind.VaultReference), (f.Metadata[FindingKeys.VaultService], f.Kind));
+    }
+
     [Theory]
     [InlineData("DB=arn:aws:secretsmanager:eu-west-1:000000000000:secret:shop/db-AbCdEf", Secrets, "eu-west-1", "shop/db-AbCdEf", "000000000000")]
     [InlineData("valueFrom: arn:aws:secretsmanager:eu-west-1:000000000000:secret:shop/db-AbCdEf:password::", Secrets, "eu-west-1", "shop/db-AbCdEf", "000000000000")]

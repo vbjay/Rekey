@@ -18,8 +18,13 @@ public sealed partial class AzureVaultAnalyzer : IFileAnalyzer
     public bool CanAnalyze(string filePath) => true;
     public bool ReadsPieces => true;
 
+    /// <summary>Where the Azure CLI keeps its sign-ins: with those someone gets at the secrets themselves. The analyzers that every gatherer has find what is in them. On Windows these are encrypted for the user.</summary>
+    public IEnumerable<string> Folders => ["~/.azure/msal_token_cache.json", "~/.azure/service_principal_entries.json", "~/.azure/accessTokens.json",
+        "~/.azure/azureProfile.json", "~/.azure/AzureRmContext.json", "~/.Azure/AzureRmContext.json", "/var/opt/azcmagent/agentconfig.json", @"C:\ProgramData\AzureConnectedMachineAgent\Config\agentconfig.json"];
+
     public IEnumerable<Finding> Analyze(FileAnalysisContext context)
     {
+        foreach (var app in AppAccess.Find(VaultServices.Azure, Name, context)) yield return app;
         var text = context.Content;
         // Most files have none of these words, and this is much quicker than the patterns.
         if (!text.Contains("vault", StringComparison.OrdinalIgnoreCase)) yield break;

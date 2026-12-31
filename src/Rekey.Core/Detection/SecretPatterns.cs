@@ -33,7 +33,7 @@ public static partial class SecretPatterns
 
     private static readonly Pattern[] Known =
     [
-        new(AWSAccessKeyId, CredentialKind.ApiKey, "AWS access key id", Mark: "AKIA|ASIA"),
+        new(AWSAccessKeyId, CredentialKind.ApiKey, Vaults.CloudAccess.AwsKeyId, Mark: "AKIA|ASIA"),
         new(GitHubToken, CredentialKind.Token, "GitHub token", Mark: "ghp_|gho_|ghu_|ghs_|ghr_"),
         new(GitHubFineGrainedToken, CredentialKind.Token, "GitHub fine-grained token", Mark: "github_pat_"),
         new(GitLabToken, CredentialKind.Token, "GitLab token", Mark: "glpat-|gldt-|glrt-|glptt-|glcbt-"),
@@ -69,13 +69,13 @@ public static partial class SecretPatterns
         new(AtlassianToken, CredentialKind.Token, "Atlassian token", Mark: "ATATT3"),
         new(LinearKey, CredentialKind.ApiKey, "Linear key", Mark: "lin_api_"),
         new(TelegramBotToken, CredentialKind.Token, "Telegram bot token", Mark: ":AA"),
-        new(EntraIDClientSecret, CredentialKind.ClientSecret, "Entra ID client secret", Mark: "Q~"),
+        new(EntraIDClientSecret, CredentialKind.ClientSecret, Vaults.CloudAccess.EntraSecret, Mark: "Q~"),
         new(AzureSASURL, CredentialKind.SharedAccessKey, "Azure SAS URL", Mark: "sig="),
         // These have no mark of their own: they count only when the keyword is in the setting's name, or on the same line.
         new(TwilioKey, CredentialKind.ApiKey, "Twilio key", "twilio"),
         new(TwilioAuthToken, CredentialKind.Token, "Twilio auth token", "twilio"),
         new(DatadogKey, CredentialKind.ApiKey, "Datadog key", "datadog"),
-        new(AWSSecretAccessKey, CredentialKind.ApiKey, "AWS secret access key", "aws"),
+        new(AWSSecretAccessKey, CredentialKind.ApiKey, Vaults.CloudAccess.AwsSecretKey, "aws"),
         new(AzureStorageOrCosmosDBKey, CredentialKind.StorageAccountKey, "Azure storage or Cosmos DB key", "azure|cosmos|storage|account"),
         new(AzureAIOrAPIManagementKey, CredentialKind.ApiKey, "Azure AI or API Management key", "cognitive|openai|subscription"),
         new(AzureDevOpsToken, CredentialKind.Token, "Azure DevOps token", "devops|vsts|azdo"),

@@ -11,12 +11,15 @@ public static class VaultServices
     public const string SecretsManager = "aws-secrets-manager";
     public const string ParameterStore = "aws-parameter-store";
 
+    /// <summary>No vault, but a way into the cloud as a whole: see <see cref="SignInWays"/>. Never looked up.</summary>
+    public const string AzureSignIn = "azure-sign-in", AwsSignIn = "aws-sign-in";
+
     public static readonly IReadOnlyList<string> All = [AzureKeyVault, SecretsManager, ParameterStore];
 
     /// <summary>The names of the containers that look, and of the panels in the viewers.</summary>
     public const string Azure = "azure", Aws = "aws";
     public static readonly IReadOnlyList<string> Clouds = [Azure, Aws];
-    public static string CloudOf(string service) => service == AzureKeyVault ? Azure : Aws;
+    public static string CloudOf(string service) => service is AzureKeyVault or AzureSignIn ? Azure : Aws;
     public static string CloudText(string cloud) => cloud == Azure ? "Azure" : "AWS";
 
     public static string Text(string service) => service switch
@@ -24,6 +27,8 @@ public static class VaultServices
         AzureKeyVault => "Azure Key Vault",
         SecretsManager => "AWS Secrets Manager",
         ParameterStore => "AWS Parameter Store",
+        AzureSignIn => "Azure",
+        AwsSignIn => "AWS",
         _ => service,
     };
 }
@@ -45,7 +50,10 @@ public sealed partial record VaultPlace(string Service, string Where, string? It
         : Item is not null && !(Service switch { VaultServices.AzureKeyVault => KeyVaultSecret(), VaultServices.ParameterStore => Parameter(), _ => Secret() }).IsMatch(Item) ? $"{VaultServices.Text(Service)} has no such names."
         : null;
 
-    public override string ToString() => $"{VaultServices.Text(Service)} {(Where.Length == 0 ? "(region not known)" : Where)}{(Item is null ? "" : $": {Item}")}";
+    /// <summary>Not a place in a vault: an application on a computer reads this service, and no file says what. See <see cref="AppAccess"/>.</summary>
+    public bool IsAccess => Where.Length == 0 && Item is null;
+
+    public override string ToString() => IsAccess ? VaultServices.Text(Service) : $"{VaultServices.Text(Service)} {(Where.Length == 0 ? "(region not known)" : Where)}{(Item is null ? "" : $": {Item}")}";
 
     /// <summary>What a file says about it, as a finding without a value. The same place in files of several computers is one credential.</summary>
     /// <param name="position">Where it starts in the text.</param>
