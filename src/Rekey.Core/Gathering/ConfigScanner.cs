@@ -53,6 +53,9 @@ public sealed class ScanOptions
     public string? WindowsFolder { get; init; } = MachineKeyReader.WindowsHere();
     /// <summary>Also note which SSH keys may log in to this computer's accounts, whatever folders are scanned. Files of that kind in the scanned folders are always read.</summary>
     public bool TrustedSshKeys { get; init; }
+
+    /// <summary>Also read the environment variables that no file has: see <see cref="SetVariables"/>.</summary>
+    public bool SetVariables { get; init; }
     public Serilog.ILogger? Log { get; init; }
 }
 
@@ -137,6 +140,17 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         var machineKeySites = scan.MachineKeys.Sites();
         if (scan.MachineKeys.Problem is { } problem && errors.All(x => !SamePath.Equals(x.Path, problem.Path))) errors.Add(problem);
         if (options.TrustedSshKeys) Spans.Run("read trusted SSH keys", _ => { scan.SshTrust.AddAccounts(); return 0; });
+        if (options.SetVariables)
+            Spans.Run("read environment variables", _ =>
+            {
+                foreach (var set in SetVariables.Read(errors))
+                {
+                    // Written like an .env file. Of running programs there are only names, so nothing but the analyzers beside the usual ones has a use for those.
+                    List<IFileAnalyzer> readers = [.. SetVariables.InRegistry(set.Path) ? registry.For(".env").Where(a => !a.IsFallback) : [], .. registry.Alongside(set.Path, pieces: false)];
+                    if (readers.Count > 0) Analyze(set.Path, set.Text, set.Text.Length, default, readers, guessed: true, scan);
+                }
+                return 0;
+            });
         errors.AddRange(options.EarlierErrors.Where(e => errors.All(x => !SamePath.Equals(x.Path, e.Path))).ToList());
         Took("readFilesMs");
         timings["filesSeen"] = scan.Seen;

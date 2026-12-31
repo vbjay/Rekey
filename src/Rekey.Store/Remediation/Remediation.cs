@@ -205,6 +205,7 @@ public sealed partial class CredentialStore
         if (VaultPlace.Of(meta) is { } place) return place.Item is null ? $"This file names a vault ({place}). Change the secrets in it that the application uses, there. Nothing changes in this file."
             : $"The secret is in {place}. Give it a new value there, then press 'Check again' on the {VaultServices.CloudText(VaultServices.CloudOf(place.Service))} panel of a viewer. Nothing changes in this file.";
         if (c.SecretHash is null) return "The old value couldn't be read, so a script couldn't tell whether the setting still holds it. Change it by hand.";
+        if (f.FilePath.StartsWith("HKEY_", StringComparison.Ordinal)) return "It is an environment variable that Windows keeps in the registry. Change it in System Properties > Environment Variables, or for a service in its registry key, and restart the programs that use it.";
         if (inside?.StartsWith("archive", StringComparison.Ordinal) == true) return "It is in an archive. Delete the archive if nobody needs it. Otherwise unpack it, change the secret, and pack it again. The new value alone doesn't help here: changing the login or key itself does.";
         var structured = f.Analyzer is "web.config" or "appsettings.json";
         if (inside is not null && (structured || inside != "base64")) return $"It is inside another text ({inside}) in this setting. Decode that, change the secret in it, and put it back.";

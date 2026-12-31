@@ -171,6 +171,7 @@ cmd.SetAction(async (parse, ct) =>
         EarlierErrors = DefaultRoots.Problems,
         Roots = roots,
         TrustedSshKeys = roots.Count > 0,
+        SetVariables = roots.Count > 0,
         MaxFileBytes = parse.GetValue(maxMbOpt) * 1024L * 1024L,
         ArchiveDepth = parse.GetValue(archiveDepthOpt),
         ArchiveBytes = Math.Max(0, parse.GetValue(archiveMbOpt)) * 1024L * 1024L,
