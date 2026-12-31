@@ -19,11 +19,10 @@ internal static class TitleBar
     public static void Apply(Window w)
     {
         if (!Own) return;
+        void Below() => w.Padding = new Thickness(0, w.WindowDecorationMargin.Top, 0, 0); // below the title bar, up to the other edges
+        w.PropertyChanged += (_, e) => { if (e.Property == Window.WindowDecorationMarginProperty) Below(); };
         w.ExtendClientAreaToDecorationsHint = true;
-        w.PropertyChanged += (_, e) =>
-        {
-            if (e.Property == Window.WindowDecorationMarginProperty) w.Padding = new Thickness(0, w.WindowDecorationMargin.Top, 0, 0); // below the title bar, up to the other edges
-        };
+        Below(); // it can have its height already, and then keeps it
         // The title bar is drawn beside the window's contents, under the same parent, and can be made anew.
         w.LayoutUpdated += (_, _) =>
         {
@@ -31,7 +30,8 @@ internal static class TitleBar
                 switch (WindowDecorationProperties.GetElementRole(part))
                 {
                     // WSL minimizes and maximizes windows but doesn't announce it, and Avalonia then turns these buttons off.
-                    case Role.MinimizeButton or Role.MaximizeButton: part.IsEnabled = true; break;
+                    case Role.MinimizeButton: part.IsEnabled = part.IsVisible = w.CanMinimize; break;
+                    case Role.MaximizeButton: part.IsEnabled = part.IsVisible = w.CanMaximize; break;
                     case Role.TitleBar: MoveOrMaximize(w, part); break;
                 }
         };
@@ -46,6 +46,7 @@ internal static class TitleBar
         {
             pressed = null;
             if (!e.GetCurrentPoint(bar).Properties.IsLeftButtonPressed) return;
+            if (e.ClickCount == 2 && !w.CanMaximize) return;
             if (e.ClickCount == 2) w.WindowState = w.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
             else pressed = e;
         };

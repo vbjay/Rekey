@@ -14,6 +14,7 @@ public sealed class AboutWindow : Window
         Title = About.Title;
         Icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri("avares://rekey-desktop/rekey-desktop.ico")));
         (Width, SizeToContent, MaxHeight, CanResize, Background, Foreground) = (560, SizeToContent.Height, 760, false, Look.Page, Look.Ink);
+        (CanMinimize, CanMaximize) = (false, false);
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         TitleBar.Apply(this);
 
