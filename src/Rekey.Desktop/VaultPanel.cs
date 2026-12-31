@@ -33,6 +33,7 @@ internal sealed class VaultPanel : StackPanel
     private IReadOnlyList<VaultRow> _rows = [];
     private IReadOnlyList<VaultSecret>? _secrets;
     private string _listedService = "", _listed = "";
+    private string? _listedAs; // another account sees other secrets
     private long? _selected;
     private int _generation = -1;
 
@@ -93,6 +94,7 @@ internal sealed class VaultPanel : StackPanel
         (_asking, _checkSignIn.IsEnabled, _checkSignIn.Content) = (false, true, VaultChecks.CheckSignIn);
         if (said == _signIn) return;
         _signIn = said;
+        if (said.IsOtherThan(_listedAs)) _secrets = null;
         if (Where.Length == 0) _where.Text = VaultChecks.Places(_rows, _signIn).FirstOrDefault();
         Draw();
     }
@@ -151,7 +153,7 @@ internal sealed class VaultPanel : StackPanel
         if (a.Keys.Count > MostKeys) _accessBody.Children.Add(Text($"And {a.Keys.Count - MostKeys} more.", Look.Muted));
         if (a.ShowsHow) _accessBody.Children.Add(Text(a.How));
         if (a.NoneFound.Count > 0) _accessBody.Children.Add(Text(a.NoneFoundText, todo));
-        _accessBody.Children.Add(Text(a.Reach, Look.Muted));
+        foreach (var hint in a.Reach) _accessBody.Children.Add(Text(hint, Look.Muted));
     }
 
     private void DrawRows()
@@ -192,7 +194,7 @@ internal sealed class VaultPanel : StackPanel
         if (_secrets is not { } secrets) return;
         var shown = secrets.Where(s => s.Name.Contains((_filter.Text ?? "").Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
         _found.Text = secrets.Count == 0 ? "There is nothing in it, or your sign-in may not see it."
-            : $"{secrets.Count} in {_listed}. ★ goes by the same name as a finding. Only you can tell whether it is the same secret."
+            : $"{secrets.Count} in {_listed}{(_listedAs is null ? "" : $", as seen by {_listedAs}")}. ★ goes by the same name as a finding. Only you can tell whether it is the same secret."
               + (_selected is { } s ? $" To link #{s}, which is selected in the list, press 'Link #{s}' at its secret." : "")
               + (shown.Count > Most ? $" These are the first {Most} of {shown.Count}. Filter by name to see others." : "");
         foreach (var x in shown.Take(Most))
@@ -212,6 +214,7 @@ internal sealed class VaultPanel : StackPanel
         DrawList();
         var got = await _viewer.VaultSecretsAsync(service, where);
         (_listedService, _listed, _filter.Text, _secrets) = (service, where, "", got);
+        _listedAs = _signIn?.Who;
         return (null, false);
     }
 

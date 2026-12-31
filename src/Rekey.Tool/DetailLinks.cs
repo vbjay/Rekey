@@ -157,6 +157,8 @@ internal sealed class VaultInput(string service)
     public IReadOnlyList<VaultSecret>? Secrets { get; set; }
     public string ListedService { get; set; } = service;
     public string Listed { get; set; } = "";
+    /// <summary>The account that was signed in for it. Another one sees other secrets.</summary>
+    public string? ListedAs { get; set; }
 }
 
 /// <summary>What is typed, previewed or announced on the DNS and linking panel.</summary>

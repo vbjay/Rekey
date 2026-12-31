@@ -28,7 +28,7 @@
                 @if (a.ShowsHow) { <p>@a.How</p> }
             }
             @if (a.NoneFound.Count > 0) { <p class="vault-todo">@a.NoneFoundText</p> }
-            <p class="muted">@a.Reach</p>
+            @foreach (var hint in a.Reach) { <p class="muted">@hint</p> }
         </section>
     }
     <section class="card sign-in @_signIn?.State">
@@ -82,7 +82,7 @@
         </div>
         @if (S.Secrets is { } secrets)
         {
-            <p class="muted">@(secrets.Count == 0 ? "There is nothing in it, or your sign-in may not see it." : $"{secrets.Count} in {S.Listed}. ★ goes by the same name as a finding. Only you can tell whether it is the same secret.")</p>
+            <p class="muted">@(secrets.Count == 0 ? "There is nothing in it, or your sign-in may not see it." : $"{secrets.Count} in {S.Listed}{(S.ListedAs is null ? "" : $", as seen by {S.ListedAs}")}. ★ goes by the same name as a finding. Only you can tell whether it is the same secret.")</p>
             @if (Selected is { } id) { <p>To link #@id, which is selected in the list, press <strong>Link #@id</strong> at its secret.</p> }
             @if (secrets.Count > 15) { <input aria-label="Filter the secrets" placeholder="Filter by name" @bind="S.Filter" @bind:event="oninput" /> }
             var shown = secrets.Where(x => x.Name.Contains(S.Filter.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
@@ -142,6 +142,7 @@
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException) { said = new(VaultSignIn.Unknown, null, ex.Message); }
         if (_gone.IsCancellationRequested) return;
         (_signIn, _asking) = (said, false);
+        if (said.IsOtherThan(S.ListedAs)) S.Secrets = null;
         if (S.Where.Length == 0) S.Where = VaultChecks.Places(_rows, _signIn).FirstOrDefault() ?? "";
         StateHasChanged();
     }
@@ -184,6 +185,7 @@
         S.Secrets = null;
         S.Secrets = await Viewer.VaultSecretsAsync(service, where);
         (S.ListedService, S.Listed, S.Filter) = (service, where, "");
+        S.ListedAs = _signIn?.Who;
     }
 
     private Task LinkAsync(long id, string service, string item) => Work(async () =>

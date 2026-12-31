@@ -14,6 +14,9 @@ public sealed record VaultSignIn(string State, string? Who = null, string? Probl
     /// <summary>The vaults or regions that the settings name, with commas between; empty when any will do.</summary>
     public string Places { get; init; } = "";
 
+    /// <summary>Someone else is signed in now than when a list was made.</summary>
+    public bool IsOtherThan(string? listedAs) => State == SignedIn && listedAs is not null && Who is not null && Who != listedAs;
+
     public const string NotRunning = "not-running", SignedOut = "signed-out", SignedIn = "signed-in", Unknown = "unknown";
 
     /// <summary>A lookup can work. When nobody could tell, it may be tried.</summary>

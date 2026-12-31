@@ -59,9 +59,18 @@ public sealed record VaultAccess(string Cloud, IReadOnlyList<VaultKey> Keys, IRe
             ? "They probably get in with an instance role, which has no key to replace. If such a server was entered, revoke the role's active sessions in IAM, and take the role away until the server is clean."
             : "They probably get in with a managed identity or a certificate. A managed identity has no key to replace: if such a server was entered, take away what its identity may do in the vault until the server is clean. A certificate has to be replaced.");
 
-    /// <summary>What someone could have read.</summary>
+    /// <summary>What someone could have read, and how to find out.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public string Reach => $"Such access may reach more secrets than the files name. {(Cloud == VaultServices.Aws ? "CloudTrail" : "The vault's own log, if it is turned on,")} shows which were read, and all it could read count as exposed.";
+    public IReadOnlyList<string> Reach =>
+    [
+        $"Such access may reach more secrets than the files name, and all it could read count as exposed. {(Cloud == VaultServices.Aws ? "CloudTrail" : "The vault's own log, if it is turned on,")} shows which were read.",
+        $"To see which could be exposed, use '{VaultChecks.ListTitle(Cloud)}' at the bottom of this panel: it lists the names of all secrets there. "
+            + (Cloud == VaultServices.Aws ? "Do that for Secrets Manager and for Parameter Store, and for every region the server uses." : "Do that for every vault the server may read.")
+            + " It shows what your own sign-in can see, which can be more or less than the server could.",
+        Cloud == VaultServices.Aws
+            ? "Check every AWS account that this access gets into, not only the one the server is in. Companies often have several, and a role in one can be allowed to use roles in others (sts:AssumeRole). For each account: sign in to it as shown below, get the list of each region for both kinds, sign out, and go on with the next. The panel has one sign-in at a time."
+            : "Check every subscription and tenant that this access gets into, not only the vaults that the files name.",
+    ];
 
     public bool Equals(VaultAccess? o) => o is not null && Cloud == o.Cloud && Keys.SequenceEqual(o.Keys) && NoneFound.SequenceEqual(o.NoneFound) && Compromised.SequenceEqual(o.Compromised);
     public override int GetHashCode() => HashCode.Combine(Cloud, Keys.Count, NoneFound.Count);

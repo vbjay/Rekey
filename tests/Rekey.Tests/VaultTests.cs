@@ -314,6 +314,9 @@ public class VaultTests
         Assert.EndsWith(" in /home/app/.aws/credentials", key.Name);
         Assert.Contains("still has to be replaced", (await Of(VaultServices.Aws)).Text);
         Assert.Empty((await Of(VaultServices.Aws)).NoneFound);
+        // Where to see what could be read, and that there can be more accounts.
+        Assert.All(VaultServices.Clouds, c => Assert.Contains(s.VaultAccess().Single(a => a.Cloud == c).Reach, t => t.Contains($"'{VaultChecks.ListTitle(c)}'", StringComparison.Ordinal)));
+        Assert.Contains((await Of(VaultServices.Aws)).Reach, t => t.Contains("every AWS account", StringComparison.Ordinal));
         // Both name a secret in Azure, and nothing says how they get at it.
         Assert.Equal(["WEB01", "WEB02"], (await Of(VaultServices.Azure)).NoneFound);
         Assert.Contains("managed identity", (await Of(VaultServices.Azure)).NoneFoundText);
@@ -510,6 +513,17 @@ public class VaultTests
         Assert.Contains(found, f => f.Metadata.GetValueOrDefault(FindingKeys.Vault) == "shop-prod");
         Assert.DoesNotContain(found, f => f.Name == "AWS_SHARED_CREDENTIALS_FILE");
         Assert.Equal([Path.GetFullPath(dir.File("site/App_Data/creds"))], LoginPlaces.Files("~/App_Data/creds", Path.GetFullPath(dir.File("site/web.config"))));
+    }
+
+    /// <summary>To look through several AWS accounts, a person signs in to one after the other.</summary>
+    [Fact]
+    public void A_list_goes_when_another_account_signs_in()
+    {
+        VaultSignIn now = new(VaultSignIn.SignedIn, "second");
+        Assert.True(now.IsOtherThan("first"));
+        Assert.False(now.IsOtherThan("second"));
+        Assert.False(now.IsOtherThan(null));
+        Assert.False(new VaultSignIn(VaultSignIn.SignedOut).IsOtherThan("first")); // still worth reading
     }
 
     [Fact]
