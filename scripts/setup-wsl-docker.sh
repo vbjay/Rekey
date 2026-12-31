@@ -41,6 +41,11 @@ fi
 
 [ "$(id -u)" -ne 0 ] || die "run this as your normal user, not root, so that user can be allowed to use Docker"
 command -v sudo >/dev/null || die "sudo is not installed"
+echo "The next steps need administrator rights (sudo), to set up Docker in this Linux."
+echo "  Why:         installing programs, starting services and letting you use Docker are for root only."
+echo "  It changes:  what is missing of: Docker's package source and packages, the Docker service, and your user in the group 'docker'."
+echo "  Next time:   no. When Docker works for you, this script does nothing."
+if ! sudo -n true 2>/dev/null; then echo "  Linux asks for your password itself. This script doesn't see or keep it."; fi
 
 if ! have_engine || ! have_compose; then
   # Docker Desktop puts its own docker command in WSL; a second engine beside it only causes confusion.

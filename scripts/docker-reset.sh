@@ -82,7 +82,10 @@ for v in $volumes; do
 done
 for i in $images; do docker image rm "$i" >/dev/null || echo "Kept the image $i: something else uses it." >&2; done
 
-if [ -n "$sealed" ]; then forget_key || rc=1; fi
+if [ -n "$sealed" ]; then
+  why_sudo "to delete its encrypted disk and the key for it, which belong to root." "it deletes $unlock_disk, the sealed key, and the services $unlock_unit and $unlock_unit-wipe. Nothing else." "only when a new encrypted disk is made."
+  forget_key || rc=1
+fi
 if [ -n "$settings" ]; then rm -f -- "$settings"; fi
 if [ -e "$viewer" ]; then
   rm -rf -- "$viewer"
@@ -90,7 +93,7 @@ fi
 if [ -e "$dir" ]; then
   rm -rf -- "$dir" 2>/dev/null || true
   if [ -e "$dir" ]; then # an interrupted first run leaves files that belong to root
-    echo "Some files in $dir belong to another user; deleting them needs sudo."
+    why_sudo "some files in the deployment's folder belong to root, because its first run was interrupted." "it deletes $dir and everything in it. Nothing else." "no."
     sudo rm -rf -- "$dir" || rc=1
   fi
 fi
