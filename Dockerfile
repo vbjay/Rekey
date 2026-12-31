@@ -12,28 +12,37 @@
 #   docker build --secret id=extra_ca,src=proxy-ca.crt ...
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
-ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+# NuGet checks the signatures of packages by itself only in Windows; the first variable turns it on here.
+ENV DOTNET_NUGET_SIGNATURE_VERIFICATION=true DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 RUN --mount=type=secret,id=extra_ca,required=false \
     if [ -f /run/secrets/extra_ca ]; then cp /run/secrets/extra_ca /usr/local/share/ca-certificates/extra-ca.crt && update-ca-certificates; fi
+# Every package is compared with the list in docker/packages.txt before anything in it can run.
+COPY docker/check-packages.sh docker/packages.txt /
+ARG PACKAGES=check
 WORKDIR /src
 COPY Directory.Build.props Rekey.slnx docker-compose.yml ./
 COPY src/ src/
 RUN dotnet restore src/Rekey.Tool/Rekey.Tool.csproj \
- && dotnet restore src/Rekey.Gatherer/Rekey.Gatherer.csproj
+ && dotnet restore src/Rekey.Gatherer/Rekey.Gatherer.csproj \
+ && sh /check-packages.sh /root/.nuget/packages
 RUN dotnet publish src/Rekey.Tool/Rekey.Tool.csproj -c Release -o /out/rekey --no-restore \
  && dotnet publish src/Rekey.Gatherer/Rekey.Gatherer.csproj -c Release -o /out/rekey-scan --no-restore
 
 # Everything the builder needs to build gatherers without internet access: the gatherer's source, and every package a build uses.
 # Publishing once per system, with the same options as GathererBuilder.cs, is what fetches the packages.
 FROM build AS gatherer-kit
+ARG PACKAGES=check
 WORKDIR /kit/src
 COPY Directory.Build.props Rekey.slnx ./
 COPY src/Rekey.Core/ src/Rekey.Core/
 COPY src/Analyzers/ src/Analyzers/
 COPY src/Rekey.Gatherer/ src/Rekey.Gatherer/
 RUN rm -rf src/Analyzers/3rdParty && cp -r /kit/src /tmp/warm && cd /tmp/warm && for rid in win-x64 linux-x64; do \
-      NUGET_PACKAGES=/kit/packages dotnet publish src/Rekey.Gatherer/Rekey.Gatherer.csproj -c Release -r $rid --self-contained \
-        -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o /tmp/out/$rid || exit 1; \
+      export NUGET_PACKAGES=/kit/packages; \
+      dotnet restore src/Rekey.Gatherer/Rekey.Gatherer.csproj -r $rid -p:Configuration=Release -p:SelfContained=true -p:PublishSingleFile=true \
+        && sh /check-packages.sh /kit/packages \
+        && dotnet publish src/Rekey.Gatherer/Rekey.Gatherer.csproj -c Release -r $rid --self-contained --no-restore \
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o /tmp/out/$rid || exit 1; \
     done && chmod -R a+rX /kit
 
 # What the intake and the builder have in common.
@@ -77,10 +86,11 @@ CMD []
 # Tests and builds analyzers of your own ('rekey analyzer-builder', started by scripts/docker-up.sh --analyzers). The builder's image with the packages the example's tests
 # need, so it works without a network too.
 FROM build AS analyzer-kit
+ARG PACKAGES=check
 COPY --from=files /files/app/ /app/
 COPY src/Analyzers/3rdParty/ /analyzers/
 RUN mkdir /kit && export REKEY_CORE=/app/Rekey.Core.dll NUGET_PACKAGES=/kit/analyzer-packages && cd /analyzers \
- && dotnet restore Acme.Analyzers.Tests/Acme.Analyzers.Tests.csproj && chmod -R a+rX /kit
+ && dotnet restore Acme.Analyzers.Tests/Acme.Analyzers.Tests.csproj && sh /check-packages.sh /kit/analyzer-packages && chmod -R a+rX /kit
 
 FROM builder AS analyzers
 LABEL org.opencontainers.image.title="rekey analyzers" \
@@ -131,7 +141,9 @@ USER 1654
 ENTRYPOINT ["dotnet", "/app/rekey.dll", "demo"]
 
 FROM build AS desktop-build
-RUN AVALONIA_TELEMETRY_OPTOUT=1 dotnet publish src/Rekey.Desktop/Rekey.Desktop.csproj -c Release --use-current-runtime --self-contained \
+ARG PACKAGES=check
+RUN dotnet restore src/Rekey.Desktop/Rekey.Desktop.csproj --use-current-runtime -p:Configuration=Release -p:SelfContained=true && sh /check-packages.sh /root/.nuget/packages
+RUN AVALONIA_TELEMETRY_OPTOUT=1 dotnet publish src/Rekey.Desktop/Rekey.Desktop.csproj -c Release --use-current-runtime --self-contained --no-restore \
       -p:PublishSingleFile=false -p:DebugType=none -o /out/desktop
 
 # Only the viewer: it asks the API for everything.
@@ -142,6 +154,16 @@ COPY --from=desktop-build /out/desktop/ /desktop/
 USER 1654
 ENTRYPOINT ["/desktop/rekey-desktop"]
 CMD []
+
+# For scripts/packages.sh, which writes docker/packages.txt.
+FROM build AS package-lists
+COPY --from=build /packages.found /found/1
+COPY --from=gatherer-kit /packages.found /found/2
+COPY --from=analyzer-kit /packages.found /found/3
+COPY --from=desktop-build /packages.found /found/4
+RUN LC_ALL=C sort -u /found/* > /packages.sorted
+FROM scratch AS package-list
+COPY --from=package-lists /packages.sorted /packages.txt
 
 FROM mcr.microsoft.com/dotnet/runtime:10.0 AS gatherer
 LABEL org.opencontainers.image.title="rekey-scan" \

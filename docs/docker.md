@@ -913,6 +913,29 @@ scripts/sbom.sh
 
 `metadata.component.version` in the file says exactly which image it describes: its digest in the registry or, for an image Docker keeps no such digest for, its ID on this computer. [Syft](https://github.com/anchore/syft) makes the lists. It runs in a container without network, reads the image's files and never starts it. If that fails, Rekey starts anyway.
 
+`sbom/images.log` keeps the digest of each image by others, and since when you use it. To go back to an earlier Seq, for example, after a bad update: `docker pull datalust/seq@<digest>`, `docker tag` that as `datalust/seq:latest`, and `scripts/docker-up.sh --pull never`.
+
+**Look for known vulnerabilities** in all those lists:
+
+```sh
+scripts/sbom.sh --check
+```
+
+[Grype](https://github.com/anchore/grype) shows what has a vulnerability that a newer version fixes. It downloads the list of vulnerabilities (about 4 GB on disk, in `~/.cache/rekey`) in one container, and compares in another, which has no network. So nothing about your images is sent out. The exit code is 2 when something is high or critical. Such an entry says that the image has that version, not that Rekey uses the part with the mistake. This runs only when you ask for it.
+
+### Is every package the right one
+
+`docker/packages.txt` lists every NuGet package in Rekey with its version and SHA-512. While an image is built, each package that was downloaded is compared with it, before anything in it can run. When one is another file, or isn't on the list, the build stops. After you change a package or version yourself, write the list again and look at the difference before you commit it:
+
+```sh
+scripts/packages.sh
+git diff docker/packages.txt
+```
+
+* Not in the list: the packages of the .NET SDK itself, whose versions change with its image. The build shows which they are. NuGet checks the signature of every package.
+* The packages that analyzers of your own bring aren't in it either, nor what `scripts/publish.sh` and `publish.ps1` download outside Docker.
+* The images by others are always the newest, so they can't be on such a list: `sbom/images.log` says which ones you had.
+
 ### From ~/rekey to the volume
 
 Earlier versions kept the keys and config in `~/rekey`. `docker-up.sh` now makes a new deployment in the volume and leaves that folder alone. To go on with the old one, either put `REKEY_DIR=~/rekey` in front of the scripts,

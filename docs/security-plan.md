@@ -194,6 +194,7 @@ These don't stop a break-in. They limit what someone gets who is already in one 
 | A login for each part | Someone in the intake or the API uses the database's all-powerful login to run programs or read files there | The intake's login owns the tables. The API's can only change what is in them. Nobody can use `postgres` over the network. | Both can still read, change and delete findings: that is their work. On a database server of yours, both use the login you give. |
 | A signed list of analyzers | Someone who can write to the config folder puts a DLL of theirs in every gatherer, which runs as root on all servers | The list names each DLL with its SHA-256, and is signed with the key for gatherer configs. The builder checks it again. | Whoever has that key: the intake and the API. An older signed list that is put back, or a list that is deleted, isn't noticed. The viewers show the list. |
 | Limited viewers | A viewer config, cookie or open tab that is left somewhere is a way in for ever | Configs for others expire and can be read-only. The web viewer lets out a browser that nobody uses for an hour. In Docker the desktop viewer sees one folder of yours, not your whole home folder. | The desktop viewer has no such time limit: close it, or lock your screen. A read-only viewer still sees every finding. |
+| Checked packages | Somebody replaces a NuGet package, or a new one comes along unnoticed | [Each package is compared](docker.md#is-every-package-the-right-one) with a list of SHA-512 hashes in the source, before the build uses it | The .NET SDK's own packages and the images by others, which change with every update. `sbom/images.log` says which ones were used when, and `scripts/sbom.sh --check` finds known vulnerabilities in them. |
 | A limit on processes | One container that starts processes until the computer stops | 512 for each, 1024 where something is compiled | |
 
 ## New machine keys
@@ -216,6 +217,7 @@ ASP.NET signs and encrypts login cookies and view state with a site's `machineKe
 - [ ] Keep a firewall in front of the intake, and never publish its port to the internet.
 - [ ] Decide whether scanned computers may contact public time servers. If not, use `rekey setup --no-timestamp`.
 - [ ] With Docker, start with `scripts/docker-up.sh`, so the volumes are encrypted and the images get security fixes.
+- [ ] Now and then, run `scripts/sbom.sh --check` to see known vulnerabilities in the images.
 - [ ] Give someone who only has to look a viewer config made with `--read-only`.
 - [ ] For cloud vaults, sign in with an account that may only list.
 - [ ] Make one gatherer config per batch or site, and revoke its token when that batch is done.
