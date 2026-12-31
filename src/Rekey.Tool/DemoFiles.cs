@@ -30,7 +30,7 @@ internal static partial class DemoFiles
     internal static IReadOnlyList<(string File, string Cloud, IReadOnlyList<string> Settings)> ToLink(DemoCloud cloud) =>
         [.. new[] { (FileToLink(VaultServices.Azure), VaultServices.Azure, cloud.AzureSettings), (FileToLink(VaultServices.Aws), VaultServices.Aws, cloud.AwsSettings) }.Where(f => f.Item3.Count > 0)];
     /// <summary>How the server itself gets into the clouds. The demo leaves these, so that the panels show what is compromised.</summary>
-    internal static readonly string[] AccessFiles = ["home/deploy/.aws/credentials", "api/azure.env"];
+    internal static readonly string[] AccessFiles = ["home/deploy/.aws/credentials", "api/azure.env", "home/private/shop-login"];
     internal static string FileToLink(string cloud) => $"cloud/{cloud}/appsettings.json";
 
     private const string Archive = "backup/old-site.zip", KeyFile = "home/deploy/.ssh/id_rsa";
@@ -44,6 +44,8 @@ internal static partial class DemoFiles
         var (samples, home) = (Path.Combine(folder, "samples"), Path.Combine(folder, "home"));
         foreach (var (file, _, _, text) in Texts) Save(Path.Combine(samples, file), text);
         foreach (var (file, _, _, text) in PluginTexts) Save(Path.Combine(samples, file), (cloud ?? DemoCloud.MadeUp).Fill(text));
+        // Outside the folder that is scanned, so that only shop/web.config leads there.
+        Save(Path.Combine(folder, AccessFiles[2]), $"[default]\naws_access_key_id = {"AK" + "IA"}DEMOREKEYSHOPKEY\naws_secret_access_key = Demo-Aws-Key-30-that-is-valid-nowhere");
         foreach (var (file, name, settings) in ToLink(cloud ?? DemoCloud.MadeUp)) Save(Path.Combine(samples, file), DemoCloud.SettingsFile(name, settings));
         MakeKey(samples, Demo.FarmHosts[0]);
         WriteArchive(samples, "Demo-Legacy-61!");
@@ -132,6 +134,15 @@ internal static partial class DemoFiles
               "Jwt": { "SigningKey": "@Microsoft.KeyVault(VaultName=[vault];SecretName=[jwt])" },
               "Mail": { "Address": "https://[vault].vault.azure.net/secrets/[mail]" }
             }
+            """),
+        ("shop/web.config", "aws-vaults", "says that the AWS login is in a file somewhere else, outside the scanned folder (only with --analyzers)", """
+            <?xml version="1.0"?>
+            <configuration>
+              <appSettings>
+                <add key="AWSProfileName" value="default" />
+                <add key="AWSProfilesLocation" value="../../home/private/shop-login" />
+              </appSettings>
+            </configuration>
             """),
         ("shop/Shop.deps.json", "aws-vaults", "a .NET app that reads Parameter Store: the server's access counts as compromised with the server (only with --analyzers)", """
             {
