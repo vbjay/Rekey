@@ -55,6 +55,13 @@
     document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
 })();
 
+// A button with data-dialog opens that dialog. It closes with its button, on Escape, or with a click beside it.
+document.addEventListener('click', e => {
+    const open = e.target.closest('[data-dialog]');
+    if (open) document.getElementById(open.dataset.dialog)?.showModal();
+    else if (e.target.closest('dialog [data-close]') || e.target.matches('dialog')) e.target.closest('dialog').close();
+});
+
 // Tells the viewer that someone is here, at most once a minute. Without that it ends the session after an hour.
 (() => {
     let told = 0;

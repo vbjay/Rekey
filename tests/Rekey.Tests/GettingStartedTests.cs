@@ -21,6 +21,24 @@ public class GettingStartedTests
     }
 
     [Fact]
+    public void About_says_who_made_it_and_which_version_it_is()
+    {
+        Assert.Matches(@"^Copyright © \d{4} Jay Asbury$", About.Copyright);
+        Assert.Matches(@"^\d+\.\d+\.\d+( \(build [0-9a-f]{8}\))?$", About.Version);
+        Assert.Contains(About.Facts("web viewer"), f => f.Value == "Rekey, web viewer");
+    }
+
+    [Fact]
+    public void Credentials_know_their_clouds()
+    {
+        VaultRow Row(long id, string service) => new(id, "x", true, "", false, [], new VaultView(service, "", null, null, false, null, null, null, false));
+        var clouds = CloudMark.ByCredential([Row(1, "azure-key-vault"), Row(2, "aws-parameter-store"), Row(2, "azure-key-vault")], [new("aws", [new(3, "key", "", true, [], "", false)], [], [])]);
+        Assert.Equal(("azure", "aws azure", "aws"), (clouds[1], clouds[2], clouds[3]));
+        Assert.Equal(["AWS", "Azure"], CloudMark.Each(clouds[2]).Select(m => m.Name));
+        Assert.Empty(CloudMark.Each(null));
+    }
+
+    [Fact]
     public void Steps_are_ticked_off_in_order()
     {
         string? Next(SummaryView s, HostRow[] hosts, AllowedHosts allowed, bool busy = false) => GettingStarted.Of(s, hosts, allowed, busy).Next?.Title;

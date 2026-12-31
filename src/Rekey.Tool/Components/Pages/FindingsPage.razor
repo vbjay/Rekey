@@ -36,6 +36,7 @@
             <GathererMenu Link="_link" />
             <a class="button" href="report.md" download>Export Markdown report</a>
             <button @onclick="RefreshAsync">Refresh</button>
+            <button data-dialog="about">About</button>
             <label><input type="checkbox" @bind="_auto" /> Auto refresh</label>
             <span class="muted">@_refreshed</span>
         </div>
@@ -69,6 +70,7 @@
         </details>
     }
 
+    <AboutDialog />
     <div class="body">
     <main>
     @* Each part stays in its own element for the life of the page; dock.js moves those elements, so nothing here may add or remove them. *@

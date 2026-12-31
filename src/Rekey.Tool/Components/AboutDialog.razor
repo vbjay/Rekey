@@ -1,0 +1,13 @@
+@* Opened and closed by app.js: [data-dialog] and [data-close]. *@
+<dialog id="about" class="about" aria-labelledby="about-title">
+    <div class="about-top"><img src="favicon.svg" alt="" width="56" height="56" /><div><h2 id="about-title">@About.Title</h2><p class="purpose">@ViewerTitle.Purpose</p></div></div>
+    <p>@About.What @About.Rules</p>
+    <dl>
+        @foreach (var (name, value) in About.Facts("web viewer")) { <dt>@name</dt><dd>@value</dd> }
+        <dt>Created by</dt><dd><a href="@About.CreatorUrl" target="_blank" rel="noopener noreferrer">@About.Creator</a>, with <a href="@About.WithUrl" target="_blank" rel="noopener noreferrer">@About.With</a></dd>
+    </dl>
+    <p><strong>@About.Copyright</strong></p>
+    <p class="muted">@About.Parts</p>
+    <p class="muted">@About.Marks</p>
+    <button class="primary" data-close autofocus>Close</button>
+</dialog>

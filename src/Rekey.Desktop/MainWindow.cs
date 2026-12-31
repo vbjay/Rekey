@@ -265,7 +265,7 @@ public sealed class MainWindow : Window
             Background = Look.Bar, BorderBrush = Look.StrongLine, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(16, 11),
             Child = new TwoEnds(
                 new WrapPanel { ItemSpacing = 16, LineSpacing = 8, Children = { new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _heading, new TextBlock { Text = ViewerTitle.Purpose, FontSize = 12, Foreground = Look.Muted } } }, _summary } },
-                new WrapPanel { ItemSpacing = 10, LineSpacing = 8, Children = { LayoutMenu(), GathererMenu(), export, refresh, _auto, _refreshed } }),
+                new WrapPanel { ItemSpacing = 10, LineSpacing = 8, Children = { LayoutMenu(), GathererMenu(), export, refresh, Btn("About", () => new AboutWindow().ShowDialog(this)), _auto, _refreshed } }),
         };
     }
 

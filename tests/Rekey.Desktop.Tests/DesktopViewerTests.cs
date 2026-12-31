@@ -532,6 +532,13 @@ public class DesktopViewerTests
         await Settle();
         await Shot("desktop-aws.png");
 
+        var about = new AboutWindow();
+        about.Show();
+        await Settle();
+        Assert.Contains(about.GetVisualDescendants().OfType<TextBlock>(), t => t.Text?.Contains("Jay Asbury", StringComparison.Ordinal) == true);
+        if (!string.IsNullOrEmpty(outDir)) { using var fs = File.Create(Path.Combine(outDir, "desktop-about.png")); about.CaptureRenderedFrame()!.Save(fs, PngBitmapEncoderOptions.Default); }
+        about.Close();
+
         window.ShowMarkdown(true);
         await Shot("desktop-markdown.png");
         Assert.Contains(window.GetVisualDescendants().OfType<SelectableTextBlock>(), t => t.Inlines?.Text == "Where it was found:");
