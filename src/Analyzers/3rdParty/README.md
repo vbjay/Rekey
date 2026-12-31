@@ -6,8 +6,8 @@ An analyzer finds credentials in one kind of file. Rekey has some for common fil
 | --- | --- |
 | `Acme.Analyzers` | An example. `AcmeLoginAnalyzer` reads `*.acmelogin`, a made-up kind of file with a login on each line. |
 | `Acme.Analyzers.Tests` | Its tests, with made-up passwords. |
-| `AzureVaults` | Ready to use. Finds the names of Azure Key Vaults, and of secrets in them. |
-| `AwsVaults` | Ready to use. Finds the names of secrets in AWS Secrets Manager and Parameter Store. |
+| `AzureVaults` | Ready to use. Finds the names of Azure Key Vaults, and of secrets in them, and how a server gets into Azure. |
+| `AwsVaults` | Ready to use. Finds the names of secrets in AWS Secrets Manager and Parameter Store, and how a server gets into AWS. |
 | `AzureVaults.Tests`, `AwsVaults.Tests` | Their tests. |
 
 `AzureVaults` and `AwsVaults` only read names in files. They never contact a cloud. Someone can then [look up in a viewer](../../../docs/docker.md#secrets-in-cloud-vaults) when such a secret was last changed.
@@ -58,6 +58,8 @@ public IEnumerable<string> Folders => [@"C:\ProgramData\Acme", "/etc/acme", "~/.
 * **Everything below a folder is scanned, by all analyzers**, so name the smallest one that has your files. A whole drive or home folder, a network folder or a wildcard is refused.
 * It is ordinary code that runs on the scanned computer, so it can also look up where your software is installed. If it fails, the scan goes on without these folders, and the bundle says so.
 * **`--root` replaces them**, as it does all the usual places. So does `--analyzer` when it leaves yours out.
+
+`AwsVaults` and `AzureVaults` do this for the files where the AWS and Azure CLI keep their sign-ins. A single file can be named too.
 
 `rekey-scan --list-analyzers` shows the folders each analyzer adds, and the viewers show with each host which folders were scanned.
 

@@ -721,7 +721,8 @@ flowchart LR
    ```
 
 4. A warning says that secrets were found that are kept in Azure or AWS. Open that panel from it, or at the left edge of the viewer. Press **Look up all** to see when each was last changed, before you change anything.
-5. Change the secrets in the vault. Then press **Check all again**, or **Check again** at one of them. A version made after the secret needed rotation means that it was changed. The panel also shows which version it was at the first look. The warning goes when all were changed.
+5. Replace [the servers' own access](#the-servers-own-access) to that cloud, if a server may have been entered.
+6. Change the secrets in the vault. Then press **Check all again**, or **Check again** at one of them. A version made after the secret needed rotation means that it was changed. The panel also shows which version it was at the first look. The warning goes when all were changed.
 
 | Finding | When the vault has a version made after it needed rotation |
 |---|---|
@@ -736,6 +737,43 @@ flowchart LR
 * **Names that don't exist give an error**, and that is right: `There is no answer from the vault rekey-demo-vault`, or `The vault doesn't have it, or your sign-in may not see it`. The demo's made-up names do this. Such a secret keeps its status; it never counts as rotated.
 * `docker compose logs firewall` shows what was connected to and what was refused. To allow only your own vaults or regions, set them in `.env`, as in [Your own vaults](#your-own-vaults).
 * Azure's and AWS's separate clouds for governments and China aren't supported.
+
+#### The servers' own access
+
+A server that reads its secrets from a vault needs a way in. **Whoever was on that server may have it too, and can read the new secrets with it.** So change things in this order:
+
+1. **The access**, which the panel lists under **Access to replace first**.
+2. **The secrets in the vault.** One that was changed before the access was replaced has to be changed again.
+3. Check who read what in the meantime: CloudTrail in AWS, or the Key Vault's own log in Azure, if that was turned on.
+
+**Build the gatherer with both `AwsVaults` and `AzureVaults`** to find all of these. The keys and client secrets themselves are found without them, but not the ways in that have no key in a file.
+
+| How a server gets into AWS | Where the gatherer sees it | What you do |
+|---|---|---|
+| An access key | `~/.aws/credentials` of every user, `.env`, systemd units, `docker-compose.yml`, `appsettings.json`, `web.config`, IIS application pools, scripts, and variables set in Windows for the computer, a user or a service | Make a new key in IAM, put it in place, delete the old one |
+| A key that only a running program has, such as one from `docker run -e` | The *names* of its variables (Linux, as root) | Find where it is set, and do the same |
+| IAM Roles Anywhere | `aws_signing_helper` in `~/.aws/config` | Make a new private key and certificate, revoke the old one, revoke the role's sessions |
+| Another program that signs in (`credential_process`), or a token of another identity provider | `~/.aws/config`, `.env` | Replace what that signs in with, revoke the role's sessions |
+| An instance or container role | `credential_source` and the variables of containers; else: nothing was found on this host | Revoke the role's sessions, take the role away until the server is clean |
+| Registered with Systems Manager from outside AWS | The SSM agent's registration | Deregister it, register it again |
+| IAM Identity Center, `aws login`, and the keys that AWS Tools for .NET and PowerShell keep | `~/.aws`, `AWSToolkit` in the user's profile | End the user's sessions; for a kept key, make a new one |
+
+| How a server gets into Azure | Where the gatherer sees it | What you do |
+|---|---|---|
+| The client secret of an app registration | The same places as an AWS key, when its setting is about Azure or it has the usual format; `az login -p` in a script | Add a new secret, put it in place, delete the old one |
+| A certificate of an app registration | Its path or thumbprint in a config file | Add a new certificate, delete the old one |
+| A managed identity | Named in code or a config file; else: nothing was found on this host | Take away what it may do in the vault until the server is clean |
+| Azure Arc, for a server outside Azure | The Arc agent's config | Disconnect the server, which deletes its identity |
+| A token of another identity provider, such as Kubernetes | `AZURE_FEDERATED_TOKEN_FILE` | Delete the federated credential, make a new one |
+| The Azure CLI or Azure PowerShell | `~/.azure`: who is signed in, also on Windows, where the token itself is encrypted | Revoke the account's sessions in Entra ID |
+
+* **An app that reads a vault counts too, without any key in its files.** A .NET app that calls `AddSystemsManager`, `AddSecretsManager` or `AddAzureKeyVault` has nothing secret in its config. The two analyzers see it from the packages it was built with (`Shop.deps.json`, `*.csproj`, `packages.config`). The panel then lists, for instance, **access to AWS Parameter Store of WEB01**, and which of the ways above it gets in with.
+* **Not only .NET:** Node.js, Python, Java, Go, PHP and Ruby are seen from their package lists and source code, and scripts from commands such as `aws ssm get-parameter`, `az keyvault secret show` and `Get-AzKeyVaultSecret`.
+* **Not seen:** an app published as a single file or a packed `.jar`, unless a way in was found; variables of a running program on Windows that aren't set in Windows itself; and accounts the gatherer may not read, so run it as administrator or root. A host with nothing found isn't proof that it has no access: check which roles and identities you gave it.
+* **When you mark a host as compromised, its access is too.** The panel says so at the top in red, for example **Compromised: the access of WEB01 to AWS Parameter Store**. After you replaced it, set it to `rotated`; when Rekey found the key that it uses, it counts as replaced once that key was.
+* **It is a warning of its own for a compromised host.** It goes when the keys were replaced and a new scan sees that. Where no key was found, only you know when it is done: set the access to `rotated`, or close the warning when only names of secrets were found.
+* Such access may reach more than the files name. All that it could read counts as exposed.
+* Rekey never tries a key it found, so it can't say what one may do.
 
 #### Your own vaults
 

@@ -374,6 +374,7 @@ A config file often only names a secret that is kept in Azure Key Vault, AWS Sec
 * The gatherer finds the names when you add the analyzers `AzureVaults` and `AwsVaults` from [`src/Analyzers/3rdParty`](src/Analyzers/3rdParty/README.md). It doesn't contact a cloud.
 * Looking them up needs [Rekey in Docker](docs/docker.md#secrets-in-cloud-vaults): two containers do it, one for each cloud, with your own sign-in. Nothing else in Rekey can reach a vault.
 * A warning says when secrets were found that are kept there. The **Azure** and **AWS** panels in both viewers show whether you are signed in, and how to. They list what is in a vault and when it was last changed, and after you change a secret, **Check again** shows whether it really was. You can also link a secret found in a file to the item where it is kept. Rekey suggests items with the same name.
+* **Replace a server's own access first.** A server that reads secrets from a vault has a way in: an access key, an app registration's secret, a sign-in that a command line tool left behind, or an identity without any key. An app counts too when it was built to read its settings from Parameter Store, Secrets Manager or Key Vault. Someone who was on that server can still read the vault with it, also the new secrets. The panels list what was found of it, and servers that name secrets in a vault where nothing was found. For a compromised host the panel and a warning say that its access is compromised. [The right order](docs/docker.md#the-servers-own-access).
 * **Put the names of your own Key Vaults and AWS regions in `.env` first**: [Your own vaults](docs/docker.md#your-own-vaults) says how, what your account needs, and how to try it with the demo.
 * A newer version marks a name in a vault as `rotated`. For a secret in a file you decide, because the file may still have the old one.
 
@@ -574,6 +575,7 @@ Without `--root`, the gatherer scans what this computer has:
 * **Ports** are read from the system's own list. Nothing is connected to, and only programs running at that moment are seen.
 * **Run it as administrator or root.** Without that, other accounts' files and programs can be out of reach. The gatherer says so, and the viewers show a warning for that host.
 * A folder such as `/`, `/etc`, `/opt` or someone's whole home folder is never scanned because a configuration names it.
+* **Environment variables that Windows keeps in the registry** are read too: those of the computer, of users who are signed in, and of services. On Linux they are in files; of running programs only the *names* of their variables are looked at.
 * On Linux, the current folder is scanned when no website or service is found.
 * **Analyzers can add folders**: one that you [add](src/Analyzers/3rdParty/README.md#folders-to-scan) can name where its files usually are. `rekey-scan --list-analyzers` shows them.
 * For scripts and SQL files elsewhere, add [folders of your own](#a-gatherer-with-its-config-built-in): they are scanned besides everything above. Or name a folder with `--root` for one run, which replaces everything above.
