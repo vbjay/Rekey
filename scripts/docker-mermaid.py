@@ -77,7 +77,10 @@ SOCKET = picture("<path d='M0 0h64v60H0' fill='#ccd'/><path d='M6 8h10' stroke='
 SAFE = picture("<path d='M2 2h60v52h-8v6H44v-6H20v6H10v-6H2' fill='#678'/><path d='M9 9h46v38H9' fill='#123'/><path d='M30 28H50M39 28v9M47 28v9M16 28a7 7 0 1 0 14 0 7 7 0 1 0-14 0' stroke='#fb2'/>")
 
 # The looks of what is in a box. Mermaid leaves all of it out when it has a < or >, and reads '#abc;' as a character.
-CSS = """.nk{display:flex;align-items:center;gap:10px} .nk img{max-width:34px;margin:auto}
+# .rj is the network socket once more, as a style: as a picture in every container it would be most of the text.
+CSS = """.nk{display:flex;align-items:center;gap:10px}
+.rj{width:34px;height:32px;margin:auto;background:linear-gradient(rgb(34,204,85),rgb(34,204,85)) 3px 3px/6px 3px no-repeat,linear-gradient(rgb(255,153,0),rgb(255,153,0)) 25px 3px/6px 3px no-repeat,
+repeating-linear-gradient(90deg,rgb(255,187,34) 0 1.5px,rgb(17,34,51) 1.5px 3px) 7px 8px/20px 6px no-repeat,linear-gradient(rgb(17,34,51),rgb(17,34,51)) 4px 8px/26px 15px no-repeat,linear-gradient(rgb(17,34,51),rgb(17,34,51)) 11px 22px/12px 6px no-repeat,rgb(204,204,221)}
 .pk{display:flex;align-items:center;width:max-content} .pk div{flex:none}
 .pc,.po{max-width:330px;padding:12px;border:2px solid rgb(56,189,248);background:rgb(30,41,59)} .po{border-style:dashed;background:rgb(241,245,249);color:rgb(30,41,59)}
 .pl{width:30px;border-top:4px solid rgb(163,230,53)} .pm{border-color:rgb(248,165,194)}
@@ -98,7 +101,7 @@ def socket(node, text, size=64):
 
 def plugged_in(ip, lines):
     """The text of a container with its network socket beside it, and its address there below that."""
-    return (f"<div class='nk'><div><img src='{SOCKET}' style='max-width:34px;margin:auto'/>"
+    return (f"<div class='nk'><div><div class='rj'></div>"
             f"{esc(ip) if ip else 'no address'}</div><div>{'<br/>'.join(lines)}</div></div>")
 
 
@@ -646,7 +649,6 @@ def main():
     if len(text) > 50_000:  # more than Mermaid takes: without the pictures of sockets
         text = re.sub(r'(\w+)@\{ img: .*? label: "(.*)" \}', '\\1["\N{ELECTRIC PLUG} \\2"]:::again', text)
         text = re.sub(f"<div [^>]*><img src='{re.escape(SAFE)}'/></div>", "\N{CLOSED LOCK WITH KEY}<br/>", text)
-        text = re.sub(r"<img .*?/>", "\N{ELECTRIC PLUG}<br/>", text)
     print(text if args.plain else f"```mermaid\n{text}\n```")
 
 
