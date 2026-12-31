@@ -272,6 +272,27 @@ public class SeqSetupTests
     }
 
     [Fact]
+    public void The_container_that_other_computers_reach_has_no_network_with_another()
+    {
+        var root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "Rekey.slnx"))) root = Path.GetDirectoryName(root)!;
+        var compose = File.ReadAllText(Path.Combine(root, "docker-compose.yml")).ReplaceLineEndings("\n");
+        var services = System.Text.RegularExpressions.Regex.Split(compose[compose.IndexOf("\nservices:\n", StringComparison.Ordinal)..], @"\n(?=  [a-z][a-z0-9-]*:\n)").Skip(1)
+            .ToDictionary(s => s.TrimStart().Split(':')[0], s => string.Join("\n", s.Split('\n').Where(l => !l.TrimStart().StartsWith('#'))));
+        static string[] Networks(string service) => System.Text.RegularExpressions.Regex.Match(service, @"\n    networks:(?: \[(?<n>[^\]]*)\]|(?:\n      (?<n>[a-z-]+):[^\n]*)+)") is { Success: true } m
+            ? [.. m.Groups["n"].Captures.SelectMany(c => c.Value.Split(',', StringSplitOptions.TrimEntries))] : [];
+        Assert.Equal(["front", "demo"], Networks(services["receiver"]));
+        Assert.Contains("logs", Networks(services["api"])); // both ways to write it are read
+        Assert.Contains("logs", Networks(services["intake"]));
+        Assert.All(services.Where(s => s.Key != "receiver"), s => Assert.Empty(Networks(s.Value).Intersect(["front", "demo"])));
+        // Nor Seq's key: its log goes through a file in memory.
+        Assert.DoesNotContain("/seq", services["receiver"]);
+        Assert.Contains("REKEY_LOG_FILE: /log/log.clef", services["receiver"]);
+        Assert.Contains("log-receiver:/logs/receiver:ro", services["log-sender"]);
+        Assert.DoesNotContain("seq", File.ReadLines(Path.Combine(root, "scripts", "seal.sh")).Single(l => l.StartsWith("receiver ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public void Only_the_container_that_sets_Seq_up_sees_the_key_that_manages_it()
     {
         var root = AppContext.BaseDirectory;

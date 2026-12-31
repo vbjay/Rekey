@@ -20,9 +20,16 @@ internal sealed class LogFile(string path) : ILogEventSink
     public void Emit(LogEvent e)
     {
         var line = new JsonObject { ["@t"] = e.Timestamp.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture), ["@mt"] = Cut(e.MessageTemplate.Text), ["@l"] = e.Level.ToString() };
+        if (e.TraceId is { } trace && e.SpanId is { } span)
+        {
+            (line["@tr"], line["@sp"]) = (trace.ToHexString(), span.ToHexString());
+            // As Seq's own sink writes a step of a trace.
+            if (Value("SpanStartTimestamp") is DateTime start) line["@st"] = start.ToUniversalTime().ToString("o", System.Globalization.CultureInfo.InvariantCulture);
+            if (Value("ParentSpanId") is { } parent) line["@ps"] = parent.ToString();
+        }
         if (e.Exception is { } ex) line["@x"] = Cut(ex.ToString());
         foreach (var (name, value) in e.Properties)
-            if (name != LogContext.Part && !name.StartsWith('@'))
+            if (name is not (LogContext.Part or "SpanStartTimestamp" or "ParentSpanId" or "SpanKind") && !name.StartsWith('@'))
                 line[name] = value switch
                 {
                     ScalarValue { Value: null } => null,
@@ -32,6 +39,7 @@ internal sealed class LogFile(string path) : ILogEventSink
                     ScalarValue { Value: string s } => Cut(s),
                     _ => Cut(value.ToString()),
                 };
+        object? Value(string name) => e.Properties.TryGetValue(name, out var v) && v is ScalarValue s ? s.Value : null;
         try
         {
             var bytes = Encoding.UTF8.GetBytes(line.ToJsonString() + "\n");

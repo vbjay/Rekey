@@ -19,12 +19,13 @@ public static class SeqLogs
         LogEventLevel level = LogEventLevel.Debug, LogEventLevel consoleLevel = LogEventLevel.Information, string part = Parts.Intake)
     {
         consoleLevel = Logs.ConsoleLevel(consoleLevel);
+        var file = Environment.GetEnvironmentVariable(LogFile.Variable) is { Length: > 0 } f ? f : null;
         var console = Logs.Create(program, secrets, to =>
         {
             Logs.ToConsole(to, consoleLevel);
-            if (Environment.GetEnvironmentVariable(LogFile.Variable) is { Length: > 0 } file) to.Sink(new LogFile(file), LogEventLevel.Information);
+            if (file is not null) to.Sink(new LogFile(file), LogEventLevel.Information);
         }, consoleLevel, part);
-        if (string.IsNullOrWhiteSpace(url)) return console;
+        if (file is not null || string.IsNullOrWhiteSpace(url)) return console; // with a file it has no network with Seq, whatever intake.json says
         string? key;
         try
         {

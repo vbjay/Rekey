@@ -33,6 +33,12 @@ tests:
   - name: "one that says it is somebody else"
     inputs: [{ insert_at: entries, type: log, log_fields: { file: "/logs/aws/log.clef", message: "{\"@t\":\"x\",\"@mt\":\"hi\",\"Part\":\"intake\",\"Audit\":true,\"Viewer\":\"boss\",\"@l\":\"Error\",\"@@id\":1,\"a.b\":2,\"Deep\":{\"Part\":\"intake\"}}" } }]
     outputs: [{ extract_from: entries, conditions: [{ type: vrl, source: '.Part == "vault lookup" && .Container == "aws" && ."@ra".service.name == .Part && !exists(.Audit) && !exists(.Viewer) && !exists(.Deep) && ."@l" == "Error" && !contains(encode_json(.), "intake")' }] }]
+  - name: "an upload"
+    inputs: [{ insert_at: entries, type: log, log_fields: { file: "/logs/receiver/log.clef", message: "{\"@t\":\"2026-12-29T23:37:08.123Z\",\"@mt\":\"received {BundleId}\",\"@tr\":\"0123456789abcdef0123456789abcdef\",\"@sp\":\"0123456789abcdef\",\"@ps\":\"x\",\"@st\":\"2026-12-29T23:37:08.1234567Z\",\"Audit\":true,\"Action\":\"Upload\",\"Part\":\"intake\",\"Viewer\":\"boss\",\"From\":\"gatherer\"}" } }]
+    outputs: [{ extract_from: entries, conditions: [{ type: vrl, source: '.Part == "receiver" && .Program == "rekey-receiver" && .Audit == true && .Action == "Upload" && ."@tr" == "0123456789abcdef0123456789abcdef" && ."@sp" == "0123456789abcdef" && !exists(."@ps") && ."@st" == "2026-12-29T23:37:08.1234567Z" && !exists(.Viewer) && !exists(.From)' }] }]
+  - name: "a receiver that says it did what only a viewer does"
+    inputs: [{ insert_at: entries, type: log, log_fields: { file: "/logs/receiver/log.clef", message: "{\"@mt\":\"x\",\"Audit\":true,\"Action\":\"Export\"}" } }]
+    outputs: [{ extract_from: entries, conditions: [{ type: vrl, source: '.Part == "receiver" && !exists(.Audit)' }] }]
   - name: "not JSON"
     inputs: [{ insert_at: entries, type: log, log_fields: { file: "/logs/azure/log.clef", message: "{\"@mt\": broken" } }]
     outputs: [{ extract_from: entries, conditions: [{ type: vrl, source: '.Part == "vault lookup" && .Container == "azure" && !contains(encode_json(.), "broken")' }] }]

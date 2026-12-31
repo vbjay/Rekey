@@ -121,8 +121,46 @@ At the intake:
 * **Asked before gathering.** The gatherer first sends its computer's name and fingerprint. Until that computer is allowed, nothing is read there, so no secrets are collected for an intake that wouldn't take them.
 * **Compared with the network.** The sender's address and the DNS answer for its name are compared with the addresses in the bundle. A difference is a warning, not a refusal. With Docker, the names of bundles that are copied by hand aren't looked up when they are loaded.
 * **No crash loop.** A bundle that was being loaded both times the intake stopped is held, and the ones behind it load.
-* **Two parts.** The receiver answers the network and only writes files to the inbox. The intake loads them and answers nobody. With Docker they are two containers: the receiver has neither the private key nor the database, and the intake has no port. `rekey serve` without Docker runs both in one program.
+* **Two parts.** The receiver answers the network and only writes files to the inbox. The intake loads them and answers nobody. With Docker they are two containers: the receiver has neither the private key nor the database and no network with the others, and the intake has no port. `rekey serve` without Docker runs both in one program.
 * **A receipt with each upload.** What only the receiver knows, the sender's address and the answer from DNS, goes along in a file signed with a key that only the two parts have. Without a right receipt a bundle counts as copied by hand, with the stricter rules for that. Only the name in a bundle whose signature is right is looked up.
+
+## The receiver is trusted least
+
+The receiver is the only part that takes something from other computers. A mistake in how it reads an upload is the likeliest way in, so with Docker it is cut off as if somebody had already taken it over. It works like a mailbox: it can put sealed bundles in, and only the intake can open them.
+
+```mermaid
+flowchart LR
+  G["Gatherers<br/>on other computers"] -->|"sealed bundles, HTTPS"| R["Receiver"]
+  R ==>|"bundle and receipt"| M[("Inbox<br/>the mailbox")]
+  M ==>|"checks everything again,<br/>then opens it"| I["Intake"]
+  I --> D[("Findings")]
+  R ==>|"its log"| F[("File in memory")]
+  F ==>|"reads it only"| L["log-sender"]
+  L --> S["Seq"]
+  I --> S
+```
+
+Thin arrows are connections, thick ones files. The receiver has no thin arrow to any other part.
+
+| | How it is cut off |
+| --- | --- |
+| **Network** | It has one of its own, for its published port, without a way out. No other container is on it, so the receiver can't connect to the intake, the API, the viewers, the database, Seq, the builder or the firewall, and they can't connect to it. While the demo runs, its made-up servers are on a second one. |
+| **Keys** | It has the password of its certificate, the hashes of the upload tokens, and the key that signs receipts. It doesn't have the private key, a database login, Seq's key or a key of another container. |
+| **Files** | It can write to the inbox and to its log, and nowhere else. It also sees the config folder, read-only. The viewers' tokens in there are hashes, and on an [encrypted disk](#encrypted-storage) that file is locked with a key the receiver doesn't have. |
+| **Bundles** | The intake doesn't take the receiver's word. It checks the receipt, hash, signature, dates and computer again before it opens a bundle. |
+| **Logs** | It writes them to a file in memory. `log-sender` reads that file, writes the name `receiver` on each entry itself, keeps only known fields that look right, and passes on at most 600 entries a minute. Only an upload or a refusal can count as an audit entry. |
+
+What someone who takes it over could still do:
+
+* See the upload tokens that come by, and send bundles with them. Those can't be read back, and a forged one still has to be from an allowed computer with the right fingerprint. Revoke the tokens afterwards.
+* Delete or hold back bundles that wait in the inbox, or fill it.
+* Sign false receipts: a wrong sender's address or answer from DNS.
+* Write untrue log entries under the receiver's own name, or so many that real ones are left out.
+* Hide data in the names it looks up. `REKEY_DNS=127.0.0.1` turns that off.
+
+They can't read a bundle, a finding or another part's logs.
+
+**Without Docker** there is no such wall: `rekey serve` receives and opens bundles in one program, which has the keys and the database, and sends its logs straight to Seq. Use Docker when other computers send to it.
 
 ## Analyst side
 
@@ -189,7 +227,7 @@ These don't stop a break-in. They limit what someone gets who is already in one 
 | --- | --- | --- | --- |
 | No crash dumps | A program that crashes leaves its memory, with keys or secrets, on a disk. In WSL that is the Windows disk, outside the encrypted one. | No container may write one. The gatherer, `rekey` and the desktop viewer ask the system for none, also without Docker. | A computer set to save dumps of every program may still do so. Dumps from before are still there: in WSL, look in `%LOCALAPPDATA%\Temp\wsl-crashes`. |
 | No swap | Linux moves memory with keys to a swap disk, which isn't encrypted | Containers may not swap. The unlock key and the lists of keys made from it are in memory that is never swapped. | Linux before 6.4 can't do the second part; the script says so. Programs outside Docker can be swapped, and hibernation saves all memory: encrypt the computer's own disk too. |
-| Receiving apart from opening | A mistake in the only part that the network reaches gives someone the findings, or the key that opens bundles | The `receiver` container has only its certificate, the hashes of the upload tokens, and the key for receipts. The `intake` container has the private key and the database, but no port, no DNS and no way out. | Someone in the receiver sees the upload tokens that come by, and can delete waiting bundles or forge ones. A forged one still has to be from an allowed computer with the right fingerprint. They can't read any bundle, not even one they stop. |
+| Receiving apart from opening | A mistake in the only part that the network reaches gives someone the findings, or the key that opens bundles | The `receiver` container has only its certificate, the hashes of the upload tokens, and the key for receipts. It has no network with any other container, only the inbox in common with the intake. Its log goes to Seq through a file in memory, which `log-sender` checks. The `intake` container has the private key and the database, but no port, no DNS and no way out. | Someone in the receiver sees the upload tokens that come by, and can delete waiting bundles or forge ones. A forged one still has to be from an allowed computer with the right fingerprint. They can't read any bundle, not even one they stop. They can also write untrue log entries, but only under the receiver's name. While the demo runs, its made-up servers share a network with the receiver. |
 | No looking up names | Data that is hidden in DNS questions. Those got out where connections couldn't. | The intake has no network that passes questions on. The web and desktop viewers and Seq have no DNS server. The builder, the database and the containers behind the firewall only have networks from which Docker passes no questions on. | **The receiver and the API still can**, because they compare senders with DNS. `REKEY_DNS` limits them to a server of yours, or turns it off. |
 | Closed networks | A container that reaches programs on the computer that runs Docker | The computer has no address in the networks of the builder, the logs, `analyzers`, `azure`, `aws` and the way to the firewall. | The networks with a published port, and the database's, which you use to look into it. The firewall itself also has a normal network. |
 | A locked-down database container | Someone who takes over PostgreSQL goes further from there | A user of its own, a read-only disk apart from the data, no extra rights and none to gain, like every other container | Its data, which it has to write |

@@ -27,7 +27,7 @@ SOLID, THICK, DASHED, DOTTED = "stroke-width:2px", "stroke-width:5px", "stroke-w
 # Which service of Rekey calls which, and for what. Docker doesn't know this. Keep it the same as the diagram in 'What runs' in docs/docker.md.
 # Who goes out through the firewall isn't here: that is read from the containers.
 CALLS = {
-    "receiver": {"intake": "bundles", "seq": "logs"},
+    "receiver": {"intake": "bundles"},
     "intake": {"db": "findings", "builder": "builds, only by command", "seq": "logs"},
     "api": {"db": "findings", "builder": "builds", "seq": "logs", "analyzers": "builds", "azure": "vault lookups", "aws": "vault lookups"},
     "web": {"api": "findings"},

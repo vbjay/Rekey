@@ -310,6 +310,15 @@ public class ExtraAnalyzerTests
         var first = System.Text.Json.Nodes.JsonNode.Parse(lines[0])!;
         Assert.Equal(("looked up {Place} in {Seconds}", "Warning", "x ***", 1.5), ((string?)first["@mt"], (string?)first["@l"], (string?)first["Place"], (double)first["Seconds"]!));
 
+        // A step of a trace, in the form that Seq knows.
+        File.Delete(file);
+        var (trace, span) = (System.Diagnostics.ActivityTraceId.CreateRandom(), System.Diagnostics.ActivitySpanId.CreateRandom());
+        new Rekey.Store.LogFile(file).Emit(new(DateTimeOffset.UtcNow, Serilog.Events.LogEventLevel.Information, null, new Serilog.Parsing.MessageTemplateParser().Parse("step"),
+            [new("SpanStartTimestamp", new Serilog.Events.ScalarValue(new DateTime(2026, 12, 31, 1, 2, 3, DateTimeKind.Utc))), new("ParentSpanId", new Serilog.Events.ScalarValue(span))], trace, span));
+        var step = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!;
+        Assert.Equal((trace.ToHexString(), span.ToHexString(), span.ToHexString(), "2026-12-31T01:02:03.0000000Z"), ((string?)step["@tr"], (string?)step["@sp"], (string?)step["@ps"], (string?)step["@st"]));
+        Assert.Null(step["SpanStartTimestamp"]);
+
         File.WriteAllText(file, new string('x', 2 << 20));
         using (var log = Logs.Create("t", new KnownSecrets(), to => to.Sink(new Rekey.Store.LogFile(file)))) log.Information("after");
         Assert.Contains("after", Assert.Single(File.ReadAllLines(file)));

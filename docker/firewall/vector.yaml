@@ -1,7 +1,8 @@
-# Sends logs to Seq (service 'log-sender'), with Vector as its makers publish it: those of the firewall, 'analyzers', 'azure' and 'aws'. Each writes to a small file in memory, and this
-# only reads them. So none of them has a network with Seq: the container that reaches the internet can't reach it, and they go on when this one or Seq doesn't run.
+# Sends logs to Seq (service 'log-sender'), with Vector as its makers publish it: those of the receiver, the firewall, 'analyzers', 'azure' and 'aws'. Each writes to a small file in memory, and this
+# only reads them. So none of them has a network with Seq: neither the container that other computers reach nor the one that reaches the internet can get to it, and they go on when this one or Seq doesn't run.
 # In Seq:  Part = 'firewall'   and also Container, Server, Port, Outcome (Allowed, Refused, Unreachable);  Part = 'analyzer builder';  Part = 'vault lookup'
-# After a change here, docker/firewall/test.sh tries it.
+#          Part = 'receiver'
+# After a change here, docker/firewall/test.sh tries it. It is in the image of the intake, and the service 'open-keys' hands it over: scripts/docker-up.sh puts a change in both.
 data_dir: /tmp
 
 secret:
@@ -15,7 +16,7 @@ sources:
     max_line_bytes: 16384          # longer than Squid writes
   rekey:
     type: file
-    include: [/logs/analyzers/log.clef, /logs/azure/log.clef, /logs/aws/log.clef]
+    include: [/logs/receiver/log.clef, /logs/analyzers/log.clef, /logs/azure/log.clef, /logs/aws/log.clef]
     read_from: beginning
     max_line_bytes: 65536
 
@@ -51,7 +52,8 @@ transforms:
       .Part = "firewall"
       .Program = "rekey-firewall"
       ."@ra" = { "service": { "name": .Part } }
-  # What Rekey's own programs there say. 'analyzers' also runs the code of projects, so an entry can't choose which part it is from, or pass for an audited one.
+  # What Rekey's own programs there say. 'analyzers' also runs the code of projects, and the receiver takes what
+  # any computer sends, so an entry can't choose which part it is from. Only the receiver's can be audited ones, and only for what a receiver does.
   entries:
     type: remap
     inputs: [rekey]
@@ -73,7 +75,15 @@ transforms:
           }
         }
       }
-      .Part = if at.container == "analyzers" { "analyzer builder" } else { "vault lookup" }
+      if at.container == "receiver" {
+        if said.Audit == true && includes(["Upload", "Refuse"], said.Action) { .Audit = true }
+        # The intake goes on with the trace of an upload.
+        for_each({ "@tr": r'^[0-9a-f]{32}$', "@sp": r'^[0-9a-f]{16}$', "@ps": r'^[0-9a-f]{16}$', "@st": r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{7}Z$' }) -> |name, looks| {
+          value = to_string(get(said, [name]) ?? "") ?? ""
+          if match(value, looks) { . = set!(., [name], value) }
+        }
+      }
+      .Part = if at.container == "receiver" { "receiver" } else if at.container == "analyzers" { "analyzer builder" } else { "vault lookup" }
       .Container = at.container
       .Program = "rekey-" + at.container
       ."@ra" = { "service": { "name": .Part } }     # Seq's name for where an entry is from

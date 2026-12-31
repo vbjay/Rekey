@@ -15,7 +15,7 @@ set -eu; umask 077
 # here, so it can't open another one, even when it sees it. Only 'setup', which makes them all, gets the unlock key itself. docker-compose.yml hands the lists out.
 who_reads_what() {
   cat <<'WHO'
-receiver secrets/tls_password.txt secrets/receipt_key.txt secrets/seq/api_key.txt secrets/seq/external_api_key.txt config/upload-tokens.json
+receiver secrets/tls_password.txt secrets/receipt_key.txt config/upload-tokens.json
 intake secrets/db_key.txt secrets/db_connection.txt secrets/key_password.txt secrets/receipt_key.txt secrets/seq/admin_password.txt secrets/seq/api_key.txt secrets/seq/external_api_key.txt secrets/services/builder.txt keys/config-signing.key.pem config/upload-tokens.json
 api secrets/db_key.txt secrets/api_db_connection.txt secrets/api_tls_password.txt secrets/seq/api_key.txt secrets/seq/external_api_key.txt secrets/services/builder.txt secrets/services/analyzers.txt secrets/services/azure.txt secrets/services/aws.txt keys/config-signing.key.pem config/upload-tokens.json
 builder secrets/seq/api_key.txt secrets/seq/external_api_key.txt secrets/services/builder.txt

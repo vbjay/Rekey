@@ -47,7 +47,7 @@ RUN rm -rf src/Analyzers/3rdParty && cp -r /kit/src /tmp/warm && cd /tmp/warm &&
 
 # What the intake and the builder have in common.
 FROM build AS files
-COPY docker/first-run.sh docker/start.sh /files/app/
+COPY docker/first-run.sh docker/start.sh docker/firewall/vector.yaml /files/app/
 COPY --chmod=755 docker/sign-in.sh /files/vaults/sign-in
 RUN cd /files/vaults && ln -s sign-in sign-out && ln -s sign-in signed-in && mv /files/vaults /vaults
 COPY --chmod=755 docker/rekey.sh /files/usr/local/bin/rekey

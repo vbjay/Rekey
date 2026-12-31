@@ -51,7 +51,7 @@ networks:
   builds: &closed           # intake, API, demo and setup-gatherer -> builder
     internal: true
     driver_opts: { com.docker.network.bridge.gateway_mode_ipv4: isolated }
-  logs: *closed             # receiver, intake, API, builder, seq-key, demo and log-sender -> Seq; Seq can't reach the database
+  logs: *closed             # intake, API, builder, seq-key, demo and log-sender -> Seq; Seq can't reach the database. Never the receiver
   demo: *closed             # the demo's servers -> receiver
   analyzers: *closed        # API and demo -> analyzers
   packages: *closed         # analyzers -> firewall
@@ -64,7 +64,7 @@ networks:
   # A published port needs a network that isn't closed. Without masquerading there is no way out; 'dns' below closes looking up names, which Docker would still pass on.
   viewers:                  # viewers -> API, on this computer only
     driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
-  front:                    # gatherers reach the receiver's published port. It answers them, but has no way out itself
+  front:                    # only the receiver, for its published port. It answers gatherers, but has no way out itself. Never put another container here
     driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
   seq-port:                 # only Seq, for its port on this computer
     driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
@@ -79,6 +79,7 @@ volumes:
   # In memory, at most 4 MB each: the logs of the containers that have no network with Seq, on their way there.
   log-firewall: &log-in-memory
     driver_opts: { type: tmpfs, device: tmpfs, o: "size=4m,mode=1777,noexec,nosuid,nodev" }
+  log-receiver: *log-in-memory
   log-analyzers: *log-in-memory
   log-azure: *log-in-memory
   log-aws: *log-in-memory
@@ -190,7 +191,7 @@ services:
     memswap_limit: "${REKEY_MEMORY:-3g}"
 
   # PostgreSQL, Seq and Vector can't open a locked key file. This does it for them, into memory: a volume for each, that only that one reads. It has the encryption keys of
-  # those files and no others, and no network. It keeps running, because after a restart of the computer the memory is empty.
+  # those files and no others, and no network. Vector gets its settings from here too. It keeps running, because after a restart of the computer the memory is empty.
   open-keys:
     <<: *limits
     image: ${REKEY_IMAGE:-rekey/intake:latest}
@@ -198,7 +199,7 @@ services:
     build: { context: ., target: intake }
     depends_on:
       setup: { condition: service_completed_successfully }
-    entrypoint: ["/bin/sh", "-c", "dotnet /app/rekey.dll open-keys && touch /tmp/ready && exec sleep infinity"]
+    entrypoint: ["/bin/sh", "-c", "dotnet /app/rekey.dll open-keys && cp /app/vector.yaml /open/logs/ && touch /tmp/ready && exec sleep infinity"]
     init: true
     volumes:
       - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}${REKEY_UNLOCK:+/open-keys}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
@@ -225,6 +226,8 @@ services:
 
   # What gatherers talk to, over HTTPS from the private network: the only port that other computers can reach. It checks each upload and puts it in the inbox, for 'intake'.
   # It can't open a bundle: it has neither the private key nor the database, only the hashes of the upload tokens, its own certificate, and the key to vouch for an upload.
+  # It is trusted least, because everything it gets is from other computers. So it has no network with any other container (the demo's made-up servers excepted): all it shares is
+  # the inbox, and a file in memory with its log, which 'log-sender' checks and sends to Seq.
   receiver:
     <<: *limits
     image: ${REKEY_IMAGE:-rekey/intake:latest}
@@ -238,6 +241,7 @@ services:
       # Not 8443 on this computer: a rekey running without Docker uses those.
       - "${INTAKE_PORT:-8543}:8443"
     environment:
+      REKEY_LOG_FILE: /log/log.clef                   # instead of Seq, which it can't reach
       REKEY_LOG_LEVEL: "${REKEY_LOG_LEVEL:-}"
       REKEY_HOST_USER: "${REKEY_HOST_USER:-}"         # in its log entries
       REKEY_HOST_NAME: "${REKEY_HOST_NAME:-}"
@@ -245,15 +249,14 @@ services:
       - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}${REKEY_UNLOCK:+/receiver}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
       - { type: volume, source: config, target: /run/secrets/tls_password.txt, read_only: true, volume: { subpath: secrets/tls_password.txt, nocopy: true } }
       - { type: volume, source: config, target: /run/secrets/receipt_key.txt, read_only: true, volume: { subpath: secrets/receipt_key.txt, nocopy: true } }
-      - { type: volume, source: config, target: /run/secrets/seq, read_only: true, volume: { subpath: secrets/seq, nocopy: true } }
       - { type: volume, source: config, target: /tls/intake.pfx, read_only: true, volume: { subpath: tls/intake.pfx, nocopy: true } }
       - { type: volume, source: config, target: /keys/rekey.pub.pem, read_only: true, volume: { subpath: keys/rekey.pub.pem, nocopy: true } }
       - { type: volume, source: config, target: /config, read_only: true, volume: { subpath: config, nocopy: true } }   # the folder, because a new token replaces the file with the tokens
       - { type: volume, source: config, target: /inbox, volume: { subpath: inbox, nocopy: true } }
+      - log-receiver:/log       # for log-sender
     networks:
       front: { gw_priority: 1 }   # its port comes in here
-      logs: {}
-      demo: {}
+      demo: {}                    # only the demo's servers
     dns: "${REKEY_DNS:-}"     # it looks up the computers that send. Empty: what this computer uses. 127.0.0.1 turns it off
     restart: unless-stopped
     mem_limit: 1g
@@ -437,25 +440,25 @@ services:
     cap_drop: [ALL]
     tmpfs: [/tmp]
 
-  # Sends the logs of the firewall, 'analyzers', 'azure' and 'aws' to Seq: Vector, with docker/firewall/vector.yaml. It runs only with those, and with the Seq here. Each writes to a file
+  # Sends the logs of the receiver, the firewall, 'analyzers', 'azure' and 'aws' to Seq: Vector, with docker/firewall/vector.yaml. It runs when the Seq here does. Each writes to a file
   # in memory and this only reads them. So none of them has a network with Seq or its key, and they go on when this one or Seq doesn't run.
   log-sender:
     <<: *limits
-    scale: ${REKEY_LOG_SENDER_ON:-0}
+    scale: ${SEQ_REPLICAS:-1}
     image: timberio/vector:latest-distroless-static
-    pull_policy: ${REKEY_FIREWALL_PULL:-never}
-    command: ["--config", "/firewall/vector.yaml"]
+    pull_policy: daily
+    command: ["--config", "/run/secrets/seq/vector.yaml"]
     depends_on:
       open-keys: { condition: service_healthy }
     environment:
       VECTOR_LOG: warn
     volumes:
-      - "${REKEY_FIREWALL:-./docker/firewall}:/firewall:ro"
+      - log-receiver:/logs/receiver:ro
       - log-firewall:/logs/firewall:ro
       - log-analyzers:/logs/analyzers:ro
       - log-azure:/logs/azure:ro
       - log-aws:/logs/aws:ro
-      - open-logs:/run/secrets/seq:ro   # the key that can only add logs. Without it Vector stops, and Docker starts it again
+      - open-logs:/run/secrets/seq:ro   # the key that can only add logs, and vector.yaml. Without them Vector stops, and Docker starts it again
     networks: [logs]
     restart: unless-stopped
     mem_limit: 256m

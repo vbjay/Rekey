@@ -81,7 +81,7 @@ public class ServiceKeyTests
             of.Where(s => s.Value.Length > 0).ToDictionary());
         // The container that others can reach has nothing that opens a bundle or the database.
         var receiver = services[services.IndexOf("\n  receiver:\n", StringComparison.Ordinal)..services.IndexOf("\n  intake:\n", StringComparison.Ordinal)];
-        Assert.Equal(["config", "inbox", "keys/rekey.pub.pem", "secrets/receipt_key.txt", "secrets/seq", "secrets/tls_password.txt", "tls/intake.pfx"],
+        Assert.Equal(["config", "inbox", "keys/rekey.pub.pem", "secrets/receipt_key.txt", "secrets/tls_password.txt", "tls/intake.pfx"],
             System.Text.RegularExpressions.Regex.Matches(receiver, @"subpath: ([^,]+),").Select(m => m.Groups[1].Value).Order(StringComparer.Ordinal));
         Assert.DoesNotContain("backend", receiver);
         Assert.DoesNotContain("8443\"", services[services.IndexOf("\n  intake:\n", StringComparison.Ordinal)..services.IndexOf("\n  api:\n", StringComparison.Ordinal)]);
