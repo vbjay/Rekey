@@ -964,13 +964,16 @@ public sealed class MainWindow : Window
             Child = new TextBlock { Text = done ? "✓" : $"{number}", FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = done ? Look.Good : next ? Brushes.White : Look.Title, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
         };
         var body = new StackPanel { Spacing = 6, Children = { new TextBlock { Text = step.Title + (done ? " (done)" : ""), FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap }, new TextBlock { Text = step.Text, TextWrapping = TextWrapping.Wrap, Foreground = done ? Look.Muted : Look.Ink } } };
-        if (step.Target != GuideTarget.None) body.Children.Add(Btn(step.Button, () => OpenGuideAsync(step.Target)));
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        foreach (var (target, button) in step.Buttons) buttons.Children.Add(Btn(button, () => OpenGuideAsync(target)));
+        if (buttons.Children.Count > 0) body.Children.Add(buttons);
         return new Border { BorderBrush = next ? Look.Link : Look.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 12), Background = Brushes.White, BoxShadow = Look.Shadow, Child = new DockPanel { Children = { Dock(badge, Avalonia.Controls.Dock.Left), body } } };
     }
 
     private async Task OpenGuideAsync(GuideTarget target)
     {
         if (target == GuideTarget.Allowed) await ShowSideAsync(AllowedSection);
+        else if (target is GuideTarget.Azure or GuideTarget.Aws) await ShowSideAsync(target == GuideTarget.Aws ? AwsSection : AzureSection);
         else if (target == GuideTarget.Remediation) _space.Show(Remediation);
         else await ShowTabAsync(target.ToString()); // the views have the same names
         if (PanelWindow(GettingStarted.Title) is not null) Activate(); // what was opened is in this window
@@ -1186,7 +1189,7 @@ public sealed class MainWindow : Window
         var access = await _viewer.VaultAccessAsync();
         _azure.Show(vaults, access);
         _aws.Show(vaults, access);
-        ShowGuide(await GettingStarted.LoadAsync(_viewer, s, hosts, allowed), GettingStarted.ShowFirst(s));
+        ShowGuide(await GettingStarted.LoadAsync(_viewer, s, hosts, allowed, access), GettingStarted.ShowFirst(s));
         ShowFolders(await _viewer.GathererFoldersAsync());
         ShowAnalyzers(await _viewer.GathererAnalyzersAsync());
         await LoadProjectAsync(s);

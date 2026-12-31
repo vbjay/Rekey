@@ -740,11 +740,12 @@ flowchart LR
 
 #### The servers' own access
 
-A server that reads its secrets from a vault needs a way in. **Whoever was on that server may have it too, and can read the new secrets with it.** So change things in this order:
+A server that reads its secrets from a vault needs a way in. **Whoever was on that server may have it too, and can read the new secrets with it.** So change things in this order, which is also the one in **Getting started**:
 
 1. **The access**, which the panel lists under **Access to replace first**.
-2. **The secrets in the vault.** One that was changed before the access was replaced has to be changed again.
-3. Check who read what in the meantime: CloudTrail in AWS, or the Key Vault's own log in Azure, if that was turned on.
+2. **See which secrets it could read**, with the list at the bottom of the panel; in AWS, for every account it gets into. All of those count as exposed.
+3. **The secrets in the vault.** One that was changed before the access was replaced has to be changed again.
+4. Check who read what in the meantime: CloudTrail in AWS, or the Key Vault's own log in Azure, if that was turned on.
 
 **Build the gatherer with both `AwsVaults` and `AzureVaults`** to find all of these. The keys and client secrets themselves are found without them, but not the ways in that have no key in a file.
 
@@ -773,7 +774,11 @@ A server that reads its secrets from a vault needs a way in. **Whoever was on th
 * **Not seen:** an app published as a single file or a packed `.jar`, unless a way in was found; variables of a running program on Windows that aren't set in Windows itself; and accounts the gatherer may not read, so run it as administrator or root. A host with nothing found isn't proof that it has no access: check which roles and identities you gave it.
 * **When you mark a host as compromised, its access is too.** The panel says so at the top in red, for example **Compromised: the access of WEB01 to AWS Parameter Store**. After you replaced it, set it to `rotated`; when Rekey found the key that it uses, it counts as replaced once that key was.
 * **It is a warning of its own for a compromised host.** It goes when the keys were replaced and a new scan sees that. Where no key was found, only you know when it is done: set the access to `rotated`, or close the warning when only names of secrets were found.
-* Such access may reach more than the files name. All that it could read counts as exposed.
+* **Such access may reach more than the files name.** All that it could read counts as exposed. To see what that can be, use **List of a region** (AWS) or **List of a Key Vault** (Azure) at the bottom of the panel: it lists the names of all secrets there. It shows what *your* sign-in can see, so compare that with what the server was allowed to.
+* **In AWS, check every account the server had access to.** AWS advises to use several accounts, and a role in one can be allowed to use roles in others (`sts:AssumeRole`). Look at the policies of the server's user or role, and at `role_arn` in its `~/.aws/config`. There is one sign-in at a time, so go through the accounts one by one:
+  1. `docker compose exec aws sign-in`, and choose the account when it asks.
+  2. **Get list** for Secrets Manager and for Parameter Store, in every region the server uses. The list says which account it is of.
+  3. `docker compose exec aws sign-out`, and start again with the next account.
 * Rekey never tries a key it found, so it can't say what one may do.
 
 #### Your own vaults

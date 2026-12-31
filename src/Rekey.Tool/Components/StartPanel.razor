@@ -13,7 +13,7 @@
                     <div>
                         <strong>@step.Title</strong>@if (step.Done == true) { <span class="muted"> done</span> }
                         <p>@step.Text</p>
-                        @if (step.Target != GuideTarget.None && Open.HasDelegate) { <button @onclick="() => Open.InvokeAsync(step.Target)">@step.Button</button> }
+                        @if (Open.HasDelegate) { foreach (var (target, button) in step.Buttons) { <button @onclick="() => Open.InvokeAsync(target)">@button</button> } }
                     </div>
                 </li>
             }

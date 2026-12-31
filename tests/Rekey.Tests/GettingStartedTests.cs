@@ -32,9 +32,28 @@ public class GettingStartedTests
         var all = Allowed(("web01", "WEB01"));
         Assert.Equal("Say which hosts were compromised", Next(Summary(4, 4, 1), [Host("WEB01")], all));
         HostRow[] judged = [Host("WEB01", HostVerdict.Compromised)];
-        Assert.Equal("Replace the credentials", Next(Summary(4, 4, 1), judged, all));
-        Assert.Equal("Replace the credentials", Next(Summary(4, 0, 1), judged, all, busy: true)); // begun isn't done
+        Assert.Equal("Then rotate the secrets", Next(Summary(4, 4, 1), judged, all));
+        Assert.Equal("Then rotate the secrets", Next(Summary(4, 0, 1), judged, all, busy: true)); // begun isn't done
         Assert.Null(Next(Summary(4, 0, 1), judged, all));
+    }
+
+    /// <summary>With the old access, whoever has it reads the new secrets too.</summary>
+    [Fact]
+    public void Access_to_a_cloud_comes_before_the_secrets()
+    {
+        VaultAccess Aws(bool open) => new("aws", [new(1, "key", "", open, ["WEB01"], "", open)], [], open ? ["WEB01 to AWS Parameter Store"] : []);
+        GettingStarted Guide(params VaultAccess[] access) => GettingStarted.Of(Summary(4, 4, 1), [Host("WEB01", HostVerdict.Compromised)], Allowed(("web01", "WEB01")), access: access);
+
+        var steps = Guide(Aws(open: true)).Steps.ToList();
+        var first = steps.FindIndex(s => s.Title.StartsWith("Replace the access", StringComparison.Ordinal));
+        Assert.Equal(steps[first], Guide(Aws(open: true)).Next);
+        Assert.Contains("sign out, next account", steps[first + 1].Text);
+        Assert.Equal("Then rotate the secrets", steps[first + 2].Title);
+        Assert.Equal([GuideTarget.Aws], steps[first].Buttons.Select(b => b.Target));
+
+        Assert.Equal("Then rotate the secrets", Guide(Aws(open: false)).Next?.Title);
+        Assert.Null(Guide().Steps[first].Done); // nothing found of it, which doesn't say there is none
+        Assert.Equal(2, Guide().Steps[first].Buttons.Count());
     }
 
     [Fact]
