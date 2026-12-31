@@ -36,7 +36,7 @@ x-demo-host: &demo-host
   depends_on:
     setup: { condition: service_completed_successfully }   # makes their folders
   entrypoint: ["/bin/sh", "/app/demo-host.sh"]
-  networks: [backend]         # the intake, and no way out
+  networks: [demo]            # the receiver, and no way out
   restart: "no"
   mem_limit: 1g
   memswap_limit: 1g
@@ -51,7 +51,8 @@ networks:
   builds: &closed           # intake, API, demo and setup-gatherer -> builder
     internal: true
     driver_opts: { com.docker.network.bridge.gateway_mode_ipv4: isolated }
-  logs: *closed             # intake, API, builder, seq-key, demo and log-sender -> Seq; Seq can't reach the database
+  logs: *closed             # receiver, intake, API, builder, seq-key, demo and log-sender -> Seq; Seq can't reach the database
+  demo: *closed             # the demo's servers -> receiver
   analyzers: *closed        # API and demo -> analyzers
   packages: *closed         # analyzers -> firewall
   azure: *closed            # API -> azure
@@ -59,11 +60,11 @@ networks:
   aws: *closed              # API -> aws
   aws-out: *closed          # aws -> firewall
   backend:
-    internal: true          # database <-> intake and API only; no route out. This computer has an address here, so you can look into the database from WSL
+    internal: true          # database <-> intake, API and demo only; no route out. This computer has an address here, so you can look into the database from WSL
   # A published port needs a network that isn't closed. Without masquerading there is no way out; 'dns' below closes looking up names, which Docker would still pass on.
   viewers:                  # viewers -> API, on this computer only
     driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
-  front:                    # gatherers reach the intake's published port. It answers them, but has no way out itself
+  front:                    # gatherers reach the receiver's published port. It answers them, but has no way out itself
     driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
   seq-port:                 # only Seq, for its port on this computer
     driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
@@ -222,7 +223,49 @@ services:
     cap_drop: [ALL]
     tmpfs: [/tmp]
 
-  # Takes in bundles, over HTTPS from the private network. Nobody can read findings here.
+  # What gatherers talk to, over HTTPS from the private network: the only port that other computers can reach. It checks each upload and puts it in the inbox, for 'intake'.
+  # It can't open a bundle: it has neither the private key nor the database, only the hashes of the upload tokens, its own certificate, and the key to vouch for an upload.
+  receiver:
+    <<: *limits
+    image: ${REKEY_IMAGE:-rekey/intake:latest}
+    pull_policy: ${REKEY_PULL_POLICY:-never}
+    build: { context: ., target: intake }
+    depends_on:
+      setup: { condition: service_completed_successfully }
+      intake: { condition: service_started }  # has waited for Seq
+    command: ["receive", "--config", "/config/intake.json"]
+    ports:
+      # Not 8443 on this computer: a rekey running without Docker uses those.
+      - "${INTAKE_PORT:-8543}:8443"
+    environment:
+      REKEY_LOG_LEVEL: "${REKEY_LOG_LEVEL:-}"
+      REKEY_HOST_USER: "${REKEY_HOST_USER:-}"         # in its log entries
+      REKEY_HOST_NAME: "${REKEY_HOST_NAME:-}"
+    volumes:
+      - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}${REKEY_UNLOCK:+/receiver}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }
+      - { type: volume, source: config, target: /run/secrets/tls_password.txt, read_only: true, volume: { subpath: secrets/tls_password.txt, nocopy: true } }
+      - { type: volume, source: config, target: /run/secrets/receipt_key.txt, read_only: true, volume: { subpath: secrets/receipt_key.txt, nocopy: true } }
+      - { type: volume, source: config, target: /run/secrets/seq, read_only: true, volume: { subpath: secrets/seq, nocopy: true } }
+      - { type: volume, source: config, target: /tls/intake.pfx, read_only: true, volume: { subpath: tls/intake.pfx, nocopy: true } }
+      - { type: volume, source: config, target: /keys/rekey.pub.pem, read_only: true, volume: { subpath: keys/rekey.pub.pem, nocopy: true } }
+      - { type: volume, source: config, target: /config, read_only: true, volume: { subpath: config, nocopy: true } }   # the folder, because a new token replaces the file with the tokens
+      - { type: volume, source: config, target: /inbox, volume: { subpath: inbox, nocopy: true } }
+    networks:
+      front: { gw_priority: 1 }   # its port comes in here
+      logs: {}
+      demo: {}
+    dns: "${REKEY_DNS:-}"     # it looks up the computers that send. Empty: what this computer uses. 127.0.0.1 turns it off
+    restart: unless-stopped
+    mem_limit: 1g
+    memswap_limit: 1g
+    user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    tmpfs: [/tmp]
+
+  # Opens the bundles in the inbox and puts them in the database. No other computer can reach it, and it reaches none. Nobody can read findings here.
+  # The commands are here too: docker compose exec intake get-viewer, docker compose exec intake rekey ...
   intake:
     <<: *limits
     image: ${REKEY_IMAGE:-rekey/intake:latest}
@@ -233,10 +276,7 @@ services:
       db: { condition: service_healthy, required: false }   # not waited for when it is turned off
       seq-key: { condition: service_completed_successfully }   # does nothing when Seq is turned off
       builder: { condition: service_healthy }
-    command: ["serve", "--config", "/config/intake.json", "--gui", "none", "--no-api"]
-    ports:
-      # Not 8443 on this computer: a rekey running without Docker uses those.
-      - "${INTAKE_PORT:-8543}:8443"
+    command: ["serve", "--config", "/config/intake.json", "--gui", "none", "--no-api", "--no-uploads"]
     environment:
       REKEY_LOG_LEVEL: "${REKEY_LOG_LEVEL:-}"         # Debug or Verbose to see more in 'docker compose logs intake'; Seq always gets Debug
       REKEY_BUILDER: "http://builder:8447"
@@ -255,10 +295,9 @@ services:
       - { type: volume, source: config, target: /tls, read_only: true, volume: { subpath: tls, nocopy: true } }
       - { type: volume, source: config, target: /inbox, volume: { subpath: inbox, nocopy: true } }
       - { type: volume, source: config, target: /data, volume: { subpath: data, nocopy: true } }
-    networks: [backend, front, logs, builds]
-    dns: "${REKEY_DNS:-}"     # it looks up the computers that send. Empty: what this computer uses. 127.0.0.1 turns it off
+    networks: [backend, logs, builds]   # all closed, so it can't look up names either; the receiver does that
     restart: unless-stopped
-    mem_limit: "${REKEY_MEMORY:-3g}"    # the most it may use, so nothing sent to it can take the whole computer down
+    mem_limit: "${REKEY_MEMORY:-3g}"    # the most it may use, so nothing sent to Rekey can take the whole computer down
     memswap_limit: "${REKEY_MEMORY:-3g}"
     # Runs as the host user that owns these folders (setup writes the ids to .env): file secrets keep host permissions.
     user: "${REKEY_UID:-1000}:${REKEY_GID:-1000}"
@@ -708,12 +747,12 @@ services:
     depends_on:
       setup: { condition: service_completed_successfully }
       db: { condition: service_healthy, required: false }
-      intake: { condition: service_started }
+      receiver: { condition: service_started }
       builder: { condition: service_healthy }
       demo-1: { condition: service_started }
       demo-2: { condition: service_started }
       demo-3: { condition: service_started }
-    entrypoint: ["dotnet", "/app/rekey.dll", "demo", "--dir", "/", "--url", "https://intake:8443"]
+    entrypoint: ["dotnet", "/app/rekey.dll", "demo", "--dir", "/", "--url", "https://receiver:8443"]
     command: []
     environment:
       REKEY_BUILDER: "http://builder:8447"
@@ -735,7 +774,7 @@ services:
       - { type: volume, source: config, target: /run/secrets/services/builder.txt, read_only: true, volume: { subpath: secrets/services/builder.txt, nocopy: true } }
       - { type: volume, source: config, target: /run/secrets/services/analyzers.txt, read_only: true, volume: { subpath: secrets/services/analyzers.txt, nocopy: true } }
       - /etc/machine-id:/etc/machine-id:ro   # the intake wants to know which computer a bundle comes from
-    networks: [backend, logs, builds, analyzers]   # it reaches the intake through the database's network, so it has no way out
+    networks: [backend, logs, builds, analyzers]   # all closed, so it has no way out
     restart: "no"
     mem_limit: "${REKEY_MEMORY:-3g}"
     memswap_limit: "${REKEY_MEMORY:-3g}"

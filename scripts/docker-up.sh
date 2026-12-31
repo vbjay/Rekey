@@ -248,7 +248,7 @@ leave() {
 trap leave EXIT
 trap 'exit 1' TERM HUP
 trap 'echo; echo "Stopping..."; leave; docker compose stop; echo "Stopped. Start it again with scripts/docker-up.sh."; exit 0' INT
-docker compose logs -f --since "$started" intake api builder web < /dev/null &
+docker compose logs -f --since "$started" receiver intake api builder web < /dev/null &
 shown=$!
 if $analyzers; then start_analyzers < /dev/null & fi
 if [ "${#clouds[@]}" -gt 0 ]; then start_clouds & fi

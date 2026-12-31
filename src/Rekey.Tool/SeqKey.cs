@@ -27,7 +27,7 @@ internal static class SeqKey
     /// <summary>Saved filters ("signals") for each part that logs to Seq. The gatherer never does itself: that one shows what came in its bundles.</summary>
     internal static readonly IReadOnlyList<(string Title, string Filter)> Filters =
     [
-        .. new[] { Parts.Intake, Parts.Api, Parts.WebViewer, Parts.DesktopViewer, Parts.Builder, Parts.CommandLine, Parts.AnalyzerBuilder, Parts.Vaults, Parts.Firewall }.Select(p => (p, $"{LogContext.Part} = '{p}'")),
+        .. new[] { Parts.Receiver, Parts.Intake, Parts.Api, Parts.WebViewer, Parts.DesktopViewer, Parts.Builder, Parts.CommandLine, Parts.AnalyzerBuilder, Parts.Vaults, Parts.Firewall }.Select(p => (p, $"{LogContext.Part} = '{p}'")),
         (Parts.Gatherer, $"{LogContext.From} = '{Parts.Gatherer}'"),
     ];
 

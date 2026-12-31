@@ -18,8 +18,8 @@ using Serilog;
 namespace Rekey.Tool;
 
 /// <summary>
-/// 'rekey serve': an HTTPS endpoint that accepts encrypted bundles from gatherers and puts them in the inbox, plus the
-/// watcher that loads them in order. The HTTP side never touches the database or the private key.
+/// 'rekey serve': an HTTPS endpoint that accepts encrypted bundles from gatherers and puts them in the inbox (the receiver), plus the
+/// watcher that loads them in order. The receiver never touches the database or the private key. In Docker it is a container of its own ('rekey receive'), which has neither.
 /// </summary>
 internal static class IntakeServer
 {
@@ -123,35 +123,25 @@ internal static class IntakeServer
         if (open) WebUiHost.TryOpenBrowser(url);
     }
 
-    /// <param name="withApi">False in Docker, where the API has its own container. There is no viewer without it.</param>
-    /// <param name="openDesktop">Opens the desktop viewer and says so, for the 'gui desktop' command.</param>
-    public static async Task<int> RunAsync(IntakeConfig cfg, Func<string, string> readSecretFile, CancellationToken ct, Action? onDatabaseReady = null,
-        bool webGui = false, bool openBrowser = true, Deployment? deployment = null, Func<string>? openDesktop = null, bool withApi = true)
+    /// <summary>'rekey receive': only takes uploads. All it can do is check them and put them in the inbox: it can't open one, and has no database.</summary>
+    public static async Task<int> RunReceiverAsync(IntakeConfig cfg, Func<string, string> readSecretFile, CancellationToken ct)
     {
-        if (webGui) CheckGuiPort(cfg);
-        if (webGui && !withApi) throw new ArgumentException("The web viewer needs the API. Leave out --no-api, or run 'rekey web'.");
-        if (withApi && (cfg.ApiPortInUse == cfg.Port || webGui && cfg.ApiPortInUse == cfg.GuiPort)) throw new ArgumentException($"The API can't use port {cfg.ApiPortInUse}: the {(cfg.ApiPortInUse == cfg.Port ? "intake" : "web viewer")} has it. Give it another one: --api-port, or apiPort in intake.json.");
-        var dbKey = readSecretFile(cfg.DatabaseKeyFile);
-        var keyPassword = readSecretFile(cfg.PrivateKeyPasswordFile);
         var tlsPassword = readSecretFile(cfg.TlsCertificatePasswordFile);
-        var expectedKeyId = BundleKeys.KeyId(BundleKeys.LoadPublic(File.ReadAllText(cfg.PublicKey)));
-        var cert = X509CertificateLoader.LoadPkcs12FromFile(cfg.TlsCertificate, tlsPassword);
-        var inbox = Directory.CreateDirectory(cfg.Inbox).FullName;
-        var maxBytes = cfg.MaxBundleMegabytes * 1024L * 1024L;
-
-        var dbTarget = DatabaseTarget.Read(cfg.Database);
-
-        // Fail at start-up, not on the first upload, if anything is wrong with the keys or database.
-        using var store = CredentialStore.Open(cfg.Provider, dbTarget, dbKey, createIfMissing: true);
-        var pem = File.ReadAllText(cfg.PrivateKey);
-        BundleKeys.LoadPrivate(pem, keyPassword).Dispose();
-        var intake = new Intake(store, () => BundleKeys.LoadPrivate(pem, keyPassword), () => UploadToken.Load(cfg.UploadTokensFile), cfg.TimestampCertificates, Arrival.LookUp);
-
-        var secrets = new KnownSecrets().Add(dbKey, keyPassword, tlsPassword);
-        if (cfg.Provider != StoreProvider.Sqlite) secrets.AddConnectionString(dbTarget);
-        await using var log = SeqLogs.Create("rekey", secrets, cfg.SeqUrl, () => cfg.SeqApiKeyFile is { } f ? readSecretFile(f) : null, level: cfg.LogLevel, consoleLevel: cfg.ConsoleLogLevel);
+        var receiptKey = readSecretFile(cfg.ReceiptKeyFile ?? throw new InvalidDataException("This deployment has no key for receipts (receiptKeyFile in intake.json). Run 'rekey setup' on it again."));
+        using var cert = X509CertificateLoader.LoadPkcs12FromFile(cfg.TlsCertificate, tlsPassword);
+        await using var log = SeqLogs.Create("rekey-receiver", new KnownSecrets().Add(tlsPassword, receiptKey), cfg.SeqUrl, () => cfg.SeqApiKeyFile is { } f ? readSecretFile(f) : null, level: cfg.LogLevel, consoleLevel: cfg.ConsoleLogLevel, part: Parts.Receiver);
         using var spans = WebSpans.Listen(log);
-        if (DatabaseLogin.IsOwn(cfg.Provider, dbTarget)) DatabaseLogin.Grant(dbTarget);
+        await using var app = Receiver(cfg, cert, Receipt.KeyOf(receiptKey), log);
+        await app.StartAsync(ct);
+        try { await Task.Delay(Timeout.Infinite, ct); } catch (OperationCanceledException) { }
+        await app.StopAsync(CancellationToken.None);
+        return 0;
+    }
+
+    /// <summary>The listener for gatherers. Not started yet.</summary>
+    private static WebApplication Receiver(IntakeConfig cfg, X509Certificate2 cert, byte[] receiptKey, Serilog.ILogger log)
+    {
+        var expectedKeyId = BundleKeys.KeyId(BundleKeys.LoadPublic(File.ReadAllText(cfg.PublicKey)));
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.Logging.AddSerilog(log);
@@ -159,7 +149,7 @@ internal static class IntakeServer
         builder.WebHost.ConfigureKestrel(k =>
         {
             k.AddServerHeader = false;
-            k.Limits.MaxRequestBodySize = maxBytes;
+            k.Limits.MaxRequestBodySize = cfg.MaxBundleMegabytes * 1024L * 1024L;
             k.Listen(IPAddress.Any, cfg.Port, l =>
             {
                 l.Protocols = HttpProtocols.Http1AndHttp2;
@@ -168,11 +158,45 @@ internal static class IntakeServer
             });
         });
         AddLimits(builder.Services);
-
         var app = builder.Build();
-        MapEndpoints(app, cfg, inbox, expectedKeyId, intake.Uploaded, log);
+        MapEndpoints(app, cfg, Directory.CreateDirectory(cfg.Inbox).FullName, expectedKeyId, receiptKey, Arrival.LookUp, log);
+        PrintConnectionInfo(cfg, cert, expectedKeyId);
+        return app;
+    }
 
-        PrintConnectionInfo(cfg, cert, expectedKeyId, withApi);
+    /// <param name="withUploads">False in Docker, where the receiver has its own container: this only loads what it puts in the inbox.</param>
+    /// <param name="withApi">False in Docker, where the API has its own container. There is no viewer without it.</param>
+    /// <param name="openDesktop">Opens the desktop viewer and says so, for the 'gui desktop' command.</param>
+    public static async Task<int> RunAsync(IntakeConfig cfg, Func<string, string> readSecretFile, CancellationToken ct, Action? onDatabaseReady = null,
+        bool webGui = false, bool openBrowser = true, Deployment? deployment = null, Func<string>? openDesktop = null, bool withApi = true, bool withUploads = true)
+    {
+        if (webGui) CheckGuiPort(cfg);
+        if (withApi && !withUploads) throw new ArgumentException("--no-uploads is for Docker, together with --no-api.");
+        if (webGui && !withApi) throw new ArgumentException("The web viewer needs the API. Leave out --no-api, or run 'rekey web'.");
+        if (withApi && (cfg.ApiPortInUse == cfg.Port || webGui && cfg.ApiPortInUse == cfg.GuiPort)) throw new ArgumentException($"The API can't use port {cfg.ApiPortInUse}: the {(cfg.ApiPortInUse == cfg.Port ? "intake" : "web viewer")} has it. Give it another one: --api-port, or apiPort in intake.json.");
+        var dbKey = readSecretFile(cfg.DatabaseKeyFile);
+        var keyPassword = readSecretFile(cfg.PrivateKeyPasswordFile);
+        var tlsPassword = withUploads ? readSecretFile(cfg.TlsCertificatePasswordFile) : null;
+        var cert = tlsPassword is null ? null : X509CertificateLoader.LoadPkcs12FromFile(cfg.TlsCertificate, tlsPassword);
+        if (!withUploads && cfg.ReceiptKeyFile is null) throw new InvalidDataException("This deployment has no key for receipts (receiptKeyFile in intake.json). Run 'rekey setup' on it again.");
+        var receiptKey = cfg.ReceiptKeyFile is { } receipts ? Receipt.KeyOf(readSecretFile(receipts)) : Receipt.NewKey();
+        var inbox = Directory.CreateDirectory(cfg.Inbox).FullName;
+
+        var dbTarget = DatabaseTarget.Read(cfg.Database);
+
+        // Fail at start-up, not on the first upload, if anything is wrong with the keys or database.
+        using var store = CredentialStore.Open(cfg.Provider, dbTarget, dbKey, createIfMissing: true);
+        var pem = File.ReadAllText(cfg.PrivateKey);
+        BundleKeys.LoadPrivate(pem, keyPassword).Dispose();
+        var intake = new Intake(store, () => BundleKeys.LoadPrivate(pem, keyPassword), () => UploadToken.Load(cfg.UploadTokensFile), cfg.TimestampCertificates, withUploads ? Arrival.LookUp : null, receiptKey);
+
+        var secrets = new KnownSecrets().Add(dbKey, keyPassword, tlsPassword);
+        if (cfg.Provider != StoreProvider.Sqlite) secrets.AddConnectionString(dbTarget);
+        await using var log = SeqLogs.Create("rekey", secrets, cfg.SeqUrl, () => cfg.SeqApiKeyFile is { } f ? readSecretFile(f) : null, level: cfg.LogLevel, consoleLevel: cfg.ConsoleLogLevel);
+        using var spans = WebSpans.Listen(log);
+        if (DatabaseLogin.IsOwn(cfg.Provider, dbTarget)) DatabaseLogin.Grant(dbTarget);
+        var app = cert is null ? null : Receiver(cfg, cert, receiptKey, log);
+        if (withApi) Console.WriteLine($"  API for the viewers: https://127.0.0.1:{cfg.ApiLocalPort ?? cfg.ApiPortInUse}, on this computer only, for viewers with a config");
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         WebApplication? viewerApp = null;
         // The web viewer uses the API like any other viewer, with a token that only this process knows.
@@ -181,7 +205,7 @@ internal static class IntakeServer
         if (withApi && deployment is not null) Viewers.Ensure(deployment, Viewers.Desktop, Viewers.UrlOf(cfg)); // --api-port can have moved it
         using var apiCertificate = withApi ? ApiCertificateOf(cfg, readSecretFile, secrets) : null;
         await using var api = apiCertificate is null ? null : await StartApiAsync(cfg, GathererBuilder.InContainer ? IPAddress.Any : IPAddress.Loopback, dbTarget, dbKey, deployment,
-            cert.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256).ToLowerInvariant(), apiCertificate, [new UploadToken { Name = Viewers.Web, Sha256 = UploadToken.Hash(ownToken) }], log, ct);
+            cert!.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256).ToLowerInvariant(), apiCertificate, [new UploadToken { Name = Viewers.Web, Sha256 = UploadToken.Hash(ownToken) }], log, ct);
         using var connection = apiCertificate is null ? null : new ApiConnection(new ViewerConfig
         {
             Name = Viewers.Web, ApiUrl = $"https://127.0.0.1:{cfg.ApiPortInUse}", Token = ownToken, CertificateSha256 = apiCertificate.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256).ToLowerInvariant(),
@@ -231,7 +255,7 @@ internal static class IntakeServer
                 () => ViewerLink.OpenLogs(cfg, deployment?.Secrets, openBrowser ? WebUiHost.TryOpenBrowser : null));
             _ = commands.RunAsync(Console.In, Console.Out, cts.Token); // not awaited: it may be waiting for a line that never comes
         }
-        var web = app.RunAsync(cts.Token);
+        var web = app?.RunAsync(cts.Token) ?? Task.Delay(Timeout.Infinite, cts.Token);
         var watcher = intake.WatchAsync(inbox, TimeSpan.FromSeconds(Math.Max(1, cfg.WatchIntervalSeconds)), once: false, autoLink: cfg.AutoLink, log, cts.Token);
         await Task.WhenAny(web, watcher);
         await cts.CancelAsync();
@@ -258,14 +282,16 @@ internal static class IntakeServer
     }
 
     /// <summary>What gatherers talk to. Kept apart from the listener, so tests can call it without opening a port.</summary>
-    /// <param name="uploaded">Told the hash, name and sender of each file accepted here, before the watcher can see the file.</param>
-    internal static void MapEndpoints(WebApplication app, IntakeConfig cfg, string inbox, string expectedKeyId, Action<string, string, IPAddress?> uploaded, Serilog.ILogger log)
+    /// <param name="receiptKey">For the receipt beside each bundle accepted here.</param>
+    /// <param name="lookup">Asks DNS for the sender's name. Null: nothing is looked up.</param>
+    internal static void MapEndpoints(WebApplication app, IntakeConfig cfg, string inbox, string expectedKeyId, byte[] receiptKey, Func<string, IReadOnlyList<IPAddress>>? lookup, Serilog.ILogger log)
     {
+        if (lookup is not null) lookup = Arrival.Remembering(lookup);
         var refused = log.Audit("Refuse").ForContext("Outcome", "Refused");
         var oneAtATime = new SemaphoreSlim(1); // so the same bundle sent twice at once is still seen as the same
         app.Use(async (http, next) =>
         {
-            using var part = LogContext.InPart(Parts.Intake);
+            using var part = LogContext.InPart(Parts.Receiver);
             await next();
             if (http.Response.StatusCode == StatusCodes.Status429TooManyRequests) refused.Warning("{Remote} asks too often, so it has to wait", http.Connection.RemoteIpAddress?.ToString() ?? "?");
         });
@@ -321,8 +347,6 @@ internal static class IntakeServer
                     await to.WriteAsync(start, http.RequestAborted);
                     await http.Request.Body.CopyToAsync(to, http.RequestAborted);
                 }
-                await oneAtATime.WaitAsync(http.RequestAborted);
-                turn = true;
                 var bytes = new FileInfo(tmp).Length;
                 string hash, malformed = "";
                 try { hash = (env = BundleSerializer.ReadEnvelope(tmp)).FileHash; }
@@ -338,6 +362,11 @@ internal static class IntakeServer
                 if (malformed.Length > 0) return Refuse(400, malformed, "malformed bundle");
                 if (!BundleSignature.Verify(env, sender.Sha256)) return Refuse(422, "The bundle's signature doesn't match this config's token. Gather again with this config.", "wrong signature");
 
+                // Asked here, because the part that decrypts the bundle has no way to DNS in Docker. Only the names in the signed header.
+                (string Name, IReadOnlyList<IPAddress> Dns, string? Error)? found = lookup is null || env.CheckIn == true ? null : await Task.Run(() => Arrival.Find(env.Fqdn, env.Host, lookup));
+
+                await oneAtATime.WaitAsync(http.RequestAborted);
+                turn = true;
                 // Whether it really is that machine is checked when the bundle is decrypted (Intake.IngestFile).
                 var machine = Printable(env.Host);
                 var name = $"{env.BundleId}.credbundle";
@@ -358,8 +387,8 @@ internal static class IntakeServer
 
                 using var saving = Spans.Start("save upload").With("Bytes", bytes);
                 await File.WriteAllTextAsync(Path.Combine(inbox, name + ".sha256"), $"{hash}  {name}\n", http.RequestAborted);
-                uploaded(hash, name, http.Connection.RemoteIpAddress);
-                if (again) foreach (var old in new[] { held + ".error.txt", held + ".sha256", held }) File.Delete(old); // this one takes its place
+                new Receipt(hash, Arrival.Seen(http.Connection.RemoteIpAddress)?.ToString(), found?.Name, found?.Dns.Select(a => a.ToString()).ToList(), found?.Error, System.Diagnostics.Activity.Current?.Id).Write(Path.Combine(inbox, name), receiptKey);
+                if (again) foreach (var old in BundleQueue.Beside.Select(b => held + b).Append(held + ".error.txt").Append(held)) File.Delete(old); // this one takes its place
                 BundleQueue.Add(tmp, Path.Combine(inbox, name));
                 log.Audit("Upload").ForContext("Outcome", "Received").Information("received bundle {BundleId} from {Remote} (host {Host}, token '{TokenName}', {Bytes} bytes, sha256 {Sha256Start}…)",
                     env.BundleId, remote, machine, sender.Name, bytes, hash[..16]);
@@ -393,7 +422,7 @@ internal static class IntakeServer
     }
 
     /// <summary>Shown at start-up: everything needed to point gatherers at this intake.</summary>
-    private static void PrintConnectionInfo(IntakeConfig cfg, X509Certificate2 cert, string keyId, bool withApi)
+    private static void PrintConnectionInfo(IntakeConfig cfg, X509Certificate2 cert, string keyId)
     {
         var certHash = cert.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256).ToLowerInvariant();
         var certNames = cert.Extensions.OfType<X509SubjectAlternativeNameExtension>()
@@ -424,7 +453,6 @@ internal static class IntakeServer
         lines.Add($"  Bundle key id:       {keyId}");
         var live = UploadToken.Load(cfg.UploadTokensFile).Where(t => t.RevokedAtUtc is null).ToList();
         lines.Add($"  Live upload tokens:  {live.Count}");
-        if (withApi) lines.Add($"  API for the viewers: https://127.0.0.1:{cfg.ApiLocalPort ?? cfg.ApiPortInUse}, on this computer only, for viewers with a config");
         lines.Add("Make a gatherer config (in the deployment folder; adds an upload token):");
         lines.Add($"  rekey gatherer-config --dir <deployment> --name <batch> --url {urls.FirstOrDefault() ?? $"https://<this host>:{cfg.Port}"}");
         lines.Add("Then on each target:");

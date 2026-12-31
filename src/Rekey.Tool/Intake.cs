@@ -45,46 +45,20 @@ internal sealed class LoadedParts
 /// <summary>Decrypts and loads bundle files; shared by 'ingest' and the long-running 'watch' intake.</summary>
 /// <param name="timestampCertificates">Time servers trusted to confirm dates. When there are any, bundles that weren't uploaded need a timestamp.</param>
 /// <param name="tokens">The intake's upload tokens, to check signatures with. Null when there is no deployment to take them from: signatures are then not checked.</param>
-/// <param name="lookup">Asks DNS for a computer's addresses (<see cref="Arrival.LookUp"/>). Null: arrivals aren't compared with the network.</param>
+/// <param name="lookup">Asks DNS for a computer's addresses (<see cref="Arrival.LookUp"/>), for a bundle that wasn't uploaded. Null: only uploads are compared with the network.</param>
+/// <param name="receiptKey">Tells an upload from a file that someone put in the inbox. Null: nothing counts as an upload.</param>
 internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, Func<IReadOnlyList<UploadToken>>? tokens = null,
-    IReadOnlyCollection<string>? timestampCertificates = null, Func<string, IReadOnlyList<System.Net.IPAddress>>? lookup = null)
+    IReadOnlyCollection<string>? timestampCertificates = null, Func<string, IReadOnlyList<System.Net.IPAddress>>? lookup = null, byte[]? receiptKey = null)
 {
     private const int MaxAttempts = 5;
     /// <summary>Beside a bundle's place in processing/: the intake stopped while it was loading it, once.</summary>
     private const string Again = ".again";
     private RSA? _rsa;
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Diagnostics.ActivityContext> _uploaded = new();
     private Serilog.ILogger? _log;
+    private readonly Func<string, IReadOnlyList<System.Net.IPAddress>>? _lookup = lookup is null ? null : Arrival.Remembering(lookup);
 
-    /// <summary>The server checked this file's token when it arrived. Kept in memory only, so a file dropped in the inbox can't claim it.</summary>
-    public void Uploaded(string fileHash, string? name = null, System.Net.IPAddress? from = null)
-    {
-        if (from is not null) _from[fileHash] = from;
-        _uploaded[fileHash] = System.Diagnostics.Activity.Current?.Context ?? default;
-        if (name is not null) (_complete[name], _traces[name]) = (true, System.Diagnostics.Activity.Current?.Context ?? default);
-    }
-
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Net.IPAddress> _from = new();
-
-    private readonly Dictionary<string, (DateTime At, Func<IReadOnlyList<System.Net.IPAddress>> Answer)> _answers = new(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>Asks once for a queue of bundles from the same computer, also when DNS doesn't answer.</summary>
-    private IReadOnlyList<System.Net.IPAddress> LookUp(string name)
-    {
-        if (!_answers.TryGetValue(name, out var a) || DateTime.UtcNow - a.At > TimeSpan.FromMinutes(5))
-        {
-            if (_answers.Count > 1000) _answers.Clear();
-            try { var found = lookup!(name); a.Answer = () => found; }
-            catch (Exception ex) when (ex is System.Net.Sockets.SocketException or OperationCanceledException) { a.Answer = () => throw ex; }
-            _answers[name] = a with { At = DateTime.UtcNow };
-        }
-        return a.Answer();
-    }
-
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Diagnostics.ActivityContext> _traces = new(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>Files the server wrote itself: nobody is still copying them.</summary>
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _complete = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Files put back in the inbox here: nobody is still copying them.</summary>
+    private readonly HashSet<string> _complete = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>How far ahead a gatherer's clock may be. A bundle from the future would outrank every real gather after it.</summary>
     public static readonly TimeSpan ClockAllowance = TimeSpan.FromMinutes(10);
@@ -124,7 +98,8 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, Func<I
         if (expectedSha256 is not null && !string.Equals(expectedSha256.Trim(), hash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException($"{Path.GetFileName(file)}: SHA-256 is {hash}, expected {expectedSha256}. The file changed in transit; not ingested.");
 
-        var (signer, tokenName, held) = Spans.Run("check signature", _ => CheckSignature(env, hash)); // before anything is decrypted
+        var receipt = Receipt.Read(file, hash, receiptKey);
+        var (signer, tokenName, held) = Spans.Run("check signature", _ => CheckSignature(env, receipt is not null)); // before anything is decrypted
         _rsa ??= privateKey();
         using var reader = BundleSerializer.Open(content, _rsa, env);
         var bundle = reader.Head;
@@ -167,7 +142,7 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, Func<I
         var reasons = new List<string>();
         if (held is not null) reasons.Add(held);
         // An upload without a timestamp had its date checked against this computer's clock when it arrived.
-        if (bundle.CheckIn != true && needed && undated is not null && !_uploaded.ContainsKey(hash)) reasons.Add($"its date isn't confirmed: {undated}");
+        if (bundle.CheckIn != true && needed && undated is not null && receipt is null) reasons.Add($"its date isn't confirmed: {undated}");
         // 'rekey ingest' on a database of its own has no deployment, and so no list: whoever runs it picked the file.
         if ((tokens is not null || store.AllowedNames().Count > 0) && !store.IsAllowed(name, bundle.Host.Fqdn)) reasons.Add(HeldUploads.NotAllowed);
         if (identity.Count == 0) reasons.Add("it doesn't say which computer it came from (made by an older rekey-scan)");
@@ -181,8 +156,9 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, Func<I
         if (reasons.Count > 0 && !accept)
             throw new InvalidDataException($"NOT LOADED: this bundle for {IntakeServer.Printable(name)} is held because {string.Join(", and ", reasons)}. " +
                 $"If you know where it came from, accept it: rekey accept {bundle.BundleId} --dir <setup folder>");
-        // Only now: a name in a bundle that isn't trusted is never looked up.
-        var arrival = lookup is null || bundle.CheckIn == true ? null : Spans.Run("compare addresses", _ => Arrival.Check(bundle.Host, _from.TryGetValue(hash, out var from) ? from : null, LookUp));
+        // An upload's name was looked up when it arrived, by the part that can't decrypt it. Any other only here: a name in a bundle that isn't trusted is never looked up.
+        var ask = receipt is { Name: not null } ? receipt.Answer : _lookup;
+        var arrival = ask is null || bundle.CheckIn == true ? null : Spans.Run("compare addresses", _ => Arrival.Check(bundle.Host, receipt?.From is { } from ? System.Net.IPAddress.Parse(from) : null, ask));
         details.Remove(AddressWarning.Section); // only the intake writes that
         if (arrival is not null) details[AddressWarning.Section] = arrival.ToJson();
         return new(env, bundle, expectedSha256 is not null, signer, tokenName, startStamped, stamped, reasons, accept, arrival);
@@ -201,8 +177,6 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, Func<I
             // From here on the name belongs to this computer.
             store.RememberMachine(name, bundle.Host.Identity ?? [], bundle.Host.IdentityVersion, replace: ok.Accepted);
             if (ok.Accepted && !store.IsAllowed(name, bundle.Host.Fqdn)) store.AddAllowedHosts([name]);
-            _uploaded.TryRemove(hash, out _);
-            _from.TryRemove(hash, out _);
             return new($"{IntakeServer.Printable(name)} checked in and may send its findings", new(bundle.BundleId, name, false, 0, 0, 0, 0), ok.TokenName, parts);
         }
         var r = store.Ingest(bundle, parts.Of(reader.Parts()), Path.GetFullPath(file), hash);
@@ -214,8 +188,6 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, Func<I
             if (!r.AlreadyIngested) store.SaveArrivalLookup(name, a.Name, a.Dns, a.DnsError);
             if (a.Problem is not null) _log?.Audit("Address").ForContext("BundleId", bundle.BundleId).Warning("{Host}: {Problem}", IntakeServer.Printable(name), a.Problem);
         }
-        _uploaded.TryRemove(hash, out _);
-        _from.TryRemove(hash, out _);
         return new(r.AlreadyIngested
             ? $"{Path.GetFileName(file)}: already ingested (bundle {r.BundleId})"
             : $"{Path.GetFileName(file)} (sha256 {hash[..16]}…, {(ok.HashKnown ? "verified" : "not verified")}, {ok.Signer}{(stamped is null ? "" : startStamped is null ? $", timestamped {stamped:u}, start not confirmed" : $", read from {startStamped:u} to {stamped:u}")}): host {r.Host}, " +
@@ -225,7 +197,7 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, Func<I
     }
 
     /// <summary>Who signed the bundle, and why it should be held, if it should. A wrong signature (changed or forged file) or a revoked token is never loaded.</summary>
-    private (string Signer, string? TokenName, string? Held) CheckSignature(BundleSerializer.Envelope env, string fileHash)
+    private (string Signer, string? TokenName, string? Held) CheckSignature(BundleSerializer.Envelope env, bool uploaded)
     {
         if (tokens is null) return ("signature not checked", null, null);
         if (env.Signature is null || env.TokenId is null) return ("not signed", null, "it isn't signed with an upload token");
@@ -234,7 +206,7 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, Func<I
         if (!BundleSignature.Verify(env, token.Sha256))
             throw new InvalidDataException($"NOT LOADED: the signature is wrong for token '{token.Name}'. The file was changed or forged; gather again.");
         // Same rule as an upload, and nobody can wave it through. An upload that arrived before the token was revoked was allowed, so it still loads.
-        if (token.RevokedAtUtc is not null && !_uploaded.ContainsKey(fileHash))
+        if (token.RevokedAtUtc is not null && !uploaded)
             throw new InvalidDataException($"NOT LOADED: token '{token.Name}', which signed this bundle, was revoked. Gather again with a new config.");
         return ($"signed with token '{token.Name}'", token.Name, null);
     }
@@ -335,7 +307,7 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, Func<I
                 else if (before.Length != f.Length || before.Written != f.LastWriteTimeUtc) seen[f.FullName] = (f.Length, f.LastWriteTimeUtc, now, before.Came);
             foreach (var gone in seen.Keys.Except(files.Select(f => f.FullName)).ToList()) seen.Remove(gone);
             // Files still being copied are skipped: it must look the same twice, and some programs set the old date before they are done.
-            return files.Where(f => once || _complete.ContainsKey(f.Name) || now - seen[f.FullName].Looked >= TimeSpan.FromSeconds(1) && now - f.LastWriteTimeUtc >= TimeSpan.FromSeconds(5))
+            return files.Where(f => once || _complete.Contains(f.Name) || File.Exists(Receipt.FileOf(f.FullName)) || now - seen[f.FullName].Looked >= TimeSpan.FromSeconds(1) && now - f.LastWriteTimeUtc >= TimeSpan.FromSeconds(5))
                 .OrderBy(f => seen[f.FullName].Came).FirstOrDefault()?.FullName; // the files' own order among those first seen together
         }
 
@@ -349,7 +321,8 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, Func<I
             try
             {
                 // Part of the upload's trace when it came that way.
-                span = Spans.Start("load bundle", parent: _traces.TryGetValue(name, out var upload) ? upload : default).With("File", name);
+                System.Diagnostics.ActivityContext.TryParse(Receipt.Read(at, receiptKey)?.Trace, null, out var upload);
+                span = Spans.Start("load bundle", parent: upload).With("File", name);
                 Checked ok;
                 using (var content = File.OpenRead(at)) ok = Spans.Run("check bundle", _ => Check(at, content));
                 at = Move(at, processing);
@@ -364,6 +337,7 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, Func<I
                     .ForContext("Reappeared", r.Reappeared).ForContext("GatherErrors", r.Errors).ForContext("Outcome", r.AlreadyIngested ? "AlreadyLoaded" : "Loaded")
                     .Information("{Summary}", loaded.Summary);
                 at = Move(at, processed);
+                File.Delete(Receipt.FileOf(at)); // it did its work
                 Forget();
                 return true;
             }
@@ -402,8 +376,7 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, Func<I
             void Forget()
             {
                 attempts.Remove(file);
-                _complete.TryRemove(name, out _);
-                _traces.TryRemove(name, out _);
+                _complete.Remove(name);
                 File.Delete(Path.Combine(processing, name + Again));
             }
         }
@@ -426,7 +399,7 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, Func<I
                 if (!File.Exists(again))
                 {
                     File.WriteAllText(again, "");
-                    _complete[Path.GetFileName(Move(file, inbox))] = true;
+                    _complete.Add(Path.GetFileName(Move(file, inbox)));
                     log.Warning("{File}: the intake stopped while it was loading this, so it is loaded again", name);
                     return;
                 }
@@ -465,8 +438,11 @@ internal sealed class Intake(CredentialStore store, Func<RSA> privateKey, Func<I
     internal static string Move(string file, string folder)
     {
         var to = BundleQueue.FreeName(folder, Path.GetFileName(file));
-        File.Delete(to + ".sha256"); // left by one that is gone
-        if (File.Exists(file + ".sha256")) File.Move(file + ".sha256", to + ".sha256");
+        foreach (var beside in BundleQueue.Beside)
+        {
+            File.Delete(to + beside); // left by one that is gone
+            if (File.Exists(file + beside)) File.Move(file + beside, to + beside);
+        }
         File.Move(file, to);
         return to;
     }

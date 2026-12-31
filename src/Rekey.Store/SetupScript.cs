@@ -76,7 +76,7 @@ public static class SetupScript
             Line("#   docker compose down -v                                        # DELETES the keys, findings and logs");
             Line("#   scripts/docker-up.sh                                          # new keys, on encrypted volumes");
             Line("#   docker compose run --rm -T intake script < known-good.sh      # this script; safe to repeat");
-            Line("#   docker compose restart intake api");
+            Line("#   docker compose restart receiver intake api");
             Line("#");
             Line("# Ports and the name of this computer are in .env, which 'down -v' leaves alone.");
             Line("set -eu");
@@ -110,7 +110,7 @@ public static class SetupScript
             Line();
             Say(c.Computer is null ? "The gatherers are ready. To copy them out of Docker:  docker compose cp intake:/gatherers ./new-gatherers" : "The gatherers are ready, in the folder gatherers of the deployment.");
         }
-        Say(c.Computer is null ? "Done. If the intake and API are running, restart them:  docker compose restart intake api" : "Done. If rekey serve is running, restart it. Otherwise:  rekey serve --config config/intake.json");
+        Say(c.Computer is null ? "Done. If the intake and API are running, restart them:  docker compose restart receiver intake api" : "Done. If rekey serve is running, restart it. Otherwise:  rekey serve --config config/intake.json");
         return s.ToString();
 
         void Computer(SetupComputer here)

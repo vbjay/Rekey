@@ -88,7 +88,7 @@ public class BundleTimestampTests
         s.AddAllowedHosts(["A"]);
         var pair = BundleKeys.Generate(null);
         using var pub = BundleKeys.LoadPublic(pair.PublicKeyPem);
-        Intake New(params string[] trusted) => new(s, () => BundleKeys.LoadPrivate(pair.PrivateKeyPem, null), () => [new UploadToken { Name = "a", Sha256 = UploadToken.Hash("t") }], trusted);
+        Intake New(params string[] trusted) => new(s, () => BundleKeys.LoadPrivate(pair.PrivateKeyPem, null), () => [new UploadToken { Name = "a", Sha256 = UploadToken.Hash("t") }], trusted, receiptKey: KeyPairFixture.ReceiptKey);
         var intake = New(clock.CertificateSha256);
         async Task<GatherBundle> Started(TimeServer server) { var id = Guid.NewGuid(); return New2(id, (await BundleTimestamp.StartAsync(id, server.Url)).Timestamp); }
         GatherBundle New2(Guid id, string? start) => new() { BundleId = id, StartTimestamp = start, StartedAtUtc = DateTimeOffset.UtcNow, Host = new HostInfo { MachineName = "A", Identity = MachineIdentity.Collect() } };
@@ -101,10 +101,11 @@ public class BundleTimestampTests
         }
         byte[] Make(TimeSpan age) => BundleSerializer.Write(new GatherBundle { GatheredAtUtc = DateTimeOffset.UtcNow - age, Host = new HostInfo { MachineName = "A", Identity = MachineIdentity.Collect() } }, pub, "t");
         async Task<byte[]> Stamped(TimeSpan age, TimeServer server) => await Finish(await Started(server) with { GatheredAtUtc = DateTimeOffset.UtcNow - age }, server);
-        string Load(Intake i, byte[] b, bool accept = false)
+        string Load(Intake i, byte[] b, bool accept = false, bool uploaded = false)
         {
             var f = dir.File(Guid.NewGuid() + ".credbundle");
             File.WriteAllBytes(f, b);
+            if (uploaded) new Receipt(BundleSerializer.FileHash(b)).Write(f, KeyPairFixture.ReceiptKey);
             return i.IngestFile(f, accept: accept);
         }
         string Held(byte[] b) => Assert.Throws<InvalidDataException>(() => Load(intake, b)).Message;
@@ -171,9 +172,7 @@ public class BundleTimestampTests
         Assert.Contains($"read from {DateTimeOffset.UtcNow.AddDays(-30):yyyy-MM-dd}", Load(intake, await Stamped(TimeSpan.Zero, clock)));
 
         // Uploads were dated on arrival, and without a time server nothing changes.
-        var uploaded = Make(TimeSpan.Zero);
-        intake.Uploaded(BundleSerializer.FileHash(uploaded));
-        Assert.Contains("signed with token 'a'", Load(intake, uploaded));
+        Assert.Contains("signed with token 'a'", Load(intake, Make(TimeSpan.Zero), uploaded: true));
         Assert.Contains("signed with token 'a'", Load(New(), Make(TimeSpan.Zero)));
         intake.Dispose();
     }

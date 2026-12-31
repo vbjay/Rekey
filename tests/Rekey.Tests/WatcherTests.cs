@@ -186,9 +186,9 @@ public class WatcherTests(KeyPairFixture keys) : IClassFixture<KeyPairFixture>
         while (!File.Exists(inbox.File("queue.json"))) await Task.Delay(50, stop.Token);
         await Task.Delay(1000, stop.Token); // it has looked, and there was nothing
         File.WriteAllBytes(inbox.File("a.pending"), BundleSerializer.Write(From("WEB01"), keys.Public));
-        intake.Uploaded("", "a.credbundle");
+        new Receipt("").Write(inbox.File("a.credbundle"), KeyPairFixture.ReceiptKey);
         BundleQueue.Add(inbox.File("a.pending"), inbox.File("a.credbundle"));
-        while (!File.Exists(inbox.File("processed/a.credbundle"))) await Task.Delay(50, stop.Token);
+        while (!File.Exists(inbox.File("processed/a.credbundle")) || Directory.GetFiles(inbox.Path, "*.receipt", SearchOption.AllDirectories).Length > 0) await Task.Delay(50, stop.Token);
         await stop.CancelAsync();
         await watch;
         intake.Dispose();

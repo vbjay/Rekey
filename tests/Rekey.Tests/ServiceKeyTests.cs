@@ -79,6 +79,12 @@ public class ServiceKeyTests
             s => string.Join(' ', System.Text.RegularExpressions.Regex.Matches(s, @"subpath: secrets/services(?:/(\w+)\.txt)?,").Select(m => m.Groups[1].Success ? m.Groups[1].Value : "all")));
         Assert.Equal(new() { ["intake"] = "builder", ["api"] = "all", ["builder"] = "builder", ["analyzers"] = "analyzers", ["azure"] = "azure", ["aws"] = "aws", ["setup-gatherer"] = "builder", ["demo"] = "builder analyzers" },
             of.Where(s => s.Value.Length > 0).ToDictionary());
+        // The container that others can reach has nothing that opens a bundle or the database.
+        var receiver = services[services.IndexOf("\n  receiver:\n", StringComparison.Ordinal)..services.IndexOf("\n  intake:\n", StringComparison.Ordinal)];
+        Assert.Equal(["config", "inbox", "keys/rekey.pub.pem", "secrets/receipt_key.txt", "secrets/seq", "secrets/tls_password.txt", "tls/intake.pfx"],
+            System.Text.RegularExpressions.Regex.Matches(receiver, @"subpath: ([^,]+),").Select(m => m.Groups[1].Value).Order(StringComparer.Ordinal));
+        Assert.DoesNotContain("backend", receiver);
+        Assert.DoesNotContain("8443\"", services[services.IndexOf("\n  intake:\n", StringComparison.Ordinal)..services.IndexOf("\n  api:\n", StringComparison.Ordinal)]);
         Assert.Contains("\"/run/secrets/services:mode=755\"]", services); // the intake has the folder above it: this hides the others
     }
 }

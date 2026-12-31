@@ -144,6 +144,7 @@ internal static class Setup
         EnsureSecret("db_key", RandomSecret);
         var keyPassword = EnsureSecret("key_password", RandomSecret);
         var tlsPassword = EnsureSecret("tls_password", RandomSecret);
+        EnsureSecret("receipt_key", RandomSecret);
 
         // On its own like Seq's, so PostgreSQL's container gets this and no other secret. Kept with --force too: the database has it in its data, where setup can't change it.
         string PostgresPassword(string name = "password.txt")
@@ -278,7 +279,7 @@ internal static class Setup
             ApiCertificate = P("/tls/api.pfx", d.ApiCertificate), ApiCertificatePasswordFile = P("/run/secrets/api_tls_password.txt", d.Secret("api_tls_password")),
             TlsCertificate = P("/tls/intake.pfx", d.Certificate),
             TlsCertificatePasswordFile = P("/run/secrets/tls_password.txt", d.Secret("tls_password")),
-            UploadTokensFile = P("/config/upload-tokens.json", d.Tokens),
+            UploadTokensFile = P("/config/upload-tokens.json", d.Tokens), ReceiptKeyFile = P("/run/secrets/receipt_key.txt", d.Secret("receipt_key")),
             SetUpBy = before?.SetUpBy ?? Rekey.Core.Metadata.RunBy.Current,
         };
         fresh = WithSeq(fresh, before);
@@ -288,7 +289,7 @@ internal static class Setup
             Provider = fresh.Provider, Database = fresh.Database, ApiDatabase = fresh.ApiDatabase, DatabaseKeyFile = fresh.DatabaseKeyFile, PrivateKey = fresh.PrivateKey,
             PrivateKeyPasswordFile = fresh.PrivateKeyPasswordFile, PublicKey = fresh.PublicKey, Inbox = fresh.Inbox, Port = fresh.Port, GuiPort = fresh.GuiPort, ApiPort = fresh.ApiPort, ApiLocalPort = fresh.ApiLocalPort,
             ApiCertificate = fresh.ApiCertificate, ApiCertificatePasswordFile = fresh.ApiCertificatePasswordFile,
-            TlsCertificate = fresh.TlsCertificate, TlsCertificatePasswordFile = fresh.TlsCertificatePasswordFile, UploadTokensFile = fresh.UploadTokensFile,
+            TlsCertificate = fresh.TlsCertificate, TlsCertificatePasswordFile = fresh.TlsCertificatePasswordFile, UploadTokensFile = fresh.UploadTokensFile, ReceiptKeyFile = fresh.ReceiptKeyFile,
             SetUpBy = fresh.SetUpBy, SeqUrl = fresh.SeqUrl, SeqLocalUrl = fresh.SeqLocalUrl, SeqApiKeyFile = fresh.SeqApiKeyFile,
         };
         if (o.PublicTime == false) saved = saved with { TimestampUrl = null, TimestampCertificates = [] };
@@ -546,7 +547,8 @@ internal static class Setup
         var cfg = IntakeConfig.Load(d.IntakeConfig);
         string Host(string p) => IntakeConfigHost.MapPath(d.IntakeConfig, p);
         using var store = OpenStore(d);
-        var intake = new Intake(store, () => BundleKeys.LoadPrivate(File.ReadAllText(Host(cfg.PrivateKey)), LockedFile.Read(Host(cfg.PrivateKeyPasswordFile))), () => UploadToken.Load(d.Tokens), cfg.TimestampCertificates, Arrival.LookUp);
+        var intake = new Intake(store, () => BundleKeys.LoadPrivate(File.ReadAllText(Host(cfg.PrivateKey)), LockedFile.Read(Host(cfg.PrivateKeyPasswordFile))), () => UploadToken.Load(d.Tokens), cfg.TimestampCertificates,
+            Arrival.LookUp, cfg.ReceiptKeyFile is { } key ? Receipt.KeyOf(LockedFile.Read(Host(key))) : null);
         try { Console.WriteLine(intake.IngestFile(file, accept: true)); }
         finally { intake.Dispose(); }
         if (Path.GetDirectoryName(file)!.Equals(failed, StringComparison.OrdinalIgnoreCase))

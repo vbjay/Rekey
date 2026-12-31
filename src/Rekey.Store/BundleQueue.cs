@@ -11,6 +11,10 @@ public static class BundleQueue
     public const string Pending = ".pending";
     /// <summary>The folder in the inbox for the bundle that passed all checks and is being loaded.</summary>
     public const string Processing = "processing";
+    /// <summary>The ending of the file beside a bundle that says it was uploaded.</summary>
+    public const string Receipt = ".receipt";
+    /// <summary>What goes along with a bundle when it moves.</summary>
+    public static readonly string[] Beside = [".sha256", Receipt];
 
     /// <summary>First come, first served: by the files' own time, so the order survives a restart.</summary>
     public static IReadOnlyList<FileInfo> InOrder(string inbox) =>

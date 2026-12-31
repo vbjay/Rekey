@@ -23,6 +23,7 @@ SOLID, THICK, DASHED, DOTTED = "stroke-width:2px", "stroke-width:5px", "stroke-w
 # Which service of Rekey calls which, and for what. Docker doesn't know this. Keep it the same as the diagram in 'What runs' in docs/docker.md.
 # Who goes out through the firewall isn't here: that is read from the containers.
 CALLS = {
+    "receiver": {"intake": "bundles", "seq": "logs"},
     "intake": {"db": "findings", "builder": "builds, only by command", "seq": "logs"},
     "api": {"db": "findings", "builder": "builds", "seq": "logs", "analyzers": "builds", "azure": "vault lookups", "aws": "vault lookups"},
     "web": {"api": "findings"},
@@ -32,10 +33,10 @@ CALLS = {
     "seq-key": {"seq": "gives it the log key"},
     "setup-gatherer": {"builder": "the default gatherer"},
     "demo": {"db": "findings", "builder": "builds", "seq": "logs", "analyzers": "builds"},
-    "demo-1": {"intake": "bundles"}, "demo-2": {"intake": "bundles"}, "demo-3": {"intake": "bundles"},
+    "demo-1": {"receiver": "bundles"}, "demo-2": {"receiver": "bundles"}, "demo-3": {"receiver": "bundles"},
 }
-PORT_USERS = {"intake": "gatherers", "api": "a desktop viewer outside Docker", "web": "your browser", "seq": "your browser"}
-ROLES = {"log-sender": "Vector: passes logs on to Seq", "firewall": "Squid: the only way out", "demo": "Leads the demo",
+PORT_USERS = {"receiver": "gatherers", "api": "a desktop viewer outside Docker", "web": "your browser", "seq": "your browser"}
+ROLES = {"receiver": "Takes uploads, can't open them", "intake": "Opens bundles", "log-sender": "Vector: passes logs on to Seq", "firewall": "Squid: the only way out", "demo": "Leads the demo",
          "demo-1": "Made-up server, web farm", "demo-2": "Made-up server, web farm", "demo-3": "Made-up server, on its own"}
 UNLOCK_KEY = "/run/unlock.key"
 # The keys of Rekey: their name, what they are for, and where setup puts them. Only names: this never opens one.
@@ -46,6 +47,7 @@ KEYS = [
     ("config signing key", "signs gatherers' configs, so nobody can change them", ["keys/config-signing.key.pem"]),
     ("upload tokens", "let gatherers send bundles, and nothing else", ["gatherers"]),
     ("intake certificate", "proves to gatherers that this is the intake", ["tls/intake.pfx", "secrets/tls_password.txt"]),
+    ("receipt key", "vouches to the intake that a bundle was uploaded", ["secrets/receipt_key.txt"]),
     ("API certificate", "proves to viewers that this is the API", ["tls/api.pfx", "secrets/api_tls_password.txt"]),
     ("web viewer token", "lets the web viewer ask the API", ["viewers/web.json"]),
     ("desktop viewer token", "lets the desktop viewer ask the API", ["viewers/desktop.json"]),

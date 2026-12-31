@@ -160,7 +160,7 @@ public class AllowedHostTests(MemoryIntakeFixture intake) : IClassFixture<Memory
         var pair = BundleKeys.Generate(null);
         using var pub = BundleKeys.LoadPublic(pair.PublicKeyPem);
         var (answer, asked) = ("10.0.0.8", 0);
-        Intake Open() => new(store, () => BundleKeys.LoadPrivate(pair.PrivateKeyPem, null), lookup: _ => { asked++; return [IPAddress.Parse(answer)]; });
+        Intake Open() => new(store, () => BundleKeys.LoadPrivate(pair.PrivateKeyPem, null), lookup: _ => { asked++; return [IPAddress.Parse(answer)]; }, receiptKey: KeyPairFixture.ReceiptKey);
         var intake = Open();
         void Load(double days, bool lies = false)
         {
@@ -168,7 +168,7 @@ public class AllowedHostTests(MemoryIntakeFixture intake) : IClassFixture<Memory
             b = b with { Host = b.Host with { Fqdn = "web01.corp.test", IpAddresses = ["10.0.0.5"] } };
             var bytes = BundleSerializer.Write(b, pub);
             File.WriteAllBytes(dir.File($"{b.BundleId}.credbundle"), bytes);
-            intake.Uploaded(BundleSerializer.FileHash(bytes), from: IPAddress.Parse("10.0.0.5"));
+            new Receipt(BundleSerializer.FileHash(bytes), From: "10.0.0.5").Write(dir.File($"{b.BundleId}.credbundle"), KeyPairFixture.ReceiptKey);
             intake.IngestFile(dir.File($"{b.BundleId}.credbundle"));
         }
         Load(-3);

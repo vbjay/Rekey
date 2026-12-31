@@ -143,8 +143,11 @@ flowchart LR
     subgraph SC["setup container<br/>image: rekey/intake"]
       S["rekey setup<br/>runs first, then stops"]
     end
+    subgraph RC["receiver container<br/>image: rekey/intake"]
+      R["Receiver<br/>takes bundles in, can't open them<br/>port 8543"]
+    end
     subgraph IC["intake container<br/>image: rekey/intake"]
-      I["Intake<br/>receives bundles only<br/>port 8543"]
+      I["Intake<br/>opens bundles and loads them<br/>not reachable from outside"]
     end
     subgraph AC["api container<br/>image: rekey/intake"]
       A["API for the viewers<br/>port 8546"]
@@ -188,7 +191,8 @@ flowchart LR
   end
 
   AF ===>|"source code"| X
-  G -->|"encrypted bundles"| I
+  G -->|"encrypted bundles"| R
+  R ==>|"puts them in the inbox"| CV
   B -->|"findings"| W
   B -->|"logs"| Q
   I -->|"adds findings (SQL)"| P
@@ -198,13 +202,14 @@ flowchart LR
   A -->|"reads and changes<br/>findings (SQL)"| P
   A <-->|"signed config in,<br/>finished gatherer back"| GB
   S2 <-->|"the same, once"| GB
+  R -->|"sends logs"| Q
   I -->|"sends logs"| Q
   A -->|"sends logs"| Q
   GB -->|"sends logs"| Q
   P ==>|"reads and writes<br/>/var/lib/postgresql"| PV
   Q ==>|"reads and writes<br/>/data"| SV
   S ==>|"makes keys and config"| CV
-  I ==>|"keys, config, inbox"| CV
+  I ==>|"keys, config,<br/>bundles from the inbox"| CV
   A ==>|"config, signing key,<br/>finished gatherers"| CV
   S2 ==>|"the default gatherer"| CV
   A <-.->|"a name in,<br/>finished DLLs back"| X
@@ -223,7 +228,7 @@ flowchart LR
   classDef viewer fill:#047857,stroke:#6ee7b7,color:#ffffff
   classDef storage fill:#b45309,stroke:#fcd34d,color:#ffffff
   classDef outside fill:#4b5563,stroke:#d1d5db,color:#ffffff
-  class S,S2,I,A,GB,FW,FL,P,Q,X,Z,M program
+  class S,S2,R,I,A,GB,FW,FL,P,Q,X,Z,M program
   class W,DV,DW viewer
   class CV,PV,SV storage
   class G,B,AF,NU,AZ,AM outside
@@ -248,13 +253,14 @@ flowchart LR
   builder -->|"ready"| intake["intake"]
   db -->|"ready"| intake
   intake --> api["api"]
+  intake --> receiver["receiver"]
   builder -->|"ready"| api
   api --> web["web"]
 
   classDef once fill:#7e22ce,stroke:#d8b4fe,color:#ffffff
   classDef program fill:#1d4ed8,stroke:#93c5fd,color:#ffffff
   class setup,seqkey,first once
-  class open,db,seq,builder,intake,api,web program
+  class open,db,seq,builder,receiver,intake,api,web program
 ```
 
 Purple runs once and stops, blue keeps running. The dotted arrow isn't a dependency: `seq-key` itself waits up to 90 seconds for Seq. Not drawn: what follows from other arrows, and `analyzers`, `azure` and `aws`, which wait for `setup` and `firewall` and which no other container waits for. The builder comes after setup because it logs to Seq with the key that setup makes. That is why the default gatherer is setup's last step, in a container of its own. Nothing waits for that build, which takes a minute or two.
@@ -268,7 +274,8 @@ Not drawn: `seq-key`, `open-keys`, and which keys each part reads: see [Who can 
 | --- | --- | --- |
 | `setup` | first, then stops | Creates the deployment when there is none, otherwise checks it. Has no network. |
 | `open-keys` | always | Opens the locked passwords of `db`, `seq` and `log-sender` for them, into memory: those programs [can't do that themselves](#who-can-open-which-key). Has no network. |
-| `intake` | always | Receives bundles over HTTPS, watches the inbox, decrypts and stores. Nobody can read findings through it. |
+| `receiver` | always | Takes bundles in over HTTPS, checks who signed them, and puts them in the inbox. The only one that other computers can reach. It can't open a bundle, and has no database. |
+| `intake` | always | Watches the inbox, decrypts the bundles and stores the findings. It has no port, and no way out. `docker compose exec intake rekey ...` runs commands in it. |
 | `api` | always | Gives the viewers the findings, over HTTPS, and has the builder make gatherers for them. Answers only a viewer with a valid config. |
 | `builder` | always | Compiles gatherers: of the containers that keep running, the only one with the .NET SDK. It has no port on this computer and no way out. |
 | `analyzers` | when you ask for it | Tests and builds [analyzers of your own](#your-own-analyzers) when the API asks. Nothing waits for it. Of the deployment it has only [its own key](#how-the-containers-are-locked-down): no data, no database. Its only way out is `firewall`. |
@@ -278,7 +285,7 @@ Not drawn: `seq-key`, `open-keys`, and which keys each part reads: see [Who can 
 | `setup-gatherer` | once per start | The last step of setup: has the builder make the default gatherer when there is none. |
 | `web` | always | The web viewer. It idles with `INTAKE_GUI=none`. |
 | `seq` | always, unless turned off | [Seq](https://datalust.co/seq), to search logs and traces. |
-| `seq-key` | once per start | Gives Seq the API key that setup made, and a [filter for each part](#logs-and-traces). That key can only add logs. Also makes sure that Seq refuses logs without a key, and that its login can only read. The builder and the intake, and after them the API and the web viewer, wait for this. With Seq turned off it does nothing. If it fails, they don't start: `docker compose logs seq-key` says why. |
+| `seq-key` | once per start | Gives Seq the API key that setup made, and a [filter for each part](#logs-and-traces). That key can only add logs. Also makes sure that Seq refuses logs without a key, and that its login can only read. The builder, the receiver and the intake, and after them the API and the web viewer, wait for this. With Seq turned off it does nothing. If it fails, they don't start: `docker compose logs seq-key` says why. |
 | `db` | always, unless another database was chosen | PostgreSQL, for the findings. It can't reach the internet. |
 | `desktop` | when you ask for it | The desktop viewer, in a window: see [Viewers](#viewers). |
 | `gatherer` | when you ask for it | Scans a folder of this computer: see [Gatherers](#gatherers). |
@@ -321,7 +328,7 @@ These ports are defaults. Each has a variable to choose another. Everywhere else
 
 | Default port | Variable | For | Reachable from |
 | --- | --- | --- | --- |
-| 8543 | `INTAKE_PORT` | intake (HTTPS) | your private network |
+| 8543 | `INTAKE_PORT` | receiver (HTTPS) | your private network |
 | 8544 | `GUI_PORT` | web viewer | this computer only |
 | 8545 | `SEQ_PORT` | Seq | this computer only |
 | 8546 | `API_PORT` | API for the viewers (HTTPS) | this computer only (Windows and WSL included), with a viewer config |
@@ -406,7 +413,7 @@ To look at or change something in it, copy it out and back. In the intake each f
 ```sh
 docker compose cp intake:/config/intake.json .
 docker compose cp intake.json intake:/config/
-docker compose restart intake api
+docker compose restart receiver intake api
 ```
 
 Settings that setup knows are better changed with `scripts/setup.sh`. With `REKEY_DIR`, the same folders are in that folder, beside its `docker-compose.yml` and `.env`. Setup replaces the compose file there when it is run
@@ -746,6 +753,7 @@ docker compose exec intake rekey api-token revoke laptop        # works at once
 
 * **It expires**, after 90 days. `--days 7` makes that shorter, `--days 0` never. `api-token list` shows until when each works. The configs of the two viewers that start with Rekey don't expire.
 * **`--read-only`** is for someone who only has to look, such as an auditor. That viewer sees the findings, hosts and warnings. Whatever changes something, makes a gatherer or a remediation script, exports the project or looks into a vault is refused by the API, not just hidden in the viewer.
+
 If you revoke `web` or `desktop` itself, run `scripts/setup.sh` and `scripts/docker-up.sh --force-recreate` for new ones.
 
 **Antivirus that opens HTTPS**, such as Avast's Web Shield, puts its own certificate in place of the API's. The viewer accepts that only when all of this holds: the API is on this computer, an administrator of this computer installed what
@@ -788,7 +796,7 @@ There is no `admin` user: Seq's free license has one user, and Rekey renames tha
 docker compose run --rm seq-key seq-key --login admin
 ```
 
-**Filter by part:** under **Signals** in Seq, in the group **Rekey**, there is one for each part: `intake`, `API`, `web viewer`, `desktop viewer`, `builder`, `command line`, `analyzer builder`, `vault lookup`, `firewall` and `gatherer`. Click one to see only its entries, or several to see those of each. They combine with the others there, such as **Errors**. `gatherer` shows what came in bundles. `seq-key` adds the ones that are missing at every start, and leaves those you changed alone.
+**Filter by part:** under **Signals** in Seq, in the group **Rekey**, there is one for each part: `receiver`, `intake`, `API`, `web viewer`, `desktop viewer`, `builder`, `command line`, `analyzer builder`, `vault lookup`, `firewall` and `gatherer`. Click one to see only its entries, or several to see those of each. They combine with the others there, such as **Errors**. `gatherer` shows what came in bundles. `seq-key` adds the ones that are missing at every start, and leaves those you changed alone.
 
 Besides log lines Seq gets **traces**: every upload is one tree of timed steps, from the request
 through decrypting and storing to finding rotated secrets. Useful searches:
@@ -798,7 +806,7 @@ through decrypting and storing to finding rotated secrets. Useful searches:
 | `Audit = true` | who did what: uploads, loaded and held bundles, new credentials, details opened, status and link changes, scripts, exports, gatherers, refusals |
 | `Audit = true and Viewer = 'laptop'` | what was done with one viewer config |
 | `Credentials[?] like '%sql01%'` | what was done with credentials of that name or server |
-| `Part = 'web viewer'` | one part, like the signals: `intake`, `API`, `builder`, `web viewer`, `desktop viewer`, `command line`, `analyzer builder`, `vault lookup` or `firewall` |
+| `Part = 'web viewer'` | one part, like the signals: `receiver`, `intake`, `API`, `builder`, `web viewer`, `desktop viewer`, `command line`, `analyzer builder`, `vault lookup` or `firewall` |
 | `From = 'gatherer'` | what came in bundles |
 | `Part = 'firewall' and Outcome = 'Refused'` | what `analyzers`, `azure` and `aws` tried to reach and may not |
 | `Action = 'Build'` | gatherers: who asked, for which system, how long it took, and why one failed |
@@ -862,7 +870,7 @@ In the source folder, or in the folder of `REKEY_DIR`:
 scripts/docker-up.sh                   # start, in the source folder (REKEY_DIR=<folder> before it for a deployment in a folder)
 docker compose ps                      # what is running
 docker compose stop                    # stop, keep everything
-docker compose restart intake api      # after editing config/intake.json
+docker compose restart receiver intake api   # after editing config/intake.json
 docker compose down                    # remove the containers; your data stays
 docker compose exec intake rekey token list
 docker compose exec intake rekey token revoke site-a
@@ -993,7 +1001,7 @@ flowchart TB
 
   subgraph RUN["Containers: they see ordinary volumes"]
     SETUP["setup<br/>makes and encrypts the keys, then stops"]
-    APP["intake, api, builder, web, desktop,<br/>analyzers, azure, aws, seq-key,<br/>setup-gatherer, demo"]
+    APP["receiver, intake, api, builder, web, desktop,<br/>analyzers, azure, aws, seq-key,<br/>setup-gatherer, demo"]
     OPEN["open-keys"]
     DB["db"]
     SEQ["seq"]
@@ -1063,7 +1071,8 @@ Each key file in `rekey_config` is encrypted with a key of its own, made from th
 
 | Container | Can open |
 | --- | --- |
-| `intake` | database key and its own login, the password of the key that opens bundles, its certificate's password, the key that signs gatherer configs, the list of upload tokens, the builder's key, the log key, and for `get-viewer` Seq's password, which only reads |
+| `receiver` | its certificate's password, the list of upload tokens, the receipt key, the log key |
+| `intake` | database key and its own login, the password of the key that opens bundles, the receipt key, the key that signs gatherer configs, the list of upload tokens, the builder's key, the log key, and for `get-viewer` Seq's password, which only reads |
 | `api` | database key and its own login, its certificate's password, the key that signs gatherer configs, the list of upload tokens, the keys of `builder`, `analyzers`, `azure` and `aws`, the log key |
 | `builder` | its own key, the log key |
 | `analyzers`, `azure`, `aws` | its own key |
@@ -1082,14 +1091,14 @@ Each key file in `rekey_config` is encrypted with a key of its own, made from th
 
 ## Backup and restore
 
-Two things belong together: the volume with the keys and config, and the findings. Stop the intake and the API first, so nothing changes meanwhile:
+Two things belong together: the volume with the keys and config, and the findings. Stop the receiver, the intake and the API first, so nothing changes meanwhile:
 
 ```sh
-docker compose stop intake api
+docker compose stop receiver intake api
 umask 077
 docker compose exec -T db pg_dump -U rekey rekey > rekey.sql
 docker run --rm --user 0 --entrypoint tar -v rekey_config:/deploy:ro rekey/intake czpf - -C /deploy . > rekey-config.tgz
-docker compose start intake api
+docker compose start receiver intake api
 ```
 
 Save the [unlock key](#encrypted-volumes) as well, in another place than these files. Without encrypted volumes, these two files open everything. Either way, store them encrypted, off this computer, and delete them here. With SQLite, the findings are already in the second one. For a deployment in a folder, save that folder instead of the volume.
@@ -1127,7 +1136,7 @@ Then, as often as you like:
 docker compose down -v                                        # DELETES keys, findings and logs
 scripts/docker-up.sh                                          # new keys, on encrypted volumes
 docker compose run --rm -T intake script < known-good.sh
-docker compose restart intake api
+docker compose restart receiver intake api
 docker compose cp intake:/gatherers ./new-gatherers           # to copy to your servers. They hold upload tokens
 ```
 
@@ -1155,10 +1164,11 @@ With `docker run`: `docker rm -f rekey && docker volume rm rekey`.
 
 ## How the containers are locked down
 
-* The intake, the API, the builder, the analyzers container, the viewers, Seq and the gatherer run with a read-only disk, without extra rights, and can't gain any. All but the gatherer and `setup` run as your user, not root.
+* The receiver, the intake, the API, the builder, the analyzers container, the viewers, Seq and the gatherer run with a read-only disk, without extra rights, and can't gain any. All but the gatherer and `setup` run as your user, not root.
 * `setup` runs as root because Docker makes volumes and missing folders as root. It has no network, and hands what it makes to your user.
-* Only the intake can be reached from other computers, and it only takes in bundles. The web viewer, the API and Seq are published on 127.0.0.1 only. PostgreSQL isn't published at all.
-* The viewers' containers have their own viewer config and nothing else: no database password, no keys. The API has the database, with a login that can only change what is in the tables, but not the key that opens bundles, nor the intake's certificate.
+* Only the receiver can be reached from other computers, and it only takes in bundles. It has neither the key that opens them nor the database, so someone who takes it over finds no findings. The intake, which has both, has no port and no way out. The two share only the inbox. For each bundle the receiver writes a receipt: who sent it, and what DNS says. It is signed with a key that only those two have.
+* The web viewer, the API and Seq are published on 127.0.0.1 only. PostgreSQL isn't published at all.
+* The viewers' containers have their own viewer config and nothing else: no database password, no keys. The API has the database, with a login that can only change what is in the tables, but not the key that opens bundles, nor the certificate that gatherers trust.
 * Every key file is encrypted with a key of its own, and a container has only the encryption keys of [the files it needs](#who-can-open-which-key). Seeing another file is not enough to read it.
 * Seq, PostgreSQL and Vector don't see the volume with the keys. `open-keys` gives each only its own password or key, in memory.
 * `builder`, `analyzers`, `azure` and `aws` each answer only who has their key, so a container that ends up on their network can't use them. Setup makes a key for each, in `secrets/services`. The API has all four, the intake only the builder's, and none of the four has another's. A request without the right key is refused and logged. This doesn't stop someone with Docker access, who can take the keys from a running container.
@@ -1166,11 +1176,11 @@ With `docker run`: `docker rm -f rekey && docker volume rm rekey`.
 * The analyzers container runs only after `scripts/docker-up.sh --analyzers`. It has no port on this computer. It shares a network only with the API, the demo and `firewall`, and sees nothing but the folder with your analyzers, read-only, and its own key.
 * The `azure` and `aws` containers run only after `scripts/docker-up.sh --azure` or `--aws`. They have no port on this computer and no key but their own, and write only their log, in memory. Each shares one network with the API and one with `firewall`, and can't reach the other cloud. They accept a few fixed questions, all for names, versions and dates.
 * `firewall` is the only container with a normal way out. [It lets through](#the-firewall) a few named servers for each of those three, and refuses the rest. It has no port on this computer, no volume and no key, and mounts only its rules, read-only, and the file in memory for its log. `log-sender`, which reads that file, has no way out. Of the deployment it has only the key that can add logs to Seq. The API has no way out, so it can't contact a vault itself.
-* The intake answers computers on your network, and can't open a connection to the internet itself. Nor can the API, the viewers, the builder, Seq and the database. **Looking up names** is something else, because Docker passes that on: only the intake and the API can do it, to compare senders with DNS and for "live" lookups in the viewers. Someone who takes one of them over could hide data in such lookups. `REKEY_DNS=127.0.0.1` in `.env` turns them off, and the address of a DNS server of yours there makes them ask only that one.
-* **Closed networks.** The networks of the builder, the logs, `analyzers`, `azure`, `aws` and the way to `firewall` have no address of this computer in them, so a container that is only there can't reach what listens on WSL or Linux. The database's network does have one, because that is how you [look into it](#look-into-the-database). So do `front`, `viewers` and `seq-port`, which published ports need.
+* The receiver answers computers on your network, and can't open a connection to the internet itself. Nor can the intake, the API, the viewers, the builder, Seq and the database. **Looking up names** is something else, because Docker passes that on: only the receiver and the API can do it, to compare senders with DNS and for "live" lookups in the viewers. Someone who takes one of them over could hide data in such lookups. `REKEY_DNS=127.0.0.1` in `.env` turns them off, and the address of a DNS server of yours there makes them ask only that one.
+* **Closed networks.** The networks of the builder, the logs, `analyzers`, `azure`, `aws` the demo and the way to `firewall` have no address of this computer in them, so a container that is only there can't reach what listens on WSL or Linux. The database's network does have one, because that is how you [look into it](#look-into-the-database). So do `front`, `viewers` and `seq-port`, which published ports need.
 * **No memory on a disk.** When a program crashes, Linux can save its memory, and WSL puts that file on the Windows disk, unencrypted. Containers write none. They don't swap either, and the unlock key and the lists made from it are in memory that is never swapped (Linux 6.4 or newer; WSL has it).
 * Each container has a limit on memory and on the number of processes, so one that runs wild doesn't take the computer down.
-* To use a database or Seq on another computer, the intake (network `front`) and the API (network `viewers`) need one: set `com.docker.network.bridge.enable_ip_masquerade: "true"` under `driver_opts` of both networks in a `docker-compose.override.yml`. That opens the internet to them too, so limit it in your firewall.
+* To use a database or Seq on another computer, the intake, the API and, for Seq, the receiver need a way out: in a `docker-compose.override.yml`, set `com.docker.network.bridge.enable_ip_masquerade: "true"` under `driver_opts` of the networks `front` and `viewers`, and add `front` to the networks of `intake`. That opens the internet to them too, so limit it in your firewall.
 * The .NET SDK is only in the builder and the analyzers container, so someone who gets into the intake or the API finds no compiler there.
 * The database has no way out to other computers, and Seq can't reach the database. It runs like the others, with a user of its own and a read-only disk apart from its data. PostgreSQL's `postgres` user, which may do everything, can't sign in over the network. The intake's login owns the tables, the API's can only change what is in them, and neither can run a program or read a file on the server.
 * Passwords and keys are files, not variables, so `docker inspect` doesn't show them.
@@ -1179,7 +1189,7 @@ Anyone in the `docker` group can do whatever root can on this computer, includin
 
 ## When something goes wrong
 
-Start with `docker compose ps -a` and `docker compose logs setup builder intake api web`.
+Start with `docker compose ps -a` and `docker compose logs setup builder receiver intake api web`.
 
 | What you see | What to do |
 | --- | --- |

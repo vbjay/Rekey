@@ -14,18 +14,9 @@ internal sealed record Arrival(IPAddress? From, string Name, IReadOnlyList<strin
 {
     public static Arrival Check(HostInfo host, IPAddress? from, Func<string, IReadOnlyList<IPAddress>> lookup)
     {
-        var name = new[] { host.Fqdn, host.MachineName }.Select(n => n?.Trim().TrimEnd('.')).FirstOrDefault(n => n is { Length: > 0 and <= 253 } && Uri.CheckHostName(n) == UriHostNameType.Dns) ?? "";
-        IReadOnlyList<IPAddress> dns = [];
-        string? error = null;
-        if (name.Length == 0) error = "the bundle holds no usable name";
-        else
-        {
-            try { dns = lookup(name).Select(Plain).Where(a => !IPAddress.IsLoopback(a)).Distinct().ToList(); }
-            catch (Exception ex) when (ex is SocketException or OperationCanceledException or ArgumentException) { error = ex is OperationCanceledException ? "DNS didn't answer in time" : ex.Message; }
-            if (dns.Count == 0) error ??= "DNS has no address for it";
-        }
+        var (name, dns, error) = Find(host.Fqdn, host.MachineName, lookup);
         var own = host.IpAddresses.Select(a => IPAddress.TryParse(a, out var ip) ? Plain(ip) : null).OfType<IPAddress>().ToHashSet();
-        from = from is null || IsHidden(from) ? null : Plain(from);
+        from = Seen(from);
         var problems = new List<string>();
         if (own.Count > 0)
         {
@@ -36,6 +27,22 @@ internal sealed record Arrival(IPAddress? From, string Name, IReadOnlyList<strin
         return new(from, name, dns.Select(a => a.ToString()).ToList(), error, problems.Count == 0 ? null : string.Join(" ", problems));
     }
 
+    /// <summary>Asks DNS for the first of the names that can be one.</summary>
+    public static (string Name, IReadOnlyList<IPAddress> Dns, string? Error) Find(string? fqdn, string? machine, Func<string, IReadOnlyList<IPAddress>> lookup)
+    {
+        var name = new[] { fqdn, machine }.Select(n => n?.Trim().TrimEnd('.')).FirstOrDefault(n => n is { Length: > 0 and <= 253 } && Uri.CheckHostName(n) == UriHostNameType.Dns) ?? "";
+        if (name.Length == 0) return (name, [], "the bundle holds no usable name");
+        try
+        {
+            var dns = lookup(name).Select(Plain).Where(a => !IPAddress.IsLoopback(a)).Distinct().ToList();
+            return (name, dns, dns.Count == 0 ? "DNS has no address for it" : null);
+        }
+        catch (Exception ex) when (ex is SocketException or OperationCanceledException or ArgumentException) { return (name, [], ex is OperationCanceledException ? "DNS didn't answer in time" : ex.Message); }
+    }
+
+    /// <summary>The sender's address, or null when it is of something in between.</summary>
+    public static IPAddress? Seen(IPAddress? from) => from is null || IsHidden(from) ? null : Plain(from);
+
     public JsonObject ToJson()
     {
         var o = new JsonObject { ["sentFrom"] = From?.ToString() ?? "not known (copied by hand, or hidden by the network in between)", ["lookedUp"] = PlainText.OneLine(Name) };
@@ -45,7 +52,19 @@ internal sealed record Arrival(IPAddress? From, string Name, IReadOnlyList<strin
         return o;
     }
 
-    /// <summary>The lookup for a running intake. Short, because the queue waits for it.</summary>
+    /// <summary>Asks once in five minutes for a name, also when DNS doesn't answer: many bundles can come from one computer.</summary>
+    public static Func<string, IReadOnlyList<IPAddress>> Remembering(Func<string, IReadOnlyList<IPAddress>> lookup)
+    {
+        var answers = new System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime At, Lazy<IReadOnlyList<IPAddress>> Answer)>(StringComparer.OrdinalIgnoreCase);
+        return name =>
+        {
+            if (answers.Count > 1000) answers.Clear();
+            (DateTime, Lazy<IReadOnlyList<IPAddress>>) New() => (DateTime.UtcNow, new(() => lookup(name))); // it also remembers an error
+            return answers.AddOrUpdate(name, _ => New(), (_, old) => DateTime.UtcNow - old.At > TimeSpan.FromMinutes(5) ? New() : old).Answer.Value;
+        };
+    }
+
+    /// <summary>The lookup for a running intake. Short, because the sender waits for it.</summary>
     public static IReadOnlyList<IPAddress> LookUp(string name)
     {
         using var time = new CancellationTokenSource(TimeSpan.FromSeconds(3));

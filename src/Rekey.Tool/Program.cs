@@ -657,8 +657,9 @@ var guiBindOpt = new Option<string?>("--gui-bind") { Description = "Web viewer a
 var noBrowserOpt = new Option<bool>("--no-browser") { Description = "Print the web viewer link without opening a browser." };
 var desktopPathOpt = new Option<string?>("--desktop-path") { Description = "Path to rekey-desktop when it is not next to rekey. Also REKEY_DESKTOP." };
 var serveApiPort = new Option<int?>("--api-port") { Description = "Port of the API for the viewers, on this computer only (default 8445, or apiPort in intake.json)." };
+var noUploadsOpt = new Option<bool>("--no-uploads") { Description = "Only load what is in the inbox. For Docker, where 'rekey receive' takes the uploads in its own container. Goes with --no-api." };
 var noApiOpt = new Option<bool>("--no-api") { Description = "Without the API: no viewer can be used. For Docker, where 'rekey api' runs in its own container." };
-foreach (var o in new Option[] { serveApiPort, noApiOpt, serveConfig, guiOpt, guiPortOpt, guiBindOpt, noBrowserOpt, desktopPathOpt }) serve.Options.Add(o);
+foreach (var o in new Option[] { serveApiPort, noApiOpt, noUploadsOpt, serveConfig, guiOpt, guiPortOpt, guiBindOpt, noBrowserOpt, desktopPathOpt }) serve.Options.Add(o);
 serve.SetAction(async (p, ct) =>
 {
     var configPath = Path.GetFullPath(p.GetValue(serveConfig)!);
@@ -682,9 +683,15 @@ serve.SetAction(async (p, ct) =>
         return $"Opened the desktop viewer ({exe}).";
     }
     Action? onReady = gui == "desktop" ? () => Console.WriteLine(OpenDesktop()) : null;
-    return await IntakeServer.RunAsync(cfg, f => LockedFile.Read(f), ct, onReady, webGui: gui == "web", openBrowser: !p.GetValue(noBrowserOpt), deployment: File.Exists(deployment.Info) ? deployment : null, OpenDesktop, withApi: !p.GetValue(noApiOpt));
+    return await IntakeServer.RunAsync(cfg, f => LockedFile.Read(f), ct, onReady, webGui: gui == "web", openBrowser: !p.GetValue(noBrowserOpt), deployment: File.Exists(deployment.Info) ? deployment : null, OpenDesktop, withApi: !p.GetValue(noApiOpt), withUploads: !p.GetValue(noUploadsOpt));
 });
 root.Subcommands.Add(serve);
+
+var receive = new Command("receive", "Run only the part that takes uploads: it checks them and puts them in the inbox, and can't open them. 'rekey serve' includes it; Docker runs it in its own container.");
+var receiveConfig = new Option<string>("--config") { Description = "intake.json written by 'rekey setup'.", Required = true };
+receive.Options.Add(receiveConfig);
+receive.SetAction((p, ct) => IntakeServer.RunReceiverAsync(IntakeConfig.Load(Path.GetFullPath(p.GetValue(receiveConfig)!)), f => LockedFile.Read(f), ct));
+root.Subcommands.Add(receive);
 
 var api = new Command("api", "Run only the API that the viewers use. 'rekey serve' includes it; Docker runs it in its own container.");
 var apiConfig = new Option<string>("--config") { Description = "intake.json written by 'rekey setup'.", Required = true };

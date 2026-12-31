@@ -49,6 +49,8 @@ public static class BundleSerializer
         public string? KeyId { get; init; }
         public Guid BundleId { get; init; }
         public string? Host { get; init; }
+        /// <summary>For the intake's part that takes uploads: it compares the sender with DNS, and can't decrypt anything.</summary>
+        public string? Fqdn { get; init; }
         public DateTimeOffset GatheredAtUtc { get; init; }
         public string? EncryptedKey { get; init; }
         /// <summary>Which upload token signed the bundle.</summary>
@@ -86,7 +88,7 @@ public static class BundleSerializer
         var key = RandomNumberGenerator.GetBytes(32);
         var env = new Envelope
         {
-            Encryption = EncryptionRsaAesGcm, KeyId = BundleKeys.KeyId(recipientPublicKey), BundleId = head.BundleId, Host = headerHost, GatheredAtUtc = headerTime, CheckIn = head.CheckIn,
+            Encryption = EncryptionRsaAesGcm, KeyId = BundleKeys.KeyId(recipientPublicKey), BundleId = head.BundleId, Host = headerHost, Fqdn = head.Host?.Fqdn, GatheredAtUtc = headerTime, CheckIn = head.CheckIn,
             EncryptedKey = Convert.ToBase64String(recipientPublicKey.Encrypt(key, RSAEncryptionPadding.OaepSHA256)),
             TokenId = token is null ? null : BundleSignature.TokenId(BundleSignature.TokenHash(token)),
         };

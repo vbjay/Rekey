@@ -26,6 +26,8 @@ public sealed record IntakeConfig
     public required string TlsCertificate { get; init; }
     public required string TlsCertificatePasswordFile { get; init; }
     public required string UploadTokensFile { get; init; }
+    /// <summary>Holds the key for the receipts that uploads get (see <c>Receipt</c>). Null: the program that takes them in also loads them, and makes a key for as long as it runs.</summary>
+    public string? ReceiptKeyFile { get; init; }
     public int MaxBundleMegabytes { get; init; } = 64;
     public int WatchIntervalSeconds { get; init; } = 5;
     /// <summary>Link matching credentials after each ingest without asking. Off by default: matches wait to be approved in a viewer.</summary>

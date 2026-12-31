@@ -42,7 +42,7 @@ public sealed class BundleReader : IDisposable
         if (Head.BundleId != _env.BundleId) throw new InvalidDataException("Bundle id in the envelope does not match the payload.");
         if (Head.CheckIn != _env.CheckIn) throw new InvalidDataException("The envelope doesn't say correctly whether this is a check-in.");
         // The intake checks and logs the header before decrypting. The contents must be about the same machine and time.
-        if (!string.Equals(Head.Host.MachineName, _env.Host, StringComparison.Ordinal) || Head.GatheredAtUtc != _env.GatheredAtUtc)
+        if (!string.Equals(Head.Host.MachineName, _env.Host, StringComparison.Ordinal) || _env.Fqdn is not null && _env.Fqdn != Head.Host.Fqdn || Head.GatheredAtUtc != _env.GatheredAtUtc)
             throw new InvalidDataException("The machine or time in the envelope does not match the payload.");
     }
 

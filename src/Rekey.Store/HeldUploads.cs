@@ -49,7 +49,7 @@ public static class HeldUploads
         {
             if (File.Exists(file) && File.GetLastWriteTimeUtc(file) != shown.ArrivedUtc) throw new InvalidOperationException($"{shown.File} has changed since it was shown, so it was not deleted. Look at it again.");
             foreach (var gone in OtherCheckIns(file).Append(file))
-                foreach (var f in new[] { gone, gone + ".sha256", gone + ".error.txt" }) File.Delete(f); // no error when it is already gone
+                foreach (var f in new[] { gone, gone + ".error.txt" }.Concat(BundleQueue.Beside.Select(b => gone + b))) File.Delete(f); // no error when it is already gone
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new InvalidOperationException($"{shown.File} can't be deleted: {ex.Message}", ex); }
     }
@@ -65,7 +65,7 @@ public static class HeldUploads
         try
         {
             foreach (var old in OtherCheckIns(latest).Where(f => File.GetLastWriteTimeUtc(f) < DateTime.UtcNow.AddDays(-8)))
-                foreach (var f in new[] { old, old + ".error.txt" }) File.Delete(f);
+                foreach (var f in new[] { old, old + ".error.txt" }.Concat(BundleQueue.Beside.Select(b => old + b))) File.Delete(f);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // next time
     }
@@ -89,7 +89,7 @@ public static class HeldUploads
             try
             {
                 var to = BundleQueue.FreeName(inbox, f.Name);
-                if (File.Exists(f.FullName + ".sha256")) File.Move(f.FullName + ".sha256", to + ".sha256", overwrite: true);
+                foreach (var b in BundleQueue.Beside) if (File.Exists(f.FullName + b)) File.Move(f.FullName + b, to + b, overwrite: true);
                 File.Move(f.FullName, to);
                 File.Delete(f.FullName + ".error.txt");
                 count++;

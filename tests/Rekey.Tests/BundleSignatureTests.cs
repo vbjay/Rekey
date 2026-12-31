@@ -22,10 +22,11 @@ public class BundleSignatureTests(KeyPairFixture keys) : IClassFixture<KeyPairFi
         var other = new UploadToken { Name = "site-b", Sha256 = UploadToken.Hash("token-b") };
         var intake = keys.OpenIntake(s, () => [issued, other]);
         byte[] Make(string? token) => BundleSerializer.Write(new GatherBundle { Host = new HostInfo { MachineName = "A", Identity = MachineIdentity.Collect() } }, pub, token);
-        string Load(byte[] b, bool accept = false)
+        string Load(byte[] b, bool accept = false, Receipt? receipt = null, byte[]? key = null)
         {
             var f = dir.File(Guid.NewGuid() + ".credbundle");
             File.WriteAllBytes(f, b);
+            receipt?.Write(f, key ?? KeyPairFixture.ReceiptKey);
             return intake.IngestFile(f, accept: accept);
         }
         string Refused(byte[] b, bool accept = false) => Assert.Throws<InvalidDataException>(() => Load(b, accept)).Message;
@@ -55,8 +56,10 @@ public class BundleSignatureTests(KeyPairFixture keys) : IClassFixture<KeyPairFi
         Assert.Contains("was revoked", Refused(Make("token-a")));
         Assert.Contains("was revoked", Refused(Make("token-a"), accept: true));
         var arrived = Make("token-a"); // uploaded before the token was revoked, loaded after
-        intake.Uploaded(BundleSerializer.FileHash(arrived));
-        Assert.Contains("signed with token 'site-a'", Load(arrived));
+        var receipt = new Receipt(BundleSerializer.FileHash(arrived));
+        Assert.Contains("was revoked", Assert.Throws<InvalidDataException>(() => Load(arrived, receipt: receipt, key: Receipt.NewKey())).Message); // someone else wrote the receipt
+        Assert.Contains("was revoked", Assert.Throws<InvalidDataException>(() => Load(arrived, receipt: receipt with { Sha256 = new('0', 64) })).Message); // it is of another bundle
+        Assert.Contains("signed with token 'site-a'", Load(arrived, receipt: receipt));
         Assert.Contains("signature is wrong", Refused(TestHelpers.Seal(Make("token-a"), "signature", "AAAA")));
         Assert.Contains("site-b", Load(Make("token-b"))); // the same computer with a new config is still the same computer
         intake.Dispose();

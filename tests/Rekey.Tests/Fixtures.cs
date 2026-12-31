@@ -27,7 +27,9 @@ public sealed class KeyPairFixture : IDisposable
 
     /// <summary>An intake that opens this pair's bundles. Without tokens it doesn't check who sent them.</summary>
     internal Intake OpenIntake(CredentialStore store, Func<IReadOnlyList<UploadToken>>? tokens = null) =>
-        new(store, () => BundleKeys.LoadPrivate(_privatePem, null), tokens);
+        new(store, () => BundleKeys.LoadPrivate(_privatePem, null), tokens, receiptKey: ReceiptKey);
+
+    internal static readonly byte[] ReceiptKey = Receipt.NewKey();
 
     public void Dispose() => Public.Dispose();
 }
@@ -87,13 +89,13 @@ public sealed class MemoryIntakeFixture : IAsyncLifetime
         PrivateKeyPassword = File.ReadAllText(cfg.PrivateKeyPasswordFile).Trim();
         _store = CredentialStore.Open(cfg.Provider, DatabaseTarget.Read(cfg.Database), DatabaseKey, createIfMissing: true);
         _store.HashFor(PublicKey);
-        _intake = new Intake(_store, () => BundleKeys.LoadPrivate(File.ReadAllText(cfg.PrivateKey), PrivateKeyPassword), () => UploadToken.Load(cfg.UploadTokensFile));
+        _intake = new Intake(_store, () => BundleKeys.LoadPrivate(File.ReadAllText(cfg.PrivateKey), PrivateKeyPassword), () => UploadToken.Load(cfg.UploadTokensFile), receiptKey: KeyPairFixture.ReceiptKey);
 
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
         IntakeServer.AddLimits(builder.Services);
         _app = builder.Build();
-        IntakeServer.MapEndpoints(_app, cfg, Inbox, Config.KeyId, _intake.Uploaded, Log.Logger);
+        IntakeServer.MapEndpoints(_app, cfg, Inbox, Config.KeyId, KeyPairFixture.ReceiptKey, null, Log.Logger);
         await _app.StartAsync();
         _http = _app.GetTestClient();
     }
