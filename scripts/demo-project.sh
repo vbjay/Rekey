@@ -12,20 +12,28 @@ port_is_free() { ! grep -qs "_PORT=$1\$" "$demo_source/.env" && ! (exec 3<> "/de
 # Four ports in a row that nothing uses, 8553 to 8556 if possible. REKEY_DEMO_PORT=<first port> chooses others. What you set for memory, encryption, feeds and files counts here too.
 # So do your vaults: the demo's files then name secrets in the first one. For others than your own system has: REKEY_DEMO_AZURE_VAULTS and REKEY_DEMO_AWS_REGIONS, in .env or before the command.
 # REKEY_DEMO_AZURE_SECRETS and REKEY_DEMO_AWS_SECRETS are names of secrets that exist there, for the demo to use.
-mine() { sed -n "s/^$1=//p" "$demo_source/.env" 2>/dev/null | tail -n 1 | tr -d "\r\"'"; }
+value_in() { { sed -n "s/^$2=//p" "$1" 2>/dev/null || true; } | tail -n 1 | tr -d "\r\"'"; } # nothing when there is no such file yet
+mine() { value_in "$demo_source/.env" "$1"; }
 demo_vaults() { # AZURE_VAULTS or AWS_REGIONS
   local v="REKEY_DEMO_$1"; v="${!v:-$(mine "REKEY_DEMO_$1")}"
   printf '%s' "${v:-$(mine "REKEY_$1")}"
 }
+# What .env.demo has already stays when it is written again, unless something else is given before the command.
+kept() { value_in "$REKEY_ENV_FILE" "$1"; }
 new_demo_settings() {
-  local first name
+  local first name vaults regions secrets
+  vaults="${REKEY_DEMO_AZURE_VAULTS:-$(kept REKEY_AZURE_VAULTS)}"; vaults="${vaults:-$(demo_vaults AZURE_VAULTS)}"
+  regions="${REKEY_DEMO_AWS_REGIONS:-$(kept REKEY_AWS_REGIONS)}"; regions="${regions:-$(demo_vaults AWS_REGIONS)}"
+  secrets="$(for name in REKEY_DEMO_AZURE_SECRETS REKEY_DEMO_AWS_SECRETS; do
+    value="${!name:-$(kept "$name")}"; printf '%s=%s\n' "$name" "${value:-$(mine "$name")}"
+  done)" # read before the file is emptied
   for first in ${REKEY_DEMO_PORT:-8553 8563 8573 8583 8593}; do
     if port_is_free "$first" && port_is_free $((first + 1)) && port_is_free $((first + 2)) && port_is_free $((first + 3)); then
       { grep -sE '^(REKEY_LOCK|REKEY_DISK_SIZE|REKEY_DESKTOP_FILES|REKEY_ANALYZERS|REKEY_NUGET_HOSTS|REKEY_([A-Z]+_)?MEMORY)=' "$demo_source/.env" || true
         # So 'docker compose --env-file .env.demo' is all it takes to give the demo a command.
         printf 'COMPOSE_PROJECT_NAME=%s\nCOMPOSE_FILE=%s\nCOMPOSE_PATH_SEPARATOR=:\n' "$COMPOSE_PROJECT_NAME" "$COMPOSE_FILE"
-        printf 'REKEY_AZURE_VAULTS=%s\nREKEY_AWS_REGIONS=%s\n' "$(demo_vaults AZURE_VAULTS)" "$(demo_vaults AWS_REGIONS)"
-        for name in REKEY_DEMO_AZURE_SECRETS REKEY_DEMO_AWS_SECRETS; do printf '%s=%s\n' "$name" "${!name:-$(mine "$name")}"; done
+        printf 'REKEY_AZURE_VAULTS=%s\nREKEY_AWS_REGIONS=%s\n' "$vaults" "$regions"
+        printf '%s\n' "$secrets"
         printf 'REKEY_DEMO=1\nINTAKE_PORT=%s\nGUI_PORT=%s\nSEQ_PORT=%s\nAPI_PORT=%s\n' "$first" $((first + 1)) $((first + 2)) $((first + 3))
       } > "$REKEY_ENV_FILE"
       return

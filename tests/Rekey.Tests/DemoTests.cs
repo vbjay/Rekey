@@ -214,6 +214,30 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         Assert.Equal(mine, File.ReadAllText(dir.File(".env")));
     }
 
+    /// <summary>scripts/demo.sh writes the settings again at every start, for the ports. The vaults and secrets that someone filled in there have to survive that.</summary>
+    [Theory]
+    [InlineData("", "Shop3--ID,Shop3--Name", "shop", "Shop3--ID,Shop3--Name")]
+    [InlineData("From--Env", "", "shop", "From--Env")]
+    [InlineData("From--Env", "Shop3--ID", "shop", "Shop3--ID")]
+    [InlineData(null, null, "", "")] // the first start, before there are any settings
+    public async Task What_is_filled_in_for_the_demo_stays(string? env, string? demo, string vault, string expected)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var dir = new TempDir();
+        var script = Path.Combine(Directory.CreateDirectory(dir.File("scripts")).FullName, "demo-project.sh");
+        File.WriteAllText(script, File.ReadAllText(Path.Combine(GathererBuilder.FindSource(AppContext.BaseDirectory)!, "scripts", "demo-project.sh")).ReplaceLineEndings("\n"));
+        if (env is not null) File.WriteAllText(dir.File(".env"), $"REKEY_AZURE_VAULTS=other\nREKEY_DEMO_AZURE_SECRETS={env}\n");
+        if (demo is not null) File.WriteAllText(dir.File(".env.demo"), $"INTAKE_PORT=8553\nREKEY_AZURE_VAULTS={vault}\nREKEY_DEMO_AZURE_SECRETS={demo}\n");
+        var start = new System.Diagnostics.ProcessStartInfo("bash", ["-euo", "pipefail", "-c", $". {script}; new_demo_settings; new_demo_settings"]);
+        foreach (var name in new[] { "REKEY_DEMO_AZURE_SECRETS", "REKEY_DEMO_AZURE_VAULTS", "COMPOSE_PROJECT_NAME" }) start.Environment.Remove(name);
+        using var p = System.Diagnostics.Process.Start(start)!;
+        await p.WaitForExitAsync();
+        Assert.Equal(0, p.ExitCode);
+        var settings = File.ReadAllLines(dir.File(".env.demo"));
+        Assert.Equal([$"REKEY_AZURE_VAULTS={vault}"], settings.Where(l => l.StartsWith("REKEY_AZURE_VAULTS=", StringComparison.Ordinal)));
+        Assert.Equal([$"REKEY_DEMO_AZURE_SECRETS={expected}"], settings.Where(l => l.StartsWith("REKEY_DEMO_AZURE_SECRETS=", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public void Nothing_that_can_upload_is_left()
     {
