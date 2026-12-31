@@ -648,14 +648,14 @@ rekey viewer-config --dir . --name auditor --read-only   # one that can look and
 
 ### Panels
 
-Project, Allowed hosts, DNS and linking, Details, Remediation and Getting started are panels you can put where you want, in both viewers. At the start Details is open on the right with Remediation and Getting started as tabs behind it, and Project, Allowed hosts, and DNS and linking are hidden at the left edge: click a name to show it. In the desktop viewer it slides out over the list, and the pin in its title bar keeps it open. Drag one by its title or tab, or use its ▾ menu:
+Getting started, Allowed hosts, Details, DNS and linking, Azure, AWS, Remediation and Project are panels you can put where you want, in both viewers. At the start Details is open on the right with Remediation and Getting started as tabs behind it, and Allowed hosts, DNS and linking, Azure, AWS and Project are hidden at the left edge: click a name to show it. In the desktop viewer it slides out over the list, and the pin in its title bar keeps it open. Drag one by its title or tab, or use its ▾ menu:
 
 * **Pop out** gives it a window of its own (desktop) or a browser tab of its own (web). It keeps showing what you select in the list. Double-clicking a row pops out Details. **Put back**, or closing it, returns it to where it was. The browser may ask to allow pop-ups for the viewer.
 * **Open as tab** puts it among Credentials, Groups and Hosts; **Put beside the list** undoes that.
 * **Hide at the edge** leaves only its name there (the pin in the desktop viewer does the same).
 * The web viewer also has **Float here**: over the list, in the same page.
 
-**Layout ▾** at the top puts all panels in tabs, beside the list, or at the edges, or just one pair in tabs. It also closes everything you popped out, which puts those panels back, and resets the layout. The web viewer remembers the layout in the browser; the desktop viewer starts with the usual one. On a narrow screen the web viewer makes every panel a tab.
+**Layout ▾** at the top puts all panels in tabs, beside the list, or at the edges, or just those of one side in tabs. **All panels as tabs** puts them in the order of the work, so you can go through them from left to right: Getting started, Allowed hosts, Hosts, Credentials, Details, DNS and linking, Groups, Azure, AWS, Remediation, Project. It also closes everything you popped out, which puts those panels back, and resets the layout. The web viewer remembers the layout in the browser; the desktop viewer starts with the usual one. On a narrow screen the web viewer makes every panel a tab.
 
 With several rows selected (desktop) or checked (web), Details shows one credential, and says that a new status goes to all of them. What you typed on a panel stays when you move it; on Remediation it is cleared when you pick other credentials.
 

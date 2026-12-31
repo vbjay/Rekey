@@ -128,7 +128,7 @@ public sealed class MainWindow : Window
                 new(AzureSection, PanelOf(AzureSection, _azure, Look.Side), Left: true), new(AwsSection, PanelOf(AwsSection, _aws, Look.Side), Left: true),
                 new(Details, PanelOf(Details, new Panel { Children = { _detail, _hostDetail } }), Left: false), new(Remediation, PanelOf(Remediation, _remediation), Left: false),
                 new(GettingStarted.Title, PanelOf(GettingStarted.Title, _guide, Look.Side), Left: false),
-            ], Icon) { Margin = new Thickness(12, 8, 12, 12) };
+            ], WalkThrough, ["Credentials", Details], Icon) { Margin = new Thickness(12, 8, 12, 12) };
         Avalonia.Automation.AutomationProperties.SetName(_queueBar, "Bundles done");
         _queueStrip.Child = new WrapPanel { ItemSpacing = 14, LineSpacing = 4, Children = { new TextBlock { Text = "Bundle queue", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center }, _queueBar, _queueText } };
         Content = new DockPanel
@@ -280,7 +280,7 @@ public sealed class MainWindow : Window
             Items =
             {
                 Item("All panels as tabs", TabPanels), Item("All panels beside the list", ShowPanels), Item("Hide all panels at the edges", HidePanels),
-                new Separator(), Item("Left panels as tabs", () => Tabs(ProjectSection, AllowedSection, DnsSection, AzureSection, AwsSection)), Item("Right panels as tabs", () => Tabs(Details, Remediation, GettingStarted.Title)),
+                new Separator(), Item("Left panels as tabs", () => Tabs(AllowedSection, DnsSection, AzureSection, AwsSection, ProjectSection)), Item("Right panels as tabs", () => Tabs(Details, Remediation, GettingStarted.Title)),
                 new Separator(), close, Item("Reset layout", ResetLayout),
             },
         };
@@ -513,6 +513,9 @@ public sealed class MainWindow : Window
     /// <summary>Puts a panel beside the tabs, among them, or in its own window (also used by the headless render test).</summary>
     public void PlacePanel(string panel, PanelPlace to) => _space.Place(panel, to);
 
+    /// <summary>The order of the tabs: the steps of <see cref="GettingStarted"/>, from left to right. The web viewer's dock.js has the same.</summary>
+    public static readonly string[] WalkThrough = [GettingStarted.Title, AllowedSection, "Hosts", "Credentials", Details, DnsSection, "Groups", AzureSection, AwsSection, Remediation, ProjectSection];
+
     public void ResetLayout()
     {
         _space.Reset();
@@ -521,7 +524,12 @@ public sealed class MainWindow : Window
 
     public void ShowPanels() => _space.ShowPanels();
     public void HidePanels() => _space.HidePanels();
-    public void TabPanels() => _space.TabPanels();
+    public void TabPanels()
+    {
+        _space.TabPanels();
+        if (_guideFirst) _space.Show(GettingStarted.Title);
+    }
+
     public void PutBackPanels() => _space.PutBackAll();
     public bool IsHidden(string panel) => _space.IsHidden(panel);
 

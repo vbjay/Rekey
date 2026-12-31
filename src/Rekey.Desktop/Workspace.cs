@@ -29,6 +29,8 @@ public sealed class Workspace : Decorator
     private readonly HashSet<Tool> _left = [];
     private readonly Dictionary<Tool, PanelPlace> _before = [];
     private readonly HashSet<Tool> _hidden = []; // at the edge, or were before they got a window
+    private readonly IReadOnlyList<string> _order;
+    private readonly IReadOnlyCollection<string> _front;
     private RootDock _root = null!;
     private DocumentDock _tabs = null!;
     private string _open = "";
@@ -39,10 +41,13 @@ public sealed class Workspace : Decorator
     /// <summary>A panel may be somewhere else now.</summary>
     public event Action? Moved;
 
-    public Workspace(IEnumerable<(string Name, Control Content)> views, IEnumerable<PanelContent> panels, WindowIcon? icon)
+    /// <param name="order">All names, as someone goes through them from left to right.</param>
+    /// <param name="front">Those that are in front at the start, of the views and of each side. For a side without one it is the first.</param>
+    public Workspace(IEnumerable<(string Name, Control Content)> views, IEnumerable<PanelContent> panels, IReadOnlyList<string> order, IReadOnlyCollection<string> front, WindowIcon? icon)
     {
-        _views = views.Select(v => new Document { Id = v.Name, Title = v.Name, CanClose = false, CanFloat = false, Content = Same(v.Content) }).ToList();
-        foreach (var p in panels)
+        (_order, _front) = (order, front);
+        _views = views.OrderBy(v => At(v.Name)).Select(v => new Document { Id = v.Name, Title = v.Name, CanClose = false, CanFloat = false, Content = Same(v.Content) }).ToList();
+        foreach (var p in panels.OrderBy(p => At(p.Name)))
         {
             var t = new Tool { Id = p.Name, Title = p.Name, CanClose = false, Content = Same(p.Content) };
             _panels.Add(t);
@@ -61,6 +66,16 @@ public sealed class Workspace : Decorator
         Child = _dock;
     }
 
+    private int At(string? name) => _order.ToList().IndexOf(name ?? "");
+    private T Front<T>(IEnumerable<T> of) where T : IDockable => of.OrderByDescending(d => _front.Contains(d.Id)).First();
+
+    /// <summary>Adds it where it belongs among those that are there.</summary>
+    private void AddInOrder(IDock dock, Tool t)
+    {
+        var next = dock.VisibleDockables?.ToList().FindIndex(d => At(d.Id) > At(t.Id)) ?? -1;
+        if (next < 0) _factory.AddDockable(dock, t); else _factory.InsertDockable(dock, t, next);
+    }
+
     /// <summary>The same control every time it is shown, taken from where it was.</summary>
     private static object Same(Control c) => new Func<IServiceProvider, object>(_ =>
     {
@@ -71,7 +86,7 @@ public sealed class Workspace : Decorator
 
     private void Build(IReadOnlyCollection<Tool> hide)
     {
-        _tabs = new DocumentDock { Id = "views", IsCollapsable = false, CanCreateDocument = false, Proportion = 0.43, VisibleDockables = _factory.CreateList<IDockable>([.. _views]), ActiveDockable = _views[0] };
+        _tabs = new DocumentDock { Id = "views", IsCollapsable = false, CanCreateDocument = false, Proportion = 0.43, VisibleDockables = _factory.CreateList<IDockable>([.. _views]), ActiveDockable = Front(_views) };
         _root = (RootDock)_factory.CreateRootDock();
         _root.VisibleDockables = _factory.CreateList<IDockable>(new ProportionalDock
         {
@@ -85,9 +100,9 @@ public sealed class Workspace : Decorator
     }
 
     private ToolDock SideOf(params Tool[] panels) =>
-        new() { Alignment = _left.Contains(panels[0]) ? Alignment.Left : Alignment.Right, Proportion = _left.Contains(panels[0]) ? 0.24 : 0.33, VisibleDockables = _factory.CreateList<IDockable>(panels), ActiveDockable = panels[0] };
+        new() { Alignment = _left.Contains(panels[0]) ? Alignment.Left : Alignment.Right, Proportion = _left.Contains(panels[0]) ? 0.24 : 0.33, VisibleDockables = _factory.CreateList<IDockable>(panels), ActiveDockable = Front(panels) };
 
-    /// <summary>Everything where it was at the start: on the right the first panel is open with the others behind it, and the left ones are a click away at the edge.</summary>
+    /// <summary>Everything where it was at the start: on the right one panel is open with the others behind it, and the left ones are a click away at the edge.</summary>
     public void Reset() => Arrange(_left);
 
     private void Arrange(IReadOnlyCollection<Tool> hide)
@@ -163,11 +178,11 @@ public sealed class Workspace : Decorator
         var active = OpenView();
         var back = _panels.Where(p => PlaceOf(p) == PanelPlace.Window).ToList();
         foreach (var p in back) PutBack(p.Id);
-        foreach (var side in back.Where(p => PlaceOf(p) == PanelPlace.Side && !Hidden(p)).GroupBy(_left.Contains)) _factory.SetActiveDockable(side.First());
+        foreach (var side in back.Where(p => PlaceOf(p) == PanelPlace.Side && !Hidden(p)).GroupBy(_left.Contains)) _factory.SetActiveDockable(Front(side));
         _factory.SetActiveDockable(active);
     }
 
-    private Document OpenView() => _views.FirstOrDefault(v => IsOpen(v.Id)) ?? _views[0];
+    private Document OpenView() => _views.FirstOrDefault(v => IsOpen(v.Id)) ?? Front(_views);
 
     public void SetTitle(string panel, string title) => Panel(panel).Title = title;
 
@@ -197,8 +212,8 @@ public sealed class Workspace : Decorator
             {
                 if (t.Owner is IDock { VisibleDockables: { } among } && among.Contains(t)) _factory.RemoveDockable(t, collapse: true);
                 var beside = to == PanelPlace.Side ? _panels.Where(p => p != t && _left.Contains(p) == _left.Contains(t) && !Lost(p) && PlaceOf(p) == PanelPlace.Side && !_factory.IsDockablePinned(p, _root)).Select(p => p.Owner).OfType<ToolDock>().FirstOrDefault() : null;
-                if (to == PanelPlace.Tab) _factory.AddDockable(_tabs, t);
-                else if (beside is not null) _factory.AddDockable(beside, t);
+                if (to == PanelPlace.Tab) AddInOrder(_tabs, t);
+                else if (beside is not null) AddInOrder(beside, t);
                 else _factory.SplitToDock(_tabs, SideOf(t), _left.Contains(t) ? DockOperation.Left : DockOperation.Right);
             }
             _factory.SetActiveDockable(t);

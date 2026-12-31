@@ -1,16 +1,21 @@
 // The docking area: views as tabs, and panels beside them, among them, floating over them, hidden at the edge, or in a browser tab of their own.
 // Blazor draws each part inside its own [data-part] element and never moves those; this only puts them where they belong.
 (() => {
-    const side = { Project: 'left', Allowed: 'left', Linking: 'left', Azure: 'left', Aws: 'left', Details: 'right', Remediation: 'right', Start: 'right' }, panels = Object.keys(side), key = 'rekey.layout.5', titles = {};
+    const side = { Allowed: 'left', Linking: 'left', Azure: 'left', Aws: 'left', Project: 'left', Start: 'right', Details: 'right', Remediation: 'right' }, key = 'rekey.layout.6', titles = {};
+    // Of the tabs: the steps of Getting started, from left to right. The desktop viewer's WalkThrough has the same.
+    const order = ['Start', 'Allowed', 'Hosts', 'Credentials', 'Details', 'Linking', 'Groups', 'Azure', 'Aws', 'Remediation', 'Project'], panels = order.filter(n => side[n]);
+    // In front at the start, of the views and of the right side.
+    const front = names => names.find(n => n === 'Credentials' || n === 'Details') || names[0];
     let api, area, net, away = [], before = {}, hidden = [], tucked = new Set(), settling = new Set(), widths = {}, quiet = false, told = '';
     const narrow = () => innerWidth <= 820;
     const parts = {};
-    const views = () => Object.keys(parts).filter(n => !panels.includes(n));
+    const views = () => order.filter(n => parts[n] && !side[n]);
     const isTab = name => api.getPanel(name)?.group.panels.some(p => views().includes(p.id)) ?? false;
 
     // Without news from the server while it works, and with it afterwards.
     const change = f => { quiet = true; try { f(); } finally { quiet = false; } report(); };
 
+    const icon = name => [...area.querySelectorAll(`[data-icon="${name}"] svg`)].map(s => s.cloneNode(true));
     const title = name => titles[name] || parts[name].dataset.title || name;
     const beside = name => api.getPanel(name)?.group.api.location.type === 'grid' && !isTab(name);
 
@@ -21,7 +26,7 @@
         else if (other) options.position = { referencePanel: other, direction: 'within' };
         else { options.position = { direction: side[name] }; options.initialWidth = side[name] === 'left' ? 360 : Math.round((area.clientWidth - 360) * .44); }
         // In the usual order, also when they come back one by one.
-        const order = [...views(), ...panels], among = options.position.referencePanel && api.getPanel(options.position.referencePanel).group.panels;
+        const among = options.position.referencePanel && api.getPanel(options.position.referencePanel).group.panels;
         if (among) { const next = among.findIndex(p => order.indexOf(p.id) > order.indexOf(name)); if (next >= 0) options.position.index = next; }
         api.addPanel(options);
     };
@@ -32,7 +37,7 @@
 
     // Every panel in the same kind of place, those in browser tabs too once they come back; some of them hidden at the edge.
     const arrange = (where, hide = []) => {
-        const front = views().find(v => api.getPanel(v)?.api.isVisible) || views()[0];
+        const view = views().find(v => api.getPanel(v)?.api.isVisible) || front(views());
         api.clear();
         hidden = [];
         panels.forEach(p => { before[p] = where; });
@@ -40,7 +45,8 @@
         views().forEach((v, i) => addView(v, i > 0));
         const here = panels.filter(p => !away.includes(p)), seen = new Set();
         here.forEach(p => { add(p, where, narrow() || where === 'tab' || seen.has(side[p])); seen.add(side[p]); });
-        api.getPanel(front).api.setActive();
+        if (!narrow() && where !== 'tab') ['left', 'right'].forEach(at => api.getPanel(front(here.filter(p => side[p] === at)))?.api.setActive());
+        api.getPanel(view).api.setActive();
         if (narrow() || where === 'tab') return;
         // Each panel added took room from the ones before it.
         const width = Math.min(360, Math.round(area.clientWidth * .28)), group = at => api.getPanel(here.find(p => side[p] === at))?.group;
@@ -81,7 +87,7 @@
         area.querySelectorAll('[data-rail]').forEach(rail => {
             rail.replaceChildren(...hidden.filter(n => side[n] === rail.dataset.rail).map(n => {
                 const b = document.createElement('button');
-                b.type = 'button'; b.textContent = title(n); b.title = `Show ${title(n)}`; b.onclick = () => rekey.dock.show(n);
+                b.type = 'button'; b.append(...icon(n), title(n)); b.title = `Show ${title(n)}`; b.onclick = () => rekey.dock.show(n);
                 return b;
             }));
         });
@@ -139,6 +145,16 @@
         return { element, init: p => { watch = p.api.onDidActivePanelChange ? p.api.onDidActivePanelChange(update) : group.api.onDidActivePanelChange(update); update(); }, dispose: () => { list(false); watch?.dispose(); } };
     };
 
+    // As the library's own tab, without the button to close it, and with an icon if the panel has one.
+    const tab = o => {
+        const element = document.createElement('div'), text = document.createElement('div');
+        element.className = 'dv-default-tab'; text.className = 'dv-default-tab-content';
+        element.append(text);
+        const draw = name => text.replaceChildren(...icon(o.id), name ?? '');
+        let watch;
+        return { element, init: p => { draw(p.title); watch = p.api.onDidTitleChange(e => draw(e.title)); }, dispose: () => watch?.dispose() };
+    };
+
     const place = (name, where) => change(() => {
         const p = api.getPanel(name);
         if (p) api.removePanel(p);
@@ -157,6 +173,8 @@
                     element.className = 'dock-part';
                     return { element, init: () => element.append(parts[o.name]), dispose: () => { if (element.contains(parts[o.name])) area.querySelector('[data-stock]').append(parts[o.name]); } };
                 },
+                createTabComponent: tab,
+                defaultTabComponent: 'rekey',
                 createRightHeaderActionComponent: menu,
                 defaultRenderer: 'always', // a hidden part keeps its scroll position
                 disableTabsOverflowList: false,
@@ -190,7 +208,10 @@
         },
         title(name, text) { titles[name] = text; api?.getPanel(name)?.api.setTitle(text); },
         // For all panels: 'tab', 'side' or 'hide'.
-        all(where) { change(() => arrange(where === 'tab' ? 'tab' : 'side', where === 'hide' ? panels : [])); },
+        all(where, guide) {
+            change(() => arrange(where === 'tab' ? 'tab' : 'side', where === 'hide' ? panels : []));
+            if (guide) api.getPanel('Start')?.api.setActive(); // nothing to look at yet, so at the first step
+        },
         // The ones in browser tabs are about to come back.
         home() { settling = new Set(away); },
         // The panels that are in browser tabs of their own.
@@ -204,7 +225,7 @@
                     // Several that come back together don't push each other, or the list, from the front.
                     const settles = settling.delete(n);
                     add(n, before[n] || 'side', settles && before[n] === 'tab');
-                    if (settles && beside(n)) api.getPanel(panels.find(p => api.getPanel(p)?.group === api.getPanel(n).group)).api.setActive();
+                    if (settles && beside(n)) api.getPanel(front(panels.filter(p => api.getPanel(p)?.group === api.getPanel(n).group))).api.setActive();
                     // Hidden again if it was, unless that would hide another one with it.
                     if (tucked.has(n) && beside(n) && !narrow() && api.getPanel(n).group.panels.every(p => p.id === n || hidden.includes(p.id))) hidden.push(n);
                 });
@@ -213,7 +234,7 @@
         both(where, at) {
             const which = panels.filter(n => side[n] === at && !away.includes(n));
             which.forEach(n => place(n, where));
-            api.getPanel(which[0])?.api.setActive();
+            api.getPanel(front(which))?.api.setActive();
         },
         reset(guide) { change(() => fresh(guide)); },
         uncover,

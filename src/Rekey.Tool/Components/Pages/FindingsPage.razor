@@ -23,7 +23,7 @@
         }
         <div class="actions">
             <details class="menu"><summary class="button">Layout ▾</summary><div>
-                <button @onclick="@(() => ArrangeAsync("all", "tab"))">All panels as tabs</button>
+                <button @onclick="@(() => ArrangeAsync("all", "tab", GuideFirst))">All panels as tabs</button>
                 <button @onclick="@(() => ArrangeAsync("all", "side"))">All panels beside the list</button>
                 <button @onclick="@(() => ArrangeAsync("all", "hide"))">Hide all panels at the edges</button>
                 <hr />

@@ -492,6 +492,10 @@ public class DesktopViewerTests
         window.TabPanels();
         await Settle();
         Assert.All(panels, p => Assert.Equal(PanelPlace.Tab, window.PlaceOf(p)));
+        // From left to right as someone goes through them, also after one was away.
+        string[] InOrder() => window.GetVisualDescendants().OfType<Dock.Avalonia.Controls.DocumentTabStripItem>().Select(t => (t.DataContext as Dock.Model.Core.IDockable)?.Id ?? "").ToArray();
+        Assert.Equal(MainWindow.WalkThrough, InOrder());
+        await Shot("desktop-all-tabs.png");
         Assert.True(window.GetVisualDescendants().OfType<DataGrid>().First().IsEffectivelyVisible); // the list stays in front
         window.PlacePanel("Details", PanelPlace.Window);
         window.PlacePanel("Project", PanelPlace.Window);
@@ -499,6 +503,7 @@ public class DesktopViewerTests
         window.PutBackPanels();
         await Settle();
         Assert.All(panels, p => Assert.Equal(PanelPlace.Tab, window.PlaceOf(p)));
+        Assert.Equal(MainWindow.WalkThrough, InOrder());
         window.ResetLayout();
         await Settle();
         foreach (var p in panels) window.PlacePanel(p, PanelPlace.Window);
