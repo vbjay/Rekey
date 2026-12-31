@@ -61,6 +61,8 @@ public IEnumerable<string> Folders => [@"C:\ProgramData\Acme", "/etc/acme", "~/.
 
 `AwsVaults` and `AzureVaults` do this for the files where the AWS and Azure CLI keep their sign-ins. A single file can be named too.
 
+When a file names another one that should be scanned, wherever that is, call `context.ScanToo?.Invoke(fullPath)`. `AwsVaults` does so for `AWSProfilesLocation` in a `web.config`.
+
 `rekey-scan --list-analyzers` shows the folders each analyzer adds, and the viewers show with each host which folders were scanned.
 
 ### Logging
