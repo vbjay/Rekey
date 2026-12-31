@@ -11,9 +11,20 @@ case "$(basename "$0") $REKEY_CLOUD" in
   "sign-out azure") az account clear >/dev/null 2>&1 || true; rm -rf "${AZURE_CONFIG_DIR:?}"; echo "Signed out." ;;
   "signed-in azure") az account show --query '{account:user.name,tenant:tenantId}' --output table ;;
   "sign-in aws")
-    if [ -f "$HOME/.aws/config" ]; then aws sso login --use-device-code --no-browser "$@"
+    if grep -qs '^sso_account_id' "$HOME/.aws/config"; then aws sso login --use-device-code --no-browser "$@"
     else
-      echo "AWS asks for your organization's start URL and its region. Take the defaults for the rest."
+      region="${REKEY_AWS_REGIONS:-}"; region="${region%%,*}"; sso="${REKEY_AWS_SSO_REGION:-$region}"
+      if [ -n "${REKEY_AWS_START_URL:-}" ] && [ -n "$sso" ]; then
+        # From .env. It ends up in a file with lines of its own, so nothing else may be in it.
+        case "$REKEY_AWS_START_URL" in https://*) ;; *) echo "error: REKEY_AWS_START_URL has to start with https://" >&2; exit 1 ;; esac
+        case "${REKEY_AWS_START_URL#https://}" in *[!A-Za-z0-9./_#-]*) echo "error: REKEY_AWS_START_URL isn't the address of an access portal, such as https://d-0123456789.awsapps.com/start" >&2; exit 1 ;; esac
+        case "$sso$region" in *[!a-z0-9-]*) echo "error: REKEY_AWS_SSO_REGION and REKEY_AWS_REGIONS are regions, such as eu-west-1" >&2; exit 1 ;; esac
+        mkdir -p "$HOME/.aws"
+        printf '[default]\nsso_session = rekey\nregion = %s\n[sso-session rekey]\nsso_start_url = %s\nsso_region = %s\nsso_registration_scopes = sso:account:access\n' "${region:-$sso}" "$REKEY_AWS_START_URL" "$sso" > "$HOME/.aws/config"
+        echo "The start URL is $REKEY_AWS_START_URL in $sso, from your settings. Press Enter at each question to take what it offers."
+      else
+        echo "AWS asks for your organization's start URL and its region. Take the defaults for the rest. To set them for good: REKEY_AWS_START_URL and REKEY_AWS_SSO_REGION in .env (or .env.demo)."
+      fi
       # What an attempt that was cut off leaves would be in the way of the next.
       aws configure sso --use-device-code --no-browser --profile default "$@" || { rm -rf "$HOME/.aws"; exit 1; }
     fi

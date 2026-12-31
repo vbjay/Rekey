@@ -227,13 +227,14 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         var script = Path.Combine(Directory.CreateDirectory(dir.File("scripts")).FullName, "demo-project.sh");
         File.WriteAllText(script, File.ReadAllText(Path.Combine(GathererBuilder.FindSource(AppContext.BaseDirectory)!, "scripts", "demo-project.sh")).ReplaceLineEndings("\n"));
         if (env is not null) File.WriteAllText(dir.File(".env"), $"REKEY_AZURE_VAULTS=other\nREKEY_DEMO_AZURE_SECRETS={env}\n");
-        if (demo is not null) File.WriteAllText(dir.File(".env.demo"), $"INTAKE_PORT=8553\nREKEY_AZURE_VAULTS={vault}\nREKEY_DEMO_AZURE_SECRETS={demo}\n");
+        if (demo is not null) File.WriteAllText(dir.File(".env.demo"), $"INTAKE_PORT=8553\nREKEY_AZURE_VAULTS={vault}\nREKEY_DEMO_AZURE_SECRETS={demo}\nREKEY_AWS_START_URL=https://d-0123456789.awsapps.com/start\n");
         var start = new System.Diagnostics.ProcessStartInfo("bash", ["-euo", "pipefail", "-c", $". {script}; new_demo_settings; new_demo_settings"]);
         foreach (var name in new[] { "REKEY_DEMO_AZURE_SECRETS", "REKEY_DEMO_AZURE_VAULTS", "COMPOSE_PROJECT_NAME" }) start.Environment.Remove(name);
         using var p = System.Diagnostics.Process.Start(start)!;
         await p.WaitForExitAsync();
         Assert.Equal(0, p.ExitCode);
         var settings = File.ReadAllLines(dir.File(".env.demo"));
+        Assert.Equal([$"REKEY_AWS_START_URL={(demo is null ? "" : "https://d-0123456789.awsapps.com/start")}"], settings.Where(l => l.StartsWith("REKEY_AWS_START_URL=", StringComparison.Ordinal)));
         Assert.Equal([$"REKEY_AZURE_VAULTS={vault}"], settings.Where(l => l.StartsWith("REKEY_AZURE_VAULTS=", StringComparison.Ordinal)));
         Assert.Equal([$"REKEY_DEMO_AZURE_SECRETS={expected}"], settings.Where(l => l.StartsWith("REKEY_DEMO_AZURE_SECRETS=", StringComparison.Ordinal)));
     }

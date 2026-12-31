@@ -24,7 +24,7 @@ new_demo_settings() {
   local first name vaults regions secrets
   vaults="${REKEY_DEMO_AZURE_VAULTS:-$(kept REKEY_AZURE_VAULTS)}"; vaults="${vaults:-$(demo_vaults AZURE_VAULTS)}"
   regions="${REKEY_DEMO_AWS_REGIONS:-$(kept REKEY_AWS_REGIONS)}"; regions="${regions:-$(demo_vaults AWS_REGIONS)}"
-  secrets="$(for name in REKEY_DEMO_AZURE_SECRETS REKEY_DEMO_AWS_SECRETS; do
+  secrets="$(for name in REKEY_DEMO_AZURE_SECRETS REKEY_DEMO_AWS_SECRETS REKEY_AWS_START_URL REKEY_AWS_SSO_REGION; do
     value="${!name:-$(kept "$name")}"; printf '%s=%s\n' "$name" "${value:-$(mine "$name")}"
   done)" # read before the file is emptied
   for first in ${REKEY_DEMO_PORT:-8553 8563 8573 8583 8593}; do
@@ -44,9 +44,9 @@ new_demo_settings() {
 if ! grep -qs '^INTAKE_PORT=' "$REKEY_ENV_FILE"; then new_demo_settings; fi
 
 # Vaults that were filled in later, in .env or before the command, count for the next demo too. What .env.demo says itself stays.
-for name in REKEY_AZURE_VAULTS REKEY_AWS_REGIONS REKEY_DEMO_AZURE_SECRETS REKEY_DEMO_AWS_SECRETS; do
+for name in REKEY_AZURE_VAULTS REKEY_AWS_REGIONS REKEY_DEMO_AZURE_SECRETS REKEY_DEMO_AWS_SECRETS REKEY_AWS_START_URL REKEY_AWS_SSO_REGION; do
   if grep -q "^$name=." "$REKEY_ENV_FILE"; then continue; fi
-  case "$name" in REKEY_DEMO_*) value="${!name:-$(mine "$name")}" ;; *) value="$(demo_vaults "${name#REKEY_}")" ;; esac
+  case "$name" in REKEY_DEMO_* | REKEY_AWS_S*) value="${!name:-$(mine "$name")}" ;; *) value="$(demo_vaults "${name#REKEY_}")" ;; esac
   if [ -z "$value" ]; then continue; fi
   settings="$(grep -v "^$name=" "$REKEY_ENV_FILE")"
   printf '%s\n%s=%s\n' "$settings" "$name" "$value" > "$REKEY_ENV_FILE"

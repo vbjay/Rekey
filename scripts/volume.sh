@@ -62,6 +62,8 @@ offer_vaults() {
   { echo '# Your own cloud vaults, which you can sign in to: names of Azure Key Vaults, and AWS regions, with commas between. Only these can then be looked into, and the demo names secrets in the first one.'
     echo '# Empty: any, and the demo uses made-up ones. See "Your own vaults" in docs/docker.md.'
     printf 'REKEY_AZURE_VAULTS=\nREKEY_AWS_REGIONS=\n'
+    echo '# To sign in to AWS: the start URL of your access portal, such as https://d-0123456789.awsapps.com/start, and the region of IAM Identity Center. Empty: sign-in asks.'
+    printf 'REKEY_AWS_START_URL=\nREKEY_AWS_SSO_REGION=\n'
     echo '# Names of secrets that exist there, never their values: the demo uses the first two, to show how a change is noticed. Empty: names of its own.'
     printf 'REKEY_DEMO_AZURE_SECRETS=\nREKEY_DEMO_AWS_SECRETS=\n'
   } >> "$env_file"

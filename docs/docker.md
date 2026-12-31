@@ -717,7 +717,7 @@ flowchart LR
 
    ```sh
    docker compose exec azure sign-in      # add --tenant example.com for a certain tenant
-   docker compose exec aws sign-in        # asks for your start URL and region the first time
+   docker compose exec aws sign-in        # asks for your start URL and region the first time, unless they are in .env
    ```
 
 4. A warning says that secrets were found that are kept in Azure or AWS. Open that panel from it, or at the left edge of the viewer. Press **Look up all** to see when each was last changed, before you change anything.
@@ -744,6 +744,13 @@ Rekey doesn't know which vaults you have. **Tell it in `.env`**, in the source f
 ```sh
 REKEY_AZURE_VAULTS=my-key-vault      # the name only, not https://my-key-vault.vault.azure.net
 REKEY_AWS_REGIONS=eu-west-1          # the region your secrets are in, and the one you sign in to if that is another: eu-west-1,us-east-1
+```
+
+For AWS, add where you sign in, so it doesn't ask each time. In the AWS console, **IAM Identity Center** > **Dashboard** > **Settings summary** shows both:
+
+```sh
+REKEY_AWS_START_URL=https://d-0123456789.awsapps.com/start      # the AWS access portal URL
+REKEY_AWS_SSO_REGION=eu-west-1                                  # the region of IAM Identity Center; empty: the first of REKEY_AWS_REGIONS
 ```
 
 Then start again, so the settings count: `scripts/docker-up.sh --azure --aws`, or only the one you use. From then on:

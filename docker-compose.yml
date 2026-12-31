@@ -570,6 +570,9 @@ services:
     environment:
       REKEY_LOG_FILE: /log/log.clef
       HTTPS_PROXY: "http://aws-firewall:3128"
+      REKEY_AWS_START_URL: "${REKEY_AWS_START_URL:-}"      # for sign-in, which asks for them otherwise
+      REKEY_AWS_SSO_REGION: "${REKEY_AWS_SSO_REGION:-}"
+      REKEY_AWS_REGIONS: "${REKEY_AWS_REGIONS:-}"
       NO_PROXY: "127.0.0.1,localhost"
     volumes:
       - { type: bind, source: "${REKEY_UNLOCK:-/dev/null}${REKEY_UNLOCK:+/aws}", target: /run/unlock.key, read_only: true, bind: { create_host_path: false } }

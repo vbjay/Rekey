@@ -168,7 +168,7 @@ public static class VaultChecks
         List<(string, string?)> steps = [];
         if (s.State == VaultSignIn.NotRunning) steps.Add(("Start the container. In a terminal in Rekey's source folder:", $"scripts/docker-up.sh{(demo ? " --demo" : "")} --{cloud}"));
         steps.Add((steps.Count == 0 ? "In a terminal in Rekey's source folder, run:" : "Then sign in:", $"{compose} sign-in"));
-        if (cloud == VaultServices.Aws) steps.Add(("The first time it asks for the start URL of your organization's AWS access portal and its region. Whoever manages your AWS accounts knows them. Take the defaults for the rest.", null));
+        if (cloud == VaultServices.Aws) steps.Add(("It uses REKEY_AWS_START_URL and REKEY_AWS_SSO_REGION from .env, or asks the first time: the start URL of your organization's AWS access portal, and its region. Whoever manages your AWS accounts knows them. Take the defaults for the rest.", null));
         steps.Add(("It shows an address and a code. Open the address in your own browser, enter the code, and approve. Rekey never sees your password.", null));
         steps.Add((cloud == VaultServices.Azure ? "Use an account that may only list: the role 'Key Vault Reader'." : "Use an account that may only list: ListSecrets, ListSecretVersionIds and DescribeParameters.", null));
         steps.Add(("This panel notices it by itself within half a minute.", null));
