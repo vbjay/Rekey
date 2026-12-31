@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="@@POLICY@@">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What runs in Docker</title>
+<style>@@STYLE@@</style>
+</head>
+<body>
+<header>
+  <h1>What runs in Docker</h1>
+  <p id="made"></p>
+  <div id="kinds" role="group" aria-label="What to show"></div>
+  <button id="fit" type="button">Show everything</button>
+</header>
+<main>
+  <div id="map" role="img" aria-label="The map. The panel beside it has the same in words."></div>
+  <aside id="panel" aria-live="polite"></aside>
+</main>
+<script type="application/json" id="data">@@DATA@@</script>
+<script>@@LIBRARY@@</script>
+<script>@@PAGE@@</script>
+</body>
+</html>

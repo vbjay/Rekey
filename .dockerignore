@@ -16,6 +16,7 @@ gatherers/
 **/.env
 **/desktop.json
 demo-diagram.md
+docker-map.html
 known-good*.sh
 known-good*.ps1
 new-gatherers/

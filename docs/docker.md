@@ -306,6 +306,21 @@ python3 scripts/docker-mermaid.py --no-images             # without the images; 
 python3 scripts/docker-mermaid.py > now.md                # in a file, for a Markdown preview
 ```
 
+**A page to click through** has the same, for when the drawing gets too full:
+
+```sh
+python3 scripts/docker-mermaid.py --html                  # writes docker-map.html in the source folder; open it in a browser
+```
+
+* Click a container to see only what belongs to it: networks and addresses, who it calls, the keys it can open, volumes, image and limits. The panel beside the map says it in words. Clicking a key shows which containers can open it, and a network who is in it.
+* **What can this one reach?** follows a container's networks: which others it can connect to, which only through another one that somebody took over first, and whether there is a way to the internet. It shows where a connection is possible, not that it gets an answer: Rekey's own services ask for a key or token. Shared volumes and this computer itself aren't followed.
+* The boxes at the top hide images, volumes, keys, ports, or what ran once. The names on the map leave out the name of the project.
+* `--output <file>` writes it elsewhere. The options above work too, except `--direction` and `--plain`.
+* **Keep the file private.** It is a map of your system: names, private addresses, ports, versions, limits, and which container holds which key. It has only the names of keys, and no environment variables. Git ignores `docker-map.html`, but not a file you name yourself. To show somebody an example, make one of the [demo](#try-it-with-made-up-credentials).
+* It is one file that works offline. The browser lets it connect to nothing, and run nothing but its own script and [Cytoscape.js](https://js.cytoscape.org), which is in the source (`scripts/diagram`). The script makes no page when that file was changed. It isn't part of the web viewer, and no container gets access to Docker for it.
+
+About the Mermaid drawing:
+
 * The legend shows what each kind of box and line means. The rest of this list says more.
 * Each network is a box in its own color with the containers in it, so containers in the same box can reach each other. Beside each container is a network socket with its address in that network. Its title has the type (`bridge`) and the address range. `internal` means that it has no way out, and `no NAT` that its containers can't get out by themselves but can have a port on this computer.
 * At the top are the volumes, below them the ports of "This computer" that lead into the containers, also drawn as network sockets, with who uses them. In WSL they work from Windows too, as `localhost`. "On all addresses of WSL" is for gatherers on other computers, which also need Windows to [pass the port on](#letting-other-servers-send-bundles).
@@ -913,7 +928,7 @@ never new keys or passwords for your data.
 
 ### What's inside the images (SBOM)
 
-An SBOM lists every package in an image with its version. When a vulnerability becomes known, search these files to see whether you have it. `docker-up.sh`, `desktop-wsl.sh` and `demo.sh` write one for each image they use to the `sbom` folder in the source folder, as CycloneDX JSON: Rekey's own images, and Seq, PostgreSQL and the .NET images. An image gets a new one only when it has changed. For all images on this computer at once:
+An SBOM lists every package in an image with its version. When a vulnerability becomes known, search these files to see whether you have it. `docker-up.sh`, `desktop-wsl.sh` and `demo.sh` write one for each image they use to the `sbom` folder in the source folder, as CycloneDX JSON: Rekey's own images, and Seq, PostgreSQL and the .NET images. `docker-map.cdx.json` is for the library in the [interactive diagram](#draw-what-runs-now). An image gets a new one only when it has changed. For all images on this computer at once:
 
 ```sh
 scripts/sbom.sh

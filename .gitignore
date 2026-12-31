@@ -25,6 +25,7 @@ gatherers/
 /sbom/
 /credential-report*.md
 /demo-diagram.md
+/docker-map.html
 
 # Windows ignores case, so the folder names above also match these source folders.
 !/src/**/Bundles/

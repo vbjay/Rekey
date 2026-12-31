@@ -5,3 +5,5 @@ docker-compose.yml text eol=lf
 docker/firewall/squid.conf text eol=lf
 docker/firewall/*.yaml text eol=lf
 *.py text eol=lf
+# The script that puts these in a page checks them byte by byte.
+scripts/diagram/* text eol=lf

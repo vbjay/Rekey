@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """Draws the containers that run now as a Mermaid diagram: their images, ports, networks with addresses, volumes and encrypted disks.
+With --html it writes an interactive page of them instead.
 
 It only reads from Docker and the list of mounted disks. Docker doesn't know the size of a volume on an encrypted disk: for those it starts a
 container for a moment, which can't write to them and has no network (--no-sizes skips it). It leaves environment variables and other settings out, because those can hold secrets. The one it looks at is the address of a proxy, and only to find the container with that name.
 """
 import argparse
+import base64
 import glob
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+import time
 from urllib.parse import urlsplit
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -330,6 +334,33 @@ def access(parts):
     return "<br/>".join(lines)
 
 
+def measured(volumes_drawn, sizes, others, containers):
+    """The sizes of volumes, and of each image its size and names."""
+    in_use = json.loads(docker("system", "df", "-v", "--format", "{{json .}}")) if sizes or others else {}
+    volume_sizes = {v["Name"]: human(v["Size"]) for v in in_use.get("Volumes") or []} if sizes else {}
+    images = {}
+    for i in in_use.get("Images") or []:
+        name = None if "<none>" in (i["Repository"], i["Tag"]) else f"{i['Repository']}:{i['Tag']}"
+        images.setdefault(i["ID"], (human(i["Size"]), []))[1].extend([name] if name else [])
+    unknown = sorted({source[1] for d in volumes_drawn for source in d if not volume_sizes.get(source[1])}) if sizes else []
+    if unknown:
+        volume_sizes.update(measure(containers, unknown))
+    return volume_sizes, images
+
+
+def is_old(picture, asked, images):
+    """Whether a newer image has the name of this one now."""
+    full = asked if ":" in asked.rsplit("/", 1)[-1] or "@" in asked else asked + ":latest"
+    return picture in images and "@" not in full and full not in images[picture][1]
+
+
+def not_used(images, used, sizes):
+    """The images that no running container uses, as lines of text."""
+    unused = [(names, size) for picture, (size, names) in images.items() if picture not in used]
+    lines = sorted(f"{name}{', ' + size if sizes and size else ''}" for names, size in unused for name in names)
+    return lines + [f"{sum(not names for names, _ in unused)} without a name, such as older builds"] * any(not names for names, _ in unused)
+
+
 def handed_over(kept):
     """(who writes, who reads, name) of volumes in memory: how containers without a common network pass something on."""
     can = {(i, source, write) for i, k in enumerate(kept) for source, parts in k.items() if source[0] == "In memory" for _, write in parts}
@@ -361,6 +392,12 @@ def about(network):
     no_nat = (network.get("Options") or {}).get("com.docker.network.bridge.enable_ip_masquerade") == "false"
     isolated = (network.get("Options") or {}).get("com.docker.network.bridge.gateway_mode_ipv4") == "isolated"
     return ", ".join([network["Driver"], *ranges, *(["internal, isolated"] if isolated else ["internal"] if network["Internal"] else ["no NAT"] if no_nat else [])])
+
+
+def goes_out(network):
+    """Whether its containers can connect to addresses outside by themselves."""
+    options = network.get("Options") or {}
+    return not network["Internal"] and options.get("com.docker.network.bridge.gateway_mode_ipv4") != "isolated" and options.get("com.docker.network.bridge.enable_ip_masquerade") != "false"
 
 
 def in_wsl():
@@ -458,17 +495,9 @@ def draw(containers, volumes=True, direction="TD", rekey=(), finished=(), with_i
         return min(joined[i], key=lambda net: ((i, net) in serves, -sum(c[1:3] == (net, i) for c in calls), not ports[i][1] or ports[i][0] != net, len(nets[net]), net))
 
     main = [main_net(i) for i in range(len(containers))]
-    in_use = json.loads(docker("system", "df", "-v", "--format", "{{json .}}")) if sizes or others else {}
-    volume_sizes = {v["Name"]: human(v["Size"]) for v in in_use.get("Volumes") or []} if sizes else {}
-    images = {}
-    for i in in_use.get("Images") or []:
-        name = None if "<none>" in (i["Repository"], i["Tag"]) else f"{i['Repository']}:{i['Tag']}"
-        images.setdefault(i["ID"], (human(i["Size"]), []))[1].extend([name] if name else [])
     drawn = [{source: to for source, to in k.items() if source[0] == "Volume"} for k in kept]  # the rest is text in the container, or the lines hide the picture
     links, nodes, disks, pictures = [], {}, {}, {}
-    unknown = sorted({source[1] for d in drawn for source in d if not volume_sizes.get(source[1])}) if sizes else []
-    if unknown:
-        volume_sizes.update(measure(containers, unknown))
+    volume_sizes, images = measured(drawn, sizes, others, containers)
     ways_out = {net for _, net, _ in out_through} | {main[j] for _, _, j in out_through}
     uses = {disk: disk_use(device) for device, disk in encrypted_disks().items()} if sizes else {}
     for n, (net, members) in enumerate(nets.items()):
@@ -508,11 +537,9 @@ def draw(containers, volumes=True, direction="TD", rekey=(), finished=(), with_i
     if pictures:
         out.append('  subgraph images ["Images they run, and what those are built on"]')
         for picture, node in list(pictures.items()):
-            size, names = images.get(picture, (None, []))
+            size = images.get(picture, (None, []))[0]
             asked = next(c["Config"]["Image"] for c in [*containers, *finished] if c["Image"] == picture)
-            full = asked if ":" in asked.rsplit("/", 1)[-1] or "@" in asked else asked + ":latest"
-            old = picture in images and "@" not in full and full not in names  # a newer one has the name now
-            out.append(f'    {node}@{{ shape: st-rect, label: "<b>{esc(asked)}</b>{"<br/>older build, still in use" if old else ""}{"<br/>" + size if sizes and size else ""}" }}\n    class {node} image')
+            out.append(f'    {node}@{{ shape: st-rect, label: "<b>{esc(asked)}</b>{"<br/>older build, still in use" if is_old(picture, asked, images) else ""}{"<br/>" + size if sizes and size else ""}" }}\n    class {node} image')
         for picture, name in bases.items():
             size = images.get(picture, (None, []))[0]
             pictures[picture] = f"i{len(pictures)}"
@@ -520,9 +547,7 @@ def draw(containers, volumes=True, direction="TD", rekey=(), finished=(), with_i
         out += ["  end"]
         links += [(IMAGES, THICK, f'  {pictures[j]} ==>{f'|"plus {human(more)}"|' if sizes else ""} {pictures[i]}') for i, j, more in layered]
     if others:
-        unused = [(names, size) for picture, (size, names) in images.items() if picture not in {c["Image"] for c in [*containers, *finished]} | bases.keys()]
-        lines = sorted(f"{esc(name)}{', ' + size if sizes and size else ''}" for names, size in unused for name in names)
-        lines += [f"{sum(not names for names, _ in unused)} without a name, such as older builds"] * any(not names for names, _ in unused)
+        lines = [*map(esc, not_used(images, {c["Image"] for c in [*containers, *finished]} | bases.keys(), sizes))]
         if lines:
             out.append(f'  unused["<b>Images that no running container uses</b><br/>{"<br/>".join(lines)}"]:::image')
     for d, (disk, inside) in enumerate(disks.items()):
@@ -622,6 +647,169 @@ def draw(containers, volumes=True, direction="TD", rekey=(), finished=(), with_i
     return out + [f"  linkStyle {','.join(those)} {style}" for style, those in alike.items()]
 
 
+def limits_of(c):
+    """What Docker holds a container to, in words."""
+    h, user = c["HostConfig"], c["Config"].get("User")
+    caps = [*map(str.upper, h.get("CapAdd") or [])]
+    dropped = "ALL" in map(str.upper, h.get("CapDrop") or [])
+    return [line for line in (
+        f"memory: {human(h['Memory'])}" if h.get("Memory") else "memory: no limit",
+        f"processors: {h['NanoCpus'] / 1e9:g}" if h.get("NanoCpus") else "processors: no limit",
+        f"processes: {h['PidsLimit']}" if (h.get("PidsLimit") or 0) > 0 else "processes: no limit",
+        "user: " + (user or "root, unless its image says otherwise"),
+        "PRIVILEGED: it can do all that root on this computer can" if h.get("Privileged") else
+        "Linux capabilities: " + (", ".join(caps) or "none") if dropped else "Linux capabilities: Docker's defaults" + "".join(", " + cap for cap in caps),
+        "its own files can't be changed" if h.get("ReadonlyRootfs") else "its own files can be changed",
+        "can't get more rights than it started with" if any(o.startswith("no-new-privileges") and not o.endswith("false") for o in h.get("SecurityOpt") or []) else "programs in it can get more rights (no-new-privileges is off)",
+    )]
+
+
+def collect(containers, volumes, rekey, finished, with_images, sizes, others):
+    """The same as draw(), as things and the links between them. Only what is picked here gets into the page: never what 'docker inspect' says as a whole."""
+    nodes, links, every = [], [], [*containers, *finished]
+    for c in every:
+        (c["NetworkSettings"].get("Networks") or {}).pop("none", None)
+    ids = [f"c{i}" for i in range(len(every))]
+    joined = [c["NetworkSettings"].get("Networks") or {} for c in every]
+    kept = [kept_by(c) for c in every]
+    drawn = [{source: to for source, to in k.items() if volumes and source[0] == "Volume"} for k in kept]
+    names = sorted({net for has in joined[:len(containers)] for net in has})
+    networks = {n["Name"]: n for n in json.loads(docker("network", "inspect", *names))} if names else {}
+    volume_sizes, images = measured(drawn, sizes, others, every)
+    net_id = {net: f"n{n}" for n, net in enumerate(names)}
+    color = {net: COLORS[n % len(COLORS)] for n, net in enumerate(names)}
+
+    def link(kind, source, target, text="", net=None, **more):
+        links.append({"kind": kind, "source": source, "target": target, "text": text, **({"net": net_id[net], "color": color[net]} if net else {}), **more})
+
+    def words(parts):
+        return re.sub("#(\\w+);", lambda m: {"quot": '"', "lt": "<", "gt": ">", "amp": "&", "35": "#"}[m[1]], access(parts).replace("<br/>", ", "))
+
+    out_through = proxies_of(containers)
+    for i, c in enumerate(every):
+        ours, service, runs = label(c, "project") in rekey, label(c, "service"), i < len(containers)
+        mode, state = c["HostConfig"].get("NetworkMode") or "", c["State"]
+        nodes.append({
+            "id": ids[i], "kind": "container" if runs else "once", "name": name_of(c), "role": ROLES.get(service, "") if ours else "",
+            "state": state["Status"] + (f", {state['Health']['Status']}" if state.get("Health") else "") if runs else f"ran once, exit code {state['ExitCode']}", "code": state.get("ExitCode") or 0,
+            "without": "" if joined[i] else "It has no network." if mode == "none" else "It shares the network of another container." if mode.startswith("container:") else "None.",
+            "maker": ours and service == "setup", "handed": bool(handed(c)), "proxies": sorted({ids[j] for a, _, j in out_through if a == i}),
+            "folders": sorted(f"{kind}: {name} ({words(to)})" for (kind, name, _), to in kept[i].items() if kind == "From this computer"), "limits": limits_of(c)})
+        for net, has in joined[i].items() if runs else ():
+            link("member", ids[i], net_id[net], has.get("IPAddress") or has.get("GlobalIPv6Address") or "", net)
+        for (_, name, disk), to in drawn[i].items():
+            if not any(n["name"] == name and n["kind"] == "volume" for n in nodes):
+                nodes.append({"id": f"v{len(nodes)}", "kind": "volume", "name": name, "size": volume_sizes.get(name) or "", "disk": disk or ""})
+            link("keeps", next(n["id"] for n in nodes if n["kind"] == "volume" and n["name"] == name), ids[i], words(to), writes=any(w for _, w in to))
+
+    for net in names:
+        n = networks[net]
+        nodes.append({"id": net_id[net], "kind": "network", "name": net, "about": about(n), "color": color[net], "out": goes_out(n), "talk": (n.get("Options") or {}).get("com.docker.network.bridge.enable_icc") != "false"})
+
+    for i, net, j, what in calls_of(containers, rekey):
+        if (i, net, j) not in out_through:
+            link("calls", ids[i], ids[j], what, net)
+    for i, net, j in out_through:
+        link("calls", ids[i], ids[j], "goes out through it", net)
+    for k, c in enumerate(finished, len(containers)):
+        for i, other in enumerate(containers):
+            net = next((net for net in joined[i] if net in joined[k]), None)
+            if net and label(c, "project") in rekey and label(other, "project") == label(c, "project") and (did := CALLS.get(label(c, "service"), {}).get(label(other, "service"))):
+                link("calls", ids[k], ids[i], did, net)
+    for i, j, (_, name, _) in handed_over(kept):
+        opens = name.endswith(tuple(OPENED))
+        link("opens" if opens else "passes", ids[i], ids[j], "opens its keys" if opens else name)
+
+    has_keys = [keys_of(c) if label(c, "project") in rekey else [] for c in every]
+    for k, (name, purpose, _) in enumerate(KEYS):
+        if any(name in has for has in has_keys):
+            nodes.append({"id": f"k{k}", "kind": "key", "name": name, "purpose": purpose})
+            for i, has in enumerate(has_keys):
+                if name in has:
+                    link("makes" if nodes[[n["id"] for n in nodes].index(ids[i])]["maker"] else "can", ids[i], f"k{k}")
+
+    doors = 0
+    for i, c in enumerate(containers):
+        net, opened = ports_of(c, networks)
+        for address, who, port in opened:
+            user = PORT_USERS.get(label(c, "service"), "") if label(c, "project") in rekey else ""
+            nodes.append({"id": f"p{doors}", "kind": "port", "name": address, "who": who, "user": user})
+            link("leads", f"p{doors}", ids[i], f"opens {port}", net)
+            doors += 1
+
+    through = {j for _, _, j in out_through}
+    exits = {i: net for i in range(len(containers)) for net in joined[i] if goes_out(networks[net])}
+    if exits:
+        nodes.append({"id": "internet", "kind": "internet", "name": "Internet"})
+        for i, net in exits.items():
+            link("exits", ids[i], "internet", "only allowed addresses" if i in through and label(containers[i], "project") in rekey else "", net)
+
+    unused = []
+    if with_images:
+        asked = {c["Image"]: c["Config"]["Image"] for c in reversed(every)}
+        layered, bases = built_on(list(asked))
+        picture_id = {picture: f"i{n}" for n, picture in enumerate([*asked, *bases])}
+        for picture, name in [*asked.items(), *bases.items()]:
+            nodes.append({"id": picture_id[picture], "kind": "image" if picture in asked else "base", "name": name or "(no name)", "size": images.get(picture, ("",))[0] or "" if sizes else "", "old": picture in asked and is_old(picture, name, images)})
+        for i, c in enumerate(every):
+            link("runs", picture_id[c["Image"]], ids[i])
+        for i, j, more in layered:
+            link("built", picture_id[j], picture_id[i], f"adds {human(more)}" if sizes else "")
+        if others:
+            unused = not_used(images, asked.keys() | bases.keys(), sizes)
+
+    uses = {disk: disk_use(device) for device, disk in encrypted_disks().items()} if sizes else {}
+    disks = {disk: f"d{n}" for n, disk in enumerate(sorted({n["disk"] for n in nodes if n.get("disk")}))}
+    for n in nodes:
+        if n.get("disk"):
+            n["disk"] = disks[n["disk"]]
+    nodes += [{"id": at, "kind": "disk", "name": disk, "use": uses.get(disk) or ""} for disk, at in disks.items()]
+    return {"nodes": nodes, "links": links, "unused": unused}
+
+
+# The library in the interactive page: Cytoscape.js 3.35.1 (https://js.cytoscape.org), unchanged from its npm package. Only this very file gets into a page.
+# For another version, also change scripts/diagram/cytoscape.cdx.json.
+CYTOSCAPE = "01f8eb13651e2ab576d59b3757006707a916e460828707de37a34b40b7a0ff06"
+
+
+def page(data):
+    """One file with everything in it. Its policy lets the browser run only these two scripts, and connect to nothing."""
+    parts = {}
+    for name, file in (("PAGE", "page.js"), ("STYLE", "page.css"), ("LIBRARY", "cytoscape.min.js"), ("html", "page.html")):
+        try:
+            with open(os.path.join(REPO, "scripts", "diagram", file), "rb") as f:
+                raw = f.read()
+        except OSError as e:
+            sys.exit(f"error: {e}")
+        if name == "LIBRARY" and hashlib.sha256(raw).hexdigest() != CYTOSCAPE:
+            sys.exit(f"error: scripts/diagram/{file} isn't the file that this script knows, so no page was made. Get it back with: git checkout -- scripts/diagram/{file}")
+        parts[name] = raw.decode("utf-8").replace("\r\n", "\n")
+    if any(re.search(r"</(script|style)|<!--", parts[name], re.I) for name in ("PAGE", "STYLE", "LIBRARY")):
+        sys.exit("error: a file in scripts/diagram has text that would end its place in the page.")
+
+    def allow(*names):
+        return " ".join(f"'sha256-{base64.b64encode(hashlib.sha256(parts[name].encode()).digest()).decode()}'" for name in names)
+
+    # Names come from Docker, so anyone who can start a container chooses them. Without these characters none can end the data.
+    parts["DATA"] = json.dumps(data).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    # The second style is the one that Cytoscape adds itself.
+    parts["POLICY"] = f"default-src 'none'; script-src {allow('LIBRARY', 'PAGE')}; style-src {allow('STYLE')} 'sha256-pgvDUBa4IjFA2yuSJ2cqcyxmNYJMborsd0ORcRv9vw8='; base-uri 'none'; form-action 'none'"
+    return re.sub("@@([A-Z]+)@@", lambda m: parts[m[1]], parts["html"])
+
+
+def write_private(path, text):
+    """Only for this user, where the disk knows users. Never through a link that somebody put there."""
+    new = f"{path}.new"
+    try:
+        if os.path.lexists(new):
+            os.remove(new)
+        with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        os.replace(new, path)
+    except OSError as e:
+        sys.exit(f"error: {e}")
+
+
 def main():
     p = argparse.ArgumentParser(description="Draws the containers that run now as a Mermaid diagram. Without options: those of this Rekey deployment.")
     p.add_argument("containers", nargs="*", metavar="container", help="only these, by the name of the container or of its service, such as api")
@@ -632,8 +820,14 @@ def main():
     p.add_argument("--no-volumes", action="store_true", help="without the volumes")
     p.add_argument("--no-images", action="store_true", help="without the images; their names are then in the containers")
     p.add_argument("--no-sizes", action="store_true", help="without the sizes of volumes and images")
+    p.add_argument("--html", action="store_true", help="an interactive page instead, in the file docker-map.html: click a container to see what belongs to it and what it can reach. It works offline")
+    p.add_argument("--output", metavar="file", help="another file for that page")
     p.add_argument("--plain", action="store_true", help="without the ```mermaid lines around it, for programs that take only Mermaid text")
     args = p.parse_args()
+    if args.output and not args.html:
+        p.error("--output is for --html. For Mermaid, add: > file.md")
+    if args.html and (args.plain or args.direction != "TD"):
+        p.error("--plain and --direction are for Mermaid")
 
     ids = docker("ps", "-q", *([] if args.all else ["--filter", "label=com.docker.compose.project=" + args.project])).split()
     containers = json.loads(docker("inspect", *ids)) if ids else []
@@ -642,8 +836,16 @@ def main():
     if not args.all and not args.containers:
         ids = docker("ps", "-aq", "--filter", "label=com.docker.compose.project=" + args.project, "--filter", "status=exited").split()
         finished = sorted(json.loads(docker("inspect", *ids)) if ids else [], key=lambda c: (c["Created"], name_of(c)))
+    others = args.all and not args.no_images and not args.containers
+    if args.html:
+        file = args.output or os.path.join(REPO, "docker-map.html")
+        data = collect(pick(containers, args), not args.no_volumes, rekey, finished, not args.no_images, not args.no_sizes, others)
+        what = "everything in Docker" if args.all else args.project
+        write_private(file, page({**data, "prefix": "" if args.all else args.project, "made": f"{what}, {time.strftime('%Y-%m-%d %H:%M')}"}))
+        print(f"Open {file} in a browser. It is a map of this system, so keep it private.")
+        return
     lines = draw(pick(containers, args), not args.no_volumes, args.direction, rekey, finished,
-                 not args.no_images, not args.no_sizes, args.all and not args.no_images and not args.containers)
+                 not args.no_images, not args.no_sizes, others)
     sys.stdout.reconfigure(encoding="utf-8")  # for the globe, whatever the language settings
     text = "\n".join(lines)
     if len(text) > 50_000:  # more than Mermaid takes: without the pictures of sockets

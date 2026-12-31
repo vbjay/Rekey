@@ -1,0 +1,19 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": { "component": { "type": "file", "bom-ref": "docker-map.html", "name": "docker-map.html" } },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/cytoscape@3.35.1",
+      "name": "cytoscape",
+      "version": "3.35.1",
+      "hashes": [{ "alg": "SHA-256", "content": "01f8eb13651e2ab576d59b3757006707a916e460828707de37a34b40b7a0ff06" }],
+      "licenses": [{ "license": { "id": "MIT" } }],
+      "purl": "pkg:npm/cytoscape@3.35.1"
+    }
+  ],
+  "dependencies": [{ "ref": "docker-map.html", "dependsOn": ["pkg:npm/cytoscape@3.35.1"] }]
+}
