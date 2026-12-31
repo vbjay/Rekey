@@ -58,15 +58,14 @@ internal sealed record DemoCloud(string? Vault, string? Region, IReadOnlyList<st
     /// Settings that go by the names of the secrets in the person's own vaults: Demo3:ID for Demo3--ID in Key Vault. They are what a person links to the vault. Empty for made-up vaults:
     /// there is no list to link from. Each is a connection string, because that is found under any name. The passwords are made up, and have nothing to do with what is in the vault.
     /// </summary>
-    public IReadOnlyList<string> Settings =>
-    [
-        .. (Vault is null ? [] : AzureSecrets.Count > 0 ? AzureSecrets : [SigningKey, MailPassword]).Select(n => n.Replace("--", ":")),
-        .. (Region is null ? [] : AwsSecrets.Count > 0 ? AwsSecrets : [OrdersDb, StripeKey]).Select(n => n.Trim('/').Replace('/', ':')),
-    ];
+    public IReadOnlyList<string> AzureSettings => [.. (Vault is null ? [] : AzureSecrets.Count > 0 ? AzureSecrets : [SigningKey, MailPassword]).Select(n => n.Replace("--", ":")).Distinct(StringComparer.OrdinalIgnoreCase)];
 
-    /// <summary>The file with the <see cref="Settings"/>.</summary>
-    public string SettingsFile => "{\n" + string.Join(",\n", Settings.Distinct(StringComparer.OrdinalIgnoreCase).Select((n, i) =>
-        $"  \"{n}\": \"Server=sql0{i + 3}.example.test;Database=Vault{i + 1};User Id=vault_app{i + 1};Password=Demo-Vault-{i + 1}7!;\"")) + "\n}";
+    /// <summary>The same for AWS: Demo3:ID for /Demo3/ID. In a file of their own, as both clouds can have a secret of the same name.</summary>
+    public IReadOnlyList<string> AwsSettings => [.. (Region is null ? [] : AwsSecrets.Count > 0 ? AwsSecrets : [OrdersDb, StripeKey]).Select(n => n.Trim('/').Replace('/', ':')).Distinct(StringComparer.OrdinalIgnoreCase)];
+
+    /// <summary>A file with such settings. The login says for which cloud each is, where the names are the same.</summary>
+    internal static string SettingsFile(string cloud, IReadOnlyList<string> settings) => "{\n" + string.Join(",\n", settings.Select((n, i) =>
+        $"  \"{n}\": \"Server={cloud}-sql{i + 1}.example.test;Database=Vault{i + 1};User Id={cloud}_app{i + 1};Password=Demo-Vault-{cloud}-{i + 1}7!;\"")) + "\n}";
 
     /// <summary>The ones that exist, which the demo's files name.</summary>
     public string Existing => string.Join('\n', new[] { AzureSecrets.Count > 0 ? $"  Azure, in {Vault}: {string.Join(", ", AzureSecrets)}" : null, AwsSecrets.Count > 0 ? $"  AWS, in {Region}: {string.Join(", ", AwsSecrets)}" : null }.OfType<string>());

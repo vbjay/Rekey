@@ -793,7 +793,7 @@ These are only names; a value never belongs in `.env`. Use secrets that nothing 
 4. Give them new values in the cloud. For its own names the demo shows the commands.
 5. Press **Check all again**. Each becomes `rotated`, with the version it had and the one it has.
 
-**To try the link**, use `cloud/appsettings.json`, which the demo writes when it uses your vaults. Its settings go by the names of the secrets, such as `Test:One` for `Test--One`, with a made-up password in each. The demo doesn't rotate these. Press **Get list** on the panel, and **Link** beside the name. After you change the secret in the vault, **Check again** says so, and you set the status yourself: the file still has its old value.
+**To try the link**, use `cloud/azure/appsettings.json` and `cloud/aws/appsettings.json`, which the demo writes when it uses your vaults. Their settings go by the names of the secrets, such as `Test:One` for `Test--One` in Azure or `/Test/One` in AWS, with a made-up password in each. When both clouds have the same name, the login tells them apart: `azure_app1` or `aws_app1`. The demo doesn't rotate these. Press **Get list** on the panel, and **Link** beside the name. After you change the secret in the vault, **Check again** says so, and you set the status yourself: the file still has its old value.
 
 Afterwards, delete the ones you made in the cloud yourself. In AWS each one in Secrets Manager costs a little every month.
 
