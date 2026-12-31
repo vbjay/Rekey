@@ -16,7 +16,6 @@ namespace Rekey.Tool;
 /// </summary>
 internal static class WebUiHost
 {
-    private const string CookieName = "rekey_viewer";
 
     public static string NewToken() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(24)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
@@ -44,7 +43,9 @@ internal static class WebUiHost
         builder.Services.AddSingleton(new DetailLinks(newWindow));
         // Keys only protect live viewer sessions in this process: keep them in memory (nothing written, works on a read-only container).
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
-        var formCookie = $"rekey_form_{port}"; // browsers share cookies between the ports of a computer
+        // Browsers share cookies between the ports of a computer, and there can be two systems on it. Inside Docker both have the same port, so this takes the one that the browser sees.
+        var seen = Environment.GetEnvironmentVariable("REKEY_GUI_PUBLISHED_PORT") is { Length: > 0 } published ? published : $"{port}";
+        var (formCookie, viewerCookie) = ($"rekey_form_{seen}", $"rekey_viewer_{seen}");
         builder.Services.AddAntiforgery(o => o.Cookie.Name = formCookie);
         builder.Services.AddRazorComponents().AddInteractiveServerComponents();
         // ASP.NET still starts the usual key store, which nothing uses: it would write a key to the home folder and warn about it.
@@ -73,7 +74,7 @@ internal static class WebUiHost
 
             if (ctx.Request.Path == "/" && ctx.Request.Query.TryGetValue("link", out var presented))
             {
-                var known = links.Sessions.Find(ctx.Request.Cookies[CookieName]);
+                var known = links.Sessions.Find(ctx.Request.Cookies[viewerCookie]);
                 if (!links.Use(presented.ToString()) && known is null) // this browser may be in already, and opened its link again
                 {
                     audit?.Audit("Refuse").ForContext("Outcome", "Refused").Warning("web viewer refused a wrong or old link from {Remote}", ctx.Connection.RemoteIpAddress?.ToString());
@@ -85,7 +86,7 @@ internal static class WebUiHost
                 {
                     var (token, opened) = links.Sessions.Open();
                     opened.Ended.Register(() => audit?.Audit("CloseViewer").Information("web viewer session ended: it wasn't used for a while"));
-                    ctx.Response.Cookies.Append(CookieName, token, new CookieOptions
+                    ctx.Response.Cookies.Append(viewerCookie, token, new CookieOptions
                     {
                         HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = secure, Path = "/", IsEssential = true,
                     });
@@ -94,7 +95,7 @@ internal static class WebUiHost
                 ctx.Response.Redirect("/"); // drops the id from the address bar and history
                 return;
             }
-            if (links.Sessions.Find(ctx.Request.Cookies[CookieName]) is not { } session) { await Deny(ctx); return; }
+            if (links.Sessions.Find(ctx.Request.Cookies[viewerCookie]) is not { } session) { await Deny(ctx); return; }
             ctx.Response.Headers.CacheControl = "no-store";
             // A page that is opened, and app.js when someone clicks or types. What Blazor sends by itself doesn't count.
             var alive = ctx.Request.Path == "/alive" && HttpMethods.IsPost(ctx.Request.Method);

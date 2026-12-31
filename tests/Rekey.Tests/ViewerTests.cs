@@ -266,7 +266,7 @@ public class WebViewerTests
         {
             var http = new HttpClient(new Cookies(app.GetTestServer().CreateHandler())) { BaseAddress = new Uri("http://127.0.0.1:1") };
             var login = await http.GetAsync(links.New("/"));
-            return (http, login.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("rekey_viewer=", StringComparison.Ordinal)).Split('=', 2)[1].Split(';')[0]);
+            return (http, login.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("rekey_viewer_", StringComparison.Ordinal)).Split('=', 2)[1].Split(';')[0]);
         }
         var ((left, leftToken), (used, usedToken)) = (await Open(), await Open());
         Assert.NotEqual(leftToken, usedToken);
@@ -352,7 +352,7 @@ public class WebViewerTests
 
             var login = await http.GetAsync(link);
             Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
-            var cookie = Assert.Single(login.Headers.GetValues("Set-Cookie"), c => c.StartsWith("rekey_viewer=", StringComparison.Ordinal));
+            var cookie = Assert.Single(login.Headers.GetValues("Set-Cookie"), c => c.StartsWith("rekey_viewer_", StringComparison.Ordinal));
             Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("samesite=strict", cookie, StringComparison.OrdinalIgnoreCase);
             Assert.False(links.Use(link.Split("link=")[1])); // it was good for one browser
