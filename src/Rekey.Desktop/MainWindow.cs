@@ -453,10 +453,11 @@ public sealed class MainWindow : Window
 
         _grid.SelectionMode = DataGridSelectionMode.Extended;
         _grid.LoadingRowGroup += (_, e) => { e.RowGroupHeader.IsPropertyNameVisible = false; e.RowGroupHeader.IsItemCountVisible = true; };
-        AddColumns(_grid, ("ID", "Credential.Id"), ("Kind", "Credential.Kind"), ("Credential", "Credential.DisplayName"),
+        AddColumns(_grid, ("ID", "Credential.Id"), ("Kind", "Credential.Kind"),
             ("Masked", "Credential.Masked"), ("Hosts", "Credential.Hosts"), ("Seen", "Credential.Occurrences"));
         _grid.Columns.Insert(1, new DataGridTemplateColumn { Header = "Group", SortMemberPath = "Credential.GroupId", CellTemplate = new FuncDataTemplate<CredentialListRow>((_, _) => GroupBadgeCell()) });
         _grid.Columns.Insert(2, new DataGridTemplateColumn { Header = "Status", SortMemberPath = "Credential.Status", CellTemplate = new FuncDataTemplate<CredentialListRow>((_, _) => StatusCell()) });
+        _grid.Columns.Insert(4, new DataGridTemplateColumn { Header = "Credential", SortMemberPath = "Credential.DisplayName", CellTemplate = new FuncDataTemplate<CredentialListRow>((_, _) => NameCell()), Width = new DataGridLength(1, DataGridLengthUnitType.Star), MinWidth = 220 });
         _grid.SelectionChanged += async (_, _) =>
         {
             if (_reloading) return;
@@ -973,7 +974,12 @@ public sealed class MainWindow : Window
         };
         var body = new StackPanel { Spacing = 6, Children = { new TextBlock { Text = step.Title + (done ? " (done)" : ""), FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap }, new TextBlock { Text = step.Text, TextWrapping = TextWrapping.Wrap, Foreground = done ? Look.Muted : Look.Ink } } };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        foreach (var (target, button) in step.Buttons) buttons.Children.Add(Btn(button, () => OpenGuideAsync(target)));
+        foreach (var (target, button) in step.Buttons)
+        {
+            var open = Btn(button, () => OpenGuideAsync(target));
+            if (target is GuideTarget.Azure or GuideTarget.Aws) open.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { Look.Clouds(target == GuideTarget.Aws ? VaultServices.Aws : VaultServices.Azure), new TextBlock { Text = button } } };
+            buttons.Children.Add(open);
+        }
         if (buttons.Children.Count > 0) body.Children.Add(buttons);
         return new Border { BorderBrush = next ? Look.Link : Look.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 12), Background = Brushes.White, BoxShadow = Look.Shadow, Child = new DockPanel { Children = { Dock(badge, Avalonia.Controls.Dock.Left), body } } };
     }
@@ -1169,6 +1175,9 @@ public sealed class MainWindow : Window
             ToolTip.SetTip(pill, FindingsClient.WrapperText(reader));
             _summary.Children.Add(pill);
         }
+        var vaults = await _viewer.VaultsAsync();
+        var access = await _viewer.VaultAccessAsync();
+        _clouds = CloudMark.ByCredential(vaults, access);
         var hosts = await _viewer.HostsAsync();
         var selectedHost = _host.SelectedItem as string;
         var names = new[] { "Any host" }.Concat(hosts.Select(h => h.MachineName)).ToList();
@@ -1193,8 +1202,6 @@ public sealed class MainWindow : Window
         ShowWarnings(await _viewer.WarningsAsync());
         var allowed = await _viewer.AllowedHostsAsync();
         ShowAllowed(allowed);
-        var vaults = await _viewer.VaultsAsync();
-        var access = await _viewer.VaultAccessAsync();
         _azure.Show(vaults, access);
         _aws.Show(vaults, access);
         ShowGuide(await GettingStarted.LoadAsync(_viewer, s, hosts, allowed, access), GettingStarted.ShowFirst(s));
@@ -1295,11 +1302,12 @@ public sealed class MainWindow : Window
     });
 
     private IReadOnlyDictionary<long, string> _groupNames = new Dictionary<long, string>();
+    private IReadOnlyDictionary<long, string> _clouds = new Dictionary<long, string>();
 
     private void ShowRows(IReadOnlyList<CredentialView> credentials, CredentialGroupBy by, string? host)
     {
         var groups = CredentialGrouping.Group(credentials, by, host);
-        var rows = groups.SelectMany(g => g.Credentials.Select(c => new CredentialListRow(g.Label, c, c.GroupId is { } id ? _groupNames.GetValueOrDefault(id) : null))).ToList();
+        var rows = groups.SelectMany(g => g.Credentials.Select(c => new CredentialListRow(g.Label, c, c.GroupId is { } id ? _groupNames.GetValueOrDefault(id) : null, _clouds.GetValueOrDefault(c.Id)))).ToList();
         if (_grid.ItemsSource is not null && by == _rowsGroupedBy && rows.SequenceEqual(_rows)) return; // an auto refresh with no news keeps collapsed groups and scroll position
 
         var selected = _grid.SelectedItems.OfType<CredentialListRow>().Select(r => (r.Group, r.Credential.Id)).ToHashSet();
@@ -1386,7 +1394,7 @@ public sealed class MainWindow : Window
         var c = _current.Credential;
         var title = new SelectableTextBlock { Text = $"#{c.Id} {c.DisplayName}", FontSize = 16, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
         var copy = Btn("Copy as Markdown", CopyMarkdownAsync);
-        _detail.Children.Add(new DockPanel { Children = { Dock(Row(copy, Btn(_showMarkdown ? "Hide Markdown" : "Show Markdown", () => { ShowMarkdown(!_showMarkdown); return Task.CompletedTask; })), Avalonia.Controls.Dock.Top), title } });
+        _detail.Children.Add(new DockPanel { Children = { Dock(Row(copy, Btn(_showMarkdown ? "Hide Markdown" : "Show Markdown", () => { ShowMarkdown(!_showMarkdown); return Task.CompletedTask; })), Avalonia.Controls.Dock.Top), Dock(Look.Clouds(_clouds.GetValueOrDefault(c.Id), 20), Avalonia.Controls.Dock.Left), title } });
         if (_status2.Parent is Panel sp) sp.Children.Remove(_status2);
         if (_status2.Text is { Length: > 0 }) _detail.Children.Add(_status2);
 
@@ -1596,7 +1604,7 @@ public sealed class MainWindow : Window
                 var link = new Button { Content = new TextBlock { Text = $"#{m.Id} {m.DisplayName}   [{m.Status}]" }, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(2), Foreground = Look.Link };
                 var id = m.Id;
                 link.Click += async (_, _) => await SelectCredentialAsync(id);
-                list.Children.Add(Row(link, Btn("Remove from group", () => UnlinkAsync([id]))));
+                list.Children.Add(Row(Look.Clouds(_clouds.GetValueOrDefault(id)), link, Btn("Remove from group", () => UnlinkAsync([id]))));
             }
             foreach (var r in g.Reasons) list.Children.Add(Muted("why: " + r));
             _groupsPanel.Children.Add(Card($"Group {g.GroupId}  [{g.Statuses}]", GroupBar(g), list));
@@ -1813,6 +1821,18 @@ public sealed class MainWindow : Window
     };
 
     /// <summary>The Status column: a colored pill. Rows are recycled, so it follows its data context.</summary>
+    private static Decorator NameCell()
+    {
+        var cell = new Decorator { Margin = new Thickness(12, 0) };
+        cell.DataContextChanged += (_, _) =>
+        {
+            cell.Child = null;
+            if (cell.DataContext is not CredentialListRow row) return;
+            cell.Child = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { Look.Clouds(row.Clouds), new TextBlock { Text = row.Credential.DisplayName, VerticalAlignment = VerticalAlignment.Center } } };
+        };
+        return cell;
+    }
+
     private static Decorator StatusCell()
     {
         var cell = new Decorator { Margin = new Thickness(8, 0) };
@@ -1860,7 +1880,7 @@ public sealed class MainWindow : Window
 }
 
 /// <summary>One line in the credentials list. By host, a credential found on several hosts has a line under each.</summary>
-public sealed record CredentialListRow(string Group, CredentialView Credential, string? LinkName);
+public sealed record CredentialListRow(string Group, CredentialView Credential, string? LinkName, string? Clouds = null);
 
 /// <summary>A proposed link with its checkbox.</summary>
 public sealed class ProposalRow

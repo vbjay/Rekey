@@ -41,6 +41,42 @@ internal static class Look
         HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, Child = new TextBlock { Text = text, FontSize = 12, Foreground = fore },
     };
 
+    /// <summary>The icon of each cloud something has to do with; takes no room for none.</summary>
+    public static StackPanel Clouds(string? clouds, double size = 17)
+    {
+        var icons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        foreach (var m in Rekey.Store.CloudMark.Each(clouds))
+        {
+            var icon = new Viewbox
+            {
+                Width = size, Height = size, Margin = new Thickness(0, 0, 6, 0),
+                Child = new Canvas
+                {
+                    Width = Rekey.Store.CloudMark.Size, Height = Rekey.Store.CloudMark.Size,
+                    Children =
+                    {
+                        // The edge is for dark backgrounds, and behind the cloud.
+                        new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse(Rekey.Store.CloudMark.Outline), Stroke = Brushes.White, StrokeThickness = 1.6 },
+                        new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse(Rekey.Store.CloudMark.Outline), Fill = Brush.Parse(m.Color) },
+                        new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse(m.Sign), Fill = Brushes.White },
+                    },
+                },
+            };
+            ToolTip.SetTip(icon, m.Name);
+            Avalonia.Automation.AutomationProperties.SetName(icon, m.Name);
+            icons.Children.Add(icon);
+        }
+        icons.IsVisible = icons.Children.Count > 0;
+        return icons;
+    }
+
+    /// <summary>The panels of the clouds have an icon in their tab.</summary>
+    private static readonly Avalonia.Controls.Templates.FuncDataTemplate<Dock.Model.Core.IDockable> TabTitle = new((d, _) => new StackPanel
+    {
+        Orientation = Orientation.Horizontal,
+        Children = { Clouds(d?.Id switch { "Azure" => "azure", "AWS" => "aws", _ => null }), new TextBlock { [!TextBlock.TextProperty] = new Avalonia.Data.Binding("Title"), VerticalAlignment = VerticalAlignment.Center } },
+    });
+
     /// <summary>Replaces the Fluent theme's gray control colors.</summary>
     public static void Apply(IResourceDictionary r)
     {
@@ -78,6 +114,8 @@ internal static class Look
     /// <summary>View tabs as rounded buttons, the open one filled: the web viewer's ".tabs button".</summary>
     public static IEnumerable<Style> Tabs()
     {
+        yield return new Style(x => x.OfType<DocumentControl>()) { Setters = { new Setter(DocumentControl.HeaderTemplateProperty, TabTitle) } };
+        yield return new Style(x => x.OfType<ToolControl>()) { Setters = { new Setter(ToolControl.HeaderTemplateProperty, TabTitle) } };
         static Style Of(string? state, params SetterBase[] setters)
         {
             var s = new Style(x => state is null ? x.OfType<DocumentTabStripItem>() : x.OfType<DocumentTabStripItem>().Class(state));

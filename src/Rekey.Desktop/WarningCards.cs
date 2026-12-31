@@ -110,20 +110,22 @@ public sealed class WarningCards(Func<long, Task> openCredential, Func<string, T
     private Control[] LimitedScan(LimitedScanWarning w) => [Top(w.Host, "Limited rights", w.AtUtc, Amber), Text(w.Text), .. OpenHost(w.Host)];
 
     private Control[] CloudAccess(CloudAccessWarning w) =>
-        [Top(w.Title, "Access compromised", w.AtUtc, Red), .. new[] { w.Text, CloudAccessWarning.Next, w.NoneFoundText }.Where(t => t.Length > 0).Select(t => Text(t)), Open("Open " + w.Title, () => openVault(w.Cloud))];
+        [Top(w.Title, "Access compromised", w.AtUtc, Red, w.Cloud), .. new[] { w.Text, CloudAccessWarning.Next, w.NoneFoundText }.Where(t => t.Length > 0).Select(t => Text(t)), Open("Open " + w.Title, () => openVault(w.Cloud))];
 
-    private Control[] Vault(VaultWarning w) => [Top(w.Title, "In a vault", w.AtUtc, Amber), Text(w.Text), Text(w.Next), Open("Open " + w.Title, () => openVault(w.Cloud))];
+    private Control[] Vault(VaultWarning w) => [Top(w.Title, "In a vault", w.AtUtc, Amber, w.Cloud), Text(w.Text), Text(w.Next), Open("Open " + w.Title, () => openVault(w.Cloud))];
 
     // Not on the host's own details.
     private Control[] OpenHost(string host) => openHost is null ? [] : [Open("Open host", () => openHost(host))];
 
-    private static Control Top(string title, string tag, DateTime atUtc, IBrush color)
+    private static Control Top(string title, string tag, DateTime atUtc, IBrush color, string? cloud = null)
     {
         var name = Text(title);
         name.FontWeight = FontWeight.SemiBold;
         var right = new TextBlock { Text = $"{tag}  ·  {atUtc.ToLocalTime():g}", FontSize = 12, Foreground = color, Margin = new Thickness(10, 1, 0, 0) };
         DockPanel.SetDock(right, Avalonia.Controls.Dock.Right);
-        return new DockPanel { Children = { right, name } };
+        var icon = Look.Clouds(cloud);
+        DockPanel.SetDock(icon, Avalonia.Controls.Dock.Left);
+        return new DockPanel { Children = { right, icon, name } };
     }
 
     private static SelectableTextBlock Text(string text, IBrush? color = null, double size = 13) => new() { Text = text, FontSize = size, Foreground = color ?? Look.Ink, TextWrapping = TextWrapping.Wrap };

@@ -57,6 +57,7 @@ internal sealed class VaultPanel : StackPanel
         _accessCard = MainWindow.Card(VaultAccess.Title, _accessBody);
         Children.AddRange(
         [
+            new StackPanel { Orientation = Orientation.Horizontal, Children = { Look.Clouds(cloud, 26), new TextBlock { Text = VaultServices.CloudText(cloud), FontSize = 17, FontWeight = FontWeight.SemiBold, Foreground = Look.Title, VerticalAlignment = VerticalAlignment.Center } } },
             _notice,
             _accessCard,
             MainWindow.Card(VaultChecks.SignInTitle, _signInText, _steps, _checkSignIn, Text(VaultView.Promise, Look.Muted)),

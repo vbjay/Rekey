@@ -77,6 +77,7 @@
     <div class="dock-host" data-dock></div>
     <nav class="dock-rail" data-rail="right" aria-label="Hidden panels"></nav>
     <div hidden data-stock>
+    @foreach (var c in Rekey.Core.Vaults.VaultServices.Clouds) { <span data-icon="@(c == Rekey.Core.Vaults.VaultServices.Aws ? "Aws" : "Azure")"><CloudIcon Clouds="@c" /></span> }
     <div class="part" data-part="Credentials">
     @if (Shows("Credentials"))
     {
@@ -143,7 +144,7 @@
                                 </td>
                                 <td><span class="status @c.Status">@c.Status</span></td>
                                 <td>@c.Kind</td>
-                                <td class="wide">@c.DisplayName</td>
+                                <td class="wide"><CloudIcon Clouds="@_link.Clouds.GetValueOrDefault(c.Id)" />@c.DisplayName</td>
                                 <td class="mono">@c.Masked</td>
                                 <td>@c.Hosts</td>
                                 <td>@c.Occurrences</td>
@@ -184,7 +185,7 @@
                 <ul>
                     @foreach (var m in g.Members)
                     {
-                        <li><button class="link" @onclick="() => OpenCredentialAsync(m.Id)">#@m.Id @m.DisplayName</button> <span class="status @m.Status">@m.Status</span> <button class="link" @onclick="() => UnlinkAsync([m.Id])">remove from group</button></li>
+                        <li><CloudIcon Clouds="@_link.Clouds.GetValueOrDefault(m.Id)" /><button class="link" @onclick="() => OpenCredentialAsync(m.Id)">#@m.Id @m.DisplayName</button> <span class="status @m.Status">@m.Status</span> <button class="link" @onclick="() => UnlinkAsync([m.Id])">remove from group</button></li>
                     }
                 </ul>
                 <ul class="muted">@foreach (var r in g.Reasons) { <li>why: @r</li> }</ul>
@@ -367,6 +368,7 @@
         _allowed = await Viewer.AllowedHostsAsync();
         _queue = await Viewer.QueueAsync();
         _warnings = await Viewer.WarningsAsync();
+        _link.Clouds = CloudMark.ByCredential(await Viewer.VaultsAsync(), await Viewer.VaultAccessAsync());
         await LoadTabAsync();
         if (_apiError) (_error, _apiError) = (null, false);
         _link.DataChanged();
@@ -427,6 +429,7 @@
         try { if (Guid.TryParse(await JS.InvokeAsync<string?>("rekey.listId", _listId.ToString()), out var kept)) _listId = kept; }
         catch (JSException) { } // it just isn't found again after a reload
         var link = Links.Join(_listId);
+        link.Clouds = _link.Clouds;
         var (selected, note) = (_link.Selected, _link.Note); // picked before this ran
         (_link, _joined) = (link, true);
         await Guard(link.Viewer.SummaryAsync); // so it knows which project this is about

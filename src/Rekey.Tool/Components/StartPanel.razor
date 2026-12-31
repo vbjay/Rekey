@@ -13,7 +13,7 @@
                     <div>
                         <strong>@step.Title</strong>@if (step.Done == true) { <span class="muted"> done</span> }
                         <p>@step.Text</p>
-                        @if (Open.HasDelegate) { foreach (var (target, button) in step.Buttons) { <button @onclick="() => Open.InvokeAsync(target)">@button</button> } }
+                        @if (Open.HasDelegate) { foreach (var (target, button) in step.Buttons) { <button @onclick="() => Open.InvokeAsync(target)">@if (target is GuideTarget.Azure or GuideTarget.Aws) { <CloudIcon Clouds="@target.ToString().ToLowerInvariant()" /> }@button</button> } }
                     </div>
                 </li>
             }

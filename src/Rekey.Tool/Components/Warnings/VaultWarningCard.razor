@@ -1,5 +1,5 @@
 @inherits WarningCard<VaultWarning>
-<div class="warning-top"><strong>@Item.Title</strong><span class="tag">In a vault</span><time>@Item.AtUtc.ToString("u")</time></div>
+<div class="warning-top"><strong><CloudIcon Clouds="@Item.Cloud" />@Item.Title</strong><span class="tag">In a vault</span><time>@Item.AtUtc.ToString("u")</time></div>
 <p>@Item.Text</p>
 <p>@Item.Next</p>
 @if (Links!.OpenVault.HasDelegate) { <button class="link" @onclick="() => Links!.OpenVault.InvokeAsync(Item.Cloud)">Open @Item.Title</button> }

@@ -1,0 +1,10 @@
+@* The icon of each cloud something has to do with; nothing for none. *@
+@foreach (var m in CloudMark.Each(Clouds))
+{
+    <svg class="cloud" viewBox="0 0 @CloudMark.Size @CloudMark.Size" role="img" aria-label="@m.Name"><title>@m.Name</title><path d="@CloudMark.Outline" fill="@m.Color" stroke="#fff" stroke-width="1.6" paint-order="stroke" /><path d="@m.Sign" fill="#fff" /></svg>
+}
+
+@code {
+    /// <summary>"azure", "aws" or both with a space between.</summary>
+    [Parameter] public string? Clouds { get; set; }
+}

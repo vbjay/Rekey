@@ -30,6 +30,9 @@ public sealed class ListLink(IFindings viewer)
     /// <summary>What was collected for the remediation scripts, whichever tab it was entered in. Gone when the last tab closes.</summary>
     public RemediationCollection Collected { get; } = new();
 
+    /// <summary>Which clouds a credential has to do with.</summary>
+    internal IReadOnlyDictionary<long, string> Clouds { get; set; } = new Dictionary<long, string>();
+
     public int Lists { get; private set; }
     private readonly Dictionary<PanelKind, int> _tabs = [];
 

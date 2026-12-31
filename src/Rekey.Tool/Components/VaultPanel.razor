@@ -2,6 +2,7 @@
 @using Rekey.Core.Vaults
 @* The secrets of one cloud: which ones have to be changed there, and when each was last changed. Nothing here can show a secret. *@
 <div class="side-body">
+    <h2 class="cloud-title"><CloudIcon Clouds="@Cloud" /> @VaultServices.CloudText(Cloud)</h2>
     @if (Error is not null) { <p class="error" role="alert">@Error <button class="link" @onclick="() => Error = null">dismiss</button></p> }
     @if (S.Notice is not null) { <p class="@(S.Failed ? "error" : "notice")" role="status">@S.Notice</p> }
     @if (_access is { Any: true } a)
