@@ -142,7 +142,7 @@ internal static class Demo
         {
             before = Rows(store).Where(c => !InVault(c)).ToDictionary(c => c.Id, c => c.Status);
             if (Rows(store).Count(c => InVault(c) && c.Status == CredentialStatus.NeedsRotation) is > 0 and var vaults)
-                Console.WriteLine($"\n{vaults} of them are names of vaults and of secrets in them. Those would be changed in the vault, so the demo leaves them.{(DemoCloud.FromEnvironment().IsMadeUp ? " These vaults don't exist." : " How to try that is at the end.")}");
+                Console.WriteLine($"\n{vaults} of them are names of secrets in vaults. Those would be changed in the vault, so the demo leaves them.{(DemoCloud.FromEnvironment().IsMadeUp ? " These vaults don't exist." : " How to try that is at the end.")}");
             var plan = store.PlanRemediation(ToRotate(store), wholeGroup: false);
             Console.WriteLine($"\n6. A script for each host that needs one. {plan.Manual.Count} places are left for a person: no script can change a private key or an archive. The scripts say what to do there.");
             foreach (var script in store.MakeRemediation(Entries(plan)))

@@ -118,7 +118,6 @@ internal static partial class DemoFiles
             """),
         ("cloud/azure-settings.json", "azure-vaults", "secrets in Azure Key Vault (only with --analyzers)", """
             {
-              "KeyVaultName": "[vault]",
               "Jwt": { "SigningKey": "@Microsoft.KeyVault(VaultName=[vault];SecretName=[jwt])" },
               "Mail": { "Address": "https://[vault].vault.azure.net/secrets/[mail]" }
             }
