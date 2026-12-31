@@ -912,7 +912,7 @@ Newer versions of all the images are looked for once a day, when you start somet
 | Image | Looked for by |
 |---|---|
 | Seq (`datalust/seq:latest`) and PostgreSQL (`postgres:19-alpine`) | `scripts/docker-up.sh`; plain `docker compose up` too |
-| Squid (`ubuntu/squid:7.2-26.04`), [the firewall](#the-firewall). Its `latest` is older. And Vector (`timberio/vector:latest-distroless-static`), which sends its log and those of the other three to Seq | `scripts/docker-up.sh --analyzers`, `--azure` and `--aws` only |
+| Squid (`ubuntu/squid:7.2-26.04`), [the firewall](#the-firewall); see [newer versions of Squid](#newer-versions-of-squid). And Vector (`timberio/vector:latest-distroless-static`), which sends its log and those of the other three to Seq | `scripts/docker-up.sh --analyzers`, `--azure` and `--aws` only |
 | .NET 10 SDK and runtime, which the images here are built on | `scripts/docker-up.sh` and `scripts/desktop-wsl.sh` only |
 | The tools of Azure (`mcr.microsoft.com/azure-cli:latest`) and AWS (`amazon/aws-cli:latest`), which `rekey/azure` and `rekey/aws` are built on | `scripts/docker-up.sh --azure` and `--aws` only |
 | [Syft](#whats-inside-the-images-sbom) (`anchore/syft:latest`), which lists what is in the images | the same two scripts |
@@ -922,6 +922,16 @@ Containers that keep running aren't changed until the next start.
 Seq, PostgreSQL, Squid and Vector run as they are, so Compose looks for newer ones itself (`pull_policy: daily`), for the last two only when you use them. The others are what Rekey's own images are built on. Compose doesn't look at those: with plain `docker compose up`, Rekey goes on with the .NET it was built with. To look for a newer Seq and PostgreSQL right now, use `scripts/docker-up.sh --pull always`.
 
 Build gatherers again when you want them to have the new version too.
+
+### Newer versions of Squid
+
+Squid's image has no tag that always is the newest version: its `latest` is an old one. So `docker-compose.yml` names a version. Updates of that version come by themselves, as above, but not the next version. To compare yours with the ten newest on Docker Hub:
+
+```sh
+scripts/squid-versions.sh
+```
+
+`scripts/docker-up.sh` does the same once a day when it starts the firewall, and shows the list only when there is a newer stable version, or when yours is gone from there. Test builds are in the list but don't count as newer. Nothing changes by itself, because a new version may read the firewall's rules differently: put its tag in `docker-compose.yml` and `scripts/docker-reset.sh`, then try it with `docker/firewall/test.sh`.
 
 A deployment in a folder gets this version's compose file on the next `REKEY_DIR=<folder> scripts/docker-up.sh`; the old one is kept as `docker-compose.yml.old`. `setup --force` makes a new certificate and compose file, but
 never new keys or passwords for your data.
