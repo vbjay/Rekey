@@ -55,7 +55,7 @@ One command shows the whole thing on made-up servers with made-up credentials. Y
 bash scripts/demo.sh
 ```
 
-It starts everything, opens the desktop viewer and shows the links of the web viewer and the logs. Then it scans three small servers, makes remediation scripts for what must be replaced, runs those, and scans again to show the result.
+It starts a second Rekey beside your own, with its own ports, keys and database, opens the desktop viewer for it and shows the links of the web viewer and the logs. Then it scans three small servers, makes remediation scripts for what must be replaced, runs those, and scans again to show the result.
 It asks before each of the last steps, so you can look around first. Like `scripts/docker-up.sh`, it asks for `sudo` once and needs `cryptsetup` (`sudo apt install cryptsetup-bin`).
 
 | Add | To |
@@ -65,7 +65,7 @@ It asks before each of the last steps, so you can look around first. Like `scrip
 | `--no-desktop` | leave out the desktop viewer |
 | `--analyzers` | also build and use the [analyzers in `3rdParty`](src/Analyzers/3rdParty/README.md): the example, and two that find names of secrets in Azure and AWS vaults |
 
-Its findings go in this deployment, so it stops when there are findings of other computers already. It ends with the command that deletes everything again. [More about the demo](docs/docker.md#try-it-with-made-up-credentials).
+Your own system isn't touched, so you can run the demo while that is at work. The demo's viewers have a DEMO bar on top. It stays up to look around, the next demo starts empty, and `scripts/demo.sh --remove` deletes it. `scripts/docker-down.sh` stops both systems. [More about the demo](docs/docker.md#try-it-with-made-up-credentials).
 
 ## Quick start (command line)
 

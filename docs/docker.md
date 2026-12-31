@@ -40,7 +40,7 @@ The volumes are [encrypted](#encrypted-volumes). That needs systemd and one more
 sudo apt install cryptsetup-bin
 ```
 
-Then, in the source folder, as yourself. The first run asks for your `sudo` password:
+Then, in the source folder, as yourself. The first run asks for your `sudo` password. Whenever a script needs `sudo`, it first says what for, for which system (yours or the demo's), what it changes, and whether it will ask again:
 
 ```sh
 scripts/docker-up.sh           # build, set up, start, and show the links
@@ -48,6 +48,8 @@ scripts/docker-up.sh --open    # open the web viewer, the log viewer and the des
 scripts/docker-up.sh -i        # show the links, then stay in this terminal and take commands (--interactive)
 scripts/docker-up.sh --analyzers   # also start the container that builds analyzers of your own
 scripts/docker-up.sh --azure --aws # also start the containers that look up when secrets in cloud vaults changed; one of the two is fine too
+scripts/docker-up.sh --full    # everything: the same as --analyzers --azure --aws
+scripts/docker-up.sh --demo    # a second system beside yours, to try things in; see the demo below
 ```
 
 With `-i` the terminal works like the window of `rekey serve`: it shows what the intake, the API and the web viewer report, and you can type `gui`, `gui desktop`, `logs`, `analyzers`, `analyzers add`, `azure`, `azure sign-in`, `api help` or `?` whenever you like. `exit` leaves
@@ -87,7 +89,7 @@ In WSL, keep a window open while the intake runs: Windows can shut WSL down, con
 bash scripts/demo.sh
 ```
 
-This starts everything, opens the desktop viewer, and shows the links of the web viewer and the log viewer. Then it goes through a whole round on three made-up servers, each a small container:
+This starts a second Rekey beside yours, opens the desktop viewer for it, and shows the links of the web viewer and the log viewer. Then it goes through a whole round on three made-up servers, each a small container:
 
 | Server | What it is |
 |---|---|
@@ -111,20 +113,39 @@ This starts everything, opens the desktop viewer, and shows the links of the web
 | `--analyzers` | Also builds the example of [an analyzer of your own](#your-own-analyzers) and the two that find [secrets in cloud vaults](#secrets-in-cloud-vaults), and puts them in the demo's gatherer. Without it nothing is found in `sync/nightly.acmelogin`, `cloud/azure-settings.json` and `cloud/aws.env` on `demo-1` and `demo-2`; with it, each file has its finding. That shows that the analyzers in `3rdParty` work. |
 | `--azure`, `--aws` | Also starts the containers that look into vaults. The demo's vaults don't exist, so a lookup finds nothing. |
 | `--full` | Everything on: the same as `--analyzers --azure --aws`. It still asks before each step; add `--yes` for no questions. |
-| `--mix` | Runs even when the project has findings of other computers. |
+| `--remove` | Only deletes the last demo, with everything it found. |
 
 While the servers run, it also [draws all containers](#draw-what-runs-now) and adds that diagram to `demo-diagram.md`, in the folder of the source code, with the date and a few words about what it shows. Each demo adds one below the last. Git leaves the file out. This needs Python 3; without it there is no diagram.
 
 While it waits for your answer, you can look at the files on a server from another window:
 
 ```sh
-docker exec rekey-demo-2 cat /srv/samples/intranet/web.config
+docker exec rekey-demo-demo-2 cat /srv/samples/intranet/web.config
 ```
 
 * Each server sees only its own folder. None of the demo's containers has a way out to the internet.
-* The servers, their image and files, the gatherer, its upload token and their places on the list of allowed hosts are gone when it ends, and the analyzers from `3rdParty` are taken off the list again unless you had added it. The findings and the web farm stay until `docker compose down -v`, which deletes all data of this deployment; the next demo then starts with an empty database.
-* It stops when the project already has findings of other computers, because made-up ones would get lost among them.
-* Before you scan your own computers, start an empty project: `docker compose exec intake rekey project new`, or the project panel in the viewers.
+* The servers, their image and files, the gatherer and its upload token are gone when it ends. The rest of the demo's system keeps running, so you can look at what it found.
+
+### A system of its own
+
+The demo never touches your own Rekey, and you can run it while yours is at work. `demo.sh` calls `docker-up.sh --demo`, which uses the same `docker-compose.yml` for a second Compose project, `rekey-demo`:
+
+| | Yours | The demo's |
+|---|---|---|
+| Compose project, and the start of every container's name | `rekey` | `rekey-demo` |
+| Intake: who can send bundles | Your gatherers, on port 8543 | Only the demo's made-up servers, inside Docker. It has no port, so nothing on this computer, Windows included, or on your network can send to it |
+| Ports of the web viewer, Seq and the API, on this computer only | 8544 to 8546, or what you chose | 8554 to 8556. When one is taken or in your `.env`, 8564 to 8566, and so on. `REKEY_DEMO_PORT=8653` makes it 8654 to 8656 |
+| Settings | `.env` | `.env.demo`, made by the script |
+| Compose files | `docker-compose.yml` | The same, and `docker-compose.demo.yml`, which closes the intake |
+| Keys, certificate, upload tokens, database, logs, networks | its own | its own |
+| Encrypted disk | `rekey-unlock-rekey.img` | `rekey-unlock-rekey-demo.img`. It asks for `sudo` the first time only |
+
+* **You can see which one you look at.** Both viewers have an orange bar on top that says DEMO, and `DEMO` in the title of the window. The Markdown report says it too.
+* **The next demo starts empty.** It first deletes the last one with its database. `scripts/demo.sh --remove` does only that. `scripts/docker-reset.sh --demo` also deletes the empty encrypted disk that is kept for the next demo.
+* **Commands need `--env-file .env.demo`**, or they are about your own system: `docker compose --env-file .env.demo logs intake`. That file also names the project and the Compose files. What `demo.sh` shows at the end has it already. For the desktop viewer: `scripts/desktop-wsl.sh --demo`.
+* **The images are shared**, so a second system takes little disk space. It does take memory of its own, for a second PostgreSQL and Seq and the rest. When the source code changed, the demo builds new images; your system keeps running on the ones it has until your next `scripts/docker-up.sh`.
+* Docker has room for about 30 networks, and each system uses up to 14. When it says that all address pools are used up, other projects on this computer have the rest: `docker network prune` deletes networks that nothing uses.
+* A port that a program in Windows uses can't always be seen from WSL. Docker then says that the port is in use.
 
 ## What runs
 
@@ -1143,7 +1164,25 @@ With `docker run`, stop the container and save its one volume the same way: `-v 
 
 ## Starting over
 
-`docker compose down -v` deletes the containers and all their volumes: keys, secrets, config, findings and logs, on [encrypted volumes](#encrypted-volumes) too. That includes a demo or a desktop viewer that is still open. The next `scripts/docker-up.sh` makes a new deployment, with the ports still in `.env`.
+```sh
+scripts/docker-down.sh         # stops your system and the demo's. The data stays
+scripts/docker-down.sh -v      # also deletes the data of both, for good
+scripts/docker-down.sh --demo  # only the demo's; also with -v
+```
+
+Why a script, when there is `docker compose down`? There can be two systems: yours, and the one of the [demo](#a-system-of-its-own), which keeps running when the demo ends so you can look around. Each is a Compose project of its own, and `docker compose down` only knows one:
+yours. The demo would go on using memory, ports and networks, and with `-v` its data would stay. `scripts/docker-down.sh` finds both. It says what it stops, also cleans up an open desktop viewer or a demo that is still busy, and tells you when something is left. When a system isn't there, it says so and goes on.
+
+| | Stops | Deletes data | Deletes images, settings and encrypted disks |
+|---|---|---|---|
+| `docker compose down`, `down -v` | yours | with `-v` | no |
+| `scripts/docker-down.sh`, `-v` | yours and the demo's | with `-v` | no |
+| `scripts/demo.sh --remove` | the demo's | yes | no |
+| `scripts/docker-reset.sh` | yours; with `--demo` the demo's | yes, asks first | yes; with `--demo` not the images |
+
+With `-v` it doesn't ask, just like `docker compose down -v`. A deployment in a folder (`REKEY_DIR=<folder>` before it) keeps its keys and findings.
+
+`docker compose down -v` deletes the containers and all their volumes: keys, secrets, config, findings and logs, on [encrypted volumes](#encrypted-volumes) too. That includes a desktop viewer that is still open. The next `scripts/docker-up.sh` makes a new deployment, with the ports still in `.env`.
 
 ### Back to a known good state
 
@@ -1177,6 +1216,7 @@ To delete the images, the settings in `.env` and leftovers too, as if it had nev
 
 ```sh
 scripts/docker-reset.sh                  # REKEY_DIR=<folder> before it for a deployment in a folder
+scripts/docker-reset.sh --demo           # only the demo's system. The images stay, as yours uses them too
 ```
 
 It lists what it found and asks you to type `reset` (`--yes` skips that). Then it deletes the containers, their networks and volumes (keys, findings, logs), the rekey and Seq images, the settings in `.env`, and with `REKEY_DIR` that
