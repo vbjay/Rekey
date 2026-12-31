@@ -75,21 +75,12 @@ internal static class Demo
 
             Console.WriteLine($"\n3. It runs on all three at the same time, and sends what it finds to {address.GetLeftPart(UriPartial.Authority)}.");
             await WaitForAsync(hosts[0], address, ct);
-            List<string> added = [];
             if (approve)
-                using (var store = Setup.OpenStore(d)) added = [.. Hosts.Where(h => store.AddAllowedHosts([h]) > 0)];
+                using (var store = Setup.OpenStore(d)) store.AddAllowedHosts([.. Hosts]); // they stay on the list, so the viewers show them as allowed and reported
             Console.WriteLine(approve ? $"{string.Join(", ", Hosts)} are allowed to send.\n"
                 : $"Allow {string.Join(", ", Hosts)} in a viewer: their warning cards have the button. The gatherers wait for that, 30 minutes at most.\n");
-            try
-            {
-                await ScanAsync(hosts, ct);
-                if (!await RotateAsync(d, hosts, yes, ct)) return 0;
-            }
-            finally
-            {
-                if (added.Count > 0)
-                    using (var store = Setup.OpenStore(d)) foreach (var h in added) store.RemoveAllowedHost(h);
-            }
+            await ScanAsync(hosts, ct);
+            if (!await RotateAsync(d, hosts, yes, ct)) return 0;
         }
         finally
         {
