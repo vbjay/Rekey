@@ -241,6 +241,8 @@
     <div class="part" data-part="Project">@if (Shows("Project")) { <ProjectPanel Link="_link" /> }</div>
     <div class="part" data-part="Allowed" data-title="Allowed hosts">@if (Shows("Allowed")) { <AllowedPanel Link="_link" /> }</div>
     <div class="part" data-part="Linking" data-title="DNS and linking">@if (Shows("Linking")) { <LinkingPanel Link="_link" /> }</div>
+    <div class="part" data-part="Azure">@if (Shows("Azure")) { <VaultPanel Link="_link" Cloud="azure" /> }</div>
+    <div class="part" data-part="Aws" data-title="AWS">@if (Shows("Aws")) { <VaultPanel Link="_link" Cloud="aws" /> }</div>
     <div class="part" data-part="Details"><div class="detail">@if (Shows("Details") && _link.ShowsHost) { <HostDetails Link="_link" /> } else if (Shows("Details")) { <CredentialDetails Link="_link" ShowRemediation="@(() => ShowPartAsync("Remediation"))" /> }</div></div>
     <div class="part" data-part="Remediation"><div class="detail">@if (Shows("Remediation")) { <RemediationPanel Link="_link" /> }</div></div>
     <div class="part" data-part="Start" data-title="@GettingStarted.Title">@if (Shows("Start")) { <StartPanel Link="_link" Open="@(t => ShowPartAsync(t.ToString()))" /> }</div>
@@ -385,7 +387,8 @@
     {
         _link = Links.Alone();
         _warningLinks = new(EventCallback.Factory.Create<long>(this, OpenCredentialAsync), EventCallback.Factory.Create<string>(this, OpenHostAsync),
-            EventCallback.Factory.Create<string>(this, host => Guard(async () => { await Viewer.AddAllowedHostsAsync([host]); await RefreshAsync(); })));
+            EventCallback.Factory.Create<string>(this, host => Guard(async () => { await Viewer.AddAllowedHostsAsync([host]); await RefreshAsync(); })),
+            EventCallback.Factory.Create<string>(this, cloud => _link.OpenVault(cloud)));
     }
 
     private async Task OpenHostAsync(string machine)
@@ -430,6 +433,7 @@
         _generation = link.Viewer.Generation;
         _link.Changed += OnLinkChanged;
         _link.Edited += OnEditedAsync;
+        _link.Opened += OnOpened;
         if (selected is not null) _link.Select(selected);
         if (Shows("Hosts") && !Shows("Credentials")) _link.Turn(toHost: true);
         if (note.Length > 0) _link.Note = note;
@@ -438,6 +442,12 @@
     }
 
     private void OnLinkChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private void OnOpened(PanelKind panel) => _ = InvokeAsync(async () =>
+    {
+        if (_link.Away.Contains(panel)) _link.AskPutBack(panel); // the server can't bring another browser tab to the front
+        await ShowPartAsync(panel.ToString());
+    });
 
     private Task OnEditedAsync(string? notice) => InvokeAsync(async () =>
     {
@@ -618,6 +628,7 @@
         _self?.Dispose();
         _link.Changed -= OnLinkChanged;
         _link.Edited -= OnEditedAsync;
+        _link.Opened -= OnOpened;
         if (_joined) Links.Leave(_listId);
     }
 }

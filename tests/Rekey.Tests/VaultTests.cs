@@ -92,8 +92,8 @@ public class VaultTests
     public async Task Problems_say_what_to_do()
     {
         async Task<string> Says(VaultPlace p, string output, int code = 1, string error = "") => (await Assert.ThrowsAsync<InvalidOperationException>(() => Ask(p, output, code, error))).Message;
-        Assert.EndsWith("docker compose exec azure sign-in", await Says(Mail, "", error: "ERROR: Please run 'az login' to setup account."));
-        Assert.EndsWith("docker compose exec aws sign-in", await Says(new(Parameters, "eu-west-1"), "", error: "\nUnable to locate credentials. You can configure credentials by running \"aws login\"."));
+        Assert.EndsWith("The Azure panel of a viewer shows how.", await Says(Mail, "", error: "ERROR: Please run 'az login' to setup account."));
+        Assert.EndsWith("The AWS panel of a viewer shows how.", await Says(new(Parameters, "eu-west-1"), "", error: "\nUnable to locate credentials. You can configure credentials by running \"aws login\"."));
         Assert.Contains("(Forbidden)", await Says(Mail, "", error: "ERROR: (Forbidden) Caller is not authorized to perform action on resource."));
         Assert.Contains("signed in to account 111111111111", await Says(new(Parameters, "eu-west-1", "/shop/db", "000000000000"), """[{"name":"/shop/db","arn":"arn:aws:ssm:eu-west-1:111111111111:parameter/shop/db","version":1}]""", 0));
         Assert.Contains("can't be read", await Says(Mail, "<html>", 0));
@@ -114,6 +114,61 @@ public class VaultTests
         Assert.Contains("docker-up.sh --aws", (await Assert.ThrowsAsync<InvalidOperationException>(() => client.LookUpAsync(new(Parameters, "eu-west-1")))).Message);
         await app.StopAsync();
         Assert.Contains("docker-up.sh --azure", (await Assert.ThrowsAsync<InvalidOperationException>(() => client.LookUpAsync(Mail))).Message);
+    }
+
+    private static Task<VaultSignIn> Who(string cloud, params (int, string, string)[] answers)
+    {
+        var next = new Queue<(int, string, string)>(answers);
+        return new VaultLookup(cloud, (_, _) => Task.FromResult(next.Dequeue())).SignInAsync(cloud);
+    }
+
+    [Fact]
+    public async Task Who_is_signed_in_is_told_without_anything_secret()
+    {
+        var me = (0, """{"who":"me@example.com","where":"t1"}""", "");
+        Assert.Equal(new(VaultSignIn.SignedIn, "me@example.com (tenant t1)"), await Who(VaultLookup.Azure, me, (0, """{"until":"2026-01-01 10:00:00"}""", "")));
+        // The tool still knows the name after the sign-in is over.
+        Assert.Equal(new(VaultSignIn.SignedOut), await Who(VaultLookup.Azure, me, (1, "", "ERROR: AADSTS700082: The refresh token has expired due to inactivity.")));
+        Assert.Equal(new(VaultSignIn.SignedOut), await Who(VaultLookup.Azure, (1, "", "ERROR: Please run 'az login' to setup account.")));
+        Assert.Equal(new(VaultSignIn.SignedIn, "ListOnly/me (account 000000000000)"), await Who(VaultLookup.Aws, (0, """{"who":"arn:aws:sts::000000000000:assumed-role/ListOnly/me","where":"000000000000"}""", "")));
+        Assert.Equal(new(VaultSignIn.SignedOut), await Who(VaultLookup.Aws, (255, "", "Error loading SSO Token: Token for x does not exist")));
+        Assert.Equal((VaultSignIn.Unknown, true), await Who(VaultLookup.Aws, (255, "", "Could not connect to the endpoint URL")) is var u ? (u.State, u.CanLook) : default);
+        // The token itself never leaves Azure's tool.
+        Assert.Equal("{until:expiresOn}", VaultLookup.WhoCommands(VaultLookup.Azure, null)[1][^1]);
+    }
+
+    [Fact]
+    public async Task The_sign_in_is_asked_again_when_asked_to_or_after_a_failure()
+    {
+        var port = TestPort();
+        var signedIn = false;
+        var asked = 0;
+        CloudCli cli = (a, _) => Task.FromResult(a[0] == "sts" && ++asked > 0 && signedIn ? (0, """{"who":"arn:aws:iam::000000000000:user/me","where":"000000000000"}""", "") : (255, "", "Unable to locate credentials"));
+        await using var app = VaultService.Create(new VaultLookup(VaultLookup.Aws, cli), "k", Serilog.Core.Logger.None, k => k.ListenLocalhost(port));
+        await app.StartAsync();
+        var client = new VaultClient(cloud => cloud == VaultLookup.Aws ? $"http://localhost:{port}/" : null, _ => "k", () => new HttpClientHandler());
+        Assert.Equal(VaultSignIn.NotRunning, (await client.SignInAsync(VaultLookup.Azure)).State);
+        Assert.Equal(VaultSignIn.SignedOut, (await client.SignInAsync(VaultLookup.Aws)).State);
+        signedIn = true;
+        Assert.Equal(VaultSignIn.SignedOut, (await client.SignInAsync(VaultLookup.Aws)).State); // still the last answer
+        Assert.Equal(VaultSignIn.SignedIn, (await client.SignInAsync(VaultLookup.Aws, again: true)).State);
+        await client.SignInAsync(VaultLookup.Aws);
+        Assert.Equal(2, asked);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.LookUpAsync(new(Parameters, "eu-west-1")));
+        signedIn = false;
+        Assert.Equal(VaultSignIn.SignedOut, (await client.SignInAsync(VaultLookup.Aws)).State);
+        await app.StopAsync();
+        Assert.Equal(VaultSignIn.NotRunning, (await client.SignInAsync(VaultLookup.Aws, again: true)).State);
+    }
+
+    [Fact]
+    public void The_steps_to_sign_in_fit_what_is_missing()
+    {
+        string[] Commands(string state, bool demo = false) => [.. VaultChecks.SignInSteps(VaultServices.Azure, demo, new(state)).Select(s => s.Command).OfType<string>()];
+        Assert.Equal(["scripts/docker-up.sh --azure", "docker compose exec azure sign-in"], Commands(VaultSignIn.NotRunning));
+        Assert.Equal(["docker compose exec azure sign-in"], Commands(VaultSignIn.SignedOut));
+        Assert.Equal(["scripts/docker-up.sh --demo --azure", "docker compose --env-file .env.demo exec azure sign-in"], Commands(VaultSignIn.NotRunning, demo: true));
+        Assert.Equal(["docker compose exec azure sign-out"], Commands(VaultSignIn.SignedIn));
     }
 
     private static readonly int FreePort = TestPort();
@@ -175,7 +230,11 @@ public class VaultTests
         Assert.False(s.SaveVault(c.Id, Mail, null));
         Assert.StartsWith("Not in the vault", s.VaultOf(c.Id)!.Text);
         // The one that goes by its name comes first.
-        Assert.Equal([("Mail--Password", true), ("Alpha", false)], s.VaultChoices(c.Id, Key, [new("Alpha", null, null), new("Mail--Password", null, null)]).Select(x => (x.Name, x.SameName)));
+        // A linked one is settled. Without the link, only its name says that it may be the same.
+        VaultItem[] items = [new("Alpha", null, null), new("Mail--Password", null, null)];
+        Assert.Equal([("Mail--Password", 1, 0), ("Alpha", 0, 0)], s.VaultSecrets(Key, "SHOP-prod", items).Select(x => (x.Name, x.Known.Count, x.Maybe.Count)));
+        s.RemoveVault(c.Id);
+        Assert.Equal([("Mail--Password", 0, 1), ("Alpha", 0, 0)], s.VaultSecrets(Key, "shop-prod", items).Select(x => (x.Name, x.Known.Count, x.Maybe.Count)));
     }
 
     [Fact]
@@ -192,6 +251,7 @@ public class VaultTests
     private sealed class FakeVaults(Func<VaultPlace, IReadOnlyList<VaultItem>> answer) : IVaults
     {
         public Task<IReadOnlyList<VaultItem>> LookUpAsync(VaultPlace place, CancellationToken ct = default) => Task.FromResult(answer(place));
+        public Task<VaultSignIn> SignInAsync(string cloud, bool again = false, CancellationToken ct = default) => Task.FromResult(new VaultSignIn(VaultSignIn.SignedIn, "me"));
     }
 
     [Fact]
@@ -203,7 +263,7 @@ public class VaultTests
         var id = Assert.Single(s.ListCredentials()).Id;
         var version = "v1";
         using var viewer = new FindingsViewer(s, vaults: new FakeVaults(p => p.Item is null ? [new("Alpha", null, null), new("Mail--Password", null, null)] : p.Item == "Mail--Password" ? [new(p.Item, version, new(2026, 1, 1, 0, 0, 0, default))] : []));
-        Assert.Equal("Mail--Password", (await viewer.VaultItemsAsync(id, Key, " shop-prod ", null))[0].Name);
+        Assert.Equal(id, Assert.Single((await viewer.VaultSecretsAsync(Key, " shop-prod "))[0].Maybe).Id);
         await Assert.ThrowsAsync<ArgumentException>(() => viewer.CheckVaultAsync(id));
         await Assert.ThrowsAsync<ArgumentException>(() => viewer.LinkVaultAsync(id, Key, "shop-prod", "Gone", null));
         Assert.StartsWith("Version v1", await viewer.LinkVaultAsync(id, Key, "shop-prod", "Mail--Password", null));
@@ -214,6 +274,70 @@ public class VaultTests
         Assert.Contains("Azure Key Vault shop-prod: Mail--Password", MarkdownReport.Credential(detail));
         Assert.True(await viewer.UnlinkVaultAsync(id));
         Assert.Null((await viewer.DetailAsync(id)).Vault);
+    }
+
+    private static readonly DateTimeOffset Old = new(2025, 1, 1, 0, 0, 0, default);
+
+    /// <summary>Found, looked up, changed in the vault, checked again.</summary>
+    [Fact]
+    public async Task A_warning_stays_until_the_vaults_say_that_all_were_changed()
+    {
+        using var db = new TestDb(StoreProvider.Sqlite);
+        using var s = db.Open();
+        var arn = new VaultPlace(Secrets, "eu-west-1", "shop/db-AbCdEf");
+        var gone = new VaultPlace(Parameters, "eu-west-1", "/shop/gone");
+        s.Ingest(B(DateTimeOffset.UtcNow.AddDays(-2), "WEB01", Reference(Mail), Reference(arn), Reference(gone)));
+        var version = ("v1", Old);
+        using var viewer = new FindingsViewer(s, vaults: new FakeVaults(p => p.Item == gone.Item ? [] : [new(p.Item!, version.Item1, version.Item2)]));
+        async Task<VaultWarning?> Warning(string cloud) => (await viewer.WarningsAsync()).Newest.OfType<VaultWarning>().SingleOrDefault(w => w.Cloud == cloud);
+
+        Assert.Equal((1, 1), (await Warning(VaultServices.Azure))! is var a ? (a.Total, a.Unknown) : default);
+        Assert.Equal((2, 2), (await Warning(VaultServices.Aws))! is var w ? (w.Total, w.Unknown) : default);
+        Assert.Contains((await viewer.HostWarningsAsync("web01")).Newest, x => x is VaultWarning);
+
+        var said = new List<string>();
+        var (text, failed) = await VaultChecks.RunAsync(viewer, VaultChecks.Open(await viewer.VaultsAsync()), said.Add);
+        Assert.Equal(("Looked up 3: 2 not changed since found, 1 not in the vault.", false, 3), (text, failed, said.Count));
+        Assert.Equal((1, 0), (await Warning(VaultServices.Azure))! is var b ? (b.Total, b.Unknown) : default);
+
+        version = ("v2", DateTimeOffset.UtcNow.AddMinutes(5));
+        (text, _) = await VaultChecks.RunAsync(viewer, VaultChecks.Open(await viewer.VaultsAsync()), said.Add);
+        Assert.StartsWith("Looked up 3: 2 changed since found", text);
+        Assert.Null(await Warning(VaultServices.Azure));
+        Assert.Equal(1, (await Warning(VaultServices.Aws))!.Total); // the one that isn't there
+        var mail = (await viewer.VaultsAsync()).Single(r => r.Vault.Item == Mail.Item);
+        Assert.Equal((CredentialStatus.Rotated, "v2", "v1", "Rotated."), (mail.Status, mail.Vault.Version, mail.Vault.FirstVersion, mail.Next));
+        Assert.Contains("At the first look it was version v1, made on", mail.Vault.Text);
+
+        // A list has the name without what Secrets Manager adds to an ARN.
+        Assert.Single(Assert.Single(s.VaultSecrets(Secrets, "eu-west-1", [new("shop/db", null, null)])).Known);
+    }
+
+    /// <summary>What the demo offers to pick from.</summary>
+    [Fact]
+    public async Task The_names_to_pick_from_can_be_told_apart_in_a_setting()
+    {
+        var vaults = new FakeVaults(p => p.Service switch
+        {
+            Secrets => [new("old", null, Old), new("db/x", null, Old.AddDays(1)), new("/like-a-parameter", null, Old)],
+            Parameters => [new("/p/y", null, Old.AddDays(2)), new("no-slash", null, Old)],
+            _ => [new("One", null, Old)],
+        });
+        Assert.Equal(["/p/y\t2025-01-03", "db/x\t2025-01-02", "old\t2025-01-01"], await VaultService.NamesAsync(vaults, VaultLookup.Aws, "eu-west-1"));
+        Assert.Equal(["One\t2025-01-01"], await VaultService.NamesAsync(vaults, VaultLookup.Azure, "shop"));
+    }
+
+    [Fact]
+    public async Task A_cloud_that_nobody_is_signed_in_to_is_not_asked_over_and_over()
+    {
+        using var db = new TestDb(StoreProvider.Sqlite);
+        using var s = db.Open();
+        s.Ingest(B(DateTimeOffset.UtcNow, "WEB01", [.. Enumerable.Range(0, 5).Select(i => Reference(Mail with { Item = "Item" + i }))]));
+        var asked = 0;
+        using var viewer = new FindingsViewer(s, vaults: new FakeVaults(_ => { asked++; throw new InvalidOperationException("Nobody is signed in."); }));
+        Assert.Equal(("Nobody is signed in.", true), await VaultChecks.RunAsync(viewer, VaultChecks.Open(await viewer.VaultsAsync()), _ => { }));
+        Assert.Equal(2, asked);
+        Assert.All(await viewer.VaultsAsync(), r => Assert.True(r.Unknown));
     }
 
     [Fact]

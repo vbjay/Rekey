@@ -3,6 +3,8 @@
 @page "/project/{Id:guid}"
 @page "/allowed/{Id:guid}"
 @page "/linking/{Id:guid}"
+@page "/azure/{Id:guid}"
+@page "/aws/{Id:guid}"
 @page "/start/{Id:guid}"
 @inject NavigationManager Nav
 @implements IDisposable
@@ -24,6 +26,8 @@
         @if (Panel == PanelKind.Project) { <ProjectPanel Link="_link" /> }
         else if (Panel == PanelKind.Allowed) { <AllowedPanel Link="_link" /> }
         else if (Panel == PanelKind.Linking) { <LinkingPanel Link="_link" /> }
+        else if (Panel == PanelKind.Azure) { <VaultPanel Link="_link" Cloud="azure" /> }
+        else if (Panel == PanelKind.Aws) { <VaultPanel Link="_link" Cloud="aws" /> }
         else if (Panel == PanelKind.Start) { <StartPanel Link="_link" /> }
         else
         {

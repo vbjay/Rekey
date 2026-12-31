@@ -192,5 +192,25 @@ internal static class ApiHelp
         return o;
     }
 
-    private static JsonNode Schema(Type t) => SchemaOptions.GetJsonSchemaAsNode(t, new JsonSchemaExporterOptions { TreatNullObliviousAsNonNullable = true });
+    private static JsonNode Schema(Type t)
+    {
+        var schema = SchemaOptions.GetJsonSchemaAsNode(t, new JsonSchemaExporterOptions { TreatNullObliviousAsNonNullable = true });
+        // A type that comes twice is a pointer to the first one, from the top of this schema. Inside a bigger document that points nowhere, so it is written out.
+        for (var i = 0; Pointer(schema) is { } at; i++)
+        {
+            if (i == 1000) throw new InvalidOperationException($"{t} contains itself, so it can't be written out.");
+            var to = schema;
+            foreach (var part in ((string)at["$ref"]!).Split('/').Skip(1).Select(p => Uri.UnescapeDataString(p).Replace("~1", "/").Replace("~0", "~"))) to = to is JsonArray a ? a[int.Parse(part, System.Globalization.CultureInfo.InvariantCulture)]! : to[part]!;
+            at.ReplaceWith(to.DeepClone());
+        }
+        return schema;
+    }
+
+    private static JsonObject? Pointer(JsonNode? n) => n switch
+    {
+        JsonObject o when o["$ref"] is JsonValue => o,
+        JsonObject o => o.Select(p => Pointer(p.Value)).FirstOrDefault(x => x is not null),
+        JsonArray a => a.Select(Pointer).FirstOrDefault(x => x is not null),
+        _ => null,
+    };
 }

@@ -3,7 +3,7 @@ namespace Rekey.Store;
 /// <summary>Portable schema. Column types come from the dialect; nothing engine-specific beyond that.</summary>
 internal static class Schema
 {
-    public const int Version = 4;
+    public const int Version = 5;
 
     public static IEnumerable<string> Statements(IStoreDialect d)
     {
@@ -66,7 +66,7 @@ internal static class Schema
             $"""
              CREATE TABLE vault_links (
                  id {ID}, credential_id {B} NOT NULL UNIQUE REFERENCES credentials(id), service {K} NOT NULL, place {K} NOT NULL, account {K}, item {T} NOT NULL,
-                 version {T}, changed_at {K}, checked_at {K} NOT NULL)
+                 version {T}, changed_at {K}, checked_at {K} NOT NULL, first_version {T}, first_changed_at {K})
              """,
             $"CREATE TABLE dns_suffixes (suffix {K} PRIMARY KEY, added_at {K} NOT NULL)",
         ];

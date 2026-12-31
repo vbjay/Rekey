@@ -19,10 +19,15 @@ public sealed partial class FindingsViewer
     private static VaultPlace Place(string service, string where, string? item, string? account) =>
         new(service, where.Trim(), string.IsNullOrWhiteSpace(item) ? null : item.Trim(), string.IsNullOrWhiteSpace(account) ? null : account.Trim());
 
-    public async Task<IReadOnlyList<VaultChoice>> VaultItemsAsync(long id, string service, string where, string? account)
+    public Task<VaultSignIn> VaultSignInAsync(string cloud, bool again) => vaults?.SignInAsync(cloud, again) ?? Task.FromResult(new VaultSignIn(VaultSignIn.NotRunning));
+
+    public Task<IReadOnlyList<VaultRow>> VaultsAsync() => Run(store.VaultRows);
+
+    public async Task<IReadOnlyList<VaultSecret>> VaultSecretsAsync(string service, string where)
     {
-        var items = await LookUpAsync(Place(service, where, null, account));
-        return await Run(() => store.VaultChoices(id, service, items));
+        var place = Place(service, where, null, null);
+        var items = await LookUpAsync(place);
+        return await Run(() => store.VaultSecrets(service, place.Where, items));
     }
 
     public Task<string> LinkVaultAsync(long id, string service, string where, string item, string? account) => SaveAsync(id, Place(service, where, item, account), mustExist: true);

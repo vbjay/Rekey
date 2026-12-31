@@ -6,7 +6,7 @@ using Rekey.Store;
 namespace Rekey.Desktop;
 
 /// <summary>Draws the warnings. Every kind has its own card; all share the frame.</summary>
-public sealed class WarningCards(Func<long, Task> openCredential, Func<string, Task>? openHost, Func<ViewerWarning, Task> close, Func<string, Task> allowHost)
+public sealed class WarningCards(Func<long, Task> openCredential, Func<string, Task>? openHost, Func<ViewerWarning, Task> close, Func<string, Task> allowHost, Func<string, Task> openVault)
 {
     private static readonly IBrush Amber = Look.Status(CredentialStatus.NeedsRotation).Text, Red = Brush.Parse("#b3261e");
 
@@ -19,6 +19,7 @@ public sealed class WarningCards(Func<long, Task> openCredential, Func<string, T
         [typeof(LimitedScanWarning)] = (Amber, (c, w) => c.LimitedScan((LimitedScanWarning)w)),
         [typeof(AddressWarning)] = (Amber, (c, w) => c.Address((AddressWarning)w)),
         [typeof(WithinReachWarning)] = (Red, (c, w) => c.WithinReach((WithinReachWarning)w)),
+        [typeof(VaultWarning)] = (Amber, (c, w) => c.Vault((VaultWarning)w)),
     };
 
     public static IReadOnlyCollection<Type> Supported => Kinds.Keys;
@@ -106,6 +107,8 @@ public sealed class WarningCards(Func<long, Task> openCredential, Func<string, T
     private Control[] Address(AddressWarning w) => [Top(w.Host, "Address doesn't fit", w.AtUtc, Amber), Text(w.Problem), Text(AddressWarning.Advice), .. OpenHost(w.Host)];
 
     private Control[] LimitedScan(LimitedScanWarning w) => [Top(w.Host, "Limited rights", w.AtUtc, Amber), Text(w.Text), .. OpenHost(w.Host)];
+
+    private Control[] Vault(VaultWarning w) => [Top(w.Title, "In a vault", w.AtUtc, Amber), Text(w.Text), Text(w.Next), Open("Open " + w.Title, () => openVault(w.Cloud))];
 
     // Not on the host's own details.
     private Control[] OpenHost(string host) => openHost is null ? [] : [Open("Open host", () => openHost(host))];

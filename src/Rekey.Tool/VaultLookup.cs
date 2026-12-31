@@ -10,14 +10,14 @@ namespace Rekey.Tool;
 internal delegate Task<(int Code, string Output, string Error)> CloudCli(IReadOnlyList<string> arguments, CancellationToken ct);
 
 /// <summary>
-/// The lookups that the 'azure' and 'aws' containers can do. These six commands are all there is: they list names, versions and dates. None returns the value of a secret,
+/// What the 'azure' and 'aws' containers can do. Six commands look into vaults: they list names, versions and dates. Three more tell who is signed in. None returns the value of a secret,
 /// and a login that may only list is enough for them.
 /// </summary>
-internal sealed partial class VaultLookup(string cloud, CloudCli cli) : IVaults
+internal sealed partial class VaultLookup(string cloud, CloudCli cli, Func<string?>? signInRegion = null) : IVaults
 {
-    public const string Azure = "azure", Aws = "aws";
+    public const string Azure = VaultServices.Azure, Aws = VaultServices.Aws;
 
-    public static string CloudOf(string service) => service == VaultServices.AzureKeyVault ? Azure : Aws;
+    public static string CloudOf(string service) => VaultServices.CloudOf(service);
 
     internal static IReadOnlyList<string> Command(VaultPlace p) => (p.Service, p.Item) switch
     {
@@ -31,6 +31,47 @@ internal sealed partial class VaultLookup(string cloud, CloudCli cli) : IVaults
         (VaultServices.ParameterStore, { } name) => ["ssm", "describe-parameters", "--region", p.Where, "--parameter-filters", $"Key=Name,Option=Equals,Values={name}", "--query", Parameters],
         _ => throw new ArgumentException("Unknown kind of vault."),
     };
+
+    /// <summary>
+    /// Who is signed in, and whether that still counts. Azure's tool knows the name by itself, also when the sign-in is long over, so it is asked for access as well.
+    /// Of that answer only the end date is let out of the tool, never the token.
+    /// </summary>
+    internal static IReadOnlyList<IReadOnlyList<string>> WhoCommands(string cloud, string? region) => cloud == Azure
+        ? [["account", "show", "--query", "{who:user.name,where:tenantId}"], ["account", "get-access-token", "--resource", "https://vault.azure.net", "--query", "{until:expiresOn}"]]
+        : [["sts", "get-caller-identity", "--region", region ?? "us-east-1", "--query", "{who:Arn,where:Account}"]];
+
+    public async Task<VaultSignIn> SignInAsync(string which, bool again = false, CancellationToken ct = default)
+    {
+        if (which != cloud) throw new ArgumentException($"This is the {cloud} container.");
+        string? who = null;
+        foreach (var command in WhoCommands(cloud, signInRegion?.Invoke()))
+        {
+            var (code, output, error) = await cli(command, ct);
+            if (code != 0) return NotSignedIn().IsMatch(error) ? new(VaultSignIn.SignedOut) : new(VaultSignIn.Unknown, null, NoAnswer().IsMatch(error) ? $"There is no answer from {VaultServices.CloudText(cloud)}." : Says(error));
+            try
+            {
+                using var json = JsonDocument.Parse(output);
+                // arn:aws:sts::123456789012:assumed-role/RoleName/person
+                who ??= $"{Text(json.RootElement, "who")?.Split(":assumed-role/")[^1] ?? "?"} ({(cloud == Azure ? "tenant" : "account")} {Text(json.RootElement, "where") ?? "?"})";
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return new(VaultSignIn.Unknown, null, $"The {cloud} command line tool gave an answer that can't be read."); }
+        }
+        return new(VaultSignIn.SignedIn, Core.PlainText.OneLine(who!));
+    }
+
+    /// <summary>The region that AWS's sign-in was set up with: the firewall may let through no other.</summary>
+    public static string? SignInRegion()
+    {
+        try
+        {
+            return File.ReadLines(Path.Combine(Environment.GetEnvironmentVariable("HOME") ?? "/", ".aws", "config")).Select(l => l.Split('=', 2, StringSplitOptions.TrimEntries))
+                .FirstOrDefault(p => p is ["sso_region", _] && Region().IsMatch(p[1]))?[1];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; } // nobody signed in yet
+    }
+
+    [GeneratedRegex(@"\A[a-z]{2}(-[a-z]+)+-[0-9]\z", RegexOptions.CultureInvariant)]
+    private static partial Regex Region();
 
     private const string Parameters = "Parameters[].{name:Name,arn:ARN,version:Version,changed:LastModifiedDate}";
 
@@ -75,7 +116,7 @@ internal sealed partial class VaultLookup(string cloud, CloudCli cli) : IVaults
     private static void CheckAccount(VaultPlace place, JsonElement e)
     {
         if (place.Account is { } wanted && Text(e, "arn")?.Split(':').ElementAtOrDefault(4) is { Length: > 0 } its && its != wanted)
-            throw new InvalidOperationException($"The aws container is signed in to account {its}, but this is in account {wanted}. Sign in to that one: {SignIn(Aws)}");
+            throw new InvalidOperationException($"The aws container is signed in to account {its}, but this is in account {wanted}. Sign in to that one. {How(Aws)}");
     }
 
     private static string? Text(JsonElement e, string name) =>
@@ -84,13 +125,21 @@ internal sealed partial class VaultLookup(string cloud, CloudCli cli) : IVaults
     private static DateTimeOffset? Date(JsonElement e) =>
         DateTimeOffset.TryParse(Text(e, "changed"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var d) ? d.ToUniversalTime() : null;
 
+    // Not the command itself: the demo's own system has another one, and the panel knows which.
+    private static string How(string cloud) => $"The {VaultServices.CloudText(cloud)} panel of a viewer shows how.";
+
     public static string SignIn(string cloud) => $"docker compose exec {cloud} sign-in";
 
     private string Explain(VaultPlace place, string error)
     {
         if (NoAnswer().IsMatch(error))
             return cloud == Azure ? $"There is no answer from the vault {place.Where}. It may not exist (the ones in the demo don't), or this computer can't reach Azure." : $"There is no answer from AWS in {place.Where}. The region may not exist, or this computer can't reach AWS.";
-        if (NotSignedIn().IsMatch(error)) return $"Nobody is signed in to {(cloud == Azure ? "Azure" : "AWS")}, or the sign-in is over. On the computer with Docker: {SignIn(cloud)}";
+        if (NotSignedIn().IsMatch(error)) return $"Nobody is signed in to {(cloud == Azure ? "Azure" : "AWS")}, or the sign-in is over. {How(cloud)}";
+        return Says(error);
+    }
+
+    private string Says(string error)
+    {
         var line = error.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? "it failed without a message.";
         return $"{(cloud == Azure ? "Azure" : "AWS")} says: {Core.PlainText.OneLine(line.Length > 400 ? line[..400] + "..." : line)}";
     }

@@ -13,6 +13,12 @@ public static class VaultServices
 
     public static readonly IReadOnlyList<string> All = [AzureKeyVault, SecretsManager, ParameterStore];
 
+    /// <summary>The names of the containers that look, and of the panels in the viewers.</summary>
+    public const string Azure = "azure", Aws = "aws";
+    public static readonly IReadOnlyList<string> Clouds = [Azure, Aws];
+    public static string CloudOf(string service) => service == AzureKeyVault ? Azure : Aws;
+    public static string CloudText(string cloud) => cloud == Azure ? "Azure" : "AWS";
+
     public static string Text(string service) => service switch
     {
         AzureKeyVault => "Azure Key Vault",
@@ -77,6 +83,9 @@ public sealed partial record VaultPlace(string Service, string Where, string? It
         // A last part such as 'Password' says nothing by itself.
         return n > 0 && (n > 1 || a.Length == b.Length) && a.TakeLast(n).SequenceEqual(b.TakeLast(n), StringComparer.OrdinalIgnoreCase);
     }
+
+    /// <summary>What two of the <see cref="SameName">same names</see> always have in common, in an item as well as in a setting.</summary>
+    public static string LastPart(string name) => name.Replace("--", ":").Replace("__", ":").Split([':', '/'], StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
 
     [GeneratedRegex(@"\A[A-Za-z][A-Za-z0-9-]{1,22}[A-Za-z0-9]\z")]
     private static partial Regex VaultName();

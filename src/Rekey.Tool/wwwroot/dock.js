@@ -1,7 +1,7 @@
 // The docking area: views as tabs, and panels beside them, among them, floating over them, hidden at the edge, or in a browser tab of their own.
 // Blazor draws each part inside its own [data-part] element and never moves those; this only puts them where they belong.
 (() => {
-    const side = { Project: 'left', Allowed: 'left', Linking: 'left', Details: 'right', Remediation: 'right', Start: 'right' }, panels = Object.keys(side), key = 'rekey.layout.4', titles = {};
+    const side = { Project: 'left', Allowed: 'left', Linking: 'left', Azure: 'left', Aws: 'left', Details: 'right', Remediation: 'right', Start: 'right' }, panels = Object.keys(side), key = 'rekey.layout.5', titles = {};
     let api, area, net, away = [], before = {}, hidden = [], tucked = new Set(), settling = new Set(), widths = {}, quiet = false, told = '';
     const narrow = () => innerWidth <= 820;
     const parts = {};
@@ -185,6 +185,8 @@
             if (!p) return;
             if (hidden.includes(name)) { const g = p.group; hidden = hidden.filter(n => api.getPanel(n)?.group !== g); report(); }
             p.api.setActive();
+            // With many tabs in a narrow group, the one that was asked for can be out of sight.
+            requestAnimationFrame(() => p.group?.element.querySelector('.dv-active-tab')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
         },
         title(name, text) { titles[name] = text; api?.getPanel(name)?.api.setTitle(text); },
         // For all panels: 'tab', 'side' or 'hide'.

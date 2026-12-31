@@ -59,7 +59,7 @@ public sealed partial class FindingsViewer(CredentialStore store, Serilog.ILogge
     public static IReadOnlyList<string> SettableStatuses => CredentialStatus.Settable;
 
     /// <summary>Asked again on every refresh.</summary>
-    private static readonly HashSet<string> Reads = [nameof(SummaryAsync), nameof(CredentialsAsync), nameof(DetailAsync), nameof(VaultItemsAsync), nameof(GroupsAsync), nameof(GroupNamesAsync), nameof(HostsAsync), nameof(FarmsAsync), nameof(AllowedHostsAsync), nameof(GathererFoldersAsync), nameof(GathererAnalyzersAsync),
+    private static readonly HashSet<string> Reads = [nameof(SummaryAsync), nameof(CredentialsAsync), nameof(DetailAsync), nameof(VaultsAsync), nameof(VaultSignInAsync), nameof(GroupsAsync), nameof(GroupNamesAsync), nameof(HostsAsync), nameof(FarmsAsync), nameof(AllowedHostsAsync), nameof(GathererFoldersAsync), nameof(GathererAnalyzersAsync),
         nameof(BundlesAsync), nameof(SuffixesAsync), nameof(ResolutionsAsync), nameof(ProjectHasDataAsync), nameof(ProjectFilesAsync), nameof(WarningsAsync), nameof(HostWarningsAsync), nameof(AffectedHostsAsync), nameof(SetupChoicesAsync), nameof(QueueAsync), nameof(WatchQueueAsync)];
 
     /// <param name="call">As in the API: without Async.</param>
@@ -68,8 +68,8 @@ public sealed partial class FindingsViewer(CredentialStore store, Serilog.ILogge
     /// <summary>What a read-only viewer may ask for as well: it is no part of a refresh, but changes nothing, contacts nobody and gives out no upload token or project.</summary>
     private static readonly HashSet<string> AlsoReadOnly = [nameof(GathererAsync), nameof(PlanRemediationAsync), nameof(PreviewBySecretAsync), nameof(PreviewBySettingAsync)];
 
-    /// <summary>Whether a read-only viewer may do it. What is new here is refused until it is on one of the two lists. Looking into a vault uses someone's sign-in, and is only for linking.</summary>
-    public static bool IsReadOnly(string call) => call + "Async" != nameof(VaultItemsAsync) && (IsRead(call) || AlsoReadOnly.Contains(call + "Async"));
+    /// <summary>Whether a read-only viewer may do it. What is new here is refused until it is on one of the two lists. Looking into a vault is on neither, and whose sign-in that uses isn't told: it is of no use to someone who may not look.</summary>
+    public static bool IsReadOnly(string call) => call + "Async" != nameof(VaultSignInAsync) && (IsRead(call) || AlsoReadOnly.Contains(call + "Async"));
 
     private readonly Dictionary<long, DateTime> _lookedAt = [];
 

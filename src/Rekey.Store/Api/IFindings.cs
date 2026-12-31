@@ -1,3 +1,4 @@
+using Rekey.Core.Vaults;
 using System.ComponentModel;
 
 namespace Rekey.Store;
@@ -47,9 +48,15 @@ public interface IFindings
     [Call(Verb.Patch, "credentials")]
     Task<IReadOnlyList<long>> SetStatusAsync(IReadOnlyCollection<long> ids, string status, string? note, bool wholeGroup);
 
-    [Category("Vaults"), Description("The names in a vault, those like the credential's first. The 'azure' or 'aws' container looks, and never reads a value. Service: azure-key-vault, aws-secrets-manager or aws-parameter-store. Where: the vault's name, or the AWS region.")]
-    [Call(Verb.Query, "credentials/{id}/vault/items")]
-    Task<IReadOnlyList<VaultChoice>> VaultItemsAsync(long id, string service, string where, string? account);
+    [Category("Vaults"), Description("The credentials that are kept in Azure Key Vault, AWS Secrets Manager or AWS Parameter Store, with what the vault said at the last look. Contacts no cloud.")]
+    [Call(Verb.Get, "vaults")]
+    Task<IReadOnlyList<VaultRow>> VaultsAsync();
+    [Category("Vaults"), Description("Whether the container that looks into a cloud's vaults runs, and who is signed in to it. Cloud: azure or aws. An answer counts for some minutes unless asked again.")]
+    [Call(Verb.Get, "vaults/{cloud}/sign-in")]
+    Task<VaultSignIn> VaultSignInAsync(string cloud, bool again);
+    [Category("Vaults"), Description("The names of the secrets in a vault and when each was last changed, with the credentials that go with them. The 'azure' or 'aws' container looks, and never reads a value. Service: azure-key-vault, aws-secrets-manager or aws-parameter-store. Where: the vault's name, or the AWS region.")]
+    [Call(Verb.Query, "vaults/secrets")]
+    Task<IReadOnlyList<VaultSecret>> VaultSecretsAsync(string service, string where);
     [Category("Vaults"), Description("Says that a credential is kept in that item of a vault, to follow when it changes.")]
     [Call(Verb.Put, "credentials/{id}/vault")]
     Task<string> LinkVaultAsync(long id, string service, string where, string item, string? account);

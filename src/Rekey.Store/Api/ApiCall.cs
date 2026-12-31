@@ -69,6 +69,7 @@ public sealed class ApiCall
     public static object? Read(ParameterInfo p, string? text) =>
         text is null || p.ParameterType == typeof(string) ? text
         : p.ParameterType == typeof(long) && long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n) ? n
+        : p.ParameterType == typeof(bool) ? bool.TryParse(text, out var yes) ? yes : throw new ArgumentException($"'{p.Name}' must be true or false.")
         : throw new ArgumentException($"'{p.Name}' must be a number.");
 
     /// <summary>The names and values in an address, if it is one of this call; otherwise null.</summary>

@@ -100,7 +100,8 @@ else
 
     // No link to the host: it is the one shown here.
     protected override void OnInitialized() => _links = new(EventCallback.Factory.Create<long>(this, id => Link.Select(id)), default,
-        EventCallback.Factory.Create<string>(this, async host => { await Viewer.AddAllowedHostsAsync([host]); await Link.EditedAsync($"{host} is allowed now."); }));
+        EventCallback.Factory.Create<string>(this, async host => { await Viewer.AddAllowedHostsAsync([host]); await Link.EditedAsync($"{host} is allowed now."); }),
+        EventCallback.Factory.Create<string>(this, Link.OpenVault));
 
     private async Task CloseWarningAsync(ViewerWarning w)
     {

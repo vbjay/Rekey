@@ -26,7 +26,7 @@ public abstract class ListPanel : ComponentBase, IDisposable
     private void OnChanged() => _ = InvokeAsync(async () => { await Guard(LoadAsync); StateHasChanged(); });
     private void Leave() { if (_joined is not null) _joined.Changed -= OnChanged; }
 
-    public void Dispose()
+    public virtual void Dispose()
     {
         Leave();
         GC.SuppressFinalize(this);

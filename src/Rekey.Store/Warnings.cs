@@ -8,7 +8,7 @@ namespace Rekey.Store;
 /// a name for the API below and a card in both viewers (Components/Warnings and WarningCards.cs). A test fails for a kind without cards.
 /// </summary>
 /// <param name="Key">Stays the same between refreshes.</param>
-[JsonDerivedType(typeof(HeldUploadWarning), "held"), JsonDerivedType(typeof(StillInUseWarning), "stillInUse"), JsonDerivedType(typeof(ScanErrorsWarning), "scanErrors"), JsonDerivedType(typeof(LimitedScanWarning), "limitedScan"), JsonDerivedType(typeof(AddressWarning), "address"), JsonDerivedType(typeof(WithinReachWarning), "withinReach")]
+[JsonDerivedType(typeof(HeldUploadWarning), "held"), JsonDerivedType(typeof(StillInUseWarning), "stillInUse"), JsonDerivedType(typeof(ScanErrorsWarning), "scanErrors"), JsonDerivedType(typeof(LimitedScanWarning), "limitedScan"), JsonDerivedType(typeof(AddressWarning), "address"), JsonDerivedType(typeof(WithinReachWarning), "withinReach"), JsonDerivedType(typeof(VaultWarning), "vault")]
 public abstract record ViewerWarning(string Key, DateTime AtUtc)
 {
     /// <summary>What to call one and several of them in the panel's heading.</summary>
@@ -162,6 +162,7 @@ public sealed partial class CredentialStore
                 found.Add(new AddressWarning(b.Host, Core.PlainText.OneLine(p.GetValue<string>()), Time(b.GatheredAt)));
         }
         found.AddRange(WithinReach());
+        found.AddRange(VaultWarnings());
         return found;
     }
 

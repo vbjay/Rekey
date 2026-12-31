@@ -331,6 +331,8 @@ services:
       REKEY_DEMO: "${REKEY_DEMO:-}"                   # 1 in the demo's own system (scripts/demo.sh): the viewers then say so
       REKEY_VAULTS_AZURE: "http://azure:8450"         # the API never contacts a cloud itself
       REKEY_VAULTS_AWS: "http://aws:8450"
+      REKEY_AZURE_VAULTS: "${REKEY_AZURE_VAULTS:-}"   # what the panels suggest
+      REKEY_AWS_REGIONS: "${REKEY_AWS_REGIONS:-}"
       REKEY_LOG_LEVEL: "${REKEY_LOG_LEVEL:-}"
       REKEY_HOST_USER: "${REKEY_HOST_USER:-}"
       REKEY_HOST_NAME: "${REKEY_HOST_NAME:-}"

@@ -19,5 +19,5 @@ case "$(basename "$0") $REKEY_CLOUD" in
     fi
     echo "Signed in to AWS." ;;
   "sign-out aws") aws sso logout 2>/dev/null || true; rm -rf "$HOME/.aws"; echo "Signed out." ;;
-  "signed-in aws") aws sts get-caller-identity --output table --region "${1:-$(aws configure get sso_region || echo us-east-1)}" ;;
+  "signed-in aws") aws sts get-caller-identity --output table --region "${1:-$(sed -n 's/^sso_region *= *//p' "$HOME/.aws/config" 2>/dev/null | head -n 1 | grep . || echo us-east-1)}" ;;
 esac

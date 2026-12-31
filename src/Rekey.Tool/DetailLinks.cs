@@ -1,3 +1,4 @@
+using Rekey.Core.Vaults;
 using Rekey.Store;
 
 namespace Rekey.Tool;
@@ -41,6 +42,12 @@ public sealed class ListLink(IFindings viewer)
     internal ProjectInput Project { get; } = new();
     internal LinkingInput Linking { get; } = new();
     internal AllowedInput Allowed { get; } = new();
+    private readonly VaultInput _azure = new(VaultServices.AzureKeyVault), _aws = new(VaultServices.SecretsManager);
+    internal VaultInput Vault(string cloud) => cloud == VaultServices.Azure ? _azure : _aws;
+
+    /// <summary>Something asks for the panel of a cloud.</summary>
+    public event Action<PanelKind>? Opened;
+    public void OpenVault(string cloud) => Opened?.Invoke(cloud == VaultServices.Azure ? PanelKind.Azure : PanelKind.Aws);
 
     /// <summary>Something above changed, or the data did.</summary>
     public event Action? Changed;
@@ -83,11 +90,11 @@ public sealed class ListLink(IFindings viewer)
 
 internal static class PanelKinds
 {
-    public static string Title(this PanelKind panel) => panel switch { PanelKind.Linking => "DNS and linking", PanelKind.Allowed => "Allowed hosts", PanelKind.Start => Rekey.Store.GettingStarted.Title, _ => panel.ToString() };
+    public static string Title(this PanelKind panel) => panel switch { PanelKind.Linking => "DNS and linking", PanelKind.Allowed => "Allowed hosts", PanelKind.Aws => "AWS", PanelKind.Start => Rekey.Store.GettingStarted.Title, _ => panel.ToString() };
 }
 
 /// <summary>The panels that can be in a browser tab of their own.</summary>
-public enum PanelKind { Details, Remediation, Project, Allowed, Linking, Start }
+public enum PanelKind { Details, Remediation, Project, Allowed, Linking, Azure, Aws, Start }
 
 /// <summary>What is typed, built or announced on the Project panel.</summary>
 internal sealed class ProjectInput
@@ -134,6 +141,22 @@ internal sealed class AllowedInput
     public bool Busy { get; set; }
     public string? Notice { get; set; }
     public string Names { get; set; } = "";
+}
+
+/// <summary>What is typed, listed or announced on the panel of a cloud.</summary>
+internal sealed class VaultInput(string service)
+{
+    public int Generation { get; set; }
+    public bool Busy { get; set; }
+    public string? Notice { get; set; }
+    public bool Failed { get; set; }
+    public string Service { get; set; } = service;
+    public string Where { get; set; } = "";
+    public string Filter { get; set; } = "";
+    /// <summary>The last list, and what it is of.</summary>
+    public IReadOnlyList<VaultSecret>? Secrets { get; set; }
+    public string ListedService { get; set; } = service;
+    public string Listed { get; set; } = "";
 }
 
 /// <summary>What is typed, previewed or announced on the DNS and linking panel.</summary>

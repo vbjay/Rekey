@@ -690,7 +690,7 @@ Config files often don't have the secret itself, but the name of one in Azure Ke
 ```mermaid
 flowchart LR
   F["config file on a server<br/>names a secret in a vault"] -->|"gatherer with<br/>AzureVaults or AwsVaults"| R["finding:<br/>the name only"]
-  R --> V["you press Look it up<br/>in a viewer"]
+  R --> V["you press Look it up on the<br/>Azure or AWS panel"]
   V --> A["API"]
   A -->|"name"| C["azure or aws container<br/>has your sign-in"]
   C -->|"through the firewall"| K["cloud vault"]
@@ -711,25 +711,28 @@ flowchart LR
    ```
 
 2. Add the analyzers `AzureVaults`, `AwsVaults` or both in a viewer (**Get gatherer** > **Extra analyzers**), and build the gatherer again. They only read the names in files. The gatherer never contacts a cloud.
-3. Sign in. The command shows an address and a code; you open that address in your own browser, on any computer:
+3. Sign in. The **Azure** and **AWS** panels in both viewers show whether you are, and the steps when you aren't. Until then their buttons are off. The command shows an address and a code; you open that address in your own browser, on any computer:
 
    ```sh
    docker compose exec azure sign-in      # add --tenant example.com for a certain tenant
    docker compose exec aws sign-in        # asks for your start URL and region the first time
    ```
 
-4. Open a finding in a viewer. Under **In a vault**, press **Look it up**. **Check again** later shows whether there is a newer version.
+4. A warning says that secrets were found that are kept in Azure or AWS. Open that panel from it, or at the left edge of the viewer. Press **Look up all** to see when each was last changed, before you change anything.
+5. Change the secrets in the vault. Then press **Check all again**, or **Check again** at one of them. A version made after the secret needed rotation means that it was changed. The panel also shows which version it was at the first look. The warning goes when all were changed.
 
 | Finding | When the vault has a version made after it needed rotation |
 |---|---|
 | The name of a secret in a vault | It becomes `rotated`, with the version and date in its history. |
 | A secret in a file that you linked to an item in a vault | The details say so. You set the status, because the file may still have the old value. |
 
-* **To link a secret in a file**, press **Pick the secret in a vault**, choose the kind of vault, give the vault's name (Azure) or the region (AWS), and press **List**. Names like the setting's come first, with a star. Rekey knows that `Stripe:ApiKey` is `Stripe--ApiKey` in Key Vault, where `:` isn't allowed, and often `/shop/Stripe/ApiKey` in Parameter Store.
+* **To see what is in a vault**, give its name (Azure) or the region (AWS) on the panel, and press **Get list**: every name, and when it was last changed.
+* **To link a secret in a file** to the item where it is kept, get that list. Names like the setting's come first, with a star and a button **Link**. For any other one, select the credential in the list of credentials first. Rekey knows that `Stripe:ApiKey` is `Stripe--ApiKey` in Key Vault, where `:` isn't allowed, and often `/shop/Stripe/ApiKey` in Parameter Store.
 * **A new version isn't proof of a new value.** Someone can save the same value again. Rekey can't see that, because it doesn't read values.
 * **Use an account that may only list.** In Azure that is the role *Key Vault Reader*, which can't read values. In AWS allow only `secretsmanager:ListSecrets`, `secretsmanager:ListSecretVersionIds` and `ssm:DescribeParameters`. Then a stolen sign-in can't read a secret either.
-* **The sign-in is only in that container's memory.** The API and the viewers never see it. It is gone when the container stops, also at the next `scripts/docker-up.sh` without `--azure` or `--aws`: sign in again then. `docker compose exec azure sign-out` ends it earlier, and `signed-in` shows who it is.
-* `docker compose logs firewall` shows what was connected to and what was refused. To allow only your own vaults or regions, set `REKEY_AZURE_VAULTS` and `REKEY_AWS_REGIONS` in [`.env`](#ports-and-settings).
+* **The sign-in is only in that container's memory.** The API and the viewers never see it. It is gone when the container stops, also at the next `scripts/docker-up.sh` without `--azure` or `--aws`: sign in again then. `docker compose exec azure sign-out` ends it earlier, and `signed-in` shows who it is, as the panel does.
+* **Names that don't exist give an error**, and that is right: `There is no answer from the vault rekey-demo-vault`, or `The vault doesn't have it, or your sign-in may not see it`. The demo's made-up names do this. Such a secret keeps its status; it never counts as rotated.
+* `docker compose logs firewall` shows what was connected to and what was refused. To allow only your own vaults or regions, set them in `.env`, as in [Your own vaults](#your-own-vaults).
 * Azure's and AWS's separate clouds for governments and China aren't supported.
 
 ## The firewall

@@ -113,7 +113,7 @@ public class HeldUploadTests
     public void Every_kind_of_warning_has_a_web_card()
     {
         var kinds = typeof(ViewerWarning).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(ViewerWarning)));
-        Assert.Equivalent(kinds, Rekey.Tool.Components.Warnings.WarningCards.ByWarning.Keys, strict: true);
+        Assert.Equal(kinds.ToHashSet(), Rekey.Tool.Components.Warnings.WarningCards.ByWarning.Keys.ToHashSet());
         Assert.All(Rekey.Tool.Components.Warnings.WarningCards.ByWarning, x => Assert.Equal(x.Key, x.Value.BaseType!.GetGenericArguments().Single()));
     }
 

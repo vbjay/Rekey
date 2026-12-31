@@ -1,0 +1,185 @@
+@inherits ListPanel
+@using Rekey.Core.Vaults
+@* The secrets of one cloud: which ones have to be changed there, and when each was last changed. Nothing here can show a secret. *@
+<div class="side-body">
+    @if (Error is not null) { <p class="error" role="alert">@Error <button class="link" @onclick="() => Error = null">dismiss</button></p> }
+    @if (S.Notice is not null) { <p class="@(S.Failed ? "error" : "notice")" role="status">@S.Notice</p> }
+    <section class="card sign-in @_signIn?.State">
+        <h3>@VaultChecks.SignInTitle</h3>
+        <p class="@(_signIn is { CanLook: false } ? "vault-todo" : _signIn?.State == VaultSignIn.SignedIn ? "vault-done" : "muted")" role="status">@VaultChecks.SignInText(Cloud, _signIn)</p>
+        @if (_signIn?.State == VaultSignIn.SignedIn)
+        {
+            <details><summary>Sign out</summary>@foreach (var (text, command) in Steps) { <p>@text<br /><code>@command</code></p> }</details>
+        }
+        else if (_signIn is not null)
+        {
+            <ol>@foreach (var (text, command) in Steps) { <li>@text @if (command is not null) { <code>@command</code> }</li> }</ol>
+        }
+        <button @onclick="() => SignInAsync(again: true)" disabled="@_asking">@(_asking ? "Checking..." : VaultChecks.CheckSignIn)</button>
+        <p class="muted">@VaultView.Promise</p>
+    </section>
+    <section class="card">
+        <h3>@VaultChecks.FollowedTitle</h3>
+        <p class="muted">@VaultChecks.Summary(_rows, Cloud)</p>
+        @if (Checkable.Count > 0) { <button class="primary" @onclick="() => CheckAsync(Checkable)" disabled="@Off">@VaultChecks.AllLabel(Checkable)</button> }
+        <ul class="rows vault-rows">
+            @foreach (var r in _rows)
+            {
+                <li @key="r.Id" class="@(r.Id == Link.Selected && !Link.ShowsHost ? "picked" : null)">
+                    <div class="vault-top"><strong>@(r.Vault.Item ?? r.Vault.Where)</strong> <span class="status @r.Status">@r.Status</span></div>
+                    <small>@r.Subtitle</small>
+                    @if (r.Vault.CheckedAt is not null) { <p>@r.Vault.Text</p> }
+                    <p class="@(r.ToRotate && !r.Vault.Newer ? "vault-todo" : r.Vault.Newer ? "vault-done" : "muted")">@r.Next</p>
+                    @if (r.CanCheck) { <button @onclick="() => CheckAsync([r])" disabled="@Off">@(r.Unknown ? "Look it up" : "Check again")</button> }
+                    else if (r.Vault.Item is { } item) { <button @onclick="() => LinkAsync(r.Id, r.Vault.Service, item)" disabled="@(Off || S.Where.Length == 0)">Look it up in @(S.Where.Length == 0 ? "the region below" : S.Where)</button> }
+                    else { <button @onclick="() => ListOfAsync(r)" disabled="@Off">Get its list</button> }
+                    <button class="link" @onclick="() => Link.Select(r.Id)">Open #@r.Id</button>
+                    @if (r is { Reference: false, Vault.Linked: true }) { <button class="link" @onclick="() => UnlinkAsync(r.Id)" disabled="@S.Busy">Take the link away</button> }
+                </li>
+            }
+        </ul>
+    </section>
+    <section class="card">
+        <h3>@VaultChecks.ListTitle(Cloud)</h3>
+        <div class="stack">
+            @if (Cloud == VaultServices.Aws)
+            {
+                <select aria-label="Kind of vault" @bind="S.Service" @bind:after="() => S.Secrets = null">
+                    @foreach (var s in VaultServices.All.Where(x => VaultServices.CloudOf(x) == Cloud)) { <option value="@s">@VaultServices.Text(s)</option> }
+                </select>
+            }
+            <input aria-label="@WhereLabel" placeholder="@WhereLabel" list="@($"places-{Cloud}")" @bind="S.Where" />
+            <datalist id="@($"places-{Cloud}")">@foreach (var w in VaultChecks.Places(_rows, _signIn)) { <option value="@w"></option> }</datalist>
+            <button class="primary" @onclick="ListAsync" disabled="@Off">Get list</button>
+        </div>
+        @if (S.Secrets is { } secrets)
+        {
+            <p class="muted">@(secrets.Count == 0 ? "There is nothing in it, or your sign-in may not see it." : $"{secrets.Count} in {S.Listed}. ★ goes by the same name as a finding. Only you can tell whether it is the same secret.")</p>
+            @if (Selected is { } id) { <p>To link #@id, which is selected in the list, press <strong>Link #@id</strong> at its secret.</p> }
+            @if (secrets.Count > 15) { <input aria-label="Filter the secrets" placeholder="Filter by name" @bind="S.Filter" @bind:event="oninput" /> }
+            var shown = secrets.Where(x => x.Name.Contains(S.Filter.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+            <ul class="rows vault-list">
+                @foreach (var s in shown.Take(Most))
+                {
+                    <li @key="s.Name">
+                        <strong>@s.Name</strong>
+                        <small>@(s.Changed is null ? "no date" : "last changed " + VaultView.Day(s.Changed))</small>
+                        @foreach (var k in s.Known) { <div><button class="link" @onclick="() => Link.Select(k.Id)">#@k.Id</button> is kept here</div> }
+                        @foreach (var m in s.Maybe) { <div>★ <button class="link" @onclick="() => Link.Select(m.Id)">#@m.Id @m.Name</button> <button @onclick="() => LinkAsync(m.Id, S.ListedService, s.Name)" disabled="@Off">Link #@m.Id</button></div> }
+                        @if (Selected is { } sel && s.Known.Concat(s.Maybe).All(k => k.Id != sel)) { <button @onclick="() => LinkAsync(sel, S.ListedService, s.Name)" disabled="@Off">Link #@sel</button> }
+                    </li>
+                }
+            </ul>
+            @if (shown.Count > Most) { <p class="muted">The first @Most of @shown.Count. Filter by name to see others.</p> }
+        }
+    </section>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public required string Cloud { get; set; }
+    private const int Most = 200;
+    private IReadOnlyList<VaultRow> _rows = [];
+
+    private VaultSignIn? _signIn;
+    private bool _asking;
+    private readonly CancellationTokenSource _gone = new();
+
+    // Nothing to press that can only fail.
+    private bool Off => S.Busy || _signIn is not { CanLook: true };
+    private IReadOnlyList<(string Text, string? Command)> Steps => VaultChecks.SignInSteps(Cloud, Viewer.Demo, _signIn);
+
+    /// <summary>While the panel is shown. Asking takes seconds, so nothing waits for it.</summary>
+    protected override void OnAfterRender(bool firstRender) { if (firstRender) _ = WatchAsync(); }
+
+    private async Task WatchAsync()
+    {
+        try
+        {
+            while (true)
+            {
+                await InvokeAsync(() => SignInAsync(again: false));
+                await Task.Delay(TimeSpan.FromSeconds(15), _gone.Token);
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException) { }
+    }
+
+    private async Task SignInAsync(bool again)
+    {
+        if (_asking || _gone.IsCancellationRequested) return;
+        _asking = again; // the ones in between don't show
+        VaultSignIn said;
+        try { said = await Viewer.VaultSignInAsync(Cloud, again); }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException) { said = new(VaultSignIn.Unknown, null, ex.Message); }
+        if (_gone.IsCancellationRequested) return;
+        (_signIn, _asking) = (said, false);
+        if (S.Where.Length == 0) S.Where = VaultChecks.Places(_rows, _signIn).FirstOrDefault() ?? "";
+        StateHasChanged();
+    }
+
+    public override void Dispose() { _gone.Cancel(); base.Dispose(); }
+
+    private VaultInput S => Link.Vault(Cloud);
+    private long? Selected => Link.ShowsHost ? null : Link.Selected;
+    private string WhereLabel => VaultChecks.WhereLabel(Cloud);
+    private List<VaultRow> Checkable => VaultChecks.Open(_rows);
+
+    protected override async Task LoadAsync()
+    {
+        _rows = [.. (await Viewer.VaultsAsync()).Where(r => VaultServices.CloudOf(r.Vault.Service) == Cloud)];
+        if (S.Generation != Viewer.Generation) (S.Generation, S.Secrets, S.Notice) = (Viewer.Generation, null, null); // another project
+        if (S.Where.Length == 0 && _rows.FirstOrDefault(r => r.Vault.Where.Length > 0) is { } first) (S.Service, S.Where) = (first.Vault.Service, first.Vault.Where);
+    }
+
+    private Task CheckAsync(IReadOnlyList<VaultRow> rows) => Work(async () =>
+    {
+        var (text, failed) = await VaultChecks.RunAsync(Viewer, rows, says => { S.Notice = says; StateHasChanged(); });
+        await Link.EditedAsync(null);
+        S.Failed = failed;
+        return text;
+    });
+
+    private Task ListOfAsync(VaultRow r)
+    {
+        (S.Service, S.Where) = (r.Vault.Service, r.Vault.Where);
+        Link.Select(r.Id);
+        return ListAsync();
+    }
+
+    private Task ListAsync() => Work(async () => { await GetAsync(); return null; });
+
+    private async Task GetAsync()
+    {
+        var (service, where) = (S.Service, S.Where.Trim());
+        S.Secrets = null;
+        S.Secrets = await Viewer.VaultSecretsAsync(service, where);
+        (S.ListedService, S.Listed, S.Filter) = (service, where, "");
+    }
+
+    private Task LinkAsync(long id, string service, string item) => Work(async () =>
+    {
+        var where = S.Secrets is null ? S.Where.Trim() : S.Listed;
+        var says = await Viewer.LinkVaultAsync(id, service, where, item, null);
+        if (S.Secrets is { } list) S.Secrets = [.. list.Select(s => s with { Known = s.Name == item ? [.. s.Known, new(id, "")] : [.. s.Known.Where(k => k.Id != id)], Maybe = [.. s.Maybe.Where(m => m.Id != id)] })];
+        await Link.EditedAsync(null);
+        return $"#{id}: {says}";
+    });
+
+    private Task UnlinkAsync(long id) => Work(async () =>
+    {
+        await Viewer.UnlinkVaultAsync(id);
+        if (S.Secrets is { } list) S.Secrets = [.. list.Select(s => s with { Known = [.. s.Known.Where(k => k.Id != id)] })];
+        await Link.EditedAsync(null);
+        return "The link is gone. Nothing changed in the vault.";
+    });
+
+    private async Task Work(Func<Task<string?>> f)
+    {
+        if (S.Busy) return;
+        (S.Busy, S.Failed, S.Notice, Error) = (true, false, "Looking...", null);
+        try { S.Notice = await f(); }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException or InvalidDataException or System.Data.Common.DbException) { (S.Notice, S.Failed) = (ex.Message, true); }
+        finally { S.Busy = false; }
+        if (S.Failed) await SignInAsync(again: false); // it may be over
+    }
+}

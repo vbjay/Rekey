@@ -203,7 +203,7 @@ public sealed partial class CredentialStore
     {
         if (f.Kind == nameof(CredentialKind.ProtectedConfigSection)) return "It is encrypted. Decrypt the section on the host (aspnet_regiis -pdf; appcmd or IIS Manager for IIS's own files), change the secret in it, and encrypt it again.";
         if (VaultPlace.Of(meta) is { } place) return place.Item is null ? $"This file names a vault ({place}). Change the secrets in it that the application uses, there. Nothing changes in this file."
-            : $"The secret is in {place}. Give it a new value there, then press 'Check' in the viewer. Nothing changes in this file.";
+            : $"The secret is in {place}. Give it a new value there, then press 'Check again' on the {VaultServices.CloudText(VaultServices.CloudOf(place.Service))} panel of a viewer. Nothing changes in this file.";
         if (c.SecretHash is null) return "The old value couldn't be read, so a script couldn't tell whether the setting still holds it. Change it by hand.";
         if (inside?.StartsWith("archive", StringComparison.Ordinal) == true) return "It is in an archive. Delete the archive if nobody needs it. Otherwise unpack it, change the secret, and pack it again. The new value alone doesn't help here: changing the login or key itself does.";
         var structured = f.Analyzer is "web.config" or "appsettings.json";

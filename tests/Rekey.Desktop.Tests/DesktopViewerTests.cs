@@ -92,7 +92,7 @@ public class DesktopViewerTests
 
     [Fact]
     public void Every_kind_of_warning_has_a_card() =>
-        Assert.Equivalent(typeof(ViewerWarning).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(ViewerWarning))), WarningCards.Supported, strict: true);
+        Assert.Equal(typeof(ViewerWarning).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(ViewerWarning))).ToHashSet(), WarningCards.Supported.ToHashSet());
 
     /// <summary>Renders each tab headlessly. Set REKEY_SCREENSHOTS to a folder to keep the PNGs.</summary>
     [AvaloniaFact]
@@ -231,11 +231,11 @@ public class DesktopViewerTests
         }
 
         // At the start Details is open, and the left panels are only names at the edge. A click slides it out over the list, and a window it had goes back to that.
-        var panels = new[] { "Project", "Allowed hosts", "DNS and linking", "Details", "Remediation", "Getting started" };
+        var panels = new[] { "Project", "Allowed hosts", "DNS and linking", "Azure", "AWS", "Details", "Remediation", "Getting started" };
         async Task Wait() { for (var i = 0; i < 15; i++) { Avalonia.Threading.Dispatcher.UIThread.RunJobs(); await Task.Delay(20); } }
         void AtStart()
         {
-            Assert.Equal(["Project", "Allowed hosts", "DNS and linking"], panels.Where(window.IsHidden));
+            Assert.Equal(["Project", "Allowed hosts", "DNS and linking", "Azure", "AWS"], panels.Where(window.IsHidden));
             var front = window.GetVisualDescendants().OfType<Dock.Avalonia.Controls.ToolChromeControl>().Single(t => t.IsEffectivelyVisible);
             Assert.Equal("Details", (front.DataContext as Dock.Model.Core.IDock)?.ActiveDockable?.Id);
         }
@@ -517,17 +517,15 @@ public class DesktopViewerTests
         await Settle();
         await window.SelectCredentialAsync(linked.Id);
 
-        // Without the containers it says how to get them, and shows no error of its own.
-        Button Vault(string text) => window.GetVisualDescendants().OfType<Button>().Single(b => b.IsVisible && b.Content as string == text);
-        Vault("Pick the secret in a vault...").RaiseEvent(new(Button.ClickEvent));
+        // The vault panels are at the left. Without the containers they say how to get them, and offer nothing that can only fail.
+        await window.ShowSideAsync("Azure");
         await Settle();
-        window.GetVisualDescendants().OfType<TextBox>().Single(t => t.PlaceholderText == "Vault name").Text = "shop-prod";
-        Vault("List").RaiseEvent(new(Button.ClickEvent));
+        Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text?.StartsWith("The container that looks into Azure isn't running") == true);
+        Assert.False(window.GetVisualDescendants().OfType<Button>().First(b => b.IsEffectivelyVisible && b.Content as string == "Get list").IsEnabled);
+        await Shot("desktop-azure.png");
+        await window.ShowSideAsync("AWS");
         await Settle();
-        Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Only Rekey in Docker looks into vaults.");
-        Vault("Close").BringIntoView();
-        await Shot("desktop-vault.png");
-        Vault("Close").RaiseEvent(new(Button.ClickEvent));
+        await Shot("desktop-aws.png");
 
         window.ShowMarkdown(true);
         await Shot("desktop-markdown.png");
@@ -733,7 +731,7 @@ public class DesktopViewerTests
         await window.ShowSideAsync(null);
         window.ResetLayout();
         await Settle();
-        Assert.All(new[] { "Project", "Allowed hosts", "DNS and linking", "Details", "Remediation", "Getting started" }, p => Assert.Equal(PanelPlace.Side, window.PlaceOf(p)));
+        Assert.All(new[] { "Project", "Allowed hosts", "DNS and linking", "Azure", "AWS", "Details", "Remediation", "Getting started" }, p => Assert.Equal(PanelPlace.Side, window.PlaceOf(p)));
         // Two hosts of a web farm that don't agree about a password.
         store.Ingest(new GatherBundle { GatheredAtUtc = DateTimeOffset.UtcNow, Host = new HostInfo { MachineName = "WEB03" }, Findings = [key with { Value = "fake-not-real-2" }] });
         await viewer.LinkHostsAsync(["WEB02", "WEB03"], null);

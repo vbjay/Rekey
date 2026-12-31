@@ -197,8 +197,22 @@ public class ApiTests
         // Nothing that changes something is on the list, whatever it is called.
         var may = ApiContract.Calls.Values.Where(c => FindingsViewer.IsReadOnly(c.Name)).ToList();
         Assert.All(may, c => Assert.Contains(c.Verb, new[] { "GET", "QUERY" }));
-        foreach (var no in new[] { "VaultItems", "PreviewByDns", "MakeRemediation", "OpenGatherer", "OpenProjectFile", "ExportProject" }) Assert.DoesNotContain(may, c => c.Name == no);
+        foreach (var no in new[] { "VaultSecrets", "VaultSignIn", "PreviewByDns", "MakeRemediation", "OpenGatherer", "OpenProjectFile", "ExportProject" }) Assert.DoesNotContain(may, c => c.Name == no);
         Assert.Contains(may, c => c.Name == "Credentials");
+    }
+
+    /// <summary>An address has only text. Without this, a kind of argument that nobody taught the API to read fails when a viewer first uses it.</summary>
+    [Fact]
+    public void Every_argument_in_an_address_can_be_read_back()
+    {
+        var all = ApiContract.Calls.Values.SelectMany(c => c.Parameters.Where(p => c.PlaceOf(p) is ArgumentPlace.Address or ArgumentPlace.Query)).ToList();
+        Assert.Contains(all, p => p.ParameterType == typeof(bool));
+        Assert.All(all, p =>
+        {
+            object value = p.ParameterType == typeof(string) ? "a" : p.ParameterType == typeof(bool) ? true : Convert.ChangeType(7, p.ParameterType);
+            Assert.Equal(value, ApiCall.Read(p, Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)));
+        });
+        Assert.Throws<ArgumentException>(() => ApiCall.Read(all.First(p => p.ParameterType == typeof(bool)), "maybe"));
     }
 
     [Fact]
@@ -302,8 +316,8 @@ public class ApiTests
     /// <summary>A kind without a name for the API would arrive as no warning at all, or fail for everyone.</summary>
     [Fact]
     public void Every_kind_of_warning_has_a_name_in_the_API() =>
-        Assert.Equivalent(typeof(ViewerWarning).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(ViewerWarning))),
-            typeof(ViewerWarning).GetCustomAttributes(typeof(System.Text.Json.Serialization.JsonDerivedTypeAttribute), false).Cast<System.Text.Json.Serialization.JsonDerivedTypeAttribute>().Select(a => a.DerivedType), strict: true);
+        Assert.Equal(typeof(ViewerWarning).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(ViewerWarning))).ToHashSet(),
+            typeof(ViewerWarning).GetCustomAttributes(typeof(System.Text.Json.Serialization.JsonDerivedTypeAttribute), false).Cast<System.Text.Json.Serialization.JsonDerivedTypeAttribute>().Select(a => a.DerivedType).ToHashSet());
 
     [Fact]
     public async Task Only_a_viewer_with_a_valid_config_gets_an_answer()

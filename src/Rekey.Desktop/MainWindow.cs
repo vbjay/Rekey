@@ -13,6 +13,7 @@ using Avalonia.Threading;
 using Rekey.Core.Gathering;
 using Rekey.Core.Logging;
 using Rekey.Core.Models;
+using Rekey.Core.Vaults;
 using Rekey.Store;
 
 namespace Rekey.Desktop;
@@ -100,7 +101,8 @@ public sealed class MainWindow : Window
     {
         _viewer = viewer;
         _remediation = new RemediationCard(viewer);
-        _vault = new VaultCard(viewer, RefreshAsync);
+        _azure = new VaultPanel(viewer, VaultServices.Azure, RefreshAsync, SelectCredentialAsync);
+        _aws = new VaultPanel(viewer, VaultServices.Aws, RefreshAsync, SelectCredentialAsync);
         _link = Btn("Link selected", LinkSelectedAsync, accent: true);
         _unlink = Btn("Unlink selected", UnlinkSelectedAsync);
         _clear = Btn("Clear", () => { _grid.SelectedItems.Clear(); return Task.CompletedTask; });
@@ -123,6 +125,7 @@ public sealed class MainWindow : Window
         _space = new Workspace([("Credentials", CredentialsTab()), ("Groups", GroupsTab()), ("Hosts", HostsTab())], 
             [
                 new(ProjectSection, PanelOf(ProjectSection, ProjectCards(), Look.Side), Left: true), new(AllowedSection, PanelOf(AllowedSection, AllowedCards(), Look.Side), Left: true), new(DnsSection, PanelOf(DnsSection, DnsCards(), Look.Side), Left: true),
+                new(AzureSection, PanelOf(AzureSection, _azure, Look.Side), Left: true), new(AwsSection, PanelOf(AwsSection, _aws, Look.Side), Left: true),
                 new(Details, PanelOf(Details, new Panel { Children = { _detail, _hostDetail } }), Left: false), new(Remediation, PanelOf(Remediation, _remediation), Left: false),
                 new(GettingStarted.Title, PanelOf(GettingStarted.Title, _guide, Look.Side), Left: false),
             ], Icon) { Margin = new Thickness(12, 8, 12, 12) };
@@ -277,7 +280,7 @@ public sealed class MainWindow : Window
             Items =
             {
                 Item("All panels as tabs", TabPanels), Item("All panels beside the list", ShowPanels), Item("Hide all panels at the edges", HidePanels),
-                new Separator(), Item("Left panels as tabs", () => Tabs(ProjectSection, AllowedSection, DnsSection)), Item("Right panels as tabs", () => Tabs(Details, Remediation, GettingStarted.Title)),
+                new Separator(), Item("Left panels as tabs", () => Tabs(ProjectSection, AllowedSection, DnsSection, AzureSection, AwsSection)), Item("Right panels as tabs", () => Tabs(Details, Remediation, GettingStarted.Title)),
                 new Separator(), close, Item("Reset layout", ResetLayout),
             },
         };
@@ -973,7 +976,7 @@ public sealed class MainWindow : Window
         if (PanelWindow(GettingStarted.Title) is not null) Activate(); // what was opened is in this window
     }
 
-    private const string ProjectSection = "Project", AllowedSection = "Allowed hosts", DnsSection = "DNS and linking";
+    private const string ProjectSection = "Project", AllowedSection = "Allowed hosts", DnsSection = "DNS and linking", AzureSection = "Azure", AwsSection = "AWS";
 
     /// <summary>Shows a panel, "Project", "Allowed hosts" or "DNS and linking"; null hides all panels at the edges (also used by the headless render test).</summary>
     public async Task ShowSideAsync(string? section)
@@ -1121,6 +1124,7 @@ public sealed class MainWindow : Window
     private void DropSelections()
     {
         _current = null;
+        PickForVaults(null);
         DrawDetail();
         _reloading = true;
         try { _grid.SelectedItem = null; }
@@ -1178,6 +1182,9 @@ public sealed class MainWindow : Window
         ShowWarnings(await _viewer.WarningsAsync());
         var allowed = await _viewer.AllowedHostsAsync();
         ShowAllowed(allowed);
+        var vaults = await _viewer.VaultsAsync();
+        _azure.Show(vaults);
+        _aws.Show(vaults);
         ShowGuide(await GettingStarted.LoadAsync(_viewer, s, hosts, allowed), GettingStarted.ShowFirst(s));
         ShowFolders(await _viewer.GathererFoldersAsync());
         ShowAnalyzers(await _viewer.GathererAnalyzersAsync());
@@ -1228,7 +1235,7 @@ public sealed class MainWindow : Window
                 ShowWarnings(await _viewer.WarningsAsync());
                 await LoadHostWarningsAsync();
             }
-        }), host => Guard(async () => { await _viewer.AddAllowedHostsAsync([host]); await RefreshAsync(); }));
+        }), host => Guard(async () => { await _viewer.AddAllowedHostsAsync([host]); await RefreshAsync(); }), OpenVaultAsync);
 
     /// <summary>The selected host's own warnings, on its details.</summary>
     private readonly Expander _hostWarnings = new() { IsVisible = false, IsExpanded = true, HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -1349,8 +1356,11 @@ public sealed class MainWindow : Window
     {
         if (_current?.Credential.Id != id) _status2.Text = "";
         _current = await _viewer.DetailAsync(id);
+        PickForVaults(id);
         DrawDetail();
     });
+
+    private void PickForVaults(long? id) { _azure.Select(id); _aws.Select(id); }
 
     private void DrawDetail(bool force = false)
     {
@@ -1407,10 +1417,13 @@ public sealed class MainWindow : Window
         UpdateDetailButtons();
 
         if (_current.Differences.Count > 0) _detail.Children.Add(Differences(_current.Differences, c.Id));
-        _detail.Children.Add(Section("In a vault"));
-        if (_vault.Parent is Panel vp) vp.Children.Remove(_vault);
-        _vault.Show(c.Id, _current.Vault);
-        _detail.Children.Add(_vault);
+        if (_current.Vault is { } vault)
+        {
+            _detail.Children.Add(Section("In a vault"));
+            _detail.Children.Add(new SelectableTextBlock { Text = $"{vault.Place}. {vault.Text}", TextWrapping = TextWrapping.Wrap });
+            var cloud = VaultServices.CloudOf(vault.Service);
+            _detail.Children.Add(Row(Btn("Open " + VaultServices.CloudText(cloud), () => OpenVaultAsync(cloud))));
+        }
         _detail.Children.Add(Section("Where it was found"));
         _detail.Children.Add(SmallGrid(_current.Findings, ("Host", "Host"), ("File", "FilePath"), ("Location", "Location"), ("File changed", "FileChanged"), ("Linked from", "LinkedFrom"), ("Note", "Note")));
         if (_current.Members.Count > 0)
@@ -1434,7 +1447,8 @@ public sealed class MainWindow : Window
 
     private readonly TextBlock _appliesTo = Muted("");
     private readonly RemediationCard _remediation;
-    private readonly VaultCard _vault;
+    private readonly VaultPanel _azure, _aws;
+    private Task OpenVaultAsync(string cloud) => ShowSideAsync(cloud == VaultServices.Azure ? AzureSection : AwsSection);
     private string? _drawn;
     private bool _showMarkdown, _rawMarkdown;
 
@@ -1813,7 +1827,7 @@ public sealed class MainWindow : Window
         }
         return p;
     }
-    private static Border Card(string title, params Control[] body)
+    internal static Border Card(string title, params Control[] body)
     {
         var p = new StackPanel { Spacing = 8 };
         p.Children.Add(new TextBlock { Text = title.ToUpperInvariant(), Foreground = Look.Section, FontSize = 12, FontWeight = FontWeight.SemiBold });
