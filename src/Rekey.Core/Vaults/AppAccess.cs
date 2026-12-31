@@ -26,6 +26,8 @@ public static partial class AppAccess
     public static IEnumerable<Finding> Find(string cloud, string analyzer, FileAnalysisContext file)
     {
         foreach (var (way, at) in SignInWays.In(cloud, file)) yield return Finding(way, analyzer, file, at);
+        if (file.ScanToo is { } scan)
+            foreach (var named in LoginPlaces.In(cloud, file)) scan(named);
 
         var name = Path.GetFileName(file.FilePath.Replace('\\', '/')).ToLowerInvariant();
         var lists = name.EndsWith(".deps.json", StringComparison.Ordinal) || Path.GetExtension(name) is ".csproj" or ".vbproj" or ".fsproj" || name is "packages.config" or "package.json" or "requirements.txt" or "pyproject.toml" or "pipfile"

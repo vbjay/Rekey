@@ -17,6 +17,12 @@ public sealed class FileAnalysisContext
     public Func<string, string?>? ReadLinkedFile { get; init; }
 
     /// <summary>
+    /// Tells the gatherer to scan another file as well, by its full path and for every analyzer, because this one names it. It does so later, once, and only when it wouldn't have
+    /// anyway. Null when linking is off.
+    /// </summary>
+    public Action<string>? ScanToo { get; init; }
+
+    /// <summary>
     /// When set, reads the current user's dotnet user-secrets for an id through the CLI ('dotnet user-secrets list --id ... --json')
     /// and returns the JSON, or null. Supplied by the gatherer when --use-dotnet-user-secrets is on.
     /// </summary>
@@ -48,6 +54,7 @@ public sealed class FileAnalysisContext
         MachineName = MachineName,
         Log = Log,
         ReadLinkedFile = ReadLinkedFile,
+        ScanToo = ScanToo,
         ReadUserSecretsViaCli = ReadUserSecretsViaCli,
         LinkedFrom = FilePath,
         LinkDepth = LinkDepth + 1,

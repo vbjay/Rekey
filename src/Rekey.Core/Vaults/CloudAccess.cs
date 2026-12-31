@@ -26,6 +26,8 @@ public static class CloudAccess
         var path = filePath.Replace('\\', '/');
         if (path.Contains("/.aws/", StringComparison.OrdinalIgnoreCase)) return VaultServices.Aws;
         if (path.Contains("/.azure/", StringComparison.OrdinalIgnoreCase)) return VaultServices.Azure;
+        // The same files in a folder of someone's choice.
+        if (path[(path.LastIndexOf('/') + 1)..].ToLowerInvariant() is "msal_token_cache.json" or "service_principal_entries.json" or "accesstokens.json" or "azurermcontext.json") return VaultServices.Azure;
         if (detector is AwsKeyId or AwsSecretKey) return VaultServices.Aws;
         if (detector is EntraSecret) return VaultServices.Azure;
         var full = SecretHeuristics.NormalizeName(location) + "|" + SecretHeuristics.NormalizeName(name);

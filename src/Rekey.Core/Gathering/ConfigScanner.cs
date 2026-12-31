@@ -73,6 +73,8 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         public List<AnalyzerLogEntry> AnalyzerLog { get; } = [];
         /// <summary>Files read for an analyzer that knows their name, and those they link to.</summary>
         public HashSet<string> SeenFiles { get; } = new(SamePath);
+        /// <summary>Files that others name, to scan after the folders. Large files are read by several threads.</summary>
+        public System.Collections.Concurrent.ConcurrentQueue<string> Named { get; } = new();
         public List<string> Roots { get; } = [];
         public int Seen { get; set; }
         public MachineKeyReader MachineKeys { get; } = new(Options.WindowsFolder);
@@ -151,6 +153,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
                 }
                 return 0;
             });
+        await ScanNamedAsync(scan, ct);
         errors.AddRange(options.EarlierErrors.Where(e => errors.All(x => !SamePath.Equals(x.Path, e.Path))).ToList());
         Took("readFilesMs");
         timings["filesSeen"] = scan.Seen;
@@ -283,6 +286,22 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         if (any is not null) Analyze(path, text, size, lastWrite, [any], guessed: true, scan);
     }
 
+    private static Action<string>? Follow(Scan scan) => scan.Options.FollowLinkedFiles && !scan.InArchive ? scan.Named.Enqueue : null;
+
+    /// <summary>Files outside the folders that a file in them names. One of those can name another.</summary>
+    private async Task ScanNamedAsync(Scan scan, CancellationToken ct)
+    {
+        var seen = new HashSet<string>(scan.Files.Select(f => f.Path), SamePath);
+        while (seen.Count < 100_000 && scan.Named.TryDequeue(out var file))
+        {
+            if (!seen.Add(file)) continue;
+            scan.Options.Log?.Information("Scanning {Path}, which another file names", file);
+            var analyzers = registry.For(file).Where(a => !a.IsFallback).ToList();
+            if (analyzers.Count > 0) await ScanFileAsync(file, analyzers, scan, ct);
+            else await ScanByContentAsync(file, scan, ct);
+        }
+    }
+
     private static GatherError TooLarge(string path, long size, long limit) => new(path, $"Skipped: {size} bytes is over the {limit} byte limit.");
 
     private static FileStream OpenFile(string path, FileOptions options) => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 128 * 1024, options);
@@ -304,13 +323,18 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
                 Content = content,
                 MachineName = scan.Host.MachineName,
                 Log = log.For(analyzer.Name),
+                ScanToo = Follow(scan),
                 ReadUserSecretsViaCli = _useCli && !scan.InArchive ? id => UserSecretsLocator.ReadViaCli(id, TimeSpan.FromSeconds(30)) : null,
                 ReadLinkedFile = options.FollowLinkedFiles && !scan.InArchive
                     ? linked =>
                     {
                         var text = ReadText(linked, options, scan.Errors, out var li);
                         if (text is not null && scan.SeenFiles.Add(linked) && li is not null)
+                        {
                             scan.Files.Add(new ScannedFile { Path = linked, Analyzer = analyzer.Name + " (linked)", Size = li.Length, LastWriteUtc = li.LastWriteTimeUtc });
+                            // The analyzer that asked reads it itself. Those that look for something else won't get it any other way.
+                            Analyze(linked, text, li.Length, li.LastWriteTimeUtc, [.. registry.Alongside(linked, pieces: false)], guessed: true, scan);
+                        }
                         if (text is not null) scan.MachineKeys.AddLinked(linked, text);
                         return text;
                     }
@@ -373,7 +397,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
     {
         scan.Options.Log?.Information("  reading {Path} in pieces ({Megabytes} MB)", path, size / (1024 * 1024));
         var log = new AnalyzerLog();
-        var results = await LargeFileReader.ReadAsync(file, analyzers, new FileAnalysisContext { FilePath = path, Content = "", MachineName = scan.Host.MachineName, Log = log.All }, ct);
+        var results = await LargeFileReader.ReadAsync(file, analyzers, new FileAnalysisContext { FilePath = path, Content = "", MachineName = scan.Host.MachineName, ScanToo = Follow(scan), Log = log.All }, ct);
         log.Release(path, results.SelectMany(r => r.Findings), scan.Options.Log, scan.AnalyzerLog);
         foreach (var (analyzer, found, binary, error) in results)
         {

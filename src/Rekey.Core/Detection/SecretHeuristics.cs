@@ -46,7 +46,7 @@ public static partial class SecretHeuristics
         "tokenendpoint", "tokenurl", "tokenuri", "tokenlifetime", "tokenexpir", "tokentype", "tokenvalidation",
         "passwordpolicy", "passwordlength", "passwordexpir", "passwordformat", "requirepassword", "passwordrequired",
         "passwordreset", "passwordattempt", "minrequired", "secretname", "secretid", "keyvaulturi", "keyvaultname",
-        "secretsfile", "secretfile", "passwordfile", "tokenfile", "secretarn", "publickeytoken", "cancellationtoken", "maxtoken", "tokenlimit", "tokencount", "tokensper", "tokencache",
+        "secretsfile", "secretfile", "credentialsfile", "credentialfile", "passwordfile", "tokenfile", "secretarn", "publickeytoken", "cancellationtoken", "maxtoken", "tokenlimit", "tokencount", "tokensper", "tokencache",
         "tokenreplay", "tokenissuer", "tokenaudience", "tokenname", "passwordhint", "passwordlabel", "passwordfield", "passwordprompt", "passwordchar", "usersecretsid", "passwordstrength", "enablepassword", "passwordcomplexity",
     ];
 

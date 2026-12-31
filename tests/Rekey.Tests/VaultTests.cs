@@ -461,6 +461,64 @@ public class VaultTests
         Assert.Equal(("/proc/dotnet/environ", "AWS_SECRET_ACCESS_KEY=\nHOME=\nPORT=\n"), (set.Path, set.Text));
     }
 
+    /// <summary>A setting or code says where the login is. Nothing leads the gatherer there otherwise.</summary>
+    [Theory]
+    [InlineData("a.env", "AWS_SHARED_CREDENTIALS_FILE={0}/creds\n")]
+    [InlineData("a.env", "AWS_SHARED_CREDENTIALS_FILE=../private/creds\n")]
+    [InlineData("shop.service", "[Service]\nEnvironment=\"AWS_SHARED_CREDENTIALS_FILE={0}/creds\"\n")]
+    [InlineData("appsettings.json", "{ \"AWS\": { \"Region\": \"eu-west-1\", \"ProfilesLocation\": \"{0}/creds\" } }")]
+    [InlineData("web.config", "<configuration><appSettings><add key=\"AWSProfilesLocation\" value=\"{0}/creds\" /></appSettings></configuration>")]
+    [InlineData("Program.cs", "var chain = new CredentialProfileStoreChain(@\"{0}/creds\");")]
+    [InlineData("Program.cs", "Environment.SetEnvironmentVariable(\"AWS_SHARED_CREDENTIALS_FILE\", \"{0}/creds\");")]
+    [InlineData("app.py", "os.environ['AWS_SHARED_CREDENTIALS_FILE'] = '{0}/creds'")]
+    [InlineData("app.js", "const c = fromIni({ profile: 'x', filepath: '{0}/creds' });")]
+    [InlineData("run.sh", "export AWS_CONFIG_FILE=\"{0}/creds\"\n")]
+    [InlineData("run.ps1", "Set-AWSCredential -ProfileName x -ProfileLocation '{0}/creds'\n")]
+    [InlineData("run.sh", "export AZURE_CONFIG_DIR={0}\n")]
+    public async Task A_login_in_an_unusual_place_is_found(string file, string content)
+    {
+        using var dir = new TempDir();
+        Directory.CreateDirectory(dir.File("site"));
+        Directory.CreateDirectory(dir.File("private"));
+        await File.WriteAllTextAsync(Path.Combine(dir.File("site"), file), content.Replace("{0}", dir.File("private").Replace('\\', '/')));
+        await File.WriteAllTextAsync(Path.Combine(dir.File("private"), "creds"), "[default]\naws_access_key_id = x\naws_secret_access_key = qT7vZ2mK9xLp4RsW8nYb3HdF6gJc1AeU5tQo0iXk\n");
+        await File.WriteAllTextAsync(Path.Combine(dir.File("private"), "msal_token_cache.json"), """{ "RefreshToken": { "a": { "secret": "qT7vZ2mK9xLp4RsW8nYb3HdF6gJc1AeU5tQo0iXj" } } }""");
+        var azure = content.Contains("AZURE", StringComparison.Ordinal);
+        async Task<GatherBundle> Scan(AnalyzerRegistry with, bool follow = true) => await new ConfigScanner(with).ScanAsync(new ScanOptions { Roots = [dir.File("site")], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off, FollowLinkedFiles = follow });
+        AnalyzerRegistry Plugins() => TestHelpers.Analyzers().Register(new AwsVaults.AwsVaultAnalyzer()).Register(new AzureVaults.AzureVaultAnalyzer());
+
+        var found = (await Scan(Plugins())).Findings;
+        var key = Assert.Single(found, f => f.FilePath.StartsWith(dir.File("private"), StringComparison.Ordinal) && f.Value!.StartsWith("qT7v", StringComparison.Ordinal));
+        Assert.Equal(azure ? VaultServices.Azure : VaultServices.Aws, CloudAccess.CloudOf(key.Kind.ToString(), key.Name, key.Location, key.FilePath, null));
+        Assert.Contains(found, f => f.Metadata.GetValueOrDefault(FindingKeys.SignInWay) == (azure ? "azure-login-folder" : "aws-login-file"));
+        Assert.DoesNotContain((await Scan(Plugins(), follow: false)).Findings, f => f.FilePath.StartsWith(dir.File("private"), StringComparison.Ordinal));
+    }
+
+    /// <summary>Both are usual in .NET: settings in a file of their own, and ~/ for the folder of the site.</summary>
+    [Fact]
+    public async Task A_web_config_can_say_it_in_a_linked_file()
+    {
+        using var dir = new TempDir();
+        foreach (var d in new[] { "site/App_Data", "other" }) Directory.CreateDirectory(dir.File(d));
+        await File.WriteAllTextAsync(dir.File("site/web.config"), """<configuration><appSettings file="../other/cloud.settings" /></configuration>""");
+        await File.WriteAllTextAsync(dir.File("other/cloud.settings"), """<appSettings><add key="AWSProfilesLocation" value="C:\\none" /><add key="KeyVaultName" value="shop-prod" /><add key="AWS_SHARED_CREDENTIALS_FILE" value="../site/App_Data/creds" /></appSettings>""");
+        await File.WriteAllTextAsync(dir.File("site/App_Data/creds"), "[default]\naws_access_key_id = x\naws_secret_access_key = qT7vZ2mK9xLp4RsW8nYb3HdF6gJc1AeU5tQo0iXk\n");
+        var found = (await new ConfigScanner(TestHelpers.Analyzers().Register(new AwsVaults.AwsVaultAnalyzer()).Register(new AzureVaults.AzureVaultAnalyzer()))
+            .ScanAsync(new ScanOptions { Roots = [dir.File("site/web.config")], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off })).Findings;
+        Assert.Contains(found, f => f.Name == "aws_secret_access_key" && f.FilePath == Path.GetFullPath(dir.File("site/App_Data/creds")));
+        Assert.Contains(found, f => f.Metadata.GetValueOrDefault(FindingKeys.Vault) == "shop-prod");
+        Assert.DoesNotContain(found, f => f.Name == "AWS_SHARED_CREDENTIALS_FILE");
+        Assert.Equal([Path.GetFullPath(dir.File("site/App_Data/creds"))], LoginPlaces.Files("~/App_Data/creds", Path.GetFullPath(dir.File("site/web.config"))));
+    }
+
+    [Fact]
+    public void A_place_on_the_network_is_not_followed()
+    {
+        Assert.Empty(LoginPlaces.Files("//files1/share/creds", "/srv/a.env"));
+        Assert.Empty(LoginPlaces.Files(@"\\files1\share\creds", "/srv/a.env"));
+        Assert.Empty(LoginPlaces.Files("https://example.test/creds", "/srv/a.env"));
+    }
+
     /// <summary>IIS gives them to an application, or to a pool. The script for a new value finds them there.</summary>
     [Fact]
     public async Task A_key_in_IIS_is_replaced_by_the_script()

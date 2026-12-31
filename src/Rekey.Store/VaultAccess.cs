@@ -96,7 +96,7 @@ public sealed partial class CredentialStore
                 FROM findings f JOIN credentials c ON c.id = f.credential_id JOIN hosts h ON h.id = f.host_id
                 WHERE c.status <> @no AND f.kind <> @reference AND (
                     lower(f.file_path) LIKE '%aws%' OR lower(f.file_path) LIKE '%azure%' OR lower(f.location) LIKE '%aws%' OR lower(f.location) LIKE '%azure%' OR lower(f.name) LIKE '%aws%' OR lower(f.name) LIKE '%azure%'
-                    OR lower(f.location) LIKE '%vault%' OR lower(f.location) LIKE '%entra%' OR lower(f.name) LIKE '%vault%' OR lower(f.name) LIKE '%entra%' OR lower(f.name) LIKE '%az login%' OR f.metadata LIKE '%AWS %' OR f.metadata LIKE '%Entra %')
+                    OR lower(f.location) LIKE '%vault%' OR lower(f.location) LIKE '%entra%' OR lower(f.name) LIKE '%vault%' OR lower(f.name) LIKE '%entra%' OR lower(f.name) LIKE '%az login%' OR lower(f.file_path) LIKE '%msal_token_cache%' OR lower(f.file_path) LIKE '%service_principal_entries%' OR lower(f.file_path) LIKE '%accesstokens%' OR f.metadata LIKE '%AWS %' OR f.metadata LIKE '%Entra %')
                 """, new { no = CredentialStatus.FalsePositive, reference = nameof(CredentialKind.VaultReference) })
             .Select(f => (f, Detector: Detector(f.Metadata))).Select(x => (x.f, x.Detector, Cloud: CloudAccess.CloudOf(x.f.Kind, x.f.Name, x.f.Location, x.f.File, x.Detector))).Where(x => x.Cloud is not null).ToList();
         // The id beside a secret key says nothing more.

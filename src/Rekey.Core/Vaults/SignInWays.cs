@@ -42,6 +42,8 @@ public static class SignInWays
             { Text = R(@"^\s*sso_(?:start_url|session)\s*=") },
         new("aws-sdk-store", VaultServices.Aws, "AWS keys kept by the AWS tools for .NET and PowerShell", "They are encrypted for the Windows user, who can still use them. Make a new access key in IAM, and delete the old one.")
             { File = "registeredaccounts.json", Text = R(@"""AWSAccessKey""\s*:\s*""[^""]") },
+        new("aws-login-file", VaultServices.Aws, "AWS login kept in a place of its own", "Look in the file that the setting names. Make a new access key in IAM, put it there, and delete the old one.", ShownByKey: true)
+            { Text = LoginPlaces.Aws() },
         new("aws-environment", VaultServices.Aws, "AWS key given to a running program", "Find where the program gets it from, such as a container's settings. Make a new access key in IAM, put it there, and delete the old one.", ShownByKey: true)
             { File = "environ", Text = R(@"^AWS_SECRET_ACCESS_KEY=") },
 
@@ -59,6 +61,8 @@ public static class SignInWays
             { File = "azureprofile.json", Text = R(@"""user""\s*:\s*\{") },
         new("azure-powershell", VaultServices.Azure, "sign-in of Azure PowerShell", "Revoke the sessions of that account in Entra ID, then 'Disconnect-AzAccount' on the server.", ShownByKey: true)
             { File = "azurermcontext.json", Text = R(@"""Account""\s*:\s*\{") },
+        new("azure-login-folder", VaultServices.Azure, "Azure CLI sign-in kept in a place of its own", "Revoke the sessions of that account in Entra ID, then 'az logout' on the server, with the same AZURE_CONFIG_DIR.", ShownByKey: true)
+            { Text = R(@"\bAZURE_CONFIG_DIR\b[""'\])]*\s*[:=,\s]\s*[""']?[^\s""']") },
         new("azure-environment", VaultServices.Azure, "Azure client secret given to a running program", "Find where the program gets it from, such as a container's settings. Add a new client secret to the app registration, put it there, and delete the old one.", ShownByKey: true)
             { File = "environ", Text = R(@"^AZURE_CLIENT_SECRET=") },
     ];
@@ -66,7 +70,7 @@ public static class SignInWays
     public static SignInWay? ById(string? id) => All.FirstOrDefault(w => w.Id == id);
 
     /// <summary>The words that at least one of the ways needs. Most files have none, and that is quick to see.</summary>
-    private static readonly System.Buffers.SearchValues<string> Aws = System.Buffers.SearchValues.Create(["aws", "credential_", "web_identity", "InstanceMetadataCred", "InstanceProfileCred", "ManagedInstanceID", "sso_"], StringComparison.OrdinalIgnoreCase);
+    private static readonly System.Buffers.SearchValues<string> Aws = System.Buffers.SearchValues.Create(["aws", "credential_", "web_identity", "InstanceMetadataCred", "InstanceProfileCred", "ManagedInstanceID", "sso_", "ProfilesLocation", "SharedCredentialsFile", "CredentialProfileStoreChain", "fromIni"], StringComparison.OrdinalIgnoreCase);
     private static readonly System.Buffers.SearchValues<string> Azure = System.Buffers.SearchValues.Create(["azure", "ManagedIdentity", "Active Directory M", "_ENDPOINT", "az login", "ClientCertificate", "entra", "vault", "RunAs=App", "WorkloadIdentity", "tenantId", "\"user\"", "\"Account\""], StringComparison.OrdinalIgnoreCase);
 
     internal static IEnumerable<(SignInWay Way, int Position)> In(string cloud, FileAnalysisContext file)

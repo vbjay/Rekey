@@ -58,7 +58,7 @@ internal static class SetVariables
         return found;
     }
 
-    /// <summary>One for each program name, with only the names of its variables. Those of other accounts need root; without it they are left out, as the gatherer warns about already.</summary>
+    /// <summary>One for each program name, with only the names of its variables, and a value only for those that say where logins are kept. Those of other accounts need root; without it they are left out, as the gatherer warns about already.</summary>
     internal static List<Set> OfPrograms(string proc, int own)
     {
         var found = new SortedDictionary<string, SortedSet<string>>(StringComparer.Ordinal);
@@ -68,7 +68,7 @@ internal static class SetVariables
                 using var file = File.OpenRead(Path.Combine(folder, "environ"));
                 var bytes = new byte[MostBytes];
                 var length = file.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
-                var names = Encoding.UTF8.GetString(bytes, 0, length).Split('\0').Select(v => v.IndexOf('=') is > 0 and var at ? v[..at] : "").Where(n => n.Length > 0 && !n.Any(char.IsControl)).ToList();
+                var names = Encoding.UTF8.GetString(bytes, 0, length).Split('\0').Select(v => v.IndexOf('=') is > 0 and var at ? Vaults.LoginPlaces.Variables.Contains(v[..at]) ? v : v[..at] + "=" : "").Where(n => n.Length > 0 && !n.Any(char.IsControl)).ToList();
                 Array.Clear(bytes);
                 if (names.Count == 0) continue;
                 var program = new string([.. File.ReadAllText(Path.Combine(folder, "comm")).Trim().Select(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' ? c : '_')]);
@@ -76,7 +76,7 @@ internal static class SetVariables
                 set.UnionWith(names);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // it ended, or belongs to someone else
-        return [.. found.Select(p => new Set($"/proc/{p.Key}/environ", string.Concat(p.Value.Select(n => n + "=\n"))))];
+        return [.. found.Select(p => new Set($"/proc/{p.Key}/environ", string.Concat(p.Value.Select(n => n + "\n"))))];
     }
 
     private static string Lines(IEnumerable<string> values) => string.Concat(values.Where(v => v.Contains('=')).Select(v => v.ReplaceLineEndings(" ") + "\n"));
