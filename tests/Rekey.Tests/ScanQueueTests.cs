@@ -182,6 +182,51 @@ public class ScanQueueTests
         Assert.Equal(["/mnt/c/inetpub/wwwroot", "/mnt/d/sites/shop"], IisSites.FoldersHere(doc));
     }
 
+    /// <summary>They turn up in a scanned folder, such as a server that somebody unpacked somewhere. {0} is the folder of this test.</summary>
+    [Theory]
+    [InlineData("nginx/conf/nginx.conf", "http {\n server {\n  root {0}/site/public;\n }\n}")]
+    [InlineData("nginx/conf/nginx.conf", "http {\n include ../../more/*.conf;\n}", "more/shop.conf", "server { root {0}/site; }")]
+    [InlineData("nginx/conf/nginx.conf", "server {\n location / { root ../site; }\n}")]
+    [InlineData("apache/conf/httpd.conf", "Define SRV \"{0}\"\nServerRoot \"${SRV}/apache\"\nDocumentRoot \"${SRV}/site/web\"\n")]
+    [InlineData("apache/conf/httpd.conf", "ServerRoot \"{0}/apache\"\nInclude ../more/vhosts.conf\n", "more/vhosts.conf", "<VirtualHost *:80>\n DocumentRoot {0}/site\n</VirtualHost>")]
+    [InlineData("caddy/Caddyfile", "shop.example {\n root * {0}/site\n file_server\n}")]
+    [InlineData("tomcat/conf/server.xml", "<Server><Service><Engine><Host name=\"localhost\" appBase=\"{0}/site\" /></Engine></Service></Server>")]
+    [InlineData("tomcat/conf/server.xml", "<Server><Service><Engine><Host name=\"localhost\" appBase=\"webapps\"><Context path=\"/shop\" docBase=\"{0}/site\" /></Host></Engine></Service></Server>")]
+    [InlineData("tomcat/conf/Catalina/localhost/shop.xml", "<Context docBase=\"${catalina.base}/../site\" />")]
+    public async Task Sites_of_other_web_servers_are_scanned(string file, string content, string? other = null, string otherContent = "")
+    {
+        using var dir = new TempDir();
+        string Filled(string text) => text.Replace("{0}", dir.Path.Replace('\\', '/'));
+        Write(dir, "site/.env", "DB_PASSWORD=FakeSitePw1");
+        Write(dir, file, Filled(content));
+        if (other is not null) Write(dir, other, Filled(otherContent));
+        var b = await ScanAsync(TestHelpers.Analyzers(), dir.File(file.Split('/')[0]));
+        Assert.Single(b.Findings, f => f.Value == "FakeSitePw1");
+        Assert.Empty(b.Errors);
+    }
+
+    [Fact]
+    public async Task Keys_and_password_files_of_a_web_server_are_read()
+    {
+        using var dir = new TempDir();
+        Write(dir, "private/.htpasswd", "admin:$apr1$FakeSalt$FakeHash\n");
+        var key = Write(dir, "private/shop.key", $"-----BEGIN PRIVATE KEY-----\n{Convert.ToBase64String(Enumerable.Range(0, 120).Select(i => (byte)(i * 37)).ToArray())}\n-----END PRIVATE KEY-----\n");
+        var conf = Write(dir, "etc/shop.conf", "server {\n  ssl_certificate_key ../private/shop.key;\n  auth_basic_user_file ../private/.htpasswd;\n}\n");
+        var b = await ScanAsync(TestHelpers.Analyzers(), dir.File("etc"));
+        Assert.Equal(CredentialKind.PrivateKey, Assert.Single(b.Findings, f => f.FilePath == key).Kind);
+        Assert.Contains(b.Findings, f => f.Value == "$apr1$FakeSalt$FakeHash");
+        Assert.All(b.Findings, f => Assert.Equal(conf, f.Metadata[FindingKeys.LinkedFrom]));
+    }
+
+    [Fact]
+    public async Task A_conf_of_another_program_adds_no_folders()
+    {
+        using var dir = new TempDir();
+        Write(dir, "data/.env", "DB_PASSWORD=FakeSitePw1");
+        Write(dir, "etc/other.conf", $"root {dir.Path}/data\ndirectory = {dir.Path}/data\n");
+        Assert.Equal([dir.File("etc")], (await ScanAsync(TestHelpers.Analyzers(), dir.File("etc"))).Roots);
+    }
+
     [Fact]
     public async Task What_an_archive_names_is_not_scanned()
     {

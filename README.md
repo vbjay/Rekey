@@ -523,6 +523,7 @@ Throw `FormatException` for unparsable files: the gatherer records it and carrie
 Built in:
 
 * `web.config`: web/app/machine/exe/dll `.config`, `applicationHost.config`, `nuget.config`, `nlog.config`, `log4net.config`. Adds the files of `configSource` and `appSettings file=`, and from `applicationHost.config` the folder of every IIS site, application and virtual directory.
+* `web-server`: finds nothing itself, but adds what the configuration of nginx, Apache, Caddy and Tomcat names, also in WampServer, XAMPP and the like: the folders of sites (`root`, `DocumentRoot`, `Alias`, `appBase`, `docBase`), included configuration, private keys and password files.
 * `appsettings.json`: `appsettings*.json`, user-secrets `secrets.json`, `launchSettings.json`, `local.settings.json`. Findings are named by the full key, as in `dotnet user-secrets`: `Smtp:Password`, `Clients:0:ApiKey`.
 * `sql`: scripts for SQL Server, PostgreSQL, MySQL and Oracle. Logins, users and roles with a password or password hash (`CREATE LOGIN`, `IDENTIFIED BY`, `sp_addlogin`...), credentials,
   linked servers, database mail, key passwords, password variables, and commands in job steps. Also in comments and dynamic SQL. It reads files; it doesn't connect to a database server.

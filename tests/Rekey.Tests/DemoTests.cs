@@ -9,7 +9,7 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
 {
     [Fact]
     public void Every_analyzer_has_a_sample() =>
-        Assert.Equal(TestHelpers.Analyzers().Analyzers.Select(a => a.Name).Order(StringComparer.Ordinal), DemoFiles.OnFarm.Select(f => f.Analyzer).Distinct().Order(StringComparer.Ordinal));
+        Assert.Equal(TestHelpers.Analyzers().Analyzers.Select(a => a.Name).Where(n => n != "web-server").Order(StringComparer.Ordinal), DemoFiles.OnFarm.Select(f => f.Analyzer).Distinct().Order(StringComparer.Ordinal));
 
     [Fact]
     public async Task Each_sample_file_shows_something()

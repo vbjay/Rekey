@@ -39,9 +39,6 @@ internal static partial class WebSites
     ];
     private static readonly string[] HomeSites = ["/htdocs", "/html", "/www", "/webapps", "/tomcat/webapps", "/phpMyAdmin/config.inc.php", "/apps/phpmyadmin*/config.inc.php", "/etc/apps/phpMyAdmin/config.inc.php"];
 
-    // The folder a server shows is often only a part of the site, and its settings are kept one above.
-    private static readonly HashSet<string> Shown = new(StringComparer.OrdinalIgnoreCase) { "public", "public_html", "web", "webroot", "html", "www", "wwwroot", "dist", "build", "static", "pub" };
-
     /// <param name="root">The start of every path: empty, or a folder that stands for a computer in a test.</param>
     /// <returns>Empty when there is no web server, site or service of its own.</returns>
     /// <param name="running">Programs that listen on a web port. They find a site that was started by hand.</param>
@@ -49,9 +46,9 @@ internal static partial class WebSites
     {
         var config = LinuxConfig.SelectMany(p => Expand(root, p)).Where(Exists).ToList();
         var services = LinuxServices.Select(p => root + p).Where(Exists).ToList();
-        var named = Named([.. config, .. services], log).Where(p => p.StartsWith('/')).Select(Whole).Where(p => !WideFolders.Has(p)).Select(p => root + p);
+        var named = Named([.. config, .. services], log).Where(p => p.StartsWith('/')).Select(WebServerConfig.Whole).Where(p => !WideFolders.Has(p)).Select(p => root + p);
         var started = (running ?? []).SelectMany(p => Absolute().Matches(JavaSetting().Replace(p.Command, "")).Select(m => m.Value[..Math.Max(m.Value.LastIndexOf('/'), 0)]).Concat(CatalinaBase().Matches(p.Command).Select(m => m.Groups[1].Value)).Append(p.Folder ?? ""))
-            .Select(Whole).Where(p => !WideFolders.Has(p) && !p.StartsWith("/var/lib/", StringComparison.Ordinal)).Select(p => root + p); // a database's data is no site
+            .Select(WebServerConfig.Whole).Where(p => !WideFolders.Has(p) && !p.StartsWith("/var/lib/", StringComparison.Ordinal)).Select(p => root + p); // a database's data is no site
         var found = Existing([.. config, .. LinuxSites.SelectMany(p => Expand(root, p)), .. named, .. started]);
         return found.Count == 0 ? found : Existing([.. found, .. services]);
     }
@@ -100,7 +97,7 @@ internal static partial class WebSites
             found.AddRange(config);
             found.AddRange(HomeSites.SelectMany(p => Expand(home, p)));
             // "root html;" is in the server's own folder, and /Apache24 is on its drive.
-            found.AddRange(Named(config, log).Select(p => Whole(Path.GetFullPath(p, home).Replace('\\', '/'))).Where(p => !WideFolders.Has(p)));
+            found.AddRange(Named(config, log).Select(p => WebServerConfig.Whole(Path.GetFullPath(p, home).Replace('\\', '/'))).Where(p => !WideFolders.Has(p)));
         }
         return Existing(found);
     }
@@ -109,28 +106,15 @@ internal static partial class WebSites
     private static List<string> Named(IEnumerable<string> config, Serilog.ILogger log)
     {
         var texts = config.SelectMany(c => ConfigFiles(c, log)).Select(f => Read(f, log)).ToList();
-        // Apache's own variables. WampServer writes all its paths with ${INSTALL_DIR}.
-        var defined = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var m in texts.SelectMany(t => Define().Matches(t))) defined.TryAdd(m.Groups["name"].Value, m.Groups["value"].Value.Trim('"'));
-        var folders = texts.SelectMany(t => Folder().Matches(t)).Select(m => m.Groups["path"].Value.Trim().Trim('"', '\''));
         // A service of its own, such as "dotnet /srv/shop/Shop.dll" behind nginx: the folder of what it runs.
         var run = texts.SelectMany(t => Command().Matches(t)).SelectMany(m => Absolute().Matches(m.Groups["command"].Value)).Select(m => m.Value[..Math.Max(m.Value.LastIndexOf('/'), 0)]);
-        return folders.Concat(run).Select(p => Variable().Replace(p, m => defined.GetValueOrDefault(m.Groups[1].Value, m.Value)))
-            .Where(p => p.Length > 0 && p.IndexOfAny(['$', '*', '%']) < 0).Distinct(StringComparer.Ordinal).ToList();
+        return WebServerConfig.Filled(texts.SelectMany(WebServerConfig.Folders).Concat(run), WebServerConfig.Variables(texts));
     }
 
     private static string Read(string file, Serilog.ILogger log)
     {
         try { return new FileInfo(file).Length is 0 or > 4 * 1024 * 1024 ? "" : File.ReadAllText(file); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { DefaultRoots.CouldNotRead(log, file, ex); return ""; }
-    }
-
-    private static string Whole(string path)
-    {
-        path = path.TrimEnd('/');
-        var at = path.LastIndexOf('/');
-        if (at <= 0 || !Shown.Contains(path[(at + 1)..])) return path;
-        return WideFolders.Has(path[..at]) ? path : path[..at];
     }
 
     private static IEnumerable<string> ConfigFiles(string place, Serilog.ILogger log)
@@ -164,21 +148,11 @@ internal static partial class WebSites
             catch (IOException) { return Path.GetFullPath(p); }
         }).Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToList();
 
-    [GeneratedRegex("""^[ \t]*Define[ \t]+(?<name>\w+)[ \t]+(?<value>"[^"\r\n]+"|\S+)""", RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 5000)]
-    private static partial Regex Define();
-
     [GeneratedRegex(@"(?<!\S)-[DX]\S+")]
     private static partial Regex JavaSetting();
 
     [GeneratedRegex(@"-Dcatalina\.(?:base|home)=(\S+)")]
     private static partial Regex CatalinaBase();
-
-    [GeneratedRegex(@"\$\{(\w+)\}")]
-    private static partial Regex Variable();
-
-    /// <summary>nginx: root, alias. Apache: DocumentRoot, Alias, WSGI. Caddy: root. systemd: WorkingDirectory, EnvironmentFile, CATALINA_BASE. supervisor: directory.</summary>
-    [GeneratedRegex("""(?:^|[{;])[ \t]*(?:(?:root|alias)[ \t]+(?:\*[ \t]+)?(?<path>"[^"\r\n]+"|[^;\s]+)|DocumentRoot[ \t]+(?<path>"[^"\r\n]+"|\S+)|(?:Alias|ScriptAlias|WSGIScriptAlias)[ \t]+\S+[ \t]+(?<path>"[^"\r\n]+"|\S+)|(?:WorkingDirectory|EnvironmentFile)[ \t]*=[ \t]*-?(?<path>\S+)|Environment[ \t]*=[ \t]*["']?CATALINA_(?:BASE|HOME)=(?<path>[^\s"']+)|directory[ \t]*=[ \t]*(?<path>\S+))""", RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 5000)]
-    private static partial Regex Folder();
 
     [GeneratedRegex(@"^[ \t]*(?:ExecStart|command)[ \t]*=(?<command>[^\r\n]+)", RegexOptions.Multiline | RegexOptions.CultureInvariant, 5000)]
     private static partial Regex Command();

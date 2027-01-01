@@ -19,16 +19,16 @@ public class AnalyzerPackTests
         var gatherer = Assembly.Load("rekey-scan");
         var named = gatherer.GetCustomAttributes<AssemblyMetadataAttribute>().Where(m => m.Key == AnalyzerRegistry.PackAttribute).Select(m => m.Value!).Order(StringComparer.Ordinal);
         Assert.Equal(AnalyzerPacks.Own, named);
-        Assert.Equal(["appsettings.json", "ini", "key-value", "login-file", "script", "sql", "text", "user-secrets", "web-code", "web.config", "xml", "yaml"], TestHelpers.Analyzers().Analyzers.Select(a => a.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["appsettings.json", "ini", "key-value", "login-file", "script", "sql", "text", "user-secrets", "web-code", "web-server", "web.config", "xml", "yaml"], TestHelpers.Analyzers().Analyzers.Select(a => a.Name).Order(StringComparer.Ordinal));
         Assert.DoesNotContain(typeof(IFileAnalyzer).Assembly.GetTypes(), t => t.IsClass && typeof(IFileAnalyzer).IsAssignableFrom(t));
     }
 
     [Fact]
     public void Each_of_them_works_without_the_others()
     {
-        foreach (var t in new[] { typeof(XmlConfigAnalyzer), typeof(AppSettingsJsonAnalyzer), typeof(ProjectUserSecretsAnalyzer), typeof(SqlScriptAnalyzer), typeof(IniAnalyzer), typeof(KeyValueAnalyzer),
+        foreach (var t in new[] { typeof(XmlConfigAnalyzer), typeof(WebServerAnalyzer), typeof(AppSettingsJsonAnalyzer), typeof(ProjectUserSecretsAnalyzer), typeof(SqlScriptAnalyzer), typeof(IniAnalyzer), typeof(KeyValueAnalyzer),
                      typeof(YamlAnalyzer), typeof(ScriptAnalyzer), typeof(XmlFileAnalyzer), typeof(LoginFileAnalyzer), typeof(PlainTextAnalyzer) })
-            Assert.IsType(t, Assert.Single(AnalyzerRegistry.Compose(t.Assembly).Analyzers));
+            Assert.Single(AnalyzerRegistry.Compose(t.Assembly).Analyzers, a => a.GetType() == t);
         Assert.Contains("has no analyzers", Assert.Throws<InvalidOperationException>(() => AnalyzerRegistry.Compose(typeof(IFileAnalyzer).Assembly)).Message);
     }
 
