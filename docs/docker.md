@@ -1377,6 +1377,13 @@ Anyone in the `docker` group can do whatever root can on this computer, includin
 
 None of this is needed to run Rekey. It keeps WSL from taking more of your memory and disk than it has to. The settings are about WSL and Docker as a whole, so they also affect your other projects there.
 
+| WSL takes too much | Do this | How often |
+|---|---|---|
+| Memory | [Set a limit](#memory) in `.wslconfig` | once |
+| Disk, inside Linux: old images and build cache | [Clean up with a timer](#clean-up-docker-every-day) | once, then it runs daily |
+| Disk, in Windows: the file stays big after a cleanup | [Make the disk sparse](#give-disk-space-back-to-windows), and it shrinks by itself | once |
+| The same, without a sparse disk | [Compact it](#compact-the-disk-by-hand) | whenever it got too big |
+
 ### Memory
 
 WSL may use half of the computer's memory unless you say otherwise. Most of what it takes is often not programs but the file cache: Linux keeps files it has read in memory, and building images reads many. Windows shows all of it as used by `vmmemWSL`.
@@ -1466,7 +1473,27 @@ wsl --manage Ubuntu --set-sparse true
 * For distros you install later, `sparseVhd=true` under `[experimental]` in `.wslconfig` does the same. It doesn't change one you already have.
 * Explorer shows the file's full size. What it really takes is **Size on disk** in its properties.
 * The `fstrim` in the timer above tells the sparse disk which space is free. What is deleted on Rekey's encrypted disks is passed on too.
-* Without a sparse disk, newer versions of WSL can shrink the file once: `wsl --shutdown`, then `wsl --manage Ubuntu --compact`.
+
+### Compact the disk by hand
+
+If you don't want a sparse disk, this shrinks the file once. It grows again with use. First delete what you don't need and mark the space as free, in WSL. The first command deletes the same as [the timer](#clean-up-docker-every-day), so start Rekey first if you want to keep its images:
+
+```sh
+docker system prune -a
+sudo fstrim -v /
+```
+
+Then, in PowerShell:
+
+```powershell
+wsl --shutdown
+```
+
+```powershell
+wsl --manage Ubuntu --compact
+```
+
+`wsl --help` lists `--compact` if your version has it; `wsl --update` gets a newer one. Make a backup first here too, and don't start WSL or close the window until it is done.
 
 ## When something goes wrong
 
