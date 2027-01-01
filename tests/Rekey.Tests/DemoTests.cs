@@ -19,7 +19,8 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         var bundle = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [samples], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off });
         Assert.Empty(bundle.Errors);
         // The project file leads to the home folder of whoever runs the gatherer, which isn't changed here.
-        Assert.All(DemoFiles.OnFarm.Where(f => f.Analyzer != "user-secrets"), f =>
+        // The link is made when the files go to the servers.
+        Assert.All(DemoFiles.OnFarm.Where(f => f.Analyzer != "user-secrets" && f.File != DemoFiles.Link), f =>
             Assert.Contains(bundle.Findings, x => x.Analyzer == f.Analyzer && x.FilePath.StartsWith(Path.Combine(samples, f.File.Replace('/', Path.DirectorySeparatorChar)), StringComparison.Ordinal)));
         var alone = Path.Combine(dir.Path, Demo.Alone);
         DemoFiles.WriteAll(Demo.Hosts.ToDictionary(h => h, h => Path.Combine(dir.Path, h)));
@@ -27,6 +28,22 @@ public class DemoTests(DeploymentFixture setup) : IClassFixture<DeploymentFixtur
         Assert.All(DemoFiles.OnAlone, f => Assert.Contains(other.Findings, x => x.Analyzer == f.Analyzer && x.FilePath.EndsWith(f.File.Replace('/', Path.DirectorySeparatorChar), StringComparison.Ordinal)));
         // Two files, one account.
         Assert.Equal(2, bundle.Findings.Where(f => f.Endpoint?.Login == "orders_app").Select(f => f.FilePath).Distinct().Count());
+    }
+
+    [Fact]
+    public async Task A_link_leads_out_of_the_scanned_folder_on_both_hosts_of_the_farm()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var dir = new TempDir();
+        DemoFiles.WriteAll(Demo.Hosts.ToDictionary(h => h, h => dir.File(h)));
+        foreach (var host in Demo.FarmHosts)
+        {
+            var samples = Path.Combine(dir.File(host), "samples");
+            var found = (await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [samples], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off })).Findings;
+            var f = Assert.Single(found, f => f.Endpoint?.Login == "warehouse");
+            Assert.Equal((Path.Combine(dir.File(host), DemoFiles.LinkedFolder, "database.env"), Path.Combine(samples, DemoFiles.Link)), (f.FilePath, f.Metadata[Rekey.Core.Models.FindingKeys.LinkedFrom]));
+        }
+        Assert.False(Path.Exists(Path.Combine(dir.File(Demo.Alone), "samples", DemoFiles.Link)));
     }
 
     private static Rekey.Core.Analyzers.AnalyzerRegistry WithPlugins() => TestHelpers.Analyzers().Register(new Acme.Analyzers.AcmeLoginAnalyzer()).Register(new AzureVaults.AzureVaultAnalyzer()).Register(new AwsVaults.AwsVaultAnalyzer());

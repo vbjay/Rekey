@@ -93,7 +93,7 @@ This starts a second Rekey beside yours, opens the desktop viewer for it, and sh
 
 | Server | What it is |
 |---|---|
-| `demo-1`, `demo-2` | A web farm: both have the same sites, with at least one sample file for each analyzer (a `web.config`, a `.env`, scripts, a private key, a zip file and more). Only the machine keys of `demo-2` are different, as a mistake to find. Each has its own SSH key, and lets in the other's. |
+| `demo-1`, `demo-2` | A web farm: both have the same sites, with at least one sample file for each analyzer (a `web.config`, a `.env`, scripts, a private key, a zip file and more). `warehouse/config` is a symbolic link to `/srv/home/shared/warehouse`, outside the scanned folder: the password there is found too, with the link as **Linked from**. Only the machine keys of `demo-2` are different, as a mistake to find. Each has its own SSH key, and lets in the other's. |
 | `demo-3` | On its own, with other sites, logins and machine keys. It trusts no SSH key of the others. |
 
 1. It writes the sample files. Every secret in them is made up.

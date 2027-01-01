@@ -16,7 +16,7 @@ internal static partial class DemoFiles
     private const string SecretsId = "rekey-demo-shop";
 
     /// <summary>What the web farm's hosts have, under the folder that is scanned: the file, the analyzer it is for, and what it shows.</summary>
-    internal static IReadOnlyList<(string File, string Analyzer, string Shows)> OnFarm => [.. Texts.Select(t => (t.File, t.Analyzer, t.Shows)), (KeyFile, "login-file", "an SSH key that the other host lets in"), (Archive, "key-value", "a .env inside a zip file")];
+    internal static IReadOnlyList<(string File, string Analyzer, string Shows)> OnFarm => [.. Texts.Select(t => (t.File, t.Analyzer, t.Shows)), (KeyFile, "login-file", "an SSH key that the other host lets in"), (Link, "key-value", "a symbolic link to a folder outside the scanned one, with a database password"), (Archive, "key-value", "a .env inside a zip file")];
 
     /// <summary>What the server outside the farm has. Nothing on it is the same as on the others.</summary>
     internal static IReadOnlyList<(string File, string Analyzer, string Shows)> OnAlone => [.. AloneTexts.Select(t => (t.File, t.Analyzer, t.Shows))];
@@ -35,6 +35,9 @@ internal static partial class DemoFiles
 
     private const string Archive = "backup/old-site.zip", KeyFile = "home/deploy/.ssh/id_rsa";
 
+    /// <summary>A link on the farm's hosts, and the folder it leads to. That is outside the folder that is scanned, so only the link leads there.</summary>
+    internal const string Link = "warehouse/config", LinkedFolder = "home/shared/warehouse";
+
     private const string Site = "intranet/web.config";
     private const string ValidationKey = "A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F90", DecryptionKey = "0F1E2D3C4B5A69788796A5B4C3D2E1F00F1E2D3C4B5A6978";
 
@@ -46,6 +49,7 @@ internal static partial class DemoFiles
         foreach (var (file, _, _, text) in PluginTexts) Save(Path.Combine(samples, file), (cloud ?? DemoCloud.MadeUp).Fill(text));
         // Outside the folder that is scanned, so that only shop/web.config leads there.
         Save(Path.Combine(folder, AccessFiles[2]), $"[default]\naws_access_key_id = {"AK" + "IA"}DEMOREKEYSHOPKEY\naws_secret_access_key = Demo-Aws-Key-30-that-is-valid-nowhere");
+        Save(Path.Combine(folder, LinkedFolder, "database.env"), "DB_HOST=pg02.example.test\nDB_USERNAME=warehouse\nDB_PASSWORD=Demo-Warehouse-67!");
         foreach (var (file, name, settings) in ToLink(cloud ?? DemoCloud.MadeUp)) Save(Path.Combine(samples, file), DemoCloud.SettingsFile(name, settings));
         MakeKey(samples, Demo.FarmHosts[0]);
         WriteArchive(samples, "Demo-Legacy-61!");
@@ -62,6 +66,7 @@ internal static partial class DemoFiles
         var (first, second, alone) = (folders[Demo.FarmHosts[0]], folders[Demo.FarmHosts[1]], folders[Demo.Alone]);
         Write(first, cloud);
         foreach (var part in new[] { "samples", "home" }) GathererBuilder.CopySource(Path.Combine(first, part), Path.Combine(second, part));
+        foreach (var folder in new[] { first, second }) MakeLink(folder);
         foreach (var (file, _, _, text) in AloneTexts) Save(Path.Combine(alone, "samples", file), text);
         Directory.CreateDirectory(Path.Combine(alone, "home"));
         // Each host of the farm has its own SSH key, and lets the other's in: that is how the nightly copy gets across.
@@ -82,6 +87,15 @@ internal static partial class DemoFiles
         MakeKey(samples, Demo.Compromised); // the key of the other host was never on it
         TrustEachOther(folders[Demo.FarmHosts[0]], folders[Demo.FarmHosts[1]]);
         return [KeyFile, Archive];
+    }
+
+    /// <summary>After the files are copied, or the second host would get a folder in its place. Relative, as each server has another path to its folder than the demo.</summary>
+    private static void MakeLink(string folder)
+    {
+        if (OperatingSystem.IsWindows()) return; // only administrators can make one there; the demo's servers are Linux
+        var link = Path.Combine(folder, "samples", Link);
+        Directory.CreateDirectory(Path.GetDirectoryName(link)!);
+        Directory.CreateSymbolicLink(link, Path.Combine("..", "..", LinkedFolder));
     }
 
     /// <summary>A real key pair, but made for this demo and trusted by nothing outside it.</summary>
