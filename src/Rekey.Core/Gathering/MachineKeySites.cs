@@ -85,6 +85,7 @@ internal sealed class MachineKeyReader(string? windowsFolder)
     private static IEnumerable<XElement> Named(XDocument doc, string name) => doc.Descendants().Where(e => e.Name.LocalName == name);
 
     /// <summary>A file that may be linked to. Which one names it can turn out later.</summary>
+    /// <param name="path">Its real path.</param>
     public void AddLinked(string path, string content)
     {
         if (!content.Contains("machineKey", StringComparison.Ordinal)) return;
@@ -100,7 +101,7 @@ internal sealed class MachineKeyReader(string? windowsFolder)
 
     /// <summary>With what its linked file says in its place.</summary>
     private Config Whole(Config c) => c.Source is not { } s ? c
-        : c with { From = s, Attributes = _linked.GetValueOrDefault(s) ?? Keys.ToDictionary(k => k, _ => SiteKey.Unknown) };
+        : c with { From = s, Attributes = _linked.GetValueOrDefault(RealPath.Of(s) ?? s) ?? Keys.ToDictionary(k => k, _ => SiteKey.Unknown) };
 
     /// <summary>The computer's own configuration files, which every site gets its settings from. They also matter when only some folders are scanned.</summary>
     public IReadOnlyList<string> MachineLevelFiles() => windowsFolder is null || !_configs.Any(c => c.Value.AspNet && OfThisWindows(c.Key)) ? [] :
@@ -120,7 +121,7 @@ internal sealed class MachineKeyReader(string? windowsFolder)
         {
             if (!config.AspNet || !Path.GetFileName(file).Equals("web.config", StringComparison.OrdinalIgnoreCase) || machine.Contains(file)) continue;
             var folder = Path.GetDirectoryName(file)!;
-            var app = OfThisWindows(file) ? apps.FirstOrDefault(a => a.Folder == Detection.PathKey.Of(folder)) : null;
+            var app = OfThisWindows(file) ? apps.FirstOrDefault(a => a.Folder == RealFolder(folder)) : null;
             if (app?.Runtime == "") continue; // a pool without managed code
             List<Config> chain = [config];
             for (var up = Path.GetDirectoryName(folder); up is not null; up = Path.GetDirectoryName(up))
@@ -141,6 +142,10 @@ internal sealed class MachineKeyReader(string? windowsFolder)
         }
         return sites;
     }
+
+    /// <summary>A site's folder is often a link to its newest release. The scan can have come to its files by either.</summary>
+    private static string RealFolder(string folder) =>
+        Detection.PathKey.Of(ExtraFolders.On(Detection.PathKey.Posix(folder), OperatingSystem.IsWindows()) is { } here ? RealPath.Of(here) ?? here : folder);
 
     /// <summary>Set when there are ASP.NET sites but IIS's file can't be read. In WSL being root doesn't help: Windows goes by the account that started WSL.</summary>
     public Models.GatherError? Problem { get; private set; }
@@ -163,7 +168,7 @@ internal sealed class MachineKeyReader(string? windowsFolder)
                        where !string.IsNullOrWhiteSpace(folder)
                        let pool = (string?)app.Attribute("applicationPool") ?? defaultPool
                        select new IisApp($"{(string?)site.Attribute("name")}{((string?)app.Attribute("path"))?.TrimEnd('/')}",
-                           Detection.PathKey.Of(IisSites.Expand(folder).TrimEnd('\\', '/')), Pool(pool, "managedRuntimeVersion"),
+                           RealFolder(IisSites.Expand(folder).TrimEnd('\\', '/')), Pool(pool, "managedRuntimeVersion"),
                            string.Equals(Pool(pool, "enable32BitAppOnWin64"), "true", StringComparison.OrdinalIgnoreCase))];
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return []; } // no IIS

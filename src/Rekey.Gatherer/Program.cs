@@ -29,7 +29,7 @@ var suffixOpt = new Option<string[]>("--dns-suffix")
     Description = "Extra DNS suffix to try for short server names (e.g. corp.example.com). Repeatable. The machine's own suffixes are always tried.",
     AllowMultipleArgumentsPerToken = true,
 };
-var noLinksOpt = new Option<bool>("--no-follow-links") { Description = "Do not scan files and folders only because another file names them: configSource and appSettings file in a web.config, the sites in IIS's applicationHost.config, or where the login of AWS or Azure is kept." };
+var noLinksOpt = new Option<bool>("--no-follow-links") { Description = "Do not scan files and folders only because another file names them: configSource and appSettings file in a web.config, the sites in IIS's applicationHost.config, or where the login of AWS or Azure is kept. Symbolic links and junctions aren't followed either." };
 var analyzerOpt = new Option<string[]>("--analyzer", "-a") { Description = "Only run these analyzers (see --list-analyzers). Repeatable.", AllowMultipleArgumentsPerToken = true };
 var listOpt = new Option<bool>("--list-analyzers") { Description = "List the available analyzers and exit." };
 var aboutOpt = new Option<bool>("--about") { Description = "Explain what this program is for and what it does and doesn't do, and exit. Nothing is scanned." };

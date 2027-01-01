@@ -94,6 +94,21 @@ public class MachineKeyTests
         Assert.Equal(sites.Single(s => s.Site == "Shop").File, sites.Single(s => s.Site == "Shop/api").ValidationKey.From); // and api inherits from it
     }
 
+    /// <summary>IIS has the link, and the scan may have come by the folder it leads to.</summary>
+    [Theory]
+    [InlineData("sites")]
+    [InlineData("releases")]
+    public async Task A_site_that_is_a_link_keeps_its_name(string scanned)
+    {
+        if (OperatingSystem.IsWindows()) return; // only administrators can make links there
+        using var dir = new TempDir();
+        Write(dir, ("releases/5/web.config", Config(Element('A'))), ("sites/readme.txt", ""), ("win/System32/inetsrv/config/applicationHost.config", $"""
+            <configuration><system.applicationHost><sites><site name="Shop" id="7"><application path="/"><virtualDirectory path="/" physicalPath="{dir.File("sites/shop")}" /></application></site></sites></system.applicationHost></configuration>
+            """));
+        Directory.CreateSymbolicLink(dir.File("sites/shop"), "../releases/5");
+        Assert.Equal("Shop", Assert.Single(Sites(await Scan(dir, sites: scanned))).Site);
+    }
+
     [Fact]
     public async Task The_bundle_says_when_IIS_can_not_be_asked()
     {

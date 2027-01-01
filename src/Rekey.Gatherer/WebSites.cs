@@ -140,13 +140,9 @@ internal static partial class WebSites
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
     }
 
-    /// <summary>What is there, by its real path: a "current" link and the release it leads to are one site.</summary>
+    /// <summary>What is there, each once: a "current" link and the release it leads to are one site. It keeps the name that was found first.</summary>
     private static List<string> Existing(IEnumerable<string> paths) =>
-        paths.Where(Exists).Select(p =>
-        {
-            try { return (Directory.Exists(p) ? new DirectoryInfo(p).ResolveLinkTarget(true) : new FileInfo(p).ResolveLinkTarget(true))?.FullName ?? Path.GetFullPath(p); }
-            catch (IOException) { return Path.GetFullPath(p); }
-        }).Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToList();
+        paths.Where(Exists).Select(Path.GetFullPath).DistinctBy(p => RealPath.Of(p) ?? p, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToList();
 
     [GeneratedRegex(@"(?<!\S)-[DX]\S+")]
     private static partial Regex JavaSetting();

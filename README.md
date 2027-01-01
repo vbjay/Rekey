@@ -551,7 +551,7 @@ How they decide:
   1024 MB unpacked (`--archive-mb`) or 100,000 files (`--archive-files`). What counts is what really comes out, not what the archive says. One that is stopped, damaged or password-protected
   is listed among the scan's errors, so somebody can look at it. Remediation scripts don't change archives.
 * **What is left out is said.** Programs, pictures and other files that aren't text, formats it can't open (7z, RAR, PDF, older Office files), files in use, files that are only in the cloud (OneDrive; reading would download them),
-  links, and folders such as `node_modules`. The host's metadata has their number per kind under `skipped`, with examples; `--skipped <file>` lists every one on the scanned computer.
+  links that aren't followed, and folders such as `node_modules`. The host's metadata has their number per kind under `skipped`, with examples; `--skipped <file>` lists every one on the scanned computer.
 * **By name and by format.** A name such as `DB_PASS` or `ClientSecret`, or one of about 50 key formats (AWS, GitHub, Slack, Stripe, Azure SAS...). Some formats count only beside a keyword, such as `datadog`,
   and only when the value looks random. Placeholders, variables (`$pw`, `%PW%`, `${TOKEN}`) and samples from manuals are left out.
 * **Any depth.** Folders have no limit, settings can be nested 1000 deep, and JSON or base64 inside a setting is opened, up to 8 layers.
@@ -559,6 +559,10 @@ How they decide:
 * **One queue for everything.** When a file names another file or a folder, the analyzer that reads it adds that to the same queue as the folders of the scan, wherever it is. What was scanned already is passed over, however many files name it.
   The details of a credential show which file led to it (**Linked from**), and the host's details list the added folders with the others. Never added: places on other computers, a whole drive, home or system folder, and what a file inside an archive names.
   `--no-follow-links` turns it off.
+* **Links are followed once.** A symbolic link or junction puts the place it leads to in the queue, so nothing is read twice and a loop ends by itself. Findings there are listed by their real place, with the link as **Linked from**.
+  A folder that you, IIS or a configuration names keeps that name, also when it is a link: a site's `current` leads to another release after an update, and Rekey still sees that it is the same site.
+  Links to other computers, whole drives, home and system folders, folders that are left out, and links that lead nowhere are only counted under `skipped`. A drive that is mounted in a folder is scanned like any folder.
+  A file with two names (a hard link) is listed under both, as one credential. `--no-follow-links` leaves links out too, except one that you name with `--root`.
 * **Read once.** All the analyzers that take a file get the same text. Files over 10 MB are read in overlapping pieces, so memory use doesn't grow with the file;
   up to four pieces are analyzed at once, on at most half of the processors. JSON, XML and YAML need their structure: over 10 MB they are only searched for
   `name: "value"` pairs and known formats, and the file is listed under the errors. Files over 2 GB are skipped (`--max-file-mb`), and listed too.

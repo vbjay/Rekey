@@ -73,7 +73,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         public List<AnalyzerLogEntry> AnalyzerLog { get; } = [];
         public ScanQueue Queue { get; } = new();
         /// <summary>The folders to go through. It grows when a file names another one.</summary>
-        public List<string> Roots { get; } = [];
+        public List<(string Path, string Real)> Roots { get; } = [];
         /// <summary>Those of them that a file named.</summary>
         public List<string> Added { get; } = [];
         /// <summary>In how many of them the files known by name were read, and in how many the others.</summary>
@@ -119,12 +119,16 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
             host.MachineName, host.Fqdn, host.IpAddresses.Count, host.DnsSuffixes, host.Identity?.Count ?? 0);
         Took("identifyComputerMs");
         foreach (var root in options.Roots.Select(Path.GetFullPath).Distinct(SamePath))
-            if (File.Exists(root) || Directory.Exists(root)) scan.Roots.Add(root);
+            if (File.Exists(root) || Directory.Exists(root))
+            {
+                var real = RealPath.Of(root) ?? root;
+                if (!scan.Roots.Exists(r => SamePath.Equals(r.Real, real))) scan.Roots.Add((root, real));
+            }
             else errors.Add(new GatherError(root, "Root does not exist, or this account can't see it."));
 
         await CrawlAsync(scan, ct);
         // A site without a machine key of its own uses the computer's, so that is read whatever folders were asked for.
-        foreach (var file in scan.MachineKeys.MachineLevelFiles()) scan.Queue.Add(file);
+        foreach (var file in scan.MachineKeys.MachineLevelFiles()) scan.Queue.Add(file, RealPath.Of(file) ?? file);
         await CrawlAsync(scan, ct);
         var machineKeySites = scan.MachineKeys.Sites();
         if (scan.MachineKeys.Problem is { } problem && errors.All(x => !SamePath.Equals(x.Path, problem.Path))) errors.Add(problem);
@@ -141,6 +145,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
                 return 0;
             });
         await CrawlAsync(scan, ct);
+        foreach (var link in scan.Queue.Away) scan.Skipped.Add(link, SkippedFiles.LinkAway, type: "link");
         if (scan.Queue.Full) errors.Add(new GatherError("(files that others name)", $"Over {ScanQueue.MostNamed} files and folders are named in other files. The rest of them were only scanned where they are in a scanned folder."));
         errors.AddRange(options.EarlierErrors.Where(e => errors.All(x => !SamePath.Equals(x.Path, e.Path))).ToList());
         Took("readFilesMs");
@@ -186,8 +191,8 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
     private async Task ScanFileAsync(ScanQueue.Item file, List<IFileAnalyzer> analyzers, Scan scan, CancellationToken ct)
     {
         var path = file.Path;
-        scan.Queue.Reading(path, analyzers);
-        IEnumerable<IFileAnalyzer> Beside(bool pieces) => file.OnlyBy ? [] : registry.Alongside(path, pieces);
+        scan.Queue.Reading(file.Real, analyzers);
+        IEnumerable<IFileAnalyzer> Beside(bool pieces) => file.Again ? [] : registry.Alongside(path, pieces);
 
         using var span = Spans.Start("read file").With("Path", path);
         if (Length(path) is > LargeFileReader.WholeFileBytes and var size && size <= scan.Options.MaxFileBytes)
@@ -208,7 +213,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         var content = ReadText(path, scan.Options, scan.Errors, out var info);
         if (content is null) span.Fail("not readable");
         span.With("Bytes", info is { Exists: true } ? info.Length : null).With("Analyzers", string.Join(", ", analyzers.Select(a => a.Name)));
-        if (content is not null) scan.MachineKeys.AddLinked(path, content);
+        if (content is not null) scan.MachineKeys.AddLinked(file.Real, content);
         if (content is not null) Analyze(path, content, info!.Length, info.LastWriteTimeUtc, [.. analyzers, .. Beside(pieces: false)], guessed: false, scan);
     }
 
@@ -292,36 +297,55 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         while (true)
         {
             if (scan.KnownRead < scan.Roots.Count) await ScanFolderAsync(scan.Roots[scan.KnownRead++], known: true, scan, ct);
-            else if (scan.Queue.NextFolder() is { } folder) AddFolder(folder.Path, folder.From, scan);
+            else if (scan.Queue.NextFolder() is { } folder) AddFolder(folder, scan);
             else if (scan.OthersRead < scan.Roots.Count) await ScanFolderAsync(scan.Roots[scan.OthersRead++], known: false, scan, ct);
             else return;
         }
     }
 
-    private static void AddFolder(string folder, string from, Scan scan)
+    private static void AddFolder(ScanQueue.Folder named, Scan scan)
     {
-        if (scan.Roots.Contains(folder, SamePath)) return;
-        if (WideFolders.Has(folder))
+        var (folder, real, from, byLink) = named;
+        if (scan.Roots.Exists(r => SamePath.Equals(r.Real, real))) return;
+        // Nobody asked for these links, and every Windows has some to Users and ProgramData. So no errors.
+        if (byLink && (WideFolders.Has(folder) ? SkippedFiles.LinkWide : IsLeftOut(folder, scan) ? SkippedFiles.LinkLeftOut : null) is { } why) { scan.Skipped.Add(from, why, type: "folder"); return; }
+        if (WideFolders.Has(folder) || WideFolders.Has(real))
         {
             scan.Errors.Add(new GatherError(folder, $"Not scanned: {from} names it, but it holds too much that has nothing to do with that. Name the folder that is meant with --root."));
             return;
         }
-        scan.Options.Log?.Information("{File} names the folder {Folder}, so it is scanned too", from, folder);
-        scan.Roots.Add(folder);
+        scan.Options.Log?.Information("Also scanning {Folder}, because of {File}", folder, from);
+        if (byLink) scan.Queue.LedTo(real, from);
+        scan.Roots.Add((folder, real));
         scan.Added.Add(folder);
     }
 
-    private async Task ScanFolderAsync(string root, bool known, Scan scan, CancellationToken ct)
+    /// <summary>In a part of the scanned folders that is left out, such as node_modules.</summary>
+    private static bool IsLeftOut(string folder, Scan scan) =>
+        scan.Roots.Exists(r => Path.GetRelativePath(r.Real, folder) is var below && !Path.IsPathRooted(below) && below.Split(Path.DirectorySeparatorChar) is var parts && parts[0] != ".." && parts.Any(scan.Options.ExcludedDirectoryNames.Contains));
+
+    private async Task ScanFolderAsync((string Path, string Real) folder, bool known, Scan scan, CancellationToken ct)
     {
+        var root = folder.Path;
         if (known) scan.Options.Log?.Information("Scanning {Root}", root);
         using var span = Spans.Start(known ? "scan folder" : "scan other files").With("Root", root);
         var (seenBefore, filesBefore, findingsBefore) = (scan.Seen, scan.Files.Count, scan.Findings.Count);
-        foreach (var file in File.Exists(root) ? [root] : EnumerateFiles(root, scan, report: known, ct))
+        foreach (var (file, real, link) in File.Exists(root) ? [(root, folder.Real, false)] : EnumerateFiles(folder, scan, report: known, ct))
         {
             if (known) scan.Seen++;
             if (known && SshTrustReader.Knows(file)) scan.SshTrust.Add(file);
-            if (known != KnownByName(file).Count > 0) continue;
-            scan.Queue.Add(file);
+            var analyzers = KnownByName(file);
+            if (!link)
+            {
+                if (known != analyzers.Count > 0) continue;
+                scan.Queue.Add(file, real);
+            }
+            else
+            {
+                var others = KnownByName(real);
+                if (known != analyzers.Count + others.Count > 0) continue;
+                scan.Queue.AddLink(file, real, underItsName: analyzers.Except(others).Any());
+            }
             await ReadQueueAsync(scan, ct);
         }
         span.With("FilesSeen", scan.Seen - seenBefore).With("FilesAnalyzed", scan.Files.Count - filesBefore).With("Findings", scan.Findings.Count - findingsBefore);
@@ -335,9 +359,14 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         while (scan.Queue.NextFile() is { } file)
         {
             ct.ThrowIfCancellationRequested();
-            if (file.From is not null && File.Exists(file.Path)) scan.Options.Log?.Information("Scanning {Path}, which {File} names", file.Path, file.From);
-            var analyzers = file.OnlyBy ? [] : KnownByName(file.Path);
+            if (!file.Again && file.From is not null && File.Exists(file.Path)) scan.Options.Log?.Information("Scanning {Path}, because of {File}", file.Path, file.From);
+            var analyzers = KnownByName(file.Path);
             if (file.ReadBy is { } own && !analyzers.Contains(own)) analyzers.Insert(0, own);
+            if (file.Again)
+            {
+                analyzers.RemoveAll(a => scan.Queue.HasRead(file.Real, a));
+                if (analyzers.Count == 0) continue;
+            }
             if (analyzers.Count > 0) await ScanFileAsync(file, analyzers, scan, ct);
             else await ScanByContentAsync(file.Path, scan, ct);
         }
@@ -472,22 +501,37 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         }
     }
 
-    private static IEnumerable<string> EnumerateFiles(string root, Scan scan, bool report, CancellationToken ct)
+    /// <returns>Each file, where it really is, and whether it is a link by itself.</returns>
+    private static IEnumerable<(string File, string Real, bool Link)> EnumerateFiles((string Path, string Real) root, Scan scan, bool report, CancellationToken ct)
     {
-        var others = scan.Roots.Where(r => !SamePath.Equals(r, root)).Select(Path.TrimEndingDirectorySeparator).ToHashSet(SamePath);
+        var others = scan.Roots.Where(r => !SamePath.Equals(r.Real, root.Real)).Select(r => Path.TrimEndingDirectorySeparator(r.Real)).ToHashSet(SamePath);
+        // No link is entered on the way down, so what is below the root has the same path below its real place.
+        var above = Path.TrimEndingDirectorySeparator(root.Path).Length;
+        string At(string path) => root.Path == root.Real ? path : path.Length <= above ? root.Real : Path.Join(root.Real, path.AsSpan(above));
         void Error(string dir, Exception ex) { if (report) scan.Errors.Add(new GatherError(dir, ex.Message)); }
         void Skip(string dir, string reason) { if (report) scan.Skipped.Add(dir, reason, type: reason == SkippedFiles.LeftOut ? Path.GetFileName(dir) : "folder"); }
+        // Null when there is nothing to follow it to, and then it is among what was skipped.
+        string? Real(string link, string type)
+        {
+            var real = scan.Options.FollowLinkedFiles ? RealPath.Of(link) : null;
+            var why = !scan.Options.FollowLinkedFiles ? SkippedFiles.Link : real is null ? SkippedFiles.LinkBroken : Transport.PrivateNetwork.IsNetworkPath(real) ? SkippedFiles.LinkAway : Path.Exists(real) ? null : SkippedFiles.LinkBroken;
+            if (why is null) return real;
+            if (report) scan.Skipped.Add(link, why, type: type);
+            return null;
+        }
+        var mounted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var pending = new Stack<string>();
-        pending.Push(root);
+        pending.Push(root.Path);
         while (pending.Count > 0)
         {
             ct.ThrowIfCancellationRequested();
             var dir = pending.Pop();
-            scan.Queue.Entered(dir);
-            string[] subdirs, files;
+            scan.Queue.Entered(At(dir));
+            string[] subdirs;
+            FileInfo[] files;
             try
             {
-                files = Directory.GetFiles(dir);
+                files = new DirectoryInfo(dir).GetFiles();
                 subdirs = Directory.GetDirectories(dir);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -495,15 +539,25 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
                 Error(dir, ex);
                 continue;
             }
-            foreach (var f in files) yield return f;
+            foreach (var f in files)
+                if (!f.Attributes.HasFlag(FileAttributes.ReparsePoint) || RealPath.LinkOf(f.FullName) is null) yield return (f.FullName, At(f.FullName), false);
+                else if (Real(f.FullName, "link") is { } real) yield return (f.FullName, real, true);
             foreach (var d in subdirs)
             {
-                if (others.Contains(d)) continue; // scanned as a root of its own
+                if (others.Contains(At(d))) continue; // scanned as a root of its own
                 if (scan.Options.ExcludedDirectoryNames.Contains(Path.GetFileName(d)) || !OperatingSystem.IsWindows() && d is "/proc" or "/sys" or "/dev" or "/run") { Skip(d, SkippedFiles.LeftOut); continue; } // the last are the running system, not files
                 try
                 {
-                    // Don't follow junctions/symlinks: avoids loops and scanning the same tree twice.
-                    if (new DirectoryInfo(d).LinkTarget is not null) { Skip(d, SkippedFiles.Link); continue; }
+                    if (RealPath.MountedIn(d) is { } drive)
+                    {
+                        if (!mounted.Add(drive)) continue; // it can be mounted in itself
+                    }
+                    else if (new DirectoryInfo(d).LinkTarget is not null)
+                    {
+                        // It goes in the queue by its real place, so loops end and no folder is scanned twice.
+                        if (report && Real(d, "folder") is { } real) scan.Queue.AddFolderLink(d, real);
+                        continue;
+                    }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {

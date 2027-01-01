@@ -152,6 +152,162 @@ public class ScanQueueTests
     [InlineData("/var/www", false)]
     public void Knows_which_folders_are_too_wide(string path, bool wide) => Assert.Equal(wide, WideFolders.Has(path));
 
+    private static void Link(TempDir dir, string link, string target, bool folder = true)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(dir.File(link))!);
+        if (folder) Directory.CreateSymbolicLink(dir.File(link), target);
+        else File.CreateSymbolicLink(dir.File(link), target);
+    }
+
+    /// <summary>Windows only lets administrators make links, so these run on Linux.</summary>
+    [Fact]
+    public async Task A_linked_folder_is_scanned_once_by_its_real_place()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var dir = new TempDir();
+        var secret = Write(dir, "shared/config/.env", "DB_PASSWORD=FakeSharedPw1");
+        Write(dir, "site/index.txt", "nothing");
+        Link(dir, "site/config", "../shared/config");
+        Link(dir, "site/again", dir.File("shared/config"));
+        Link(dir, "shared/config/loop", dir.File("site"));
+        Link(dir, "shared/config/self", ".");
+        var reader = new Reader();
+        var b = await ScanAsync(TestHelpers.Analyzers().Register(reader), dir.File("site"));
+        var f = Assert.Single(b.Findings);
+        Assert.Equal(secret, f.FilePath);
+        Assert.Contains(f.Metadata[FindingKeys.LinkedFrom], new[] { dir.File("site/config"), dir.File("site/again") });
+        Assert.Equal([".env", "index.txt"], reader.Read.Order());
+        Assert.Equal([dir.File("site"), dir.File("shared/config")], b.Roots);
+        Assert.Empty(b.Errors);
+    }
+
+    /// <summary>As Kubernetes mounts its settings: every file is a link through a link to a folder.</summary>
+    [Fact]
+    public async Task A_linked_file_is_read_once_by_its_real_place()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var dir = new TempDir();
+        var secret = Write(dir, "app/..2024/app.env", "DB_PASSWORD=FakeKubePw1");
+        Link(dir, "app/..data", "..2024");
+        Link(dir, "app/app.env", "..data/app.env", folder: false);
+        var reader = new Reader();
+        var b = await ScanAsync(TestHelpers.Analyzers().Register(reader), dir.File("app"));
+        Assert.Equal((secret, dir.File("app/app.env")), (Assert.Single(b.Findings).FilePath, b.Findings[0].Metadata[FindingKeys.LinkedFrom]));
+        Assert.Single(reader.Read);
+    }
+
+    /// <summary>The name of the file says nothing. By that of the link it is known what it is, and a program reads it there too.</summary>
+    [Fact]
+    public async Task A_link_with_a_better_name_is_read_under_that()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var dir = new TempDir();
+        Write(dir, "site/data/production", "db.example.test:5432:shop:app:FakePgPw1\n");
+        Link(dir, "site/.pgpass", "data/production", folder: false);
+        var reader = new Reader();
+        var b = await ScanAsync(TestHelpers.Analyzers().Register(reader), dir.File("site"));
+        Assert.Equal((dir.File("site/.pgpass"), "FakePgPw1"), (Assert.Single(b.Findings).FilePath, b.Findings[0].Value));
+        Assert.Single(reader.Read);
+    }
+
+    [Fact]
+    public async Task Links_that_lead_too_far_or_nowhere_are_only_counted()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var dir = new TempDir();
+        Write(dir, "site/node_modules/x/.env", "DB_PASSWORD=FakeModulePw1");
+        Link(dir, "site/wide", "/usr");
+        Link(dir, "site/gone", "nowhere");
+        Link(dir, "site/round", "round2");
+        Link(dir, "site/round2", "round");
+        Link(dir, "site/module", "node_modules/x");
+        var b = await ScanAsync(TestHelpers.Analyzers(), dir.File("site"));
+        Assert.Empty(b.Findings);
+        Assert.Empty(b.Errors);
+        Assert.Equal([dir.File("site")], b.Roots);
+        var why = b.Metadata!["skipped"]!["kinds"]!.AsArray().ToDictionary(k => (string)k!["why"]! + "|" + (string)k["what"]!, k => (long)k!["count"]!);
+        Assert.Equal(1, why[SkippedFiles.LinkWide + "|folder"]);
+        Assert.Equal(1, why[SkippedFiles.LinkLeftOut + "|folder"]);
+        Assert.Equal(3, why[SkippedFiles.LinkBroken + "|link"]);
+    }
+
+    [Fact]
+    public async Task Links_are_not_followed_when_that_is_off()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var dir = new TempDir();
+        Write(dir, "shared/.env", "DB_PASSWORD=FakeSharedPw1");
+        Link(dir, "site/config", dir.File("shared"));
+        Link(dir, "site/.env", dir.File("shared/.env"), folder: false);
+        var b = await new ConfigScanner(TestHelpers.Analyzers()).ScanAsync(new ScanOptions { Roots = [dir.File("site")], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off, FollowLinkedFiles = false });
+        Assert.Empty(b.Findings);
+        Assert.Equal(2, (long)b.Metadata!["skipped"]!["total"]!);
+    }
+
+    /// <summary>The newest release is behind a link, and its secrets are kept beside that link.</summary>
+    [Fact]
+    public async Task A_path_is_also_tried_from_where_the_link_is()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var dir = new TempDir();
+        Write(dir, "releases/5/web.config", "<configuration><appSettings file=\"../secrets.config\" /></configuration>");
+        Write(dir, "shop/secrets.config", "<appSettings><add key=\"ApiKey\" value=\"beside-key-123456789\" /></appSettings>");
+        Link(dir, "shop/current", "../releases/5");
+        var b = await ScanAsync(TestHelpers.Analyzers(), dir.File("shop/current"));
+        Assert.Equal(("beside-key-123456789", dir.File("shop/secrets.config")), (Assert.Single(b.Findings).Value, b.Findings[0].FilePath));
+        Assert.Empty(b.Errors);
+        // And from where the file really is, as the system itself goes.
+        Write(dir, "shop/secrets.config", "<appSettings />");
+        File.Delete(dir.File("shop/secrets.config"));
+        Write(dir, "releases/secrets.config", "<appSettings><add key=\"ApiKey\" value=\"real-key-123456789\" /></appSettings>");
+        Assert.Equal("real-key-123456789", Assert.Single((await ScanAsync(TestHelpers.Analyzers(), dir.File("shop/current"))).Findings).Value);
+    }
+
+    /// <summary>Tomorrow it leads to another release. The findings have to be at the same place then, or a new password there isn't seen as a new one.</summary>
+    [Fact]
+    public async Task A_folder_that_is_named_keeps_its_name_and_is_read_once()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var dir = new TempDir();
+        Write(dir, "releases/5/app/web.config", "<configuration><connectionStrings configSource=\"db.config\" /></configuration>");
+        Write(dir, "releases/5/app/db.config", Shared);
+        Link(dir, "shop/current", "../releases/5");
+        var iis = Write(dir, "iis/applicationHost.config", $"<configuration><virtualDirectory path=\"/\" physicalPath=\"{dir.File("shop/current")}\" /></configuration>");
+        var reader = new Reader();
+        foreach (var roots in new[] { new[] { dir.File("shop/current"), dir.File("releases") }, [dir.File("shop/current"), iis], [iis] })
+        {
+            reader.Read.Clear();
+            var b = await ScanAsync(TestHelpers.Analyzers().Register(reader), roots);
+            Assert.Equal((dir.File("shop/current/app/db.config"), dir.File("shop/current/app/web.config")), (Assert.Single(b.Findings).FilePath, b.Findings[0].Metadata[FindingKeys.LinkedFrom]));
+            Assert.Equal(["db.config", "web.config"], reader.Read.Where(f => f != "applicationHost.config").Order());
+        }
+    }
+
+    [Fact]
+    public void Real_paths_go_through_every_link()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var dir = new TempDir();
+        Write(dir, "a/b/c.txt", "x");
+        Link(dir, "l1", "a");
+        Link(dir, "a/l2", "../l1/b");
+        Assert.Equal(dir.File("a/b/c.txt"), RealPath.Of(dir.File("l1/l2/c.txt")));
+        Assert.Equal(dir.File("a/b/gone/x"), RealPath.Of(dir.File("l1/l2/gone/x")));
+        Link(dir, "r1", "r2");
+        Link(dir, "r2", "r1");
+        Assert.Null(RealPath.Of(dir.File("r1/x")));
+    }
+
+    /// <summary>What .NET says about a drive that is mounted in a folder, and about a junction.</summary>
+    [Fact]
+    public void A_mounted_drive_is_not_a_link()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        Assert.NotNull(RealPath.VolumeOf(@"Volume{12345678-0000-0000-0000-100000000000}\"));
+        Assert.NotNull(RealPath.VolumeOf(@"\\?\Volume{12345678-0000-0000-0000-100000000000}\"));
+        Assert.Null(RealPath.VolumeOf(@"D:\Volume{1}"));
+    }
+
     /// <summary>Each virtual directory of a site can be anywhere. The same folder is often used by several.</summary>
     [Fact]
     public async Task IIS_sites_and_virtual_directories_are_scanned()
@@ -246,7 +402,7 @@ public class ScanQueueTests
         var queue = new ScanQueue();
         Parallel.For(0, 10_000, i => queue.AddNamed($"/nowhere/{i % 100}", "/nowhere/from", null));
         var n = 0;
-        while (queue.NextFile() is not null) n++;
+        while (queue.NextFile() is { } file) if (!file.Again) n++;
         Assert.Equal(100, n);
         Assert.False(queue.Full);
     }

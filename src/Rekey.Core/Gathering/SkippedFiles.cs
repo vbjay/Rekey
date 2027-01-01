@@ -14,7 +14,11 @@ public sealed class SkippedFiles(TextWriter? list = null)
     public const string InUse = "in use by another program";
     public const string CloudOnly = "only in the cloud, and opening it would download it";
     public const string LeftOut = "folder that is always left out";
-    public const string Link = "link to another place";
+    public const string Link = "link to another place, and those aren't followed in this run";
+    public const string LinkAway = "link to another computer";
+    public const string LinkBroken = "link that leads nowhere";
+    public const string LinkWide = "link to a whole drive, home or system folder";
+    public const string LinkLeftOut = "link to a folder that is always left out";
     public const string NoAnalyzer = "no analyzer for it in this run";
 
     private const int Examples = 3, MostKinds = 300;
