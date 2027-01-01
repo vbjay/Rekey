@@ -23,6 +23,7 @@ One command builds everything, sets up a deployment and starts it. Nothing else 
 * [Backup and restore](#backup-and-restore)
 * [Starting over](#starting-over)
 * [How the containers are locked down](#how-the-containers-are-locked-down)
+* [Recommendations for WSL](#recommendations-for-wsl)
 * [When something goes wrong](#when-something-goes-wrong)
 
 ## First start
@@ -1371,6 +1372,101 @@ With `docker run`: `docker rm -f rekey && docker volume rm rekey`.
 * Passwords and keys are files, not variables, so `docker inspect` doesn't show them.
 
 Anyone in the `docker` group can do whatever root can on this computer, including reading that volume and the unlock key while it runs. The [security plan](security-plan.md) covers the rest.
+
+## Recommendations for WSL
+
+None of this is needed to run Rekey. It keeps WSL from taking more of your memory and disk than it has to. The settings are about WSL and Docker as a whole, so they also affect your other projects there.
+
+### Memory
+
+WSL may use half of the computer's memory unless you say otherwise. Most of what it takes is often not programs but the file cache: Linux keeps files it has read in memory, and building images reads many. Windows shows all of it as used by `vmmemWSL`.
+
+Put this in `%UserProfile%\.wslconfig` in Windows, which doesn't exist until you make it:
+
+```ini
+[wsl2]
+memory=8GB
+
+[experimental]
+autoMemoryReclaim=gradual
+```
+
+* **`memory`** is the most that WSL can take. 8 GB is a good start on a computer with 32 GB; with 16 GB it is what WSL takes anyway. Choose more if you run the demo beside your own system, or if builds get slow or stop for lack of memory.
+* **`autoMemoryReclaim`** gives the cache back to Windows while WSL is idle: `gradual` does it slowly, `dropCache` at once, `disabled` never. While containers are being built, WSL isn't idle, so only the limit helps then.
+
+The settings count after WSL has stopped. This stops every container and everything else in WSL:
+
+```powershell
+wsl --shutdown
+```
+
+To see where the memory goes, in WSL. `buff/cache` is the file cache, and `available` is what programs can still get:
+
+```sh
+free -h
+docker stats --no-stream
+```
+
+To empty the cache now, without stopping anything. Linux reads the files again when it needs them:
+
+```sh
+sync && echo 1 | sudo tee /proc/sys/vm/drop_caches
+```
+
+### Clean up Docker every day
+
+Each build leaves older images and build cache behind. A systemd timer can delete them, and then tell Windows which space is free. This needs systemd in WSL: `systemd=true` under `[boot]` in `/etc/wsl.conf`, which newer distros already have.
+
+```sh
+sudo tee /etc/systemd/system/docker-cleanup.service >/dev/null <<'EOF'
+[Unit]
+Description=Remove unused Docker items (volumes stay), then give free disk space back to Windows
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker system prune -a -f
+ExecStart=/usr/sbin/fstrim -v /
+EOF
+sudo tee /etc/systemd/system/docker-cleanup.timer >/dev/null <<'EOF'
+[Unit]
+Description=Daily Docker cleanup
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+sudo systemctl daemon-reload
+sudo systemctl enable --now docker-cleanup.timer
+```
+
+It runs at midnight, or soon after WSL starts when it was off then. `sudo systemctl start docker-cleanup` runs it now, and `sudo journalctl -u docker-cleanup` shows what it deleted.
+
+* **Your data stays.** It doesn't touch volumes, so keys, findings and logs are safe. Never add `--volumes`.
+* **It deletes what no running container uses**, of every project: stopped containers, networks, images and build cache. While Rekey runs, its images stay. If Rekey is stopped at that time, its containers and images go too, and the next `scripts/docker-up.sh` builds them again from the start, which takes longer and needs the internet.
+* To keep what is newer than a week, write `docker system prune -a -f --filter until=168h`. Builds stay faster, and it takes more space.
+
+### Give disk space back to Windows
+
+WSL keeps a distro in one file, `ext4.vhdx`. It grows, but by itself doesn't shrink when you delete something in Linux. As a sparse disk, it gives the space back. In PowerShell, with the name that `wsl --list` shows:
+
+```powershell
+wsl --shutdown
+```
+
+```powershell
+wsl --manage Ubuntu --set-sparse true
+```
+
+* **Make a backup first.** Microsoft still calls sparse disks experimental, and some older versions of WSL refuse this because of possible data loss. Don't force it there: run `wsl --update` first. `wsl --export Ubuntu D:\ubuntu.tar` saves the whole distro. Keep that file safe, and also save the unlock key: on another computer the [encrypted volumes](#encrypted-volumes) don't open without it.
+* For distros you install later, `sparseVhd=true` under `[experimental]` in `.wslconfig` does the same. It doesn't change one you already have.
+* Explorer shows the file's full size. What it really takes is **Size on disk** in its properties.
+* The `fstrim` in the timer above tells the sparse disk which space is free. What is deleted on Rekey's encrypted disks is passed on too.
+* Without a sparse disk, newer versions of WSL can shrink the file once: `wsl --shutdown`, then `wsl --manage Ubuntu --compact`.
 
 ## When something goes wrong
 
