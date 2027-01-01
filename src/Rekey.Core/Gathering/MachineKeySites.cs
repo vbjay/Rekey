@@ -84,7 +84,7 @@ internal sealed class MachineKeyReader(string? windowsFolder)
     /// <summary>Whatever its namespace: old web.config files have one. Comments, such as a commented-out template, aren't elements.</summary>
     private static IEnumerable<XElement> Named(XDocument doc, string name) => doc.Descendants().Where(e => e.Name.LocalName == name);
 
-    /// <summary>A file that another one links to.</summary>
+    /// <summary>A file that may be linked to. Which one names it can turn out later.</summary>
     public void AddLinked(string path, string content)
     {
         if (!content.Contains("machineKey", StringComparison.Ordinal)) return;
@@ -142,9 +142,6 @@ internal sealed class MachineKeyReader(string? windowsFolder)
         return sites;
     }
 
-    /// <summary>IIS writes %SystemDrive%\inetpub\wwwroot. Linux doesn't know that variable.</summary>
-    private static string Expand(string folder) => Environment.ExpandEnvironmentVariables(OperatingSystem.IsWindows() ? folder : folder.Replace("%SystemDrive%", "C:", StringComparison.OrdinalIgnoreCase));
-
     /// <summary>Set when there are ASP.NET sites but IIS's file can't be read. In WSL being root doesn't help: Windows goes by the account that started WSL.</summary>
     public Models.GatherError? Problem { get; private set; }
 
@@ -166,7 +163,7 @@ internal sealed class MachineKeyReader(string? windowsFolder)
                        where !string.IsNullOrWhiteSpace(folder)
                        let pool = (string?)app.Attribute("applicationPool") ?? defaultPool
                        select new IisApp($"{(string?)site.Attribute("name")}{((string?)app.Attribute("path"))?.TrimEnd('/')}",
-                           Detection.PathKey.Of(Expand(folder).TrimEnd('\\', '/')), Pool(pool, "managedRuntimeVersion"),
+                           Detection.PathKey.Of(IisSites.Expand(folder).TrimEnd('\\', '/')), Pool(pool, "managedRuntimeVersion"),
                            string.Equals(Pool(pool, "enable32BitAppOnWin64"), "true", StringComparison.OrdinalIgnoreCase))];
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return []; } // no IIS

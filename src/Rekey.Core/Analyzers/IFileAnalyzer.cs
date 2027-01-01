@@ -10,17 +10,28 @@ public sealed class FileAnalysisContext
     /// <summary>Name of the machine the file was read on, used to resolve ".", "(local)" and "localhost".</summary>
     public string? MachineName { get; init; }
 
-    /// <summary>
-    /// Reads a file that this file links to (web.config configSource / file attributes). Supplied by the gatherer, which
-    /// also records the linked file in its output. Returns null when the file is missing or unreadable. Null when linking is off.
-    /// </summary>
-    public Func<string, string?>? ReadLinkedFile { get; init; }
+    /// <summary>Puts a file or folder in the scan's queue, by its full path; true when this same analyzer should read it. Supplied by the gatherer, null when it may not follow links.</summary>
+    public Action<string, bool>? AddToScan { get; init; }
+
+    /// <summary>Whether <see cref="ScanToo"/> does anything. Not with --no-follow-links, nor for a file in an archive: what that names isn't on this computer.</summary>
+    public bool FollowsLinks => AddToScan is not null;
 
     /// <summary>
-    /// Tells the gatherer to scan another file as well, by its full path and for every analyzer, because this one names it. It does so later, once, and only when it wouldn't have
-    /// anyway. Null when linking is off.
+    /// Has the gatherer scan another file or folder as well, because this file names it. A file is read by every analyzer that takes such files, a folder with everything below
+    /// it. Each is scanned once, however many files name it, so there is no need to check that here. One on another computer is refused.
     /// </summary>
-    public Action<string>? ScanToo { get; init; }
+    /// <param name="path">A full path, or one that starts at this file's folder.</param>
+    /// <param name="sameKind">It is for this analyzer, whatever its name: for a part of this file's settings that was put in a file of its own.</param>
+    public void ScanToo(string path, bool sameKind = false)
+    {
+        if (AddToScan is null || string.IsNullOrWhiteSpace(path)) return;
+        string full;
+        try { full = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(FilePath)) ?? ".", path)); }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException) { return; } // not a path at all
+        // Opening it would send this account's login to a server that the file names.
+        if (Transport.PrivateNetwork.IsNetworkPath(full)) Log.Information("Not scanned, because it is on another computer: {Named}", full);
+        else AddToScan(full, sameKind);
+    }
 
     /// <summary>
     /// When set, reads the current user's dotnet user-secrets for an id through the CLI ('dotnet user-secrets list --id ... --json')
@@ -37,29 +48,8 @@ public sealed class FileAnalysisContext
     /// <summary>The line of the file that <see cref="Content"/> starts at: more than 1 for a later piece of a large file.</summary>
     public int FirstLine { get; init; } = 1;
 
-    /// <summary>The file that linked to this one, when this context is for a linked file.</summary>
-    public string? LinkedFrom { get; init; }
-
-    /// <summary>How many links were followed to reach this file (0 for a file found by the scan).</summary>
-    public int LinkDepth { get; init; }
-
-    /// <summary>Full paths already analyzed in this chain, to stop link loops.</summary>
-    public HashSet<string> VisitedLinks { get; init; } = new(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>Makes the context for a linked file.</summary>
-    public FileAnalysisContext ForLinkedFile(string path, string content) => new()
-    {
-        FilePath = path,
-        Content = content,
-        MachineName = MachineName,
-        Log = Log,
-        ReadLinkedFile = ReadLinkedFile,
-        ScanToo = ScanToo,
-        ReadUserSecretsViaCli = ReadUserSecretsViaCli,
-        LinkedFrom = FilePath,
-        LinkDepth = LinkDepth + 1,
-        VisitedLinks = VisitedLinks,
-    };
+    /// <summary>How many layers of encoded text this was in, such as base64 in base64.</summary>
+    public int Depth { get; init; }
 }
 
 /// <summary>

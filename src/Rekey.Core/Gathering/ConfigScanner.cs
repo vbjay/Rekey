@@ -31,7 +31,7 @@ public sealed class ScanOptions
     };
     /// <summary>Gets a line for every file and folder that is left out: the reason, a tab and the path. The bundle only gets their number per kind.</summary>
     public TextWriter? SkippedList { get; set; }
-    /// <summary>Follow web.config configSource / appSettings file links.</summary>
+    /// <summary>Also scan the files and folders that an analyzer adds because a file names them, such as configSource in a web.config.</summary>
     public bool FollowLinkedFiles { get; init; } = true;
     /// <summary>Resolve the server names found in findings using this machine's DNS.</summary>
     public bool ResolveDns { get; init; } = true;
@@ -71,11 +71,16 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         public List<Finding> Findings { get; } = [];
         public List<GatherError> Errors { get; } = [];
         public List<AnalyzerLogEntry> AnalyzerLog { get; } = [];
-        /// <summary>Files read for an analyzer that knows their name, and those they link to.</summary>
-        public HashSet<string> SeenFiles { get; } = new(SamePath);
-        /// <summary>Files that others name, to scan after the folders. Large files are read by several threads.</summary>
-        public System.Collections.Concurrent.ConcurrentQueue<string> Named { get; } = new();
+        public ScanQueue Queue { get; } = new();
+        /// <summary>The folders to go through. It grows when a file names another one.</summary>
         public List<string> Roots { get; } = [];
+        /// <summary>Those of them that a file named.</summary>
+        public List<string> Added { get; } = [];
+        /// <summary>In how many of them the files known by name were read, and in how many the others.</summary>
+        public int KnownRead { get; set; }
+        public int OthersRead { get; set; }
+        /// <summary>The user-secrets that dotnet was asked for. Several projects can have the same.</summary>
+        public HashSet<string> SecretsAsked { get; } = new(StringComparer.OrdinalIgnoreCase);
         public int Seen { get; set; }
         public MachineKeyReader MachineKeys { get; } = new(Options.WindowsFolder);
         public SshTrustReader SshTrust => _sshTrust ??= new(Errors);
@@ -117,28 +122,10 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
             if (File.Exists(root) || Directory.Exists(root)) scan.Roots.Add(root);
             else errors.Add(new GatherError(root, "Root does not exist, or this account can't see it."));
 
-        // First the files that an analyzer knows by name: a web.config may link to another file and read it better, and then that isn't read or listed twice.
-        // Then all others, by what is in them. The folders are gone through again for those: a list of a million names would take more memory than the scan.
-        foreach (var known in new[] { true, false })
-            foreach (var root in scan.Roots)
-            {
-                if (known) options.Log?.Information("Scanning {Root}", root);
-                using var span = Spans.Start(known ? "scan folder" : "scan other files").With("Root", root);
-                var (seenBefore, filesBefore, findingsBefore) = (scan.Seen, files.Count, findings.Count);
-                foreach (var file in File.Exists(root) ? [root] : EnumerateFiles(root, scan, report: known, ct))
-                {
-                    if (known) scan.Seen++;
-                    if (known && SshTrustReader.Knows(file)) scan.SshTrust.Add(file);
-                    var analyzers = registry.For(file).Where(a => !a.IsFallback).ToList();
-                    if (known != analyzers.Count > 0) continue;
-                    if (known) await ScanFileAsync(file, analyzers, scan, ct);
-                    else await ScanByContentAsync(file, scan, ct);
-                }
-                span.With("FilesSeen", scan.Seen - seenBefore).With("FilesAnalyzed", files.Count - filesBefore).With("Findings", findings.Count - findingsBefore);
-            }
+        await CrawlAsync(scan, ct);
         // A site without a machine key of its own uses the computer's, so that is read whatever folders were asked for.
-        foreach (var file in scan.MachineKeys.MachineLevelFiles())
-            await ScanFileAsync(file, registry.For(file).Where(a => !a.IsFallback).ToList(), scan, ct);
+        foreach (var file in scan.MachineKeys.MachineLevelFiles()) scan.Queue.Add(file);
+        await CrawlAsync(scan, ct);
         var machineKeySites = scan.MachineKeys.Sites();
         if (scan.MachineKeys.Problem is { } problem && errors.All(x => !SamePath.Equals(x.Path, problem.Path))) errors.Add(problem);
         if (options.TrustedSshKeys) Spans.Run("read trusted SSH keys", _ => { scan.SshTrust.AddAccounts(); return 0; });
@@ -153,7 +140,8 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
                 }
                 return 0;
             });
-        await ScanNamedAsync(scan, ct);
+        await CrawlAsync(scan, ct);
+        if (scan.Queue.Full) errors.Add(new GatherError("(files that others name)", $"Over {ScanQueue.MostNamed} files and folders are named in other files. The rest of them were only scanned where they are in a scanned folder."));
         errors.AddRange(options.EarlierErrors.Where(e => errors.All(x => !SamePath.Equals(x.Path, e.Path))).ToList());
         Took("readFilesMs");
         timings["filesSeen"] = scan.Seen;
@@ -179,9 +167,9 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         return new GatherBundle
         {
             Host = host,
-            Roots = [.. options.Roots],
+            Roots = [.. options.Roots, .. scan.Added],
             Files = files,
-            Findings = findings
+            Findings = findings.Select(scan.Queue.WithSource)
                 .GroupBy(f => (OperatingSystem.IsWindows() ? f.FilePath.ToLowerInvariant() : f.FilePath, f.Location, f.Kind))
                 .Select(g => g.First())
                 .ToList(),
@@ -195,17 +183,19 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
     /// <summary>On Linux App.env and app.env are two files.</summary>
     private static readonly StringComparer SamePath = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
-    private async Task ScanFileAsync(string path, List<IFileAnalyzer> analyzers, Scan scan, CancellationToken ct)
+    private async Task ScanFileAsync(ScanQueue.Item file, List<IFileAnalyzer> analyzers, Scan scan, CancellationToken ct)
     {
-        if (!scan.SeenFiles.Add(path)) return;
+        var path = file.Path;
+        scan.Queue.Reading(path, analyzers);
+        IEnumerable<IFileAnalyzer> Beside(bool pieces) => file.OnlyBy ? [] : registry.Alongside(path, pieces);
 
         using var span = Spans.Start("read file").With("Path", path);
         if (Length(path) is > LargeFileReader.WholeFileBytes and var size && size <= scan.Options.MaxFileBytes)
         {
             try
             {
-                await using var file = OpenFile(path, FileOptions.Asynchronous | FileOptions.SequentialScan);
-                await ScanLargeAsync(path, file, size, File.GetLastWriteTimeUtc(path), [.. analyzers, .. registry.Alongside(path, pieces: true)], guessed: false, scan, ct);
+                await using var large = OpenFile(path, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                await ScanLargeAsync(path, large, size, File.GetLastWriteTimeUtc(path), [.. analyzers, .. Beside(pieces: true)], guessed: false, scan, ct);
                 span.With("Bytes", size);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -218,13 +208,13 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         var content = ReadText(path, scan.Options, scan.Errors, out var info);
         if (content is null) span.Fail("not readable");
         span.With("Bytes", info is { Exists: true } ? info.Length : null).With("Analyzers", string.Join(", ", analyzers.Select(a => a.Name)));
-        if (content is not null) Analyze(path, content, info!.Length, info.LastWriteTimeUtc, [.. analyzers, .. registry.Alongside(path, pieces: false)], guessed: false, scan);
+        if (content is not null) scan.MachineKeys.AddLinked(path, content);
+        if (content is not null) Analyze(path, content, info!.Length, info.LastWriteTimeUtc, [.. analyzers, .. Beside(pieces: false)], guessed: false, scan);
     }
 
     /// <summary>A file with a name that says nothing. Its first bytes tell whether it is text, and which kind.</summary>
     private async Task ScanByContentAsync(string path, Scan scan, CancellationToken ct)
     {
-        if (scan.SeenFiles.Contains(path)) return; // another file linked to it
         long size = 0;
         try
         {
@@ -281,24 +271,75 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         using var reader = TextEncoding.Open(content);
         var text = await reader.ReadToEndAsync(ct);
         if (!FileContent.IsText(text)) { scan.Skipped.Add(path, SkippedFiles.NotText, size); return; }
+        if (!scan.InArchive) scan.Queue.Reading(path, guess);
         if (beside.Count > 0) Analyze(path, text, size, lastWrite, beside, guessed: true, scan);
         if (guess.Count > 0 && Analyze(path, text, size, lastWrite, guess, guessed: true, scan, weigh: !copy)) return;
         if (any is not null) Analyze(path, text, size, lastWrite, [any], guessed: true, scan);
     }
 
-    private static Action<string>? Follow(Scan scan) => scan.Options.FollowLinkedFiles && !scan.InArchive ? scan.Named.Enqueue : null;
+    /// <summary>How an analyzer adds to the queue, or null when it can't.</summary>
+    private static Action<string, bool>? Follow(Scan scan, string from, IFileAnalyzer? analyzer) =>
+        scan.Options.FollowLinkedFiles && !scan.InArchive ? (path, sameKind) => scan.Queue.AddNamed(path, from, sameKind ? analyzer : null) : null;
 
-    /// <summary>Files outside the folders that a file in them names. One of those can name another.</summary>
-    private async Task ScanNamedAsync(Scan scan, CancellationToken ct)
+    /// <summary>
+    /// Goes through the folders, and the files and folders that are added on the way, until nothing is left. In each folder first the files that an analyzer knows by name: those
+    /// say the most about other files, and how to read them. Then all others, by what is in them. The folders are gone through again for those: a list of a million names would
+    /// take more memory than the scan.
+    /// </summary>
+    private async Task CrawlAsync(Scan scan, CancellationToken ct)
     {
-        var seen = new HashSet<string>(scan.Files.Select(f => f.Path), SamePath);
-        while (seen.Count < 100_000 && scan.Named.TryDequeue(out var file))
+        await ReadQueueAsync(scan, ct);
+        while (true)
         {
-            if (!seen.Add(file)) continue;
-            scan.Options.Log?.Information("Scanning {Path}, which another file names", file);
-            var analyzers = registry.For(file).Where(a => !a.IsFallback).ToList();
+            if (scan.KnownRead < scan.Roots.Count) await ScanFolderAsync(scan.Roots[scan.KnownRead++], known: true, scan, ct);
+            else if (scan.Queue.NextFolder() is { } folder) AddFolder(folder.Path, folder.From, scan);
+            else if (scan.OthersRead < scan.Roots.Count) await ScanFolderAsync(scan.Roots[scan.OthersRead++], known: false, scan, ct);
+            else return;
+        }
+    }
+
+    private static void AddFolder(string folder, string from, Scan scan)
+    {
+        if (scan.Roots.Contains(folder, SamePath)) return;
+        if (WideFolders.Has(folder))
+        {
+            scan.Errors.Add(new GatherError(folder, $"Not scanned: {from} names it, but it holds too much that has nothing to do with that. Name the folder that is meant with --root."));
+            return;
+        }
+        scan.Options.Log?.Information("{File} names the folder {Folder}, so it is scanned too", from, folder);
+        scan.Roots.Add(folder);
+        scan.Added.Add(folder);
+    }
+
+    private async Task ScanFolderAsync(string root, bool known, Scan scan, CancellationToken ct)
+    {
+        if (known) scan.Options.Log?.Information("Scanning {Root}", root);
+        using var span = Spans.Start(known ? "scan folder" : "scan other files").With("Root", root);
+        var (seenBefore, filesBefore, findingsBefore) = (scan.Seen, scan.Files.Count, scan.Findings.Count);
+        foreach (var file in File.Exists(root) ? [root] : EnumerateFiles(root, scan, report: known, ct))
+        {
+            if (known) scan.Seen++;
+            if (known && SshTrustReader.Knows(file)) scan.SshTrust.Add(file);
+            if (known != KnownByName(file).Count > 0) continue;
+            scan.Queue.Add(file);
+            await ReadQueueAsync(scan, ct);
+        }
+        span.With("FilesSeen", scan.Seen - seenBefore).With("FilesAnalyzed", scan.Files.Count - filesBefore).With("Findings", scan.Findings.Count - findingsBefore);
+    }
+
+    private List<IFileAnalyzer> KnownByName(string file) => registry.For(file).Where(a => !a.IsFallback).ToList();
+
+    /// <summary>Reads what is in the queue. A file in it can add another.</summary>
+    private async Task ReadQueueAsync(Scan scan, CancellationToken ct)
+    {
+        while (scan.Queue.NextFile() is { } file)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (file.From is not null && File.Exists(file.Path)) scan.Options.Log?.Information("Scanning {Path}, which {File} names", file.Path, file.From);
+            var analyzers = file.OnlyBy ? [] : KnownByName(file.Path);
+            if (file.ReadBy is { } own && !analyzers.Contains(own)) analyzers.Insert(0, own);
             if (analyzers.Count > 0) await ScanFileAsync(file, analyzers, scan, ct);
-            else await ScanByContentAsync(file, scan, ct);
+            else await ScanByContentAsync(file.Path, scan, ct);
         }
     }
 
@@ -323,22 +364,8 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
                 Content = content,
                 MachineName = scan.Host.MachineName,
                 Log = log.For(analyzer.Name),
-                ScanToo = Follow(scan),
-                ReadUserSecretsViaCli = _useCli && !scan.InArchive ? id => UserSecretsLocator.ReadViaCli(id, TimeSpan.FromSeconds(30)) : null,
-                ReadLinkedFile = options.FollowLinkedFiles && !scan.InArchive
-                    ? linked =>
-                    {
-                        var text = ReadText(linked, options, scan.Errors, out var li);
-                        if (text is not null && scan.SeenFiles.Add(linked) && li is not null)
-                        {
-                            scan.Files.Add(new ScannedFile { Path = linked, Analyzer = analyzer.Name + " (linked)", Size = li.Length, LastWriteUtc = li.LastWriteTimeUtc });
-                            // The analyzer that asked reads it itself. Those that look for something else won't get it any other way.
-                            Analyze(linked, text, li.Length, li.LastWriteTimeUtc, [.. registry.Alongside(linked, pieces: false)], guessed: true, scan);
-                        }
-                        if (text is not null) scan.MachineKeys.AddLinked(linked, text);
-                        return text;
-                    }
-                    : null,
+                AddToScan = Follow(scan, path, analyzer),
+                ReadUserSecretsViaCli = _useCli && !scan.InArchive ? id => scan.SecretsAsked.Add(id) ? UserSecretsLocator.ReadViaCli(id, TimeSpan.FromSeconds(30)) : null : null,
             };
             using var named = LogContext.InAnalyzer(analyzer.Name);
             using var step = Spans.Start("analyze").With("Path", path).With(LogContext.Analyzer, analyzer.Name);
@@ -397,7 +424,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
     {
         scan.Options.Log?.Information("  reading {Path} in pieces ({Megabytes} MB)", path, size / (1024 * 1024));
         var log = new AnalyzerLog();
-        var results = await LargeFileReader.ReadAsync(file, analyzers, new FileAnalysisContext { FilePath = path, Content = "", MachineName = scan.Host.MachineName, ScanToo = Follow(scan), Log = log.All }, ct);
+        var results = await LargeFileReader.ReadAsync(file, analyzers, new FileAnalysisContext { FilePath = path, Content = "", MachineName = scan.Host.MachineName, AddToScan = Follow(scan, path, null), Log = log.All }, ct);
         log.Release(path, results.SelectMany(r => r.Findings), scan.Options.Log, scan.AnalyzerLog);
         foreach (var (analyzer, found, binary, error) in results)
         {
@@ -456,6 +483,7 @@ public sealed partial class ConfigScanner(AnalyzerRegistry registry)
         {
             ct.ThrowIfCancellationRequested();
             var dir = pending.Pop();
+            scan.Queue.Entered(dir);
             string[] subdirs, files;
             try
             {

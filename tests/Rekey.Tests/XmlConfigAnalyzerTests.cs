@@ -99,36 +99,36 @@ public class XmlConfigAnalyzerTests
     }
 
     [Fact]
-    public void Follows_appSettings_file_link()
+    public async Task Follows_appSettings_file_link()
     {
-        var f = TestHelpers.Analyze(_analyzer, TestHelpers.Sample("site1", "web.config")).Single("PartnerApiKey", CredentialKind.ApiKey);
+        var f = (await TestHelpers.ScanAsync(_analyzer, TestHelpers.Sample("site1", "web.config"))).Single("PartnerApiKey", CredentialKind.ApiKey);
         Assert.EndsWith("secrets.config", f.FilePath);
         Assert.EndsWith("web.config", f.Metadata["linkedFrom"]);
     }
 
     [Fact]
-    public void Follows_configSource_with_windows_separators()
+    public async Task Follows_configSource_with_windows_separators()
     {
-        var f = TestHelpers.Analyze(_analyzer, TestHelpers.Sample("site2", "web.config")).Single("Main", CredentialKind.ConnectionStringPassword);
+        var f = (await TestHelpers.ScanAsync(_analyzer, TestHelpers.Sample("site2", "web.config"))).Single("Main", CredentialKind.ConnectionStringPassword);
         Assert.EndsWith("connectionStrings.config", f.FilePath);
         Assert.Equal("somesql.corp.example.test", f.Endpoint!.Host);
         Assert.Equal(1433, f.Endpoint.Port);
     }
 
     [Fact]
-    public void Does_not_follow_links_when_disabled()
+    public async Task Does_not_follow_links_when_disabled()
     {
-        var findings = TestHelpers.Analyze(_analyzer, TestHelpers.Sample("site2", "web.config"), followLinks: false);
+        var findings = (await TestHelpers.ScanAsync(_analyzer, TestHelpers.Sample("site2", "web.config"), followLinks: false));
         Assert.Empty(findings);
     }
 
     [Fact]
-    public void Stops_link_loops()
+    public async Task Stops_link_loops()
     {
         using var dir = new TempDir();
         File.WriteAllText(dir.File("web.config"), "<configuration><appSettings file=\"a.config\"><add key=\"X\" value=\"1\"/></appSettings></configuration>");
         File.WriteAllText(dir.File("a.config"), "<appSettings file=\"web.config\"><add key=\"ApiKey\" value=\"loop-key-123456789\"/></appSettings>");
-        var findings = TestHelpers.Analyze(_analyzer, dir.File("web.config"));
+        var findings = await TestHelpers.ScanAsync(_analyzer, dir.File("web.config"));
         Assert.Single(findings, f => f.Name == "ApiKey");
     }
 

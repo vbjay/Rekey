@@ -9,7 +9,7 @@ namespace Rekey.Analyzers;
 
 /// <summary>
 /// .NET project files (.csproj, .vbproj, .fsproj, Directory.Build.props) that declare &lt;UserSecretsId&gt;.
-/// Finds that id's secrets.json in every user profile on the machine and analyzes it as JSON configuration.
+/// Has that id's secrets.json in every user profile on the machine scanned too.
 /// The project file itself holds no secret.
 /// </summary>
 public sealed partial class ProjectUserSecretsAnalyzer : IFileAnalyzer
@@ -39,7 +39,7 @@ public sealed partial class ProjectUserSecretsAnalyzer : IFileAnalyzer
         {
             throw new FormatException($"Invalid project XML: {ex.Message}", ex);
         }
-        if (ctx.ReadLinkedFile is null) return [];
+        if (!ctx.FollowsLinks) return [];
 
         var findings = new List<Finding>();
         foreach (var id in doc.Descendants().Where(e => e.Name.LocalName == "UserSecretsId").Select(e => e.Value.Trim()).Distinct(StringComparer.OrdinalIgnoreCase))
@@ -47,10 +47,10 @@ public sealed partial class ProjectUserSecretsAnalyzer : IFileAnalyzer
             // The id becomes a folder name: refuse anything that could step outside the user-secrets folder.
             if (!SafeId().IsMatch(id)) continue;
             var viaCli = ctx.ReadUserSecretsViaCli;
-            if (viaCli is not null && ctx.VisitedLinks.Add($"dotnet-user-secrets:{id}") && viaCli(id) is { } cliJson)
+            if (viaCli?.Invoke(id) is { } cliJson)
             {
                 var virtualPath = $"dotnet user-secrets list --id {id} ({Environment.UserName})";
-                foreach (var f in _json.Analyze(ctx.ForLinkedFile(virtualPath, cliJson)))
+                foreach (var f in _json.Analyze(new FileAnalysisContext { FilePath = virtualPath, Content = cliJson, MachineName = ctx.MachineName, Log = ctx.Log }))
                     findings.Add(f with
                     {
                         Metadata = new(f.Metadata, StringComparer.OrdinalIgnoreCase) { [FindingKeys.LinkedFrom] = ctx.FilePath, [FindingKeys.UserSecretsId] = id, ["source"] = "dotnet user-secrets CLI" },
@@ -62,19 +62,7 @@ public sealed partial class ProjectUserSecretsAnalyzer : IFileAnalyzer
             foreach (var path in UserSecretsLocator.CandidatePaths(id))
             {
                 if (skip is not null && path.StartsWith(skip, StringComparison.OrdinalIgnoreCase)) continue;
-                if (!ctx.VisitedLinks.Add(Path.GetFullPath(path))) continue;
-                if (!File.Exists(path)) continue;
-                var content = ctx.ReadLinkedFile(path);
-                if (content is null) continue;
-                foreach (var f in _json.Analyze(ctx.ForLinkedFile(path, content)))
-                {
-                    var meta = new Dictionary<string, string>(f.Metadata, StringComparer.OrdinalIgnoreCase)
-                    {
-                        [FindingKeys.LinkedFrom] = ctx.FilePath,
-                        [FindingKeys.UserSecretsId] = id,
-                    };
-                    findings.Add(f with { Metadata = meta, Note = f.Note ?? "From dotnet user-secrets (developer secrets stored in a user profile)." });
-                }
+                if (File.Exists(path)) ctx.ScanToo(path);
             }
         }
         return findings;

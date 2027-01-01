@@ -61,7 +61,19 @@ public IEnumerable<string> Folders => [@"C:\ProgramData\Acme", "/etc/acme", "~/.
 
 `AwsVaults` and `AzureVaults` do this for the files where the AWS and Azure CLI keep their sign-ins. A single file can be named too.
 
-When a file names another one that should be scanned, wherever that is, call `context.ScanToo?.Invoke(fullPath)`. `AwsVaults` does so for `AWSProfilesLocation` in a `web.config`.
+### When a file names another file or folder
+
+Call `context.ScanToo(path)`, and the gatherer puts it in its queue:
+
+```csharp
+context.ScanToo("../shared/logins.acmelogin"); // starts at this file's folder; a full path works too
+```
+
+* **A file is read by every analyzer that takes such files, a folder with everything below it.** They can be anywhere on the computer.
+* **Each is scanned once**, so don't check whether it was scanned before. It doesn't matter how many files name it, or that they name each other.
+* **`sameKind: true`** gives a file to your analyzer whatever it is called. Use it when a part of the settings was put in a file of its own, as `configSource` does in a `web.config`.
+* Findings in that file say which one led to it. You don't have to.
+* Places on other computers are refused, and so are folders such as a whole drive. With `--no-follow-links`, and for files in archives, the call does nothing.
 
 `rekey-scan --list-analyzers` shows the folders each analyzer adds, and the viewers show with each host which folders were scanned.
 

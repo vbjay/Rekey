@@ -49,7 +49,7 @@ public class ScannerTests
             .ScanAsync(new ScanOptions { Roots = [TestHelpers.SamplesDir], ResolveDns = false });
 
         Assert.DoesNotContain(bundle.Findings, f => f.FilePath.Contains("node_modules"));
-        Assert.Contains(bundle.Files, f => f.Path.EndsWith("connectionStrings.config") && f.Analyzer.Contains("linked"));
+        Assert.Equal("web.config", Assert.Single(bundle.Files, f => f.Path.EndsWith("connectionStrings.config")).Analyzer);
         Assert.Contains(bundle.Findings, f => f.Name == "PartnerApiKey");
         Assert.Contains(bundle.Findings, f => f.FilePath.EndsWith("appsettings.Production.json"));
         Assert.Empty(bundle.Errors);

@@ -216,8 +216,8 @@ public sealed partial class TextSecrets(string analyzer, FileAnalysisContext ctx
         {
             if (!New(m.Value) || SecretPatterns.DecodeBase64(m.Value) is not { } decoded) continue;
             // A script or settings text of its own, for example after powershell -EncodedCommand.
-            var inner = new TextSecrets(analyzer, new FileAnalysisContext { FilePath = ctx.FilePath, Content = decoded, MachineName = ctx.MachineName, LinkDepth = ctx.LinkDepth + 1 });
-            if (ctx.LinkDepth >= 8) continue;
+            var inner = new TextSecrets(analyzer, new FileAnalysisContext { FilePath = ctx.FilePath, Content = decoded, MachineName = ctx.MachineName, Depth = ctx.Depth + 1 });
+            if (ctx.Depth >= 8) continue;
             foreach (var f in inner.AddTheRest())
                 if (New(f.Value))
                 {

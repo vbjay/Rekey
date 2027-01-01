@@ -88,7 +88,7 @@ public class UserSecretsTests
         var findings = new ProjectUserSecretsAnalyzer().Analyze(new FileAnalysisContext
         {
             FilePath = dir.File("x.csproj"), Content = File.ReadAllText(dir.File("x.csproj")),
-            ReadLinkedFile = p => { opened.Add(p); return null; },
+            AddToScan = (p, _) => opened.Add(p),
         }).ToList();
         Assert.Empty(findings);
         Assert.Empty(opened);

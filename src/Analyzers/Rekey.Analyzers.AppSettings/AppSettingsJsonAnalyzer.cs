@@ -50,9 +50,20 @@ public sealed partial class AppSettingsJsonAnalyzer : IFileAnalyzer
             var findings = new List<Finding>();
             Walk(ctx, doc.RootElement, [], findings);
             // A connection string's extra secrets have "#part" after the key.
-            return findings.Select(f => f with { Name = f.Metadata.ContainsKey(FindingKeys.Component) ? f.Location[..f.Location.LastIndexOf('#')] : f.Location }).ToList();
+            var named = findings.Select(f => f with { Name = f.Metadata.ContainsKey(FindingKeys.Component) ? f.Location[..f.Location.LastIndexOf('#')] : f.Location });
+            if (UserSecretsId(ctx.FilePath) is { } id)
+                named = named.Select(f => f with
+                {
+                    Metadata = new(f.Metadata, StringComparer.OrdinalIgnoreCase) { [FindingKeys.UserSecretsId] = id },
+                    Note = f.Note ?? "From dotnet user-secrets (developer secrets stored in a user profile).",
+                });
+            return named.ToList();
         }
     }
+
+    /// <summary>.../UserSecrets/(id)/secrets.json</summary>
+    private static string? UserSecretsId(string path) =>
+        path.Split('/', '\\') is [.., var folder, var id, var file] && folder.Equals("UserSecrets", StringComparison.OrdinalIgnoreCase) && file.Equals("secrets.json", StringComparison.OrdinalIgnoreCase) ? id : null;
 
     private void Walk(FileAnalysisContext ctx, JsonElement element, List<string> path, List<Finding> findings)
     {

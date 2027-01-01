@@ -84,7 +84,7 @@ public class PrivateNetworkTests
         _ = new XmlConfigAnalyzer().Analyze(new FileAnalysisContext
         {
             FilePath = @"C:\site\web.config", Content = """<configuration><appSettings file="\\server.example\s\a.config"/><connectionStrings configSource="local.config"/></configuration>""",
-            ReadLinkedFile = p => { opened.Add(p); return null; },
+            AddToScan = (p, _) => opened.Add(p),
         }).ToList();
         Assert.Equal([@"C:\site\local.config"], opened);
     }

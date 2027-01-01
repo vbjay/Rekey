@@ -1,3 +1,4 @@
+using Rekey.Core.Gathering;
 using Rekey.Core.Metadata;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
@@ -38,14 +39,6 @@ internal static partial class WebSites
     ];
     private static readonly string[] HomeSites = ["/htdocs", "/html", "/www", "/webapps", "/tomcat/webapps", "/phpMyAdmin/config.inc.php", "/apps/phpmyadmin*/config.inc.php", "/etc/apps/phpMyAdmin/config.inc.php"];
 
-    /// <summary>A setting that wrong or common values could turn into a scan of the whole computer: these are never scanned because a configuration names them.</summary>
-    private static readonly HashSet<string> TooWide = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "", "/bin", "/boot", "/etc", "/home", "/lib", "/lib64", "/media", "/mnt", "/opt", "/root", "/sbin", "/tmp", "/usr", "/usr/local", "/usr/local/bin", "/usr/share", "/var", "/var/lib", "/var/log", "/var/tmp",
-        "/Program Files", "/Program Files (x86)", "/ProgramData", "/Users", "/Windows",
-    };
-    private static readonly string[] OfTheSystem = ["/proc", "/sys", "/dev", "/run", "/var/run", "/bin", "/sbin", "/lib", "/lib64", "/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib64", "/usr/libexec", "/Windows"];
-
     // The folder a server shows is often only a part of the site, and its settings are kept one above.
     private static readonly HashSet<string> Shown = new(StringComparer.OrdinalIgnoreCase) { "public", "public_html", "web", "webroot", "html", "www", "wwwroot", "dist", "build", "static", "pub" };
 
@@ -56,9 +49,9 @@ internal static partial class WebSites
     {
         var config = LinuxConfig.SelectMany(p => Expand(root, p)).Where(Exists).ToList();
         var services = LinuxServices.Select(p => root + p).Where(Exists).ToList();
-        var named = Named([.. config, .. services], log).Where(p => p.StartsWith('/')).Select(Whole).Where(p => !IsTooWide(p)).Select(p => root + p);
+        var named = Named([.. config, .. services], log).Where(p => p.StartsWith('/')).Select(Whole).Where(p => !WideFolders.Has(p)).Select(p => root + p);
         var started = (running ?? []).SelectMany(p => Absolute().Matches(JavaSetting().Replace(p.Command, "")).Select(m => m.Value[..Math.Max(m.Value.LastIndexOf('/'), 0)]).Concat(CatalinaBase().Matches(p.Command).Select(m => m.Groups[1].Value)).Append(p.Folder ?? ""))
-            .Select(Whole).Where(p => !IsTooWide(p) && !p.StartsWith("/var/lib/", StringComparison.Ordinal)).Select(p => root + p); // a database's data is no site
+            .Select(Whole).Where(p => !WideFolders.Has(p) && !p.StartsWith("/var/lib/", StringComparison.Ordinal)).Select(p => root + p); // a database's data is no site
         var found = Existing([.. config, .. LinuxSites.SelectMany(p => Expand(root, p)), .. named, .. started]);
         return found.Count == 0 ? found : Existing([.. found, .. services]);
     }
@@ -86,7 +79,7 @@ internal static partial class WebSites
 
     /// <summary>The folder of a program that is a website by itself: one with .NET settings beside it. Null for others, such as an agent with a status page.</summary>
     internal static string? AppOf(string? file) =>
-        Path.GetDirectoryName(file) is { Length: > 0 } dir && !IsTooWide(dir.Replace('\\', '/')) && (File.Exists(Path.Combine(dir, "appsettings.json")) || File.Exists(Path.Combine(dir, "web.config")) || File.Exists(file + ".config")) ? dir : null;
+        Path.GetDirectoryName(file) is { Length: > 0 } dir && !WideFolders.Has(dir.Replace('\\', '/')) && (File.Exists(Path.Combine(dir, "appsettings.json")) || File.Exists(Path.Combine(dir, "web.config")) || File.Exists(file + ".config")) ? dir : null;
 
     /// <summary>The folder of a web server from its service's command: the one above bin, or the program's own. Null for any other service.</summary>
     internal static string? HomeOf(string command)
@@ -107,7 +100,7 @@ internal static partial class WebSites
             found.AddRange(config);
             found.AddRange(HomeSites.SelectMany(p => Expand(home, p)));
             // "root html;" is in the server's own folder, and /Apache24 is on its drive.
-            found.AddRange(Named(config, log).Select(p => Whole(Path.GetFullPath(p, home).Replace('\\', '/'))).Where(p => !IsTooWide(p)));
+            found.AddRange(Named(config, log).Select(p => Whole(Path.GetFullPath(p, home).Replace('\\', '/'))).Where(p => !WideFolders.Has(p)));
         }
         return Existing(found);
     }
@@ -137,14 +130,7 @@ internal static partial class WebSites
         path = path.TrimEnd('/');
         var at = path.LastIndexOf('/');
         if (at <= 0 || !Shown.Contains(path[(at + 1)..])) return path;
-        return IsTooWide(path[..at]) ? path : path[..at];
-    }
-
-    private static bool IsTooWide(string path)
-    {
-        if (path.Length > 1 && path[1] == ':') path = path[2..]; // C:/Users
-        return TooWide.Contains(path) || path.Contains("/..", StringComparison.Ordinal) || Home().IsMatch(path)
-            || OfTheSystem.Any(s => path.Equals(s, StringComparison.OrdinalIgnoreCase) || path.StartsWith(s + "/", StringComparison.OrdinalIgnoreCase));
+        return WideFolders.Has(path[..at]) ? path : path[..at];
     }
 
     private static IEnumerable<string> ConfigFiles(string place, Serilog.ILogger log)
@@ -177,10 +163,6 @@ internal static partial class WebSites
             try { return (Directory.Exists(p) ? new DirectoryInfo(p).ResolveLinkTarget(true) : new FileInfo(p).ResolveLinkTarget(true))?.FullName ?? Path.GetFullPath(p); }
             catch (IOException) { return Path.GetFullPath(p); }
         }).Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToList();
-
-    /// <summary>Someone's whole home folder.</summary>
-    [GeneratedRegex("^/(?:home|Users)/[^/]+$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex Home();
 
     [GeneratedRegex("""^[ \t]*Define[ \t]+(?<name>\w+)[ \t]+(?<value>"[^"\r\n]+"|\S+)""", RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 5000)]
     private static partial Regex Define();

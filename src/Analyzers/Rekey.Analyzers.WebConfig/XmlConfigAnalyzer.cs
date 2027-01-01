@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using Rekey.Core.Analyzers;
 using System.Xml.Linq;
 using Rekey.Core.Detection;
+using Rekey.Core.Gathering;
 using Rekey.Core.Models;
 
 namespace Rekey.Analyzers;
@@ -14,9 +15,6 @@ namespace Rekey.Analyzers;
 public sealed partial class XmlConfigAnalyzer : IFileAnalyzer
 {
     public string Name => "web.config";
-
-    /// <summary>Maximum chain of configSource/file links followed from one scanned file.</summary>
-    public const int MaxLinkDepth = 4;
 
     public bool CanAnalyze(string filePath)
     {
@@ -128,45 +126,24 @@ public sealed partial class XmlConfigAnalyzer : IFileAnalyzer
             }
         }
 
-        findings.AddRange(FollowLinks(ctx, doc));
-
-        if (ctx.LinkedFrom is not null)
-            findings = findings.Select(f => f.Metadata.ContainsKey(FindingKeys.LinkedFrom) ? f : f with { Metadata = new(f.Metadata, StringComparer.OrdinalIgnoreCase) { [FindingKeys.LinkedFrom] = ctx.LinkedFrom } }).ToList();
-
+        AddLinks(ctx, doc);
         return findings;
     }
 
     /// <summary>
-    /// Follows &lt;section configSource="..."/&gt; and &lt;appSettings file="..."/&gt; to the external files that hold the section,
-    /// which usually have names the scan would not pick up (connectionStrings.config, secrets.config...).
+    /// Has the files of &lt;section configSource="..."/&gt; and &lt;appSettings file="..."/&gt; scanned too. They hold the section, and usually have names that say nothing
+    /// (connectionStrings.config, secrets.config...). IIS's own configuration names the folders of its sites and their virtual directories.
     /// </summary>
-    private IEnumerable<Finding> FollowLinks(FileAnalysisContext ctx, XDocument doc)
+    private static void AddLinks(FileAnalysisContext ctx, XDocument doc)
     {
-        if (ctx.ReadLinkedFile is null) yield break;
-        ctx.VisitedLinks.Add(Path.GetFullPath(ctx.FilePath));
-        if (ctx.LinkDepth >= MaxLinkDepth) yield break;
-
-        var baseDir = Path.GetDirectoryName(Path.GetFullPath(ctx.FilePath)) ?? ".";
+        if (!ctx.FollowsLinks) return;
         foreach (var el in doc.Descendants())
-        {
-            foreach (var attrName in new[] { "configSource", "file" })
-            {
-                var target = (string?)el.Attribute(attrName);
-                if (string.IsNullOrWhiteSpace(target)) continue;
-                // "file" is only a config link on appSettings; elsewhere it can mean anything.
-                if (attrName == "file" && el.Name.LocalName != "appSettings") continue;
+            // "file" is only a config link on appSettings; elsewhere it can mean anything.
+            foreach (var target in new[] { (string?)el.Attribute("configSource"), el.Name.LocalName == "appSettings" ? (string?)el.Attribute("file") : null })
+                if (!string.IsNullOrWhiteSpace(target)) ctx.ScanToo(target.Trim().Replace('\\', Path.DirectorySeparatorChar), sameKind: true);
 
-                var relative = target.Trim().Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
-                var full = Path.GetFullPath(Path.IsPathRooted(relative) ? relative : Path.Combine(baseDir, relative));
-                if (Rekey.Core.Transport.PrivateNetwork.IsNetworkPath(full)) continue; // opening it would send this account's login to a server the file names
-                if (!ctx.VisitedLinks.Add(full)) continue;
-
-                var content = ctx.ReadLinkedFile(full);
-                if (content is null) continue;
-                foreach (var f in Analyze(ctx.ForLinkedFile(full, content)))
-                    yield return f;
-            }
-        }
+        if (Path.GetFileName(ctx.FilePath).Equals("applicationHost.config", StringComparison.OrdinalIgnoreCase))
+            foreach (var folder in IisSites.FoldersHere(doc)) ctx.ScanToo(folder);
     }
 
     private Finding ProtectedSection(FileAnalysisContext ctx, XElement section)

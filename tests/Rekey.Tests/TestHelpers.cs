@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using Rekey.Core.Analyzers;
 using Rekey.Core.Bundles;
+using Rekey.Core.Gathering;
 using Rekey.Core.Models;
 using Rekey.Store;
 using Rekey.Tool;
@@ -48,14 +49,17 @@ internal static class TestHelpers
     /// <summary>The analyzers rekey-scan comes with, found the way it finds them.</summary>
     public static AnalyzerRegistry Analyzers() => AnalyzerRegistry.BuiltInto(System.Reflection.Assembly.Load("rekey-scan"));
 
-    public static List<Finding> Analyze(IFileAnalyzer analyzer, string path, string machine = "WEB01", bool followLinks = true) =>
+    public static List<Finding> Analyze(IFileAnalyzer analyzer, string path, string machine = "WEB01") =>
         analyzer.Analyze(new FileAnalysisContext
         {
             FilePath = path,
             Content = File.ReadAllText(path),
             MachineName = machine,
-            ReadLinkedFile = followLinks ? p => File.Exists(p) ? File.ReadAllText(p) : null : null,
         }).ToList();
+
+    /// <summary>What the gatherer finds with only this analyzer, also in the files that this one names.</summary>
+    public static async Task<List<Finding>> ScanAsync(IFileAnalyzer analyzer, string path, bool followLinks = true) =>
+        (await new ConfigScanner(new AnalyzerRegistry().Register(analyzer)).ScanAsync(new ScanOptions { Roots = [path], ResolveDns = false, UserSecretsCli = UserSecretsCliMode.Off, FollowLinkedFiles = followLinks })).Findings.ToList();
 
     public static Finding Single(this IEnumerable<Finding> findings, string name, CredentialKind kind) =>
         findings.Single(f => f.Name == name && f.Kind == kind);

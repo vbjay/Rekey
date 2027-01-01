@@ -522,7 +522,7 @@ Throw `FormatException` for unparsable files: the gatherer records it and carrie
 
 Built in:
 
-* `web.config`: web/app/machine/exe/dll `.config`, `applicationHost.config`, `nuget.config`, `nlog.config`, `log4net.config`; follows `configSource` and `appSettings file=` links.
+* `web.config`: web/app/machine/exe/dll `.config`, `applicationHost.config`, `nuget.config`, `nlog.config`, `log4net.config`. Adds the files of `configSource` and `appSettings file=`, and from `applicationHost.config` the folder of every IIS site, application and virtual directory.
 * `appsettings.json`: `appsettings*.json`, user-secrets `secrets.json`, `launchSettings.json`, `local.settings.json`. Findings are named by the full key, as in `dotnet user-secrets`: `Smtp:Password`, `Clients:0:ApiKey`.
 * `sql`: scripts for SQL Server, PostgreSQL, MySQL and Oracle. Logins, users and roles with a password or password hash (`CREATE LOGIN`, `IDENTIFIED BY`, `sp_addlogin`...), credentials,
   linked servers, database mail, key passwords, password variables, and commands in job steps. Also in comments and dynamic SQL. It reads files; it doesn't connect to a database server.
@@ -536,8 +536,8 @@ Built in:
 * `text`: any text that no other analyzer takes, whatever its name: source code, web pages, notes, logs. Keys with a known format, connection strings, addresses with a password, passwords on command lines,
   and what is named a password or key: `password = "x"`, `Password: x`, `the password is x`. The last kind is a guess: labels, variables and versions are left out, and what remains has *low* confidence,
   or *medium* when it has the mix of characters of a real password. In other people's packages (`vendor`, `site-packages`) names alone don't count.
-* `user-secrets`: `.csproj`/`.vbproj`/`.fsproj`/`Directory.Build.props` with `<UserSecretsId>`. Reads that id's `secrets.json`
-  in every user profile. Before analyzing, the gatherer runs `dotnet --list-sdks`; when an SDK is present it also uses
+* `user-secrets`: `.csproj`/`.vbproj`/`.fsproj`/`Directory.Build.props` with `<UserSecretsId>`. Adds that id's `secrets.json`
+  in every user profile to the scan. Before analyzing, the gatherer runs `dotnet --list-sdks`; when an SDK is present it also uses
   `dotnet user-secrets list --id <id> --json` for the current user (by id, so no project code is evaluated).
   `--dotnet-user-secrets On|Off` overrides. On Windows the default scan also covers every profile's UserSecrets folder.
 
@@ -555,6 +555,9 @@ How they decide:
   and only when the value looks random. Placeholders, variables (`$pw`, `%PW%`, `${TOKEN}`) and samples from manuals are left out.
 * **Any depth.** Folders have no limit, settings can be nested 1000 deep, and JSON or base64 inside a setting is opened, up to 8 layers.
 * **The login and server** come from the settings beside a password: `DB_HOST` and `DB_USER` for `DB_PASSWORD`.
+* **One queue for everything.** When a file names another file or a folder, the analyzer that reads it adds that to the same queue as the folders of the scan, wherever it is. What was scanned already is passed over, however many files name it.
+  The details of a credential show which file led to it (**Linked from**), and the host's details list the added folders with the others. Never added: places on other computers, a whole drive, home or system folder, and what a file inside an archive names.
+  `--no-follow-links` turns it off.
 * **Read once.** All the analyzers that take a file get the same text. Files over 10 MB are read in overlapping pieces, so memory use doesn't grow with the file;
   up to four pieces are analyzed at once, on at most half of the processors. JSON, XML and YAML need their structure: over 10 MB they are only searched for
   `name: "value"` pairs and known formats, and the file is listed under the errors. Files over 2 GB are skipped (`--max-file-mb`), and listed too.

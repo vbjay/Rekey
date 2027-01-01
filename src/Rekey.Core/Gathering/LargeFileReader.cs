@@ -101,7 +101,7 @@ public static class LargeFileReader
 
     private static (Reading, IReadOnlyList<Finding>, Exception?) Analyze(Reading r, Piece piece, FileAnalysisContext about)
     {
-        var ctx = new FileAnalysisContext { FilePath = about.FilePath, Content = piece.Text, MachineName = about.MachineName, ScanToo = about.ScanToo, FirstLine = piece.Line, Log = about.Log.ForContext(Logging.LogContext.Analyzer, r.Analyzer.Name) };
+        var ctx = new FileAnalysisContext { FilePath = about.FilePath, Content = piece.Text, MachineName = about.MachineName, AddToScan = about.AddToScan, FirstLine = piece.Line, Log = about.Log.ForContext(Logging.LogContext.Analyzer, r.Analyzer.Name) };
         using var named = Logging.LogContext.InAnalyzer(r.Analyzer.Name);
         try { return (r, r.Analyzer.ReadsPieces ? r.Analyzer.Analyze(ctx).ToList() : AnyText(ctx), null); }
         catch (Exception ex) { return (r, [], ex); }

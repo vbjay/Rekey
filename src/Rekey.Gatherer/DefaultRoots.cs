@@ -123,7 +123,6 @@ internal static class DefaultRoots
         }
     }
 
-    /// <summary>Physical paths of every virtual directory in applicationHost.config (sites often live outside inetpub).</summary>
     /// <summary>What couldn't be read while looking for sites. The gatherer scans once, so one list is enough.</summary>
     internal static System.Collections.Concurrent.ConcurrentQueue<GatherError> Problems { get; } = new();
 
@@ -133,6 +132,7 @@ internal static class DefaultRoots
         Problems.Enqueue(new(what, "Not read while looking for websites, so sites may be missing: " + ex.Message));
     }
 
+    /// <summary>The folders of every site and virtual directory in applicationHost.config. The scan follows that file too, but not when the run is for other analyzers only.</summary>
     internal static IEnumerable<string> IisSitePaths(string applicationHostConfig, Serilog.ILogger log)
     {
         if (!File.Exists(applicationHostConfig)) return [];
@@ -141,11 +141,7 @@ internal static class DefaultRoots
             var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null };
             using var reader = XmlReader.Create(applicationHostConfig, settings);
             var doc = XDocument.Load(reader);
-            return doc.Descendants("virtualDirectory")
-                .Select(v => (string?)v.Attribute("physicalPath"))
-                .Where(p => !string.IsNullOrWhiteSpace(p))
-                .Select(p => Environment.ExpandEnvironmentVariables(p!))
-                .ToList();
+            return IisSites.Folders(doc).ToList();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or XmlException)
         {
